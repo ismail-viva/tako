@@ -40,7 +40,17 @@ allow = [
 confidence-threshold = 0.8
 # The allow list is ahead of our dependencies; unused entries are fine.
 unused-allowed-license = "allow"
-exceptions = []
+# MPL-2.0 is file-level copyleft: fine to link and ship unmodified, but each
+# crate is allowed by name so a new MPL dependency still fails the check.
+# All three arrive with GPUI (step 0.2, docs/adr/0002-stack.md).
+exceptions = [
+    # Build-time only: generates C headers for GPUI's macOS platform crate.
+    { allow = ["MPL-2.0"], crate = "cbindgen" },
+    # DirectWrite bindings used by GPUI's font loading on Windows.
+    { allow = ["MPL-2.0"], crate = "dwrote" },
+    # Tiny helper under `dirs`, which GPUI uses to find standard directories.
+    { allow = ["MPL-2.0"], crate = "option-ext" },
+]
 
 [licenses.private]
 # Our own crates are `publish = false` and carry no license yet.
@@ -59,8 +69,8 @@ skip = []
 skip-tree = []
 
 [sources]
-# Only crates.io. A git dependency (for example GPUI, if it is not on
-# crates.io when step 0.2 pins it) must be listed in allow-git on purpose.
+# Only crates.io. GPUI comes from crates.io (gpui =0.3.0, step 0.2), so no git
+# source is allowed; any future git dependency must be listed here on purpose.
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]

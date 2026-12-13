@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "xtask"]
+members = ["crates/*", "spikes/*", "xtask"]
 
 [workspace.package]
 version = "0.0.0"
@@ -11,6 +11,17 @@ repository = "https://github.com/ismail-viva/tako"
 
 [workspace.dependencies]
 # Shared dependency versions go here, one line each, as steps add them.
+anyhow = "1"
+futures = "0.3"
+
+# GPUI is pinned to one exact version and upgraded on purpose (docs/adr/0002-stack.md).
+# gpui_platform picks the platform backend and is released in lockstep with gpui.
+gpui = { version = "=0.3.0", default-features = false, features = ["font-kit", "wayland", "x11", "windows-manifest"] }
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "wayland", "x11"] }
+
+# Terminal layer (docs/adr/0002-stack.md): PTYs (ConPTY on Windows) and the terminal grid.
+portable-pty = "0.9"
+alacritty_terminal = "0.26"
 
 [workspace.lints.rust]
 missing_docs = "warn"

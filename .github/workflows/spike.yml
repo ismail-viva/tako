@@ -1,0 +1,56 @@
+name: Stack spike measurements
+
+# Manual only: runs the step 0.2 spike on each OS's CI runner and prints its
+# numbers. CI runners are not the reference laptop (no GPU on Linux, shared
+# VMs elsewhere), so these numbers show the spike runs, not that budgets hold.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  measure:
+    name: spike (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install || rustup show
+
+      - name: Install Linux libraries, Xvfb and a software Vulkan driver
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libfreetype-dev libfontconfig-dev \
+            xvfb mesa-vulkan-drivers
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build the spike (release)
+        run: cargo build --release --locked -p stack-spike
+
+      - name: Measure (Linux, Xvfb + lavapipe)
+        if: runner.os == 'Linux'
+        timeout-minutes: 5
+        run: |
+          xvfb-run -a -s "-screen 0 1600x1000x24" target/release/stack-spike --cold-start 10
+          xvfb-run -a -s "-screen 0 1600x1000x24" target/release/stack-spike --bench
+
+      - name: Measure (macOS, Windows)
+        if: runner.os != 'Linux'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          target/release/stack-spike --cold-start 10
+          target/release/stack-spike --bench

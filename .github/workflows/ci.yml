@@ -34,6 +34,15 @@ jobs:
       - name: Install pinned Rust toolchain
         run: rustup toolchain install || rustup show
 
+      # GPUI (the stack spike now, the app later) links these on Linux.
+      # wayland-client and Vulkan are loaded at runtime, not linked.
+      - name: Install GPUI's Linux build libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libfreetype-dev libfontconfig-dev
+
       - uses: Swatinem/rust-cache@v2
 
       - name: Install cargo-nextest and cargo-deny
