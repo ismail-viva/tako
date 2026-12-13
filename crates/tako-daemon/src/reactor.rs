@@ -22,6 +22,9 @@ use crate::timer::{self, Timer};
 /// Entries read per page while catching up.
 const PAGE: u32 = 256;
 
+/// How long a failed or stuck timer waits before it is tried again.
+pub(crate) const RETRY_MS: i64 = 1000;
+
 /// One concern of the orchestrator (or the notifier).
 pub(crate) trait Reactor: Send {
     /// Its `event_consumer` name, e.g. `orchestrator.qa`.
@@ -100,35 +103,53 @@ impl Runner {
         first.map_or(Ok(()), Err)
     }
 
-    /// Fires every timer due at `now`, earliest first; answers when the next one is due.
-    ///
-    /// # Errors
-    ///
-    /// The first failure; the other timers still fire.
+    /// Fires every timer due at `now`, earliest first, and answers when to wake next. A failed
+    /// timer, a failed timer query, or a timer still due after firing (its handler didn't move
+    /// it) is logged and retried after [`RETRY_MS`], so one bad reactor never spins the loop or
+    /// stops the others' timers.
     pub(crate) fn fire_due(
         &mut self,
         db: &Mutex<Connection>,
         events: &Bus,
         now: UnixMs,
-    ) -> Result<Option<UnixMs>> {
-        let mut first = None;
+    ) -> Option<UnixMs> {
+        let retry = UnixMs::from_millis(now.as_millis() + RETRY_MS);
         let mut next = None;
         for r in &mut self.reactors {
-            let timers = r.timers(&*lock(db)?)?;
-            for t in timer::due(&timers, now) {
-                let actor = actor(r.name());
-                if let Err(e) =
-                    command::run(db, events, &actor, |c| Ok(((), r.on_timer(c, &t, now)?)))
-                {
-                    warn!(reactor = r.name(), timer = %t.key, "failed: {e:#}");
-                    first.get_or_insert(e);
-                }
-            }
-            // Read again: firing moved or cleared what fired.
-            next = timer::earliest([next, timer::next(&r.timers(&*lock(db)?)?)]);
+            let fired = fire_one(r.as_mut(), db, events, now).unwrap_or_else(|e| {
+                warn!(reactor = r.name(), "timers failed: {e:#}");
+                Some(retry)
+            });
+            next = timer::earliest([next, fired]);
         }
-        first.map_or(Ok(next), Err)
+        next
     }
+}
+
+/// Fires one reactor's due timers; answers its next timer, or a retry when one failed or is
+/// still due.
+fn fire_one(
+    r: &mut dyn Reactor,
+    db: &Mutex<Connection>,
+    events: &Bus,
+    now: UnixMs,
+) -> Result<Option<UnixMs>> {
+    let mut failed = false;
+    // Bound first: a guard in the `for` expression would live through the loop and deadlock.
+    let timers = r.timers(&*lock(db)?)?;
+    for t in timer::due(&timers, now) {
+        let actor = actor(r.name());
+        if let Err(e) = command::run(db, events, &actor, |c| Ok(((), r.on_timer(c, &t, now)?))) {
+            warn!(reactor = r.name(), timer = %t.key, "failed: {e:#}");
+            failed = true;
+        }
+    }
+    // Read again: firing moved or cleared what fired.
+    let next = timer::next(&r.timers(&*lock(db)?)?);
+    if failed || next.is_some_and(|t| t <= now) {
+        return Err(anyhow!("a timer is still due after firing"));
+    }
+    Ok(next)
 }
 
 /// Runs the reactors until the bus closes: each event and lag wakes them, and they sleep until
@@ -139,7 +160,7 @@ pub(crate) async fn drive(mut runner: Runner, db: std::sync::Arc<Mutex<Connectio
         // pump and fire_due log their own failures.
         let _pumped = runner.pump(&db, &events);
         let at = now();
-        let next = runner.fire_due(&db, &events, at).unwrap_or(None);
+        let next = runner.fire_due(&db, &events, at);
         let sleep = async {
             match next {
                 Some(t) => {
@@ -320,6 +341,64 @@ mod tests {
         }
     }
 
+    /// A timer that is always due and never cleared, or a timer query that always fails.
+    struct Bad {
+        broken_query: bool,
+    }
+
+    impl Reactor for Bad {
+        fn name(&self) -> &'static str {
+            if self.broken_query {
+                "test.broken"
+            } else {
+                "test.stuck"
+            }
+        }
+        fn handles(&self, _: &str) -> bool {
+            false
+        }
+        fn handle(&mut self, _: &Connection, _: &ActivityEntry) -> Result<Vec<Change>> {
+            Ok(Vec::new())
+        }
+        fn timers(&self, _: &Connection) -> Result<Vec<Timer>> {
+            if self.broken_query {
+                return Err(anyhow!("query failed"));
+            }
+            Ok(vec![Timer {
+                key: "stuck".into(),
+                at: UnixMs::from_millis(0),
+            }])
+        }
+    }
+
+    #[test]
+    fn bad_timers_retry_later_and_never_stop_the_others() {
+        let f = fx();
+        let bus = bus::new(64);
+        let due = 1_000_000;
+        f.db.lock()
+            .unwrap()
+            .execute("UPDATE task SET due_at = ?1", [due])
+            .unwrap();
+        let mut r = Runner {
+            reactors: vec![
+                Box::new(Bad { broken_query: true }),
+                Box::new(Bad {
+                    broken_query: false,
+                }),
+                Box::new(Due),
+            ],
+        };
+        let at = UnixMs::from_millis;
+        // Not a busy loop: the stuck and broken ones wake again after RETRY_MS, not now.
+        assert_eq!(r.fire_due(&f.db, &bus, at(due)), Some(at(due + RETRY_MS)));
+        let fired = scalar(
+            &f.db,
+            "SELECT count(*) FROM activity_log WHERE action = 'task.due'",
+        );
+        assert_eq!(fired, 1);
+    }
+
     fn scalar(db: &Mutex<Connection>, sql: &str) -> i64 {
         db.lock().unwrap().query_row(sql, [], |r| r.get(0)).unwrap()
     }
@@ -379,7 +458,7 @@ mod tests {
             .unwrap();
         let at = UnixMs::from_millis;
         // A fresh runner (as after a restart) finds the timer in the database.
-        let next = runner(Due).fire_due(&f.db, &bus, at(due - 1)).unwrap();
+        let next = runner(Due).fire_due(&f.db, &bus, at(due - 1));
         assert_eq!(next, Some(at(due)));
         let fired = || {
             scalar(
@@ -389,9 +468,9 @@ mod tests {
         };
         assert_eq!(fired(), 0);
         let mut r = runner(Due);
-        assert_eq!(r.fire_due(&f.db, &bus, at(due)).unwrap(), None);
+        assert_eq!(r.fire_due(&f.db, &bus, at(due)), None);
         assert_eq!(fired(), 1);
-        assert_eq!(r.fire_due(&f.db, &bus, at(due + 5_000)).unwrap(), None);
+        assert_eq!(r.fire_due(&f.db, &bus, at(due + 5_000)), None);
         assert_eq!(fired(), 1);
     }
 
