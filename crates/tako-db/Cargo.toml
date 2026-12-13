@@ -8,6 +8,12 @@ publish.workspace = true
 repository.workspace = true
 
 [dependencies]
+rusqlite = { workspace = true }
+tako-core = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
 
 [lints]
 workspace = true

@@ -1,4 +1,4 @@
-//! Agent session statuses: the data model's "Session lifecycle and resume" diagram, plus seven
+//! Agent session statuses: the data model's "Session lifecycle and resume" diagram, plus nine
 //! edges its lifecycle text implies but the diagram leaves out (decided with Ismail, marked
 //! [`Basis::Decided`]): a launch error or shutdown while starting, a lost heartbeat while idle or
 //! waiting for approval, stopping while waiting for approval, and closing a failed or interrupted

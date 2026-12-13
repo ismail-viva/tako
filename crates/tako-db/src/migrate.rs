@@ -1,0 +1,154 @@
+//! Forward-only numbered migrations, tracked in SQLite's `user_version`.
+//!
+//! Migration SQL may use three placeholders, filled in before it runs:
+//! - `{{enum table.column}}`: the `CHECK` body for that column from tako-core's `status::ENUMS`
+//! - `{{now}}`: the current time in unix ms
+//! - `{{updated_at_triggers}}`: one trigger per table the migration creates, keeping
+//!   `updated_at` current on every update that doesn't set it
+
+use rusqlite::Connection;
+use tako_core::status::ENUMS;
+
+use crate::DbError;
+
+/// One schema change. Versions start at 1 and never skip or repeat.
+#[derive(Debug, Clone, Copy)]
+pub struct Migration {
+    /// The number stored in `user_version` once applied.
+    pub version: u32,
+    /// A short name, from the file name.
+    pub name: &'static str,
+    /// The SQL, with placeholders.
+    pub sql: &'static str,
+}
+
+/// Every migration, oldest first.
+pub const MIGRATIONS: &[Migration] = &[Migration {
+    version: 1,
+    name: "config",
+    sql: include_str!("../migrations/0001_config.sql"),
+}];
+
+/// The current time in unix ms, as SQL.
+const NOW_SQL: &str = "CAST(unixepoch('subsec') * 1000 AS INTEGER)";
+
+/// The schema version this build brings a database to.
+#[must_use]
+pub fn latest_version() -> u32 {
+    MIGRATIONS.last().map_or(0, |m| m.version)
+}
+
+/// The schema version stored in the database.
+///
+/// # Errors
+///
+/// [`DbError::Sqlite`] when the pragma can't be read.
+pub fn current_version(conn: &Connection) -> Result<u32, DbError> {
+    Ok(conn.pragma_query_value(None, "user_version", |row| row.get(0))?)
+}
+
+/// Applies every migration newer than the database's version, each in its own transaction.
+///
+/// # Errors
+///
+/// [`DbError::NewerSchema`] when the file is newer than this build; [`DbError::Migration`] or
+/// [`DbError::UnknownEnumColumn`] when a migration fails (its changes are rolled back).
+pub fn migrate(conn: &mut Connection) -> Result<(), DbError> {
+    let found = current_version(conn)?;
+    let known = latest_version();
+    if found > known {
+        return Err(DbError::NewerSchema { found, known });
+    }
+    for migration in MIGRATIONS.iter().filter(|m| m.version > found) {
+        let sql = expand(migration)?;
+        let fail = |source| DbError::Migration {
+            version: migration.version,
+            name: migration.name,
+            source,
+        };
+        let tx = conn.transaction().map_err(fail)?;
+        tx.execute_batch(&sql).map_err(fail)?;
+        tx.pragma_update(None, "user_version", migration.version)
+            .map_err(fail)?;
+        tx.commit().map_err(fail)?;
+    }
+    Ok(())
+}
+
+/// The migration's SQL with every placeholder filled in.
+///
+/// # Errors
+///
+/// [`DbError::UnknownEnumColumn`] when `{{enum t.c}}` names a column with no enum.
+pub fn expand(migration: &Migration) -> Result<String, DbError> {
+    let mut sql = String::with_capacity(migration.sql.len() * 2);
+    let mut rest = migration.sql;
+    while let Some(start) = rest.find("{{enum ") {
+        sql.push_str(&rest[..start]);
+        let after = &rest[start + "{{enum ".len()..];
+        let end = after.find("}}").ok_or(DbError::UnclosedPlaceholder {
+            version: migration.version,
+        })?;
+        let column = after[..end].trim();
+        let info = ENUMS
+            .iter()
+            .find(|e| e.columns.contains(&column))
+            .ok_or_else(|| DbError::UnknownEnumColumn {
+                version: migration.version,
+                column: column.to_owned(),
+            })?;
+        let name = column.rsplit('.').next().unwrap_or(column);
+        sql.push_str(&info.sql_check(name));
+        rest = &after[end + 2..];
+    }
+    sql.push_str(rest);
+    let sql = sql.replace("{{now}}", NOW_SQL);
+    let triggers: String = created_tables(&sql)
+        .iter()
+        .map(|table| updated_at_trigger(table))
+        .collect();
+    Ok(sql.replace("{{updated_at_triggers}}", &triggers))
+}
+
+/// The names of the tables a migration creates, in order. Reads `CREATE TABLE [IF NOT EXISTS]
+/// name` at the start of a line, in any case, with the name bare or quoted.
+fn created_tables(sql: &str) -> Vec<String> {
+    sql.lines()
+        .filter_map(|line| {
+            let words: Vec<&str> = line.split_whitespace().take(6).collect();
+            let upper: Vec<String> = words.iter().map(|w| w.to_ascii_uppercase()).collect();
+            if upper.first().map(String::as_str) != Some("CREATE") {
+                return None;
+            }
+            let at = match upper.get(1).map(String::as_str) {
+                Some("TABLE") => 2,
+                Some("TEMP" | "TEMPORARY") if upper.get(2).map(String::as_str) == Some("TABLE") => {
+                    3
+                }
+                _ => return None,
+            };
+            let at = if upper.get(at..at + 3) == Some(&["IF".into(), "NOT".into(), "EXISTS".into()])
+            {
+                at + 3
+            } else {
+                at
+            };
+            let name = words.get(at)?.split('(').next()?;
+            Some(
+                name.trim_matches(|c| matches!(c, '"' | '`' | '[' | ']'))
+                    .to_owned(),
+            )
+        })
+        .collect()
+}
+
+/// Keeps `updated_at` current: an update that leaves it unchanged sets it to now, and never
+/// earlier than one ms after its old value, so every update is visible even within one ms.
+fn updated_at_trigger(table: &str) -> String {
+    format!(
+        "CREATE TRIGGER {table}_updated_at AFTER UPDATE ON {table} FOR EACH ROW \
+         WHEN NEW.updated_at = OLD.updated_at BEGIN \
+         UPDATE {table} SET updated_at = max({NOW_SQL}, OLD.updated_at + 1) WHERE id = NEW.id; \
+         END;\n"
+    )
+}

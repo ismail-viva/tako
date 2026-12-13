@@ -2,18 +2,18 @@
 
 Plan: docs/PLAN.md  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
 
-Overall: 5 of 57 steps (9%) · Phase 1: Core model, 2 of 7 done
+Overall: 6 of 57 steps (11%) · Phase 1: Core model, 3 of 7 done
 
 ## Current
 
-Step: 1.3 DB foundation and config tables
+Step: 1.4 Work tables
 Status: not started
 Branch: main (Ismail: push everything to main)
 Resume note: -
 
-Next action: run step 1.3 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): a new session only when the last one is above 50% context; under 50% the same session takes the step; compact at 40%. Before phase 3, add the Mac measurements to docs/adr/0002-stack.md (see Open questions). Prompt:
+Next action: run step 1.4 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): a new session only when the last one is above 50% context; under 50% the same session takes the step; compact at 40%. Before phase 3, add the Mac measurements to docs/adr/0002-stack.md (see Open questions). Prompt:
 
-> Tako step 1.3. Read CLAUDE.md, PROGRESS.md and step 1.3 in docs/PLAN.md (if docs/PLAN.md is not in the repo yet, read step 1.3 in the Claude Doc "Tako build plan"), plus the Tables section of the Claude Doc "Tako data model and agent flow" for project, workspace, agent, cli_adapter, project_role_default, work_mode, prompt_template, setting, keybinding and theme (docs/data-model.md is not in the repo; the repo is public). Gate: 1.2 is checked and `cargo xtask ci` passes on a clean checkout. Build tako-db: rusqlite with bundled SQLite and FTS5; open with WAL, foreign keys on and a busy timeout; forward-only numbered migrations; shared conventions (ULID id from tako-core, created_at, updated_at kept by a trigger); the 10 config tables with CHECKs generated from tako-core's `status::ENUMS` (`EnumInfo::sql_check`) and every unique key and FK rule (restrict, cascade, set null) in the doc; repository functions to insert, get, list and update each. Files: crates/tako-db/src/{conn,migrate}.rs, crates/tako-db/migrations/0001_config.sql, crates/tako-db/src/repo/*.rs. Write tests first: migrate from zero on a temp file; unique and CHECK violations rejected; FK restrict, cascade and set null each tested; the updated_at trigger. Any new dependency (rusqlite) must pass `cargo deny check`. Done when a fresh database migrates and every constraint in the doc for these tables is enforced. Run `cargo xtask ci`, commit and push to main, confirm CI green on macOS, Linux and Windows, update PROGRESS.md and report with the session's context %.
+> Tako step 1.4. Read CLAUDE.md, PROGRESS.md and step 1.4 in docs/PLAN.md (if docs/PLAN.md is not in the repo yet, read step 1.4 in the Claude Doc "Tako build plan"), plus the Tables section of the Claude Doc "Tako data model and agent flow" for task, task_dependency, task_note, task_workspace, task_workspace_agent, work_item, work_item_dependency, check_run and approval (docs/data-model.md is not in the repo; the repo is public). Gate: 1.3 is checked and `cargo xtask ci` passes on a clean checkout. Build on tako-db from 1.3: add migrations/0002_work.sql to `migrate::MIGRATIONS` with the same conventions (STRICT tables, ULID text ids, created_at and updated_at from the `{{now}}` default, `{{enum table.column}}` CHECKs from tako-core's `status::ENUMS`, `{{updated_at_triggers}}` at the end, `ifnull(col, '')` unique indexes where a nullable column is part of a unique key), and every unique key, index (work_item's and check_run's) and FK rule (restrict, cascade, set null) in the doc. Repos in crates/tako-db/src/repo/{task,work_item,check_run,approval}.rs using the `table_row!` macro and the generic insert/get/list/list_by/update; add the new id, enum and handle types to `text_columns!` in repo/mod.rs. Task insert takes project.next_task_no and raises it in the same transaction, so task keys (KEY-n, tako_core::TaskKey) are unique and gap-free per project. Add cycle check helpers for task and work item dependencies (refuse self-edges, duplicates and any edge that closes a cycle). Write tests first: FK behaviours; key numbering under concurrent inserts (several connections to one temp file, busy timeout, all numbers 1..n with no gaps or repeats); duplicate dependency rejected; cycles rejected. Any new dependency must pass `cargo deny check`. Done when these 9 tables exist with every constraint from the doc and task keys are unique and gap-free per project. Run `cargo xtask ci`, commit and push to main, confirm CI green on macOS, Linux and Windows, update PROGRESS.md and report with the session's context %.
 
 ## Checklist
 
@@ -25,7 +25,7 @@ Next action: run step 1.3 when Ismail says so. Sessions follow Ismail's rule (CL
 ### Phase 1: Core model
 - [x] 1.1 Core types — e22baa8 — 2026-12-13
 - [x] 1.2 State machines — 4cfd86c — 2026-12-13
-- [ ] 1.3 DB foundation and config tables
+- [x] 1.3 DB foundation and config tables
 - [ ] 1.4 Work tables
 - [ ] 1.5 Session, messaging and log tables
 - [ ] 1.6 Seeds and built-ins
@@ -100,7 +100,11 @@ Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
 
-### 1.2 State machines - 2026-12-13 - commits 4cfd86c and the "add agreed edges" commit after it - tag not pushed (see Open questions)
+### 1.3 DB foundation and config tables - 2026-12-13 - see the step report for the commit - tag not pushed (see Open questions)
+Verified: `cargo xtask ci` green locally (149 tests); CI run in the step report. Tests (crates/tako-db/tests/config.rs, 18): migrate from zero on a temp file (user_version 1, WAL, foreign keys, 5 s busy timeout, every table STRICT with its trigger, FTS5 compiled in); reopening keeps data; a newer schema is refused; placeholders all expand, unclosed or unknown ones are errors, triggers follow every CREATE TABLE form; every enum CHECK in the schema is the one tako-core generates; insert/get/list/update round trips on all 10 tables; defaults; every unique key (including the null-workspace and global rows); bad enum values and every other CHECK; STRICT type errors; NOT NULL; FK restrict (adapter in use, agent that is a role default, dangling reference), cascade (workspace and project) and set null (reports_to, lead agent); updated_at moves on every update and keeps an explicit value.
+Notes: `tako_db::open(path)` configures (busy timeout, WAL checked, synchronous normal, foreign keys) then migrates. `migrate`: forward-only, numbered, one transaction each, version in `PRAGMA user_version`; SQL files use placeholders `{{enum t.c}}`, `{{now}}` and `{{updated_at_triggers}}`. `repo`: `table_row!` declares each table's data struct and its `Row` impl; generic `insert`, `get`, `list`, `list_by` (column checked against the table's columns, value bound with its column type) and `update`, all returning `Record<T>` with id and timestamps. `DbError::constraint()` says which constraint a write broke (unique, check, foreign key, not null, primary key, datatype). New dependency rusqlite 0.44 with bundled SQLite (FTS5 and JSON included); cargo deny passes.
+
+### 1.2 State machines - 2026-12-13 - commits 4cfd86c and f66a825 - tag not pushed (see Open questions)
 Verified: `cargo xtask ci` green locally; CI run in the step report. Tests (crates/tako-core/tests/machines.rs, 15): an expected edge list per machine written by hand from the data model; one assertion per allowed edge with its guard met, and a refusal with the guard unmet; an exhaustive check of every (status, event, guard facts) triple against the list, both ways, so a table can't miss an edge or hold an extra one; every status reachable and only terminal statuses without a way out; proptest random event sequences (256 cases x up to 200 events per machine) only ever land on a table edge, errors leave the state as it was, terminal statuses are never left, and `closed` refuses every event; the generated session Mermaid equals the data model's diagram character for character; docs/state-machines.md equals the generated docs. Negative check: adding one extra session edge failed three tests.
 Notes: `tako_core::machine` has a generic `Table` (from, event, guard, to, words, basis) with `transition`, `is_terminal` and `mermaid`; `task`, `work_item` and `session` each define an event enum, a `TABLE` and `transition(from, event, &Guards)`. `TransitionError` is `NoEdge` or `GuardFailed` (with the guard). Guards are facts the caller looks up: dependencies_done, required_checks_passed, iteration_at_limit, retries_at_limit (all false by default, the cautious reading). Closed after Ismail said "Keep my picks" (2026-12-13): the edges the data model leaves out are `Basis::Decided` and marked "(added)" in docs/state-machines.md. Session: the diagram's 22 edges plus 9 decided (31); the doc's diagram is checked against the doc edges. Task: 31 edges, 15 decided (new events merge_failed and cancel). Work item: 11 edges, 6 decided. No new dependencies.
 
@@ -139,6 +143,7 @@ Notes: 13 empty crates plus xtask; binaries are takod (tako-daemon), tako (tako-
 - 2026-12-13 (1.1): agent.role is an enum (developer, tester, reviewer, planner, designer, custom), separate from project_role_default.role (planner, lead, developer, tester, reviewer) and task_workspace_agent.role (developer, tester, reviewer, lead), because the doc lists a different set for each column.
 - 2026-12-13 (1.1): A handle always has a task key. A planner session with no task has no handle form in the data model yet; raise it if 5.1 needs one.
 - 2026-12-13 (1.1): New workspace dependencies ulid 3 (default features off: no rand, no clock) and proptest 1 (dev only; default features off, std on: no fork or timeout).
+- 2026-12-13 (1.3): Schema choices the data model leaves open: STRICT tables; created_at and updated_at default to the database clock in unix ms; the updated_at trigger sets now, never earlier than old + 1 ms, and only when an update leaves updated_at unchanged; a nullable column in a unique key is indexed as `ifnull(col, '')` so global rows (no project, no workspace) still clash; setting.scope_id is '' for global and must be set otherwise; workspace.color must be `#RRGGBB`; cli_adapter.resume_pattern is required when resume_strategy is capture; JSON columns must be valid JSON, and arrays or objects where the doc says so. Lists come back in insert order (rowid), since ids made in the same millisecond sort by their random part.
 - 2026-12-13 (0.1): The gate tools are cargo-nextest and cargo-deny 0.22; CI installs them with taiki-e/install-action. xtask has no dependencies.
 
 ## Open questions

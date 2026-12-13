@@ -1,11 +1,15 @@
 //! Tako storage: SQLite schema, migrations, repositories and seeds.
 //!
-//! Empty until step 1.3 of the build plan (docs/PLAN.md).
+//! Only the daemon opens the database ([`conn::open`]), through one writer. The schema is a list
+//! of forward-only numbered migrations ([`migrate`]); `CHECK` lists for status and kind columns
+//! are generated from tako-core's `status::ENUMS`, so the values live in one place. [`repo`]
+//! holds insert, get, list and update for each table.
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn crate_is_wired_into_the_workspace() {
-        assert_eq!(env!("CARGO_PKG_NAME"), "tako-db");
-    }
-}
+pub mod conn;
+mod error;
+pub mod migrate;
+pub mod repo;
+
+pub use conn::open;
+pub use error::{Constraint, DbError};
+pub use repo::Record;
