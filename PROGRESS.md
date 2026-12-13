@@ -13,7 +13,7 @@ Resume note: -
 
 Next action: run step 0.2 in a fresh session. Prompt:
 
-> Tako step 0.2. Read CLAUDE.md, PROGRESS.md and step 0.2 in docs/PLAN.md (if docs/PLAN.md is not in the repo yet, read step 0.2 in the Claude Doc "Tako build plan"). Gate: 0.1 is checked and `cargo xtask ci` passes on a clean checkout. Build the stack spike as a workspace member under spikes/ (GPUI window with a sidebar and a 10,000-row list, one live terminal pane using portable-pty plus alacritty_terminal drawn in GPUI running the user's shell, light and dark switch). Pin GPUI to one exact version or git rev in [workspace.dependencies]; if it comes from git, add that repo to allow-git in deny.toml with a comment. GPUI may need a newer Rust than 1.100.1: bump rust-toolchain.toml only if it does, and record it. Add the Linux system packages GPUI needs to the ubuntu CI job so the spike builds there; the spike is built in CI, not tested. Measure cold start, frame time while the terminal streams, and key-to-frame latency on this OS against the budgets, and write docs/adr/0002-stack.md with the decision, the pinned version and the numbers; raise any budget miss before phase 3. Commit and push to main, confirm CI green on macOS, Linux and Windows, tag step-0.2, update PROGRESS.md and report.
+> Tako step 0.2. Read CLAUDE.md, PROGRESS.md and step 0.2 in docs/PLAN.md (if docs/PLAN.md is not in the repo yet, read step 0.2 in the Claude Doc "Tako build plan"). Gate: 0.1 is checked and `cargo xtask ci` passes on a clean checkout. Build the stack spike as a workspace member under spikes/ (GPUI window with a sidebar and a 10,000-row list, one live terminal pane using portable-pty plus alacritty_terminal drawn in GPUI running the user's shell, light and dark switch). Pin GPUI to one exact version or git rev in [workspace.dependencies]; if it comes from git, add that repo to allow-git in deny.toml with a comment. GPUI may need a newer Rust than 1.100.1: bump rust-toolchain.toml only if it does, and record it. Add the Linux system packages GPUI needs to the ubuntu CI job so the spike builds there; the spike is built in CI, not tested. Measure cold start, frame time while the terminal streams, and key-to-frame latency on this OS against the budgets, and write docs/adr/0002-stack.md with the decision, the pinned version and the numbers; raise any budget miss before phase 3. Commit and push to main, confirm CI green on macOS, Linux and Windows, update PROGRESS.md and report (skip the step tag while tag pushes are refused; see Open questions).
 
 ## Checklist
 
@@ -100,7 +100,7 @@ Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
 
-### 0.1 Repo, workspace and CI - 2026-12-13 - commit 6df60cf - tag step-0.1
+### 0.1 Repo, workspace and CI - 2026-12-13 - commit 6df60cf - tag not pushed (see Open questions)
 Verified: `cargo xtask ci` green locally (fmt, clippy -D warnings, 16 nextest tests, doc tests, cargo deny) and in CI on macOS, Linux and Windows: https://github.com/ismail-viva/tako/actions/runs/49087911737. Negative check: a bad format and an `unwrap()` in tako-core each fail the gate.
 Notes: 13 empty crates plus xtask; binaries are takod (tako-daemon), tako (tako-cli), tako-app and tako-fake-agent. xtask has no dependencies and checks that cargo-nextest and cargo-deny are installed. Pushed straight to main at Ismail's request (no step branch). /code-review could not run in this session, so the diff was reviewed by hand.
 
@@ -117,4 +117,5 @@ Notes: 13 empty crates plus xtask; binaries are takod (tako-daemon), tako (tako-
 <!-- Anything a later step must resolve. -->
 - docs/PLAN.md is not in the repo yet. Every step prompt says to read it there. Until it lands, sessions read the plan from the Claude Doc "Tako build plan".
 - docs/data-model.md (named in CLAUDE.md) is not in the repo yet; step 1.1 needs it or the "Tako data model and agent flow" doc.
+- Step tags: pushing the `step-0.1` tag from the build session was refused with HTTP 403, so no step tags are on the remote yet. Ismail can push tags himself or say to drop them; until then, sessions skip tagging and note it here.
 - License: crates are `publish = false` with no license field; deny.toml ignores private crates. Choose a license before 8.5.

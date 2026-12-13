@@ -12,7 +12,7 @@ Source of truth: docs/PLAN.md (this build plan), docs/data-model.md (data model 
 - Never skip a step, combine steps, or start the next step in the same session.
 - A step is done only when `cargo xtask ci` passes and every "Done when" item is checked.
 - Context: at 40% used, write a resume note in PROGRESS.md and compact. Never go past 60%.
-- Git: commit and push straight to `main` (Ismail's rule, 2026-12-13; no step branches). Conventional Commits with `[step X.Y]`, tag `step-X.Y` once CI is green on all three OSes. Never push red, never force-push main.
+- Git: commit and push straight to `main` (Ismail's rule, 2026-12-13; no step branches). Conventional Commits with `[step X.Y]`, tag `step-X.Y` once CI is green on all three OSes (tag pushes are refused for now; see PROGRESS.md). Never push red, never force-push main.
 - End every session with the Step completion report from docs/PLAN.md, including the next step's prompt.
 - Security-sensitive steps (2.2, 3.3, 4.1, 5.5, 8.4) also need /security-review before commit.
 
