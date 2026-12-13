@@ -2,18 +2,18 @@
 
 Plan: docs/PLAN.md  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
 
-Overall: 3 of 57 steps (5%) · Phase 0: Foundations done; next Phase 1
+Overall: 4 of 57 steps (7%) · Phase 1: Core model, 1 of 7 done
 
 ## Current
 
-Step: 1.1 Core types
+Step: 1.2 State machines
 Status: not started
 Branch: main (Ismail: push everything to main)
 Resume note: -
 
-Next action: run step 1.1 (Ismail's rule from 2026-12-13: a new session only when the last one is above 50% context; compact at 40%). Before phase 3, add the Mac measurements to docs/adr/0002-stack.md (see Open questions). Prompt:
+Next action: run step 1.2 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): a new session only when the last one is above 50% context; under 50% the same session takes the step; compact at 40%. Before phase 3, add the Mac measurements to docs/adr/0002-stack.md (see Open questions). Prompt:
 
-> Tako step 1.1. Read CLAUDE.md, PROGRESS.md and step 1.1 in docs/PLAN.md (if docs/PLAN.md is not in the repo yet, read step 1.1 in the Claude Doc "Tako build plan"). Gate: 0.3 is checked and `cargo xtask ci` passes on a clean checkout. The data model is not in the repo (docs/data-model.md is missing and the repo is public), so read every status and kind value from the Claude Doc "Tako data model and agent flow" unless Ismail has decided otherwise; if the doc and the plan disagree, stop and ask. Build in tako-core, pure and without IO: ULID id newtypes per entity; a unix-ms time type; enums for every status and kind column in the data model (task 13 statuses, session 9, work item 6, approval types and statuses, delivery states, check kinds and statuses, transcript kinds, roles, worktree modes, stop and close reasons), each with `as_str`, parsing and an `ALL` list used later to generate SQL CHECKs; the handle type `code@TASK-KEY.ws` with parse and format (project-level handles have no workspace); the task key format `SHOP-42`. Files: crates/tako-core/src/{ids,time,status,handle}.rs. Write tests first: round-trip tests for every enum and proptest for handle parsing. Add new dependencies (ulid, proptest) through `[workspace.dependencies]` and check them with `cargo deny`. Verify every "Done when" item (every enum value in the data model exists exactly once; handles round-trip), run `cargo xtask ci`, commit and push to main, confirm CI green on macOS, Linux and Windows, update PROGRESS.md and report (skip the step tag while tag pushes are refused; see Open questions).
+> Tako step 1.2. Read CLAUDE.md, PROGRESS.md and step 1.2 in docs/PLAN.md (if docs/PLAN.md is not in the repo yet, read step 1.2 in the Claude Doc "Tako build plan"), plus the Workflow and Session lifecycle sections of the Claude Doc "Tako data model and agent flow" (docs/data-model.md is not in the repo; the repo is public). Gate: 1.1 is checked and `cargo xtask ci` passes on a clean checkout. Build in tako-core, pure and without IO, using the 1.1 enums (TaskStatus, WorkItemStatus, SessionStatus): `transition(from, event, guard) -> Result<to>` tables for task (the workflow stages), work item and agent session (exactly the session diagram in the data model). Events are enums; guards cover dependencies done, required checks passed, iteration under the limit; invalid moves return a typed error. Export each table as Mermaid for docs. Files: crates/tako-core/src/machine/{task,work_item,session}.rs. Write tests first: a table-driven test per allowed edge; proptest that random event sequences never produce an undefined state and that `closed` is terminal; a snapshot of the generated Mermaid compared with the doc's diagram. Done when every edge in the data model's session diagram and workflow text is in a table, and nothing else is; if the doc is ambiguous about an edge, stop and ask. Run `cargo xtask ci`, commit and push to main, confirm CI green on macOS, Linux and Windows, update PROGRESS.md and report with the session's context %.
 
 ## Checklist
 
@@ -23,7 +23,7 @@ Next action: run step 1.1 (Ismail's rule from 2026-12-13: a new session only whe
 - [x] 0.3 Test harness and fake agent — ef00a4d — 2026-12-13
 
 ### Phase 1: Core model
-- [ ] 1.1 Core types
+- [x] 1.1 Core types — e22baa8 — 2026-12-13
 - [ ] 1.2 State machines
 - [ ] 1.3 DB foundation and config tables
 - [ ] 1.4 Work tables
@@ -100,6 +100,10 @@ Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
 
+### 1.1 Core types - 2026-12-13 - commit e22baa8 - tag not pushed (see Open questions)
+Verified: `cargo xtask ci` green locally (first full local run: cargo-nextest, cargo-deny and GPUI's Linux libraries now installed on the build machine) and in CI on macOS, Linux and Windows: https://github.com/ismail-viva/tako/actions/runs/49097285072 (e22baa8 on the session branch, then pushed to main). "Done when": a test holds every status and kind column copied from the data model doc (38 columns) and checks each maps to exactly one enum with exactly the doc's values in order; every enum round-trips through as_str, Display and FromStr; proptests round-trip workspace and project-level handles, any parsed handle prints back unchanged, and ids round-trip.
+Notes: tako-core: `ids` (29 ULID newtypes, one per table, `TABLES`; strict upper-case parsing so text round-trips; `from_parts(time, random)` because tako-core never reads the clock or makes randomness), `time` (`UnixMs`), `status` (33 enums via `string_enums!`, `StringEnum` trait with KIND, COLUMNS, ALL, VALUES; `ENUMS` with `EnumInfo::sql_check` for tako-db), `handle` (`CodeName`, `ShortCode`, `KeyPrefix`, `TaskKey`, `Handle`). New deps: ulid 3 (no default features) and proptest 1 (dev, std only).
+
 ### 0.3 Test harness and fake agent - 2026-12-13 - commit ef00a4d - tag not pushed (see Open questions)
 Verified: local fmt, clippy -D warnings, tests and doc tests green (stack-spike left out locally: it needs GPUI's Linux libraries and is unchanged); `cargo xtask ci` green in CI on macOS, Linux and Windows: https://github.com/ismail-viva/tako/actions/runs/49095049980 (ef00a4d on the session branch, 91 tests on each OS); main run noted in the step report. Tests: 35 fake agent unit tests (script parser, runner, claude_jsonl writer, args), 14 integration tests that spawn the fake agent as a child process and check every action, its output and exit code, 17 testkit unit tests plus 2 doc tests, 3 xtask e2e tests, and the `fake-agent-smoke` scenario. Negative checks: a scenario with a missing output line fails with "stdout lacks ..."; `cargo xtask e2e nope` lists the known scenarios.
 Notes: Fake agent: `tako-fake-agent --script s.toml [--session-id|--resume ID] [--transcript PATH]`; actions print, idle, permission, wait_input, run (argv, never a shell), session_id, transcript (claude_jsonl: user, assistant, tool_use, tool_result), clear (new session id and transcript file), sleep, crash (abort), exit. Exit codes 1 denied, 2 usage, 3 step failed, 4 stdin closed, 5 timeout. Default prompts are first guesses; step 3.3 sets them per adapter from real CLI output. Testkit: temp_dir, TempRepo (git with global and system config ignored), SocketPath, wait_for/wait_for_some/wait_for_file with `TAKO_TEST_TIMEOUT_SCALE`, TestProcess. `cargo xtask e2e <scenario>|all|--list` runs the nextest `e2e` profile; the scenario executor is crates/tako-fake-agent/tests/e2e_scenarios.rs for now and also runs in the normal suite. Slow tests are named `slow_*` or `e2e_*` (.config/nextest.toml). cargo-nextest and cargo-deny were not installed in this session, so nextest, the nextest config and cargo deny were checked only in CI.
@@ -123,14 +127,18 @@ Notes: 13 empty crates plus xtask; binaries are takod (tako-daemon), tako (tako-
 - 2026-12-13 (0.2): deny.toml allows MPL-2.0 for exactly three GPUI dependencies by name (cbindgen, dwrote, option-ext), not globally.
 - 2026-12-13 (0.2): The ubuntu CI job installs GPUI's Linux build libraries; spike measurements run only on demand (spike.yml, workflow_dispatch), never on a schedule.
 - 2026-12-13 (0.3): New workspace dependencies serde, serde_json, toml 0.9 (fake agent scripts and transcripts), tempfile and thiserror 2 (testkit).
-- 2026-12-13 (0.3): Ismail changed the session rule: start a new session only when the current one is above 50% context; keep using it below 50%; compact at 40%. So a session under 50% may go on to the next step. CLAUDE.md ("One step per session") and the plan still say a fresh session per step and need updating to match.
+- 2026-12-13 (0.3): Ismail changed the session rule: "Create new session if the context window is more then 50%. Use the same session if that session context window is below 50%. Compact on 40%." CLAUDE.md and the plan Doc were updated to match in 1.1 (the 60% cap is gone).
+- 2026-12-13 (1.1): Character rules the data model doesn't spell out, chosen so handles split unambiguously: code names and workspace short codes are a lower-case letter then lower-case letters, digits, '-' or '_' (at most 32 and 16); key prefixes are an upper-case letter then upper-case letters or digits (at most 10); task numbers are 1 or more with no leading zeros. Parsing is exact (no case folding).
+- 2026-12-13 (1.1): agent.role is an enum (developer, tester, reviewer, planner, designer, custom), separate from project_role_default.role (planner, lead, developer, tester, reviewer) and task_workspace_agent.role (developer, tester, reviewer, lead), because the doc lists a different set for each column.
+- 2026-12-13 (1.1): A handle always has a task key. A planner session with no task has no handle form in the data model yet; raise it if 5.1 needs one.
+- 2026-12-13 (1.1): New workspace dependencies ulid 3 (default features off: no rand, no clock) and proptest 1 (dev only; default features off, std on: no fork or timeout).
 - 2026-12-13 (0.1): The gate tools are cargo-nextest and cargo-deny 0.22; CI installs them with taiki-e/install-action. xtask has no dependencies.
 
 ## Open questions
 
 <!-- Anything a later step must resolve. -->
 - docs/PLAN.md is not in the repo yet. Every step prompt says to read it there. Until it lands, sessions read the plan from the Claude Doc "Tako build plan".
-- docs/data-model.md (named in CLAUDE.md) is not in the repo yet, and the repo is public. Step 1.1 needs it: unless Ismail decides otherwise, 1.1 reads the Claude Doc "Tako data model and agent flow".
+- docs/data-model.md (named in CLAUDE.md) is not in the repo, and the repo is public. Ismail agreed steps read the Claude Doc "Tako data model and agent flow" instead (1.1 did).
 - Step tags: pushing the `step-0.1` tag from the build session was refused with HTTP 403, so no step tags are on the remote yet. Ismail can push tags himself or say to drop them; until then, sessions skip tagging and note it here.
 - Mac numbers for ADR 0002 (needed before phase 3): run `cargo run --release -p stack-spike -- --cold-start 10` and `-- --bench` on Ismail's Mac (window in front; built-in display and a 60 Hz display if available), plus the manual checks listed in the ADR, and add the results to docs/adr/0002-stack.md. Windows numbers come from the spike workflow only until someone runs it on a Windows laptop.
 - Possible budget misses, raised before phase 3: (1) cold start p50 was 425 to 604 ms on the macOS CI runner (budget 400 ms; Linux and Windows were 74 to 147 ms); (2) key to frame p95 was 17 to 18.5 ms on the macOS and Windows runners and 15 to 17 ms on the Linux VM (budget 16 ms; draw time is about 1 ms, so it is frame pacing). Runners are VMs without a real GPU. If the Mac numbers confirm either, Ismail decides whether to change the budget or plan the work before step 3.1.
