@@ -2,21 +2,23 @@
 
 Plan: docs/PLAN.md  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
 
-Overall: 0 of 57 steps (0%) · Phase 0: Foundations
+Overall: 1 of 57 steps (1%) · Phase 0: Foundations
 
 ## Current
 
-Step: 0.1 Repo, workspace and CI
-Status: in progress, local gate green, waiting for CI on all three OSes
+Step: 0.2 Stack spike [UI][PTY]
+Status: not started
 Branch: main (Ismail: push everything to main)
 Resume note: -
 
-Plan for 0.1: workspace Cargo.toml (edition 2024, resolver 3, shared lints), rust-toolchain.toml pinned to 1.100.1, 13 empty crates from the repo layout with one smoke test each, xtask with `ci`, rustfmt.toml, clippy.toml, deny.toml, .github/workflows/ci.yml (ubuntu, macos, windows), CLAUDE.md, PROGRESS.md, ADR 0001. Risk: tool installs in CI (cargo-nextest, cargo-deny) on Windows and macOS.
+Next action: run step 0.2 in a fresh session. Prompt:
+
+> Tako step 0.2. Read CLAUDE.md, PROGRESS.md and step 0.2 in docs/PLAN.md (if docs/PLAN.md is not in the repo yet, read step 0.2 in the Claude Doc "Tako build plan"). Gate: 0.1 is checked and `cargo xtask ci` passes on a clean checkout. Build the stack spike as a workspace member under spikes/ (GPUI window with a sidebar and a 10,000-row list, one live terminal pane using portable-pty plus alacritty_terminal drawn in GPUI running the user's shell, light and dark switch). Pin GPUI to one exact version or git rev in [workspace.dependencies]; if it comes from git, add that repo to allow-git in deny.toml with a comment. GPUI may need a newer Rust than 1.100.1: bump rust-toolchain.toml only if it does, and record it. Add the Linux system packages GPUI needs to the ubuntu CI job so the spike builds there; the spike is built in CI, not tested. Measure cold start, frame time while the terminal streams, and key-to-frame latency on this OS against the budgets, and write docs/adr/0002-stack.md with the decision, the pinned version and the numbers; raise any budget miss before phase 3. Commit and push to main, confirm CI green on macOS, Linux and Windows, tag step-0.2, update PROGRESS.md and report.
 
 ## Checklist
 
 ### Phase 0: Foundations
-- [~] 0.1 Repo, workspace and CI (verifying in CI)
+- [x] 0.1 Repo, workspace and CI — 6df60cf — 2026-12-13
 - [ ] 0.2 Stack spike [UI][PTY]
 - [ ] 0.3 Test harness and fake agent
 
@@ -97,6 +99,10 @@ Plan for 0.1: workspace Cargo.toml (edition 2024, resolver 3, shared lints), rus
 Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
+
+### 0.1 Repo, workspace and CI - 2026-12-13 - commit 6df60cf - tag step-0.1
+Verified: `cargo xtask ci` green locally (fmt, clippy -D warnings, 16 nextest tests, doc tests, cargo deny) and in CI on macOS, Linux and Windows: https://github.com/ismail-viva/tako/actions/runs/49087911737. Negative check: a bad format and an `unwrap()` in tako-core each fail the gate.
+Notes: 13 empty crates plus xtask; binaries are takod (tako-daemon), tako (tako-cli), tako-app and tako-fake-agent. xtask has no dependencies and checks that cargo-nextest and cargo-deny are installed. Pushed straight to main at Ismail's request (no step branch). /code-review could not run in this session, so the diff was reviewed by hand.
 
 ## Decisions
 
