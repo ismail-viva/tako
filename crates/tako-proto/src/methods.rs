@@ -231,6 +231,29 @@ impl Method for Unsubscribe {
     type Result = bool;
 }
 
+/// Every event reader (reactors, the notifier) and how far behind it is, for the Data and
+/// daemon screen.
+#[derive(Debug, Clone, Copy)]
+pub struct ActivityReaders;
+
+/// One reader in [`ActivityReaders`]' result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReaderLag {
+    /// Its `event_consumer` name, e.g. `notifier`.
+    pub name: String,
+    /// The last seq it handled.
+    pub last_seq: i64,
+    /// Events between it and the newest.
+    pub lag: i64,
+}
+
+impl Method for ActivityReaders {
+    const NAME: &'static str = "activity.readers";
+    type Params = ();
+    type Result = Vec<ReaderLag>;
+}
+
 /// The notification method that carries subscription events.
 pub const EVENT: &str = "event";
 

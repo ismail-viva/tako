@@ -11,9 +11,9 @@ use tako_core::status::EntityType;
 use tako_db::repo::{self, session::AgentSession};
 use tako_proto::frame::{self, Decoder};
 use tako_proto::methods::{
-    ActivitySince, ActivitySinceParams, AgentProof, Caller, Hello, HelloParams, HelloResult,
-    Method, Ping, Subscribe, SubscribeParams, SubscriptionId, Unsubscribe, UnsubscribeParams,
-    topics,
+    ActivityReaders, ActivitySince, ActivitySinceParams, AgentProof, Caller, Hello, HelloParams,
+    HelloResult, Method, Ping, Subscribe, SubscribeParams, SubscriptionId, Unsubscribe,
+    UnsubscribeParams, topics,
 };
 use tako_proto::rpc::{ErrorCode, ErrorObject, Id, Request, Response};
 use tako_proto::{PROTOCOL_VERSION, token};
@@ -151,6 +151,7 @@ impl Conn {
             Subscribe::NAME => self.subscribe(request.params),
             Unsubscribe::NAME => self.unsubscribe(request.params),
             ActivitySince::NAME => self.since(request.params),
+            ActivityReaders::NAME => self.readers(),
             other => Err(ErrorObject::new(
                 ErrorCode::MethodNotFound,
                 format!("no method {other:?}"),
@@ -286,6 +287,19 @@ impl Conn {
             bus::since(&db, &params).map_err(|e| internal(e.to_string()))?
         };
         serde_json::to_value(result).map_err(|e| internal(e.to_string()))
+    }
+
+    fn readers(&self) -> Result<Value, ErrorObject> {
+        let internal = |e: String| ErrorObject::new(ErrorCode::Internal, e);
+        let lag = {
+            let db = self
+                .shared
+                .db
+                .lock()
+                .map_err(|_| internal("database lock poisoned".into()))?;
+            crate::reactor::readers(&db).map_err(|e| internal(e.to_string()))?
+        };
+        serde_json::to_value(lag).map_err(|e| internal(e.to_string()))
     }
 
     fn unsubscribe(&mut self, params: Option<Value>) -> Result<Value, ErrorObject> {

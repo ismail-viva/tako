@@ -19,8 +19,8 @@ use tako_db::repo::{
     self, agent::Agent, cli_adapter::CliAdapter, project::Project, session::AgentSession,
 };
 use tako_proto::methods::{
-    ActivityFilter, ActivitySince, ActivitySinceParams, AgentProof, Caller, HelloParams, Ping,
-    Subscribe, SubscribeParams, Unsubscribe, UnsubscribeParams, topics,
+    ActivityFilter, ActivityReaders, ActivitySince, ActivitySinceParams, AgentProof, Caller,
+    HelloParams, Ping, Subscribe, SubscribeParams, Unsubscribe, UnsubscribeParams, topics,
 };
 use tako_proto::rpc::{ErrorCode, Response};
 use tako_proto::{PROTOCOL_VERSION, frame, token};
@@ -381,5 +381,29 @@ fn activity_since_and_filtered_subscribe_work_over_the_socket() {
         );
         timeout(c.call::<Subscribe>(&sub("task"))).await.unwrap();
         assert_eq!(timeout(c.call::<Ping>(&())).await.unwrap(), "pong");
+    });
+}
+
+#[test]
+fn the_notifier_reader_registers_and_has_no_lag() {
+    let d = Daemon::start();
+    rt().block_on(async {
+        let (mut c, _) = timeout(Client::connect(&d.socket, &user())).await.unwrap();
+        // It registers when the reactor loop starts, which can be just after the ready line.
+        let readers = timeout(async {
+            loop {
+                let r = c.call::<ActivityReaders>(&()).await.unwrap();
+                if !r.is_empty() {
+                    break r;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await;
+        let notifier = readers
+            .iter()
+            .find(|r| r.name == "notifier")
+            .expect("notifier reader");
+        assert_eq!(notifier.lag, 0);
     });
 }

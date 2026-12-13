@@ -13,14 +13,12 @@
 //! stops listening (removing the socket) on the way out.
 
 mod bus;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the first commands arrive in steps 2.4 and 2.5")
-)]
 mod command;
 mod lifecycle;
 mod paths;
+mod reactor;
 mod rpc;
+mod timer;
 
 use std::io::{Read as _, Write as _};
 use std::process::ExitCode;
@@ -112,6 +110,13 @@ fn run(exit_on_stdin_close: bool) -> Result<()> {
         let stdin = stdin_closed(exit_on_stdin_close);
         let listener = rpc::listen(&paths.socket)?;
         let server = tokio::spawn(rpc::serve(listener, shared.clone()));
+        let reactors = tokio::spawn(reactor::drive(
+            reactor::Runner {
+                reactors: vec![Box::new(reactor::Notifier)],
+            },
+            std::sync::Arc::clone(&shared.db),
+            shared.events.clone(),
+        ));
         {
             let mut out = std::io::stdout().lock();
             writeln!(
@@ -143,7 +148,9 @@ fn run(exit_on_stdin_close: bool) -> Result<()> {
             }
         };
         server.abort();
+        reactors.abort();
         let _stopped = server.await;
+        let _stopped = reactors.await;
         Ok::<_, anyhow::Error>(reason)
     })?;
     rpc::remove_socket(&paths.socket);

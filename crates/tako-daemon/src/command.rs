@@ -80,6 +80,10 @@ pub(crate) fn run<T>(
 }
 
 /// Moves a task through its state machine. Run it inside [`run`].
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the first task commands arrive in step 4.3")
+)]
 ///
 /// # Errors
 ///
@@ -110,7 +114,7 @@ pub(crate) fn transition_task(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use std::collections::BTreeSet;
@@ -123,19 +127,19 @@ mod tests {
 
     use super::*;
 
-    const USER: Actor = Actor {
+    pub(crate) const USER: Actor = Actor {
         kind: ActivityActor::User,
         id: None,
     };
 
-    struct Fx {
+    pub(crate) struct Fx {
         _dir: tempfile::TempDir,
-        db: Mutex<Connection>,
-        project: ProjectId,
-        task: TaskId,
+        pub(crate) db: Mutex<Connection>,
+        pub(crate) project: ProjectId,
+        pub(crate) task: TaskId,
     }
 
-    fn fx() -> Fx {
+    pub(crate) fn fx() -> Fx {
         let dir = tempfile::tempdir().unwrap();
         let conn = tako_db::open(&dir.path().join("t.db")).unwrap();
         tako_db::seed::seed_builtins(&conn).unwrap();
@@ -207,7 +211,7 @@ mod tests {
     }
 
     /// A command that records one event about the task.
-    fn note(f: &Fx) -> impl FnOnce(&Connection) -> Result<((), Vec<Change>)> {
+    pub(crate) fn note(f: &Fx) -> impl FnOnce(&Connection) -> Result<((), Vec<Change>)> {
         let (project, task) = (f.project, f.task);
         move |_| {
             Ok((
