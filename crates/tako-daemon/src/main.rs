@@ -6,14 +6,19 @@
 //! daemon that never recorded its stop is reported as a crash.
 //!
 //! Once ready it prints one line to stdout: `ready pid=<pid> instance=<id> previous=<none |
-//! clean:<id> | crash:<id>>`. With `--exit-on-stdin-close` it also stops cleanly when stdin
+//! clean:<id> | crash:<id>> socket=<address>` (the address runs to the end of the line). With `--exit-on-stdin-close` it also stops cleanly when stdin
 //! closes, so a supervisor (or a test) can stop it on every OS without signals.
+//!
+//! Step 2.2: before "ready" it listens for JSON-RPC clients on its socket (see `rpc`), and
+//! stops listening (removing the socket) on the way out.
 
 mod lifecycle;
 mod paths;
+mod rpc;
 
 use std::io::{Read as _, Write as _};
 use std::process::ExitCode;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result};
@@ -87,6 +92,10 @@ fn run(exit_on_stdin_close: bool) -> Result<()> {
         .and_then(|r| r.value.as_u64())
         .unwrap_or(5);
     info!(instance = %started.id, pid = me.pid, seeded, data = %paths.data_dir.display(), "takod started");
+    let shared = rpc::Shared {
+        db: Arc::new(Mutex::new(conn)),
+        events: tokio::sync::broadcast::channel(256).0,
+    };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .enable_io()
@@ -95,12 +104,14 @@ fn run(exit_on_stdin_close: bool) -> Result<()> {
         // Handlers go in before "ready", so a signal sent right after it is never lost.
         let mut signals = Signals::install()?;
         let stdin = stdin_closed(exit_on_stdin_close);
+        let listener = rpc::listen(&paths.socket)?;
+        let server = tokio::spawn(rpc::serve(listener, shared.clone()));
         {
             let mut out = std::io::stdout().lock();
             writeln!(
                 out,
-                "ready pid={} instance={} previous={}",
-                me.pid, started.id, started.previous
+                "ready pid={} instance={} previous={} socket={}",
+                me.pid, started.id, started.previous, paths.socket
             )?;
             out.flush()?;
         }
@@ -108,18 +119,35 @@ fn run(exit_on_stdin_close: bool) -> Result<()> {
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         tick.tick().await;
         tokio::pin!(stdin);
-        loop {
+        let reason = loop {
             tokio::select! {
-                () = &mut stdin => return Ok::<_, anyhow::Error>("stdin closed"),
-                reason = signals.recv() => return Ok(reason),
+                () = &mut stdin => break "stdin closed",
+                reason = signals.recv() => break reason,
                 _ = tick.tick() => {
-                    if let Err(e) = lifecycle::heartbeat(&conn, started.id, lifecycle::now()) {
+                    let at = lifecycle::now();
+                    let beat = match shared.db.lock() {
+                        Ok(conn) => lifecycle::heartbeat(&conn, started.id, at),
+                        Err(_) => Err(anyhow::anyhow!("database lock poisoned")),
+                    };
+                    if let Err(e) = beat {
                         warn!("heartbeat failed: {e:#}");
                     }
+                    let _receivers = shared.events.send(rpc::Event {
+                        topic: tako_proto::methods::topics::DAEMON_HEARTBEAT,
+                        data: serde_json::json!({ "at": at.as_millis() }),
+                    });
                 }
             }
-        }
+        };
+        server.abort();
+        let _stopped = server.await;
+        Ok::<_, anyhow::Error>(reason)
     })?;
+    rpc::remove_socket(&paths.socket);
+    let conn = shared
+        .db
+        .lock()
+        .map_err(|_| anyhow::anyhow!("database lock poisoned"))?;
     lifecycle::stop(&conn, started.id, lifecycle::now())?;
     info!(instance = %started.id, reason, "takod stopped cleanly");
     Ok(())

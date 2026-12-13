@@ -1,11 +1,18 @@
-//! Tako JSON-RPC methods and types shared by the daemon, CLI and app.
+//! Tako's JSON-RPC protocol, shared by the daemon, the CLI and the app.
 //!
-//! Empty until step 2.2 of the build plan (docs/PLAN.md).
+//! - [`frame`]: length-delimited framing (a 4-byte big-endian length, then a JSON-RPC message).
+//! - [`rpc`]: JSON-RPC 2.0 messages and Tako's error codes, with the CLI exit code for each.
+//! - [`methods`]: the typed methods; every client and the daemon use these, never raw names.
+//! - [`token`]: agent tokens (`TAKO_TOKEN`) and their stored sha-256 hash.
+//!
+//! A connection starts with [`methods::Hello`]: the client says its protocol version and, for
+//! an agent, its session id and token. Anything else first, a version mismatch or a bad token
+//! ends the connection.
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn crate_is_wired_into_the_workspace() {
-        assert_eq!(env!("CARGO_PKG_NAME"), "tako-proto");
-    }
-}
+pub mod frame;
+pub mod methods;
+pub mod rpc;
+pub mod token;
+
+/// The protocol version this build speaks. Bumped on any incompatible change.
+pub const PROTOCOL_VERSION: u32 = 1;

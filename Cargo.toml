@@ -15,10 +15,17 @@ anyhow = "1"
 futures = "0.3"
 # Per-user directories (takod): data, runtime, state and log dirs per OS.
 dirs = "6"
+# Hex text for TAKO_TOKEN and its sha-256 (tako-proto).
+hex = "0.4"
+# Local sockets: Unix domain sockets and Windows named pipes, with tokio (tako-client, takod).
+interprocess = { version = "2.4", features = ["tokio"] }
 # The machine name for daemon_instance.hostname (takod).
 gethostname = "1"
 # Test-only property testing; no fork or timeout features, so no extra processes.
 proptest = { version = "1", default-features = false, features = ["std"] }
+# sha-256 of agent tokens, compared in constant time (tako-proto, takod).
+sha2 = "0.10"
+subtle = "2"
 # SQLite (tako-db). Bundled, so every OS gets the same SQLite with JSON and FTS5.
 rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
@@ -27,11 +34,13 @@ tempfile = "3"
 thiserror = "2"
 toml = "0.9"
 # Async runtime for takod: a current-thread runtime with timers and signal handling only.
-tokio = { version = "1", default-features = false, features = ["rt", "macros", "signal", "time", "sync"] }
+tokio = { version = "1", default-features = false, features = ["rt", "macros", "signal", "time", "sync", "io-util"] }
 # Logs: tracing everywhere; takod writes them with tracing-subscriber and rotates files daily with tracing-appender.
 tracing = { version = "0.1", default-features = false, features = ["std", "attributes"] }
 tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std", "registry"] }
+# Windows only: the named pipe's security descriptor is built from SDDL text.
+widestring = "1"
 # ULID ids (tako-core). No default features: tako-core is pure, so no clock or rand; the daemon supplies both.
 ulid = { version = "3", default-features = false }
 # zstd for blob columns (tako-db: transcript bodies, terminal snapshots). No default features: no legacy formats or dictionary builder.
@@ -40,6 +49,8 @@ zstd = { version = "0.13", default-features = false }
 # Workspace crates used as dependencies by other workspace crates.
 tako-config = { path = "crates/tako-config" }
 tako-core = { path = "crates/tako-core" }
+tako-client = { path = "crates/tako-client" }
+tako-proto = { path = "crates/tako-proto" }
 tako-db = { path = "crates/tako-db" }
 tako-testkit = { path = "crates/tako-testkit" }
 

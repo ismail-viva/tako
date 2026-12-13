@@ -52,3 +52,24 @@ jobs:
 
       - name: cargo xtask ci
         run: cargo xtask ci
+
+  fuzz:
+    name: fuzz the frame decoder (short run)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install nightly Rust
+        run: rustup toolchain install nightly --profile minimal
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fuzz
+
+      - name: Install cargo-fuzz
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz
+
+      - name: cargo fuzz run frame_decoder (30 s)
+        run: cargo +nightly fuzz run frame_decoder -- -max_total_time=30

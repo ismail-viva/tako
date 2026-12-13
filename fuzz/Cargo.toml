@@ -1,0 +1,23 @@
+[package]
+name = "tako-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "cargo-fuzz targets (nightly only; kept out of the workspace)"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+tako-proto = { path = "../crates/tako-proto" }
+
+[[bin]]
+name = "frame_decoder"
+path = "fuzz_targets/frame_decoder.rs"
+test = false
+doc = false
+bench = false
+
+# Its own workspace, so the main one's lints and toolchain pin don't apply.
+[workspace]

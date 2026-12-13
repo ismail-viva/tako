@@ -2,20 +2,18 @@
 
 Plan: docs/PLAN.md  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
 
-Overall: 11 of 57 steps (19%) · Phase 2: Daemon, 1 of 6 done
+Overall: 12 of 57 steps (21%) · Phase 2: Daemon, 2 of 6 done
 
 ## Current
 
-Step: 2.2 Local JSON-RPC transport (security-sensitive)
+Step: 2.3 Commands, outbox and event bus
 Status: not started
 Branch: main (Ismail: push everything to main)
 Resume note: -
 
-Next action: run step 2.2 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Before phase 3, add the Mac measurements to docs/adr/0002-stack.md (see Open questions). Prompt:
+Next action: run step 2.3 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Before phase 3, add the Mac measurements to docs/adr/0002-stack.md (see Open questions). Prompt:
 
-> Tako step 2.2 (security-sensitive). Read CLAUDE.md, PROGRESS.md and step 2.2 in the Claude Doc "Tako build plan" (docs/PLAN.md is not in the repo), plus only the CLI and agent-identity parts (TAKO_TOKEN, token hash, exit codes) of the Claude Doc "Tako data model and agent flow". Gate: 2.1 is checked and `cargo xtask ci` passes. Build JSON-RPC 2.0 over a Unix socket (mode 0600, at `Paths::socket` in crates/tako-daemon/src/paths.rs, runtime dir already 0700) and a Windows named pipe (current-user ACL) via `interprocess`; length-delimited framing with a size limit; requests, responses, notifications and subscriptions; typed methods in crates/tako-proto shared by all clients; an async client in crates/tako-client; the server in crates/tako-daemon/src/rpc/, started from main.rs after "ready" setup and stopped on shutdown; a protocol version check; caller identity as user or agent, agents proven by TAKO_TOKEN against the stored sha-256 hash in constant time. Tests first: a client round-trips on each OS; malformed frames, oversize frames and bad tokens are rejected with the doc's exit code 4; plus a `cargo fuzz` target for the frame decoder with a short CI run. Run /security-review before the commit (CLAUDE.md). New dependencies must pass `cargo deny check`. Run `cargo xtask ci` once, commit and push to main once (the build branch is claude/project-thread-k0frli, so push with `git push origin HEAD:main`), check the main CI run once, update PROGRESS.md, report in about 10 lines with the session's context %. Work quickly at medium effort; read only what the step needs.
-
-## Checklist
+> Tako step 2.3. Read CLAUDE.md, PROGRESS.md and step 2.3 in the Claude Doc "Tako build plan" (docs/PLAN.md is not in the repo), plus only the activity_log and event parts of the Claude Doc "Tako data model and agent flow". Gate: 2.2 is checked and `cargo xtask ci` passes. Build a command layer in crates/tako-daemon/src/command.rs: validate, change rows and append to activity_log in one transaction; status changes only through tako-core's state machines (1.2); after commit, publish on the tokio broadcast bus in crates/tako-daemon/src/bus.rs (replacing the plain `rpc::Event` broadcast from 2.2, which today only carries daemon.heartbeat); send JSON-RPC notifications to subscribed clients filtered by project or entity (extend `Subscribe` in tako-proto); a lagging client resyncs with `activity.since(seq)`. All writes go through the daemon's single writer (today `rpc::Shared.db`, an `Arc<Mutex<Connection>>`). Tests first: a failed command leaves no rows and no event (rollback); subscribers see events in seq order; a lagging subscriber recovers. Run `cargo xtask ci` once, commit and push to main once (the build branch is claude/project-thread-k0frli, so push with `git push origin HEAD:main`), check the main CI run once, update PROGRESS.md, report in about 10 lines with the session's context %. Work quickly at medium effort; read only what the step needs.
 
 ### Phase 0: Foundations
 - [x] 0.1 Repo, workspace and CI — 6df60cf — 2026-12-13
@@ -33,7 +31,7 @@ Next action: run step 2.2 when Ismail says so. Sessions follow Ismail's rule (CL
 
 ### Phase 2: Daemon
 - [x] 2.1 Daemon process and lifecycle — 2026-12-13
-- [ ] 2.2 Local JSON-RPC transport (security)
+- [x] 2.2 Local JSON-RPC transport (security) — 2026-12-13
 - [ ] 2.3 Commands, outbox and event bus
 - [ ] 2.4 Reactors and timers
 - [ ] 2.5 Setup commands
@@ -99,6 +97,10 @@ Next action: run step 2.2 when Ismail says so. Sessions follow Ismail's rule (CL
 Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
+
+### 2.2 Local JSON-RPC transport - 2026-12-13 - see the step report for the commit - tag not pushed (see Open questions)
+Verified: `cargo xtask ci` green locally (224 tests); /security-review found nothing high-confidence. Integration tests (crates/tako-daemon/tests/rpc.rs, real takod on every OS): a user client says hello, pings, subscribes to daemon.heartbeat, gets an event and unsubscribes; an agent with the right token for an open session is `Caller::Agent`, while a wrong token, a closed session, an unknown or garbled session id are refused with exit code 4; a wrong protocol version is refused (exit 4); an oversize length, a zero length and invalid JSON get a ParseError (exit 4) and the connection closes; a request before hello is refused and closed; the daemon keeps serving after all of these; the Unix socket is 0600 and removed on stop. Proptests on the frame decoder, plus a cargo-fuzz target (fuzz/, its own workspace) run for 30 s in a new CI job on nightly.
+Notes: tako-proto has frame (4-byte big-endian length, 1 MiB limit checked at the header), rpc (JSON-RPC 2.0 types, error codes mapped to the doc's exit codes 2/3/4/5), token (hex of 32 random bytes, sha-256, constant-time compare) and methods (hello, ping, subscribe, unsubscribe, the `event` notification). tako-client has an async `Client::connect(address, hello)` and `call::<M>()`. The server is crates/tako-daemon/src/rpc/; takod listens before printing ready, and the ready line now ends with `socket=<address>` (to end of line). On Windows the pipe is `\\.\pipe\tako-<user>`, with a hash of the home added under TAKO_HOME so parallel daemons don't meet; its ACL allows only the owner and SYSTEM and denies network logons.
 
 ### 2.1 Daemon process and lifecycle - 2026-12-13 - see the step report for the commit - tag not pushed (see Open questions)
 Verified: `cargo xtask ci` green locally (212 tests). Integration tests (crates/tako-daemon/tests/lifecycle.rs, run the real takod with its own TAKO_HOME on every OS): closing stdin stops it with clean_shutdown and stopped_at set, the next start reports previous=clean, and a log file exists; SIGTERM and SIGINT stop it cleanly (Unix); a killed daemon is reported as previous=crash on the next start and its row keeps clean_shutdown false; a second instance exits with code 3 and "takod is already running (pid N)" while the first keeps running. Unit tests: start, heartbeat, stop and crash classification on the database; the lock is exclusive and freed on drop; TAKO_HOME paths; the runtime dir is 0700.
@@ -172,6 +174,9 @@ Notes: 13 empty crates plus xtask; binaries are takod (tako-daemon), tako (tako-
 - 2026-12-13 (1.3): Schema choices the data model leaves open: STRICT tables; created_at and updated_at default to the database clock in unix ms; the updated_at trigger sets now, never earlier than old + 1 ms, and only when an update leaves updated_at unchanged; a nullable column in a unique key is indexed as `ifnull(col, '')` so global rows (no project, no workspace) still clash; setting.scope_id is '' for global and must be set otherwise; workspace.color must be `#RRGGBB`; cli_adapter.resume_pattern is required when resume_strategy is capture; JSON columns must be valid JSON, and arrays or objects where the doc says so. Lists come back in insert order (rowid), since ids made in the same millisecond sort by their random part.
 - 2026-12-13 (1.4): Schema choices the data model leaves open: FKs with no rule in the doc use SQLite's NO ACTION (refused at the end of the statement) instead of RESTRICT, so project and task deletes cascade whatever order SQLite visits the child tables. task_note, check_run and approval get their session_id column in 0003 (ALTER TABLE ADD COLUMN), because SQLite refuses every write to a table whose FK names a table that doesn't exist yet. Task keys are globally unique text; priority 0..4 (default 2), iteration, attempt and check_run.iteration are at least 1; a task can't be its own parent; an assignment's unassigned_at and unassigned_reason are set together or not at all; criteria_json and options_json are JSON arrays; extra indexes on FK columns and a queue index (status, priority, queued_at). A closed assignment keeps its (task_workspace, agent) row, so re-assigning the same agent reopens it. Not enforced in SQL (the daemon checks): one lead per task workspace, a task workspace's workspace in the task's project, a work item's task workspace in its task.
 - 2026-12-13 (0.1): The gate tools are cargo-nextest and cargo-deny 0.22; CI installs them with taiki-e/install-action. xtask has no dependencies.
+
+- 2026-12-13 (2.2): deny.toml allows 0BSD (no conditions at all); it arrives with interprocess (doctest-file, recvmsg).
+- 2026-12-13 (2.2): A same-user process can connect as `Caller::User` (same-uid processes can't be told apart over the socket). Privileged methods added later must not rely on `Caller` alone to keep agents out; the token check runs only at hello, so later steps may drop agent connections when their session closes.
 
 ## Open questions
 

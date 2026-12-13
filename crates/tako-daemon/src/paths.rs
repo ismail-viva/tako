@@ -76,7 +76,7 @@ impl Paths {
         Ok(Self {
             runtime_dir: data_dir.join("run"),
             log_dir: data_dir.join("logs"),
-            socket: socket_in(&data_dir),
+            socket: user_pipe(),
             data_dir,
         })
     }
@@ -132,8 +132,21 @@ fn socket_in(runtime_dir: &Path) -> String {
     runtime_dir.join("takod.sock").display().to_string()
 }
 
+/// Under `TAKO_HOME` each home gets its own pipe (named pipes are global, not per directory),
+/// so daemons for different homes, such as parallel tests, never meet.
 #[cfg(windows)]
-fn socket_in(_dir: &Path) -> String {
+fn socket_in(dir: &Path) -> String {
+    // FNV-1a: stable across runs and builds, unlike std's hasher.
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in dir.display().to_string().bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{}-{hash:016x}", user_pipe())
+}
+
+#[cfg(windows)]
+fn user_pipe() -> String {
     let user = std::env::var("USERNAME").unwrap_or_else(|_| "user".into());
     let user: String = user
         .chars()

@@ -8,6 +8,11 @@ publish.workspace = true
 repository.workspace = true
 
 [dependencies]
-
+interprocess = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tako-proto = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
 [lints]
 workspace = true

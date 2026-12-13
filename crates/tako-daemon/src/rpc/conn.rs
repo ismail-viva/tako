@@ -1,0 +1,321 @@
+//! One client connection: frames in, one request at a time, responses and events out.
+
+use std::collections::HashMap;
+
+use interprocess::local_socket::tokio::Stream;
+use serde::Serialize as _;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use tako_core::ids::SessionId;
+use tako_db::repo::{self, session::AgentSession};
+use tako_proto::frame::{self, Decoder};
+use tako_proto::methods::{
+    AgentProof, Caller, EVENT, EventParams, Hello, HelloParams, HelloResult, Method, Ping,
+    Subscribe, SubscribeParams, SubscriptionId, Unsubscribe, UnsubscribeParams, topics,
+};
+use tako_proto::rpc::{ErrorCode, ErrorObject, Id, Request, Response, Version};
+use tako_proto::{PROTOCOL_VERSION, token};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::sync::{broadcast, mpsc};
+use tokio::task::JoinHandle;
+use tracing::{debug, warn};
+
+use super::Shared;
+
+/// Outgoing messages a connection may have queued.
+const OUTBOX: usize = 64;
+
+/// What to do after a request.
+enum Next {
+    Continue,
+    Close,
+}
+
+struct Conn {
+    shared: Shared,
+    out: mpsc::Sender<Vec<u8>>,
+    caller: Option<Caller>,
+    subs: HashMap<SubscriptionId, JoinHandle<()>>,
+    next_sub: u64,
+}
+
+pub(super) async fn handle(stream: Stream, shared: Shared) {
+    // `&Stream` reads and writes, so one shared stream serves the reader and the writer.
+    let stream = std::sync::Arc::new(stream);
+    let mut rx = &*stream;
+    let writer_stream = std::sync::Arc::clone(&stream);
+    let (out, mut outbox) = mpsc::channel::<Vec<u8>>(OUTBOX);
+    let writer = tokio::spawn(async move {
+        let mut tx = &*writer_stream;
+        while let Some(payload) = outbox.recv().await {
+            let Ok(bytes) = frame::encode(&payload) else {
+                warn!("dropped an outgoing message over the frame limit");
+                continue;
+            };
+            if tx.write_all(&bytes).await.is_err() || tx.flush().await.is_err() {
+                break;
+            }
+        }
+    });
+    let mut conn = Conn {
+        shared,
+        out,
+        caller: None,
+        subs: HashMap::new(),
+        next_sub: 0,
+    };
+    let mut decoder = Decoder::new();
+    let mut chunk = [0u8; 8192];
+    'read: loop {
+        loop {
+            match decoder.next_frame() {
+                Ok(Some(payload)) => {
+                    if matches!(conn.on_message(&payload).await, Next::Close) {
+                        break 'read;
+                    }
+                }
+                Ok(None) => break,
+                Err(e) => {
+                    debug!("closing a connection after a bad frame: {e}");
+                    conn.reply(Response::err(
+                        None,
+                        ErrorObject::new(ErrorCode::ParseError, format!("bad frame: {e}")),
+                    ))
+                    .await;
+                    break 'read;
+                }
+            }
+        }
+        match rx.read(&mut chunk).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => decoder.push(&chunk[..n]),
+        }
+    }
+    for (_, task) in conn.subs.drain() {
+        task.abort();
+    }
+    drop(conn);
+    let _flushed = writer.await;
+}
+
+impl Conn {
+    async fn on_message(&mut self, payload: &[u8]) -> Next {
+        let request: Request = match serde_json::from_slice::<Value>(payload) {
+            Err(e) => {
+                return self
+                    .refuse(None, ErrorCode::ParseError, format!("not JSON: {e}"))
+                    .await;
+            }
+            Ok(value) => match serde_json::from_value(value) {
+                Ok(r) => r,
+                Err(e) => {
+                    return self
+                        .refuse(
+                            None,
+                            ErrorCode::InvalidRequest,
+                            format!("not a JSON-RPC request: {e}"),
+                        )
+                        .await;
+                }
+            },
+        };
+        let Some(id) = request.id.clone() else {
+            // Notifications from clients carry nothing the daemon acts on yet.
+            return if self.caller.is_some() {
+                Next::Continue
+            } else {
+                Next::Close
+            };
+        };
+        if self.caller.is_none() {
+            if request.method != Hello::NAME {
+                return self
+                    .refuse(
+                        Some(id),
+                        ErrorCode::InvalidRequest,
+                        "say hello first".into(),
+                    )
+                    .await;
+            }
+            return self.hello(id, request.params).await;
+        }
+        let result = match request.method.as_str() {
+            Hello::NAME => Err(ErrorObject::new(
+                ErrorCode::InvalidRequest,
+                "already said hello",
+            )),
+            Ping::NAME => Ok(json!("pong")),
+            Subscribe::NAME => self.subscribe(request.params),
+            Unsubscribe::NAME => self.unsubscribe(request.params),
+            other => Err(ErrorObject::new(
+                ErrorCode::MethodNotFound,
+                format!("no method {other:?}"),
+            )),
+        };
+        let response = match result {
+            Ok(value) => Response::ok(Some(id), value),
+            Err(error) => Response::err(Some(id), error),
+        };
+        self.reply(response).await;
+        Next::Continue
+    }
+
+    async fn hello(&mut self, id: Id, params: Option<Value>) -> Next {
+        let params: HelloParams = match parse(params) {
+            Ok(p) => p,
+            Err(e) => {
+                return self
+                    .refuse(
+                        Some(id),
+                        e.kind().unwrap_or(ErrorCode::InvalidParams),
+                        e.message,
+                    )
+                    .await;
+            }
+        };
+        if params.protocol_version != PROTOCOL_VERSION {
+            return self
+                .refuse(
+                    Some(id),
+                    ErrorCode::VersionMismatch,
+                    format!(
+                        "takod speaks protocol {PROTOCOL_VERSION}, the client speaks {}",
+                        params.protocol_version
+                    ),
+                )
+                .await;
+        }
+        let caller = match &params.agent {
+            None => Caller::User,
+            Some(proof) => {
+                if !self.verify(proof) {
+                    warn!(client = %params.client, "refused an agent connection with a bad token");
+                    return self
+                        .refuse(Some(id), ErrorCode::BadToken, "bad token".into())
+                        .await;
+                }
+                Caller::Agent {
+                    session_id: proof.session_id.clone(),
+                }
+            }
+        };
+        debug!(client = %params.client, ?caller, "client connected");
+        let result = HelloResult {
+            protocol_version: PROTOCOL_VERSION,
+            daemon_version: env!("CARGO_PKG_VERSION").into(),
+            caller: caller.clone(),
+        };
+        self.caller = Some(caller);
+        match result.serialize(serde_json::value::Serializer) {
+            Ok(value) => {
+                self.reply(Response::ok(Some(id), value)).await;
+                Next::Continue
+            }
+            Err(e) => {
+                self.refuse(Some(id), ErrorCode::Internal, e.to_string())
+                    .await
+            }
+        }
+    }
+
+    /// Whether the token proves a session that is still open.
+    fn verify(&self, proof: &AgentProof) -> bool {
+        let Ok(session_id) = proof.session_id.parse::<SessionId>() else {
+            return false;
+        };
+        let row = {
+            let Ok(db) = self.shared.db.lock() else {
+                return false;
+            };
+            repo::get::<AgentSession>(&db, session_id)
+        };
+        match row {
+            Ok(Some(r)) if r.data.closed_at.is_none() => {
+                token::verify(&proof.token, &r.data.token_hash)
+            }
+            _ => false,
+        }
+    }
+
+    fn subscribe(&mut self, params: Option<Value>) -> Result<Value, ErrorObject> {
+        let params: SubscribeParams = parse(params)?;
+        let Some(topic) = topics::ALL.iter().copied().find(|t| *t == params.topic) else {
+            return Err(ErrorObject::new(
+                ErrorCode::InvalidParams,
+                format!(
+                    "no topic {:?}; topics are {}",
+                    params.topic,
+                    topics::ALL.join(", ")
+                ),
+            ));
+        };
+        self.next_sub += 1;
+        let id = SubscriptionId(self.next_sub);
+        let mut events = self.shared.events.subscribe();
+        let out = self.out.clone();
+        let task = tokio::spawn(async move {
+            loop {
+                let event = match events.recv().await {
+                    Ok(e) => e,
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Closed) => break,
+                };
+                if event.topic != topic {
+                    continue;
+                }
+                let params = EventParams {
+                    subscription: id,
+                    topic: topic.to_owned(),
+                    data: event.data,
+                };
+                let note = Request {
+                    jsonrpc: Version::V2,
+                    id: None,
+                    method: EVENT.to_owned(),
+                    params: serde_json::to_value(params).ok(),
+                };
+                let Ok(bytes) = serde_json::to_vec(&note) else {
+                    continue;
+                };
+                if out.send(bytes).await.is_err() {
+                    break;
+                }
+            }
+        });
+        self.subs.insert(id, task);
+        Ok(json!(id))
+    }
+
+    fn unsubscribe(&mut self, params: Option<Value>) -> Result<Value, ErrorObject> {
+        let params: UnsubscribeParams = parse(params)?;
+        let existed = self
+            .subs
+            .remove(&params.subscription)
+            .map(|t| t.abort())
+            .is_some();
+        Ok(json!(existed))
+    }
+
+    async fn reply(&self, response: Response) {
+        if let Ok(bytes) = serde_json::to_vec(&response) {
+            let _queued = self.out.send(bytes).await;
+        }
+    }
+
+    async fn refuse(&self, id: Option<Id>, code: ErrorCode, message: String) -> Next {
+        self.reply(Response::err(id, ErrorObject::new(code, message)))
+            .await;
+        if self.caller.is_some()
+            && !matches!(code, ErrorCode::BadToken | ErrorCode::VersionMismatch)
+        {
+            Next::Continue
+        } else {
+            Next::Close
+        }
+    }
+}
+
+fn parse<T: DeserializeOwned>(params: Option<Value>) -> Result<T, ErrorObject> {
+    serde_json::from_value(params.unwrap_or(Value::Null))
+        .map_err(|e| ErrorObject::new(ErrorCode::InvalidParams, format!("bad params: {e}")))
+}
