@@ -21,17 +21,21 @@ use tako_core::{CodeName, KeyPrefix, ShortCode, TaskKey, UnixMs, ids, status};
 
 use crate::DbError;
 
+pub mod activity;
 pub mod agent;
 pub mod approval;
 pub mod check_run;
 pub mod cli_adapter;
 pub mod keybinding;
+pub mod message;
 pub mod project;
 pub mod project_role_default;
 pub mod prompt_template;
+pub mod session;
 pub mod setting;
 pub mod task;
 pub mod theme;
+pub mod transcript;
 pub mod work_item;
 pub mod work_mode;
 pub mod workspace;
@@ -223,7 +227,18 @@ macro_rules! sql_columns {
     )*};
 }
 
-sql_columns!(String, Option<String>, i64, u32, bool, Option<bool>);
+sql_columns!(
+    String,
+    Option<String>,
+    i64,
+    Option<i64>,
+    u32,
+    Option<u32>,
+    bool,
+    Option<bool>,
+    Vec<u8>,
+    Option<Vec<u8>>,
+);
 
 impl Column for UnixMs {
     fn to_value(&self) -> Value {
@@ -292,6 +307,16 @@ text_columns!(
     ids::WorkItemDependencyId,
     ids::CheckRunId,
     ids::ApprovalId,
+    ids::SessionId,
+    ids::SessionStatusChangeId,
+    ids::TranscriptEntryId,
+    ids::TerminalSnapshotId,
+    ids::MessageId,
+    ids::DeliveryId,
+    ids::FileClaimId,
+    ids::ActivityLogId,
+    ids::DaemonInstanceId,
+    ids::EventConsumerId,
     status::ProjectStatus,
     status::WorkspaceStatus,
     status::AgentRole,
@@ -315,6 +340,16 @@ text_columns!(
     status::CheckStatus,
     status::ApprovalType,
     status::ApprovalStatus,
+    status::SessionStatus,
+    status::StopReason,
+    status::CloseReason,
+    status::StatusChangeActor,
+    status::TranscriptKind,
+    status::MessageTarget,
+    status::MessagePriority,
+    status::DeliveryState,
+    status::EntityType,
+    status::ActivityActor,
     CodeName,
     ShortCode,
     KeyPrefix,

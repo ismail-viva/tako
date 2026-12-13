@@ -24,6 +24,8 @@ thiserror = "2"
 toml = "0.9"
 # ULID ids (tako-core). No default features: tako-core is pure, so no clock or rand; the daemon supplies both.
 ulid = { version = "3", default-features = false }
+# zstd for blob columns (tako-db: transcript bodies, terminal snapshots). No default features: no legacy formats or dictionary builder.
+zstd = { version = "0.13", default-features = false }
 
 # Workspace crates used as dependencies by other workspace crates.
 tako-core = { path = "crates/tako-core" }

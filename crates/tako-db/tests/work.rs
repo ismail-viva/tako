@@ -336,6 +336,7 @@ fn note_data(task_id: TaskId) -> TaskNote {
         author_agent_id: None,
         body: "Use the streaming writer.".to_owned(),
         pinned: false,
+        session_id: None,
     }
 }
 
@@ -373,6 +374,7 @@ fn check_run_data(task_id: TaskId) -> CheckRun {
         summary: "2 of 40 tests failed".to_owned(),
         details: None,
         criteria_json: Some(r#"[{"criterion":"downloads a file","met":false}]"#.to_owned()),
+        session_id: None,
     }
 }
 
@@ -396,6 +398,7 @@ fn approval_data(project_id: ProjectId, task_id: Option<TaskId>) -> Approval {
         decision_note: None,
         notified_at: None,
         decided_at: None,
+        session_id: None,
     }
 }
 
@@ -439,8 +442,11 @@ fn column<T: rusqlite::types::FromSql>(
 fn the_work_tables_migrate_with_their_triggers_and_indexes() {
     let db = db();
     let c = &db.conn;
-    assert_eq!(migrate::latest_version(), 2);
-    assert_eq!(migrate::current_version(c).unwrap(), 2);
+    assert!(migrate::latest_version() >= 2);
+    assert_eq!(
+        migrate::current_version(c).unwrap(),
+        migrate::latest_version()
+    );
     for table in TABLES {
         let strict: i64 = c
             .query_row(
@@ -492,7 +498,10 @@ fn a_config_only_database_upgrades() {
         project(&conn, "SHOP");
     }
     let conn = tako_db::open(&path).unwrap();
-    assert_eq!(migrate::current_version(&conn).unwrap(), 2);
+    assert_eq!(
+        migrate::current_version(&conn).unwrap(),
+        migrate::latest_version()
+    );
     assert_eq!(count(&conn, "project"), 1);
     assert_eq!(count(&conn, "task"), 0);
 }

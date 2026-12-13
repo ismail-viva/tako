@@ -57,6 +57,17 @@ pub enum DbError {
         /// The row it would wait on.
         to: String,
     },
+    /// A blob column couldn't be compressed or decompressed.
+    #[error("blob {action} failed: {source}")]
+    Blob {
+        /// `compress` or `decompress`.
+        action: &'static str,
+        /// What zstd said.
+        source: std::io::Error,
+    },
+    /// Stored text that should be UTF-8 isn't.
+    #[error("blob holds text that isn't UTF-8")]
+    NotUtf8,
     /// A row the operation needs doesn't exist.
     #[error("{table} {id} doesn't exist")]
     NotFound {

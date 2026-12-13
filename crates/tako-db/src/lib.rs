@@ -5,6 +5,7 @@
 //! are generated from tako-core's `status::ENUMS`, so the values live in one place. [`repo`]
 //! holds insert, get, list and update for each table.
 
+pub mod blob;
 pub mod conn;
 mod error;
 pub mod migrate;

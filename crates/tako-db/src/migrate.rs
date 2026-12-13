@@ -34,6 +34,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "work",
         sql: include_str!("../migrations/0002_work.sql"),
     },
+    Migration {
+        version: 3,
+        name: "sessions",
+        sql: include_str!("../migrations/0003_sessions.sql"),
+    },
 ];
 
 /// The current time in unix ms, as SQL.

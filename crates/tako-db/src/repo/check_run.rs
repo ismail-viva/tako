@@ -1,14 +1,12 @@
 //! `check_run`: one test, review or verification result.
 
-use tako_core::ids::{CheckRunId, TaskId, WorkItemId};
+use tako_core::ids::{CheckRunId, SessionId, TaskId, WorkItemId};
 use tako_core::status::{CheckKind, CheckStatus};
 
 use super::table_row;
 
 table_row! {
     /// One check result (deleted with its task). A failure creates fix work items.
-    ///
-    /// The doc's `session_id` column arrives with `agent_session` in step 1.5.
     CheckRun = "check_run", id CheckRunId {
         /// The task.
         task_id: TaskId,
@@ -26,5 +24,8 @@ table_row! {
         details: Option<String>,
         /// JSON array: each acceptance criterion with met and a note.
         criteria_json: Option<String>,
+        /// The session that ran it (set null when the session goes). Null for the daemon's
+        /// final verification.
+        session_id: Option<SessionId>,
     }
 }

@@ -7,8 +7,8 @@
 
 use rusqlite::Connection;
 use tako_core::ids::{
-    AgentId, AssignmentId, ProjectId, TaskDependencyId, TaskId, TaskNoteId, TaskWorkspaceId,
-    WorkModeId, WorkspaceId,
+    AgentId, AssignmentId, ProjectId, SessionId, TaskDependencyId, TaskId, TaskNoteId,
+    TaskWorkspaceId, WorkModeId, WorkspaceId,
 };
 use tako_core::status::{
     AssignmentRole, TaskNoteKind, TaskStatus, TaskWorkspaceStatus, UnassignedReason, WorktreeMode,
@@ -80,8 +80,6 @@ table_row! {
 
 table_row! {
     /// A note, decision or piece of feedback on a task (deleted with it).
-    ///
-    /// The doc's `session_id` column arrives with `agent_session` in step 1.5.
     TaskNote = "task_note", id TaskNoteId {
         /// The task.
         task_id: TaskId,
@@ -93,6 +91,8 @@ table_row! {
         body: String,
         /// Pinned notes go into new sessions' recap.
         pinned: bool,
+        /// The session that wrote it (set null when the session goes).
+        session_id: Option<SessionId>,
     }
 }
 

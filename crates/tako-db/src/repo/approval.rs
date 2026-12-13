@@ -1,15 +1,13 @@
 //! `approval`: anything that needs you.
 
 use tako_core::UnixMs;
-use tako_core::ids::{AgentId, ApprovalId, ProjectId, TaskId};
+use tako_core::ids::{AgentId, ApprovalId, ProjectId, SessionId, TaskId};
 use tako_core::status::{ApprovalStatus, ApprovalType};
 
 use super::table_row;
 
 table_row! {
     /// One request for your decision; these are your only notifications.
-    ///
-    /// The doc's `session_id` column arrives with `agent_session` in step 1.5.
     Approval = "approval", id ApprovalId {
         /// The project (restrict).
         project_id: ProjectId,
@@ -35,5 +33,7 @@ table_row! {
         notified_at: Option<UnixMs>,
         /// When you decided.
         decided_at: Option<UnixMs>,
+        /// The session that asked (set null when the session goes).
+        session_id: Option<SessionId>,
     }
 }
