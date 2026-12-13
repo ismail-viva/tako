@@ -264,7 +264,7 @@ impl Spike {
             let _ = this.update_in(cx, |spike, _, cx| {
                 spike.metrics.set_streaming(true);
                 if let Ok(terminal) = &spike.terminal {
-                    terminal.read(cx).write_bytes(&[0x15]);
+                    terminal.read(cx).write_bytes(clear_line_key());
                     terminal.read(cx).write_bytes(stream_command().as_bytes());
                 }
             });
@@ -359,6 +359,11 @@ macro_rules! histogram_line {
     }};
 }
 use histogram_line;
+
+/// The key that clears the shell's command line: Escape in cmd.exe, ctrl-U elsewhere.
+fn clear_line_key() -> &'static [u8] {
+    if cfg!(windows) { &[0x1b] } else { &[0x15] }
+}
 
 /// A command that prints about 100 MB of text as fast as the shell can.
 fn stream_command() -> String {

@@ -127,6 +127,12 @@ impl Metrics {
             .map(|pair| pair[1].saturating_duration_since(pair[0]))
             .collect();
         lines.push(summary("stream frame interval", &intervals));
+        if intervals.is_empty() {
+            lines.push(format!(
+                "stream: no frames painted while streaming; the shell printed {} bytes",
+                inner.stream_bytes
+            ));
+        }
         if let (Some(first), Some(last)) = (inner.stream_frames.first(), inner.stream_frames.last())
         {
             let seconds = last.saturating_duration_since(*first).as_secs_f64();
