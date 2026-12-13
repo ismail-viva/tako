@@ -1,0 +1,200 @@
+//! Developer tasks for the Tako workspace, run as `cargo xtask <task>`.
+//!
+//! `ci` is the gate every step must pass: formatting, clippy with warnings
+//! denied, the test suite under nextest, doc tests and `cargo deny`.
+//! Later steps add `e2e` (step 0.3) and `bench`.
+
+use std::env;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+use std::time::Instant;
+
+/// One command in a task, run from the workspace root.
+struct Step {
+    name: &'static str,
+    args: &'static [&'static str],
+    /// The cargo subcommand plugin this step needs, with its install hint.
+    needs: Option<Tool>,
+}
+
+/// A cargo plugin that must be installed for a step to run.
+#[derive(Clone, Copy)]
+struct Tool {
+    subcommand: &'static str,
+    install: &'static str,
+}
+
+const NEXTEST: Tool = Tool {
+    subcommand: "nextest",
+    install: "cargo install --locked cargo-nextest",
+};
+
+const DENY: Tool = Tool {
+    subcommand: "deny",
+    install: "cargo install --locked cargo-deny",
+};
+
+/// The steps of `cargo xtask ci`, in order. Cheap checks run first.
+const CI_STEPS: &[Step] = &[
+    Step {
+        name: "fmt",
+        args: &["fmt", "--all", "--check"],
+        needs: None,
+    },
+    Step {
+        name: "clippy",
+        args: &[
+            "clippy",
+            "--workspace",
+            "--all-targets",
+            "--locked",
+            "--",
+            "-D",
+            "warnings",
+        ],
+        needs: None,
+    },
+    Step {
+        name: "tests",
+        args: &["nextest", "run", "--workspace", "--locked"],
+        needs: Some(NEXTEST),
+    },
+    Step {
+        name: "doc tests",
+        args: &["test", "--doc", "--workspace", "--locked"],
+        needs: None,
+    },
+    Step {
+        name: "deny",
+        args: &["deny", "check"],
+        needs: Some(DENY),
+    },
+];
+
+const USAGE: &str = "\
+usage: cargo xtask <task>
+
+tasks:
+  ci     run the full gate: fmt, clippy -D warnings, nextest, doc tests, cargo deny
+  help   show this message";
+
+fn main() -> ExitCode {
+    let task: Option<String> = env::args().nth(1);
+    match task.as_deref() {
+        Some("ci") => run_steps(CI_STEPS),
+        Some("help" | "-h" | "--help") => {
+            println!("{USAGE}");
+            ExitCode::SUCCESS
+        }
+        Some(other) => {
+            eprintln!("unknown task `{other}`\n\n{USAGE}");
+            ExitCode::from(2)
+        }
+        None => {
+            eprintln!("{USAGE}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// Runs each step in order and stops at the first failure.
+fn run_steps(steps: &[Step]) -> ExitCode {
+    let root = workspace_root();
+    let cargo = cargo_path();
+    let started = Instant::now();
+
+    for step in steps {
+        if let Some(tool) = step.needs
+            && !tool_installed(&cargo, &root, tool)
+        {
+            eprintln!(
+                "xtask: step `{}` needs `cargo {}`, which is not installed. Install it with:\n    {}",
+                step.name, tool.subcommand, tool.install
+            );
+            return ExitCode::FAILURE;
+        }
+
+        println!("xtask: ==> {} (cargo {})", step.name, step.args.join(" "));
+        let step_started = Instant::now();
+        let status = Command::new(&cargo)
+            .args(step.args)
+            .current_dir(&root)
+            .status();
+
+        match status {
+            Ok(status) if status.success() => {
+                println!(
+                    "xtask: ok  {} in {:.1}s",
+                    step.name,
+                    step_started.elapsed().as_secs_f64()
+                );
+            }
+            Ok(status) => {
+                eprintln!("xtask: step `{}` failed ({status})", step.name);
+                return ExitCode::FAILURE;
+            }
+            Err(err) => {
+                eprintln!("xtask: could not start cargo for `{}`: {err}", step.name);
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+
+    println!(
+        "xtask: all {} steps passed in {:.1}s",
+        steps.len(),
+        started.elapsed().as_secs_f64()
+    );
+    ExitCode::SUCCESS
+}
+
+/// The cargo that launched us, so the pinned toolchain is used throughout.
+fn cargo_path() -> OsString {
+    env::var_os("CARGO").unwrap_or_else(|| OsString::from("cargo"))
+}
+
+/// The workspace root: the parent of this crate's manifest directory.
+fn workspace_root() -> PathBuf {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    manifest_dir
+        .parent()
+        .map_or_else(|| manifest_dir.to_path_buf(), Path::to_path_buf)
+}
+
+/// Whether `cargo <subcommand> --version` runs successfully.
+fn tool_installed(cargo: &OsString, root: &Path, tool: Tool) -> bool {
+    Command::new(cargo)
+        .args([tool.subcommand, "--version"])
+        .current_dir(root)
+        .output()
+        .is_ok_and(|out| out.status.success())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CI_STEPS, workspace_root};
+
+    #[test]
+    fn workspace_root_holds_the_workspace_manifest() {
+        assert!(workspace_root().join("Cargo.toml").is_file());
+        assert!(workspace_root().join("rust-toolchain.toml").is_file());
+    }
+
+    #[test]
+    fn ci_runs_every_gate_step_in_order() {
+        let names: Vec<&str> = CI_STEPS.iter().map(|step| step.name).collect();
+        assert_eq!(names, ["fmt", "clippy", "tests", "doc tests", "deny"]);
+    }
+
+    #[test]
+    fn clippy_denies_warnings_on_all_targets() {
+        let clippy = CI_STEPS
+            .iter()
+            .find(|step| step.name == "clippy")
+            .map(|step| step.args)
+            .unwrap_or_default();
+        assert!(clippy.contains(&"--all-targets"));
+        assert!(clippy.ends_with(&["--", "-D", "warnings"]));
+    }
+}

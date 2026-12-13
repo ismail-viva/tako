@@ -1,0 +1,13 @@
+[package]
+name = "tako-client"
+description = "Tako async RPC client for the local socket, shared by the CLI and app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

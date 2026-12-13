@@ -1,0 +1,13 @@
+[package]
+name = "tako-config"
+description = "Tako configuration: settings schema, keybindings, themes, templates and TOML import and export"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

@@ -1,0 +1,17 @@
+[package]
+name = "tako-cli"
+description = "tako, the Tako command line for users and agents"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "tako"
+path = "src/main.rs"
+
+[dependencies]
+
+[lints]
+workspace = true

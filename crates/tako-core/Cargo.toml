@@ -1,0 +1,13 @@
+[package]
+name = "tako-core"
+description = "Tako core types: ids, enums, handles, state machines and ranking (pure, no IO)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true
