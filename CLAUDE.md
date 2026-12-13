@@ -8,10 +8,11 @@ Source of truth: docs/PLAN.md (this build plan), docs/data-model.md (data model 
 
 ## How we work
 
-- One step per session. Read PROGRESS.md first, then the step in docs/PLAN.md. Do only that step.
-- Never skip a step, combine steps, or start the next step in the same session.
+- Sessions (Ismail's rule, 2026-12-13): "Create new session if the context window is more then 50%. Use the same session if that session context window is below 50%. Compact on 40%." So before each step, check the last session's context: under 50%, that session takes the next step; over 50%, start a new one.
+- One step at a time. Read PROGRESS.md first, then the step in docs/PLAN.md. Do only that step, and start the next one only when Ismail says so.
+- Never skip a step or combine steps.
 - A step is done only when `cargo xtask ci` passes and every "Done when" item is checked.
-- Context: at 40% used, write a resume note in PROGRESS.md and compact. Never go past 60%.
+- Context: at 40% used, write a resume note in PROGRESS.md and compact. Report the session's context % in every step report.
 - Git: commit and push straight to `main` (Ismail's rule, 2026-12-13; no step branches). Conventional Commits with `[step X.Y]`, tag `step-X.Y` once CI is green on all three OSes (tag pushes are refused for now; see PROGRESS.md). Never push red, never force-push main.
 - End every session with the Step completion report from docs/PLAN.md, including the next step's prompt.
 - Security-sensitive steps (2.2, 3.3, 4.1, 5.5, 8.4) also need /security-review before commit.

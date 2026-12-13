@@ -1,11 +1,15 @@
 //! Tako core types: ids, enums, handles, state machines and ranking (pure, no IO).
 //!
-//! Empty until step 1.1 of the build plan (docs/PLAN.md).
+//! This crate is the one source of truth for ids ([`ids`]), time ([`time`]), every status and
+//! kind value in the data model ([`status`]) and session handles and task keys ([`handle`]).
+//! It never reads the clock, the disk or the network; callers pass those in.
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn crate_is_wired_into_the_workspace() {
-        assert_eq!(env!("CARGO_PKG_NAME"), "tako-core");
-    }
-}
+pub mod handle;
+pub mod ids;
+pub mod status;
+pub mod time;
+
+pub use handle::{CodeName, Handle, KeyPrefix, ParseHandleError, ShortCode, TaskKey};
+pub use ids::ParseIdError;
+pub use status::{EnumInfo, ParseEnumError, StringEnum};
+pub use time::UnixMs;
