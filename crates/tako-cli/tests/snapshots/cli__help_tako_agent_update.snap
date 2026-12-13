@@ -1,0 +1,15 @@
+---
+source: crates/tako-cli/tests/cli.rs
+expression: "String::from_utf8(out.stdout).unwrap()"
+---
+Changes an agent, named by its code name or id
+
+Usage: tako agent update [OPTIONS] <AGENT> <FIELD=VALUE>...
+
+Arguments:
+  <AGENT>           
+  <FIELD=VALUE>...  
+
+Options:
+      --json  Print results as JSON
+  -h, --help  Print help

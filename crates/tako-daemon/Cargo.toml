@@ -12,8 +12,9 @@ name = "takod"
 path = "src/main.rs"
 
 [dependencies]
+# Paths shared with the CLI and app (the socket address, log dir).
+tako-client = { workspace = true }
 anyhow = { workspace = true }
-dirs = { workspace = true }
 gethostname = { workspace = true }
 interprocess = { workspace = true }
 rusqlite = { workspace = true }
@@ -33,7 +34,6 @@ tracing-subscriber = { workspace = true }
 widestring = { workspace = true }
 
 [dev-dependencies]
-tako-client = { workspace = true }
 tempfile = { workspace = true }
 
 [lints]

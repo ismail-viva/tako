@@ -45,6 +45,10 @@ pub(crate) fn dispatch(
             "setup commands are for the user",
         )));
     }
+    if method == m::DaemonStop::NAME {
+        shared.stop.notify_one();
+        return Some(Ok(json!(true)));
+    }
     let run = |f: Handler| {
         let actor = Actor {
             kind: ActivityActor::User,
@@ -73,6 +77,8 @@ pub(crate) fn dispatch(
             run(|c, p| template::duplicate(c, parse::<m::TemplateDuplicate>(p)?))
         }
         m::TemplateReset::NAME => run(|c, p| template::reset(c, parse::<m::TemplateReset>(p)?)),
+        m::ConfigExport::NAME => run(|c, _| Ok((json!(tako_config::toml_io::export(c)?), vec![]))),
+        m::ConfigImport::NAME => run(|c, p| config_import(c, parse::<m::ConfigImport>(p)?)),
         _ => Err(anyhow!("no setup method {method}")),
     };
     Some(result.map_err(|e| ErrorObject::new(ErrorCode::InvalidParams, format!("{e:#}"))))
@@ -82,11 +88,30 @@ fn parse<M: Method>(params: Value) -> Result<M::Params> {
     serde_json::from_value(params).context("bad params")
 }
 
+/// Plans the import and, unless it's a dry run, applies it with one activity entry.
+fn config_import(c: &Connection, p: m::ConfigImportParams) -> Result<(Value, Vec<Change>)> {
+    let plan = tako_config::toml_io::plan_import(c, &p.text, now())?;
+    let diff = plan.diff();
+    if p.dry_run || plan.is_noop() {
+        return Ok((json!({"diff": diff, "written": 0}), vec![]));
+    }
+    let written = tako_config::toml_io::apply(c, &plan)?;
+    let entry = Change {
+        project_id: None,
+        entity_type: EntityType::Setting,
+        entity_id: "config".into(),
+        action: "config.imported",
+        data: Some(json!({"diff": diff})),
+    };
+    Ok((json!({"diff": diff, "written": written}), vec![entry]))
+}
+
 /// Every row of a setup table as JSON.
 fn list(conn: &Connection, table: &str) -> Result<Value> {
     use tako_db::repo::{
-        agent::Agent, project::Project, project_role_default::ProjectRoleDefault,
-        prompt_template::PromptTemplate, setting::Setting, workspace::Workspace,
+        agent::Agent, cli_adapter::CliAdapter, project::Project,
+        project_role_default::ProjectRoleDefault, prompt_template::PromptTemplate,
+        setting::Setting, work_mode::WorkMode, workspace::Workspace,
     };
     fn all<T: Row>(conn: &Connection) -> Result<Value> {
         Ok(Value::Array(
@@ -100,6 +125,8 @@ fn list(conn: &Connection, table: &str) -> Result<Value> {
         "project_role_default" => all::<ProjectRoleDefault>(conn),
         "prompt_template" => all::<PromptTemplate>(conn),
         "setting" => all::<Setting>(conn),
+        "work_mode" => all::<WorkMode>(conn),
+        "cli_adapter" => all::<CliAdapter>(conn),
         other => bail!("no setup table {other:?}"),
     }
 }
@@ -245,6 +272,7 @@ mod tests {
         let s = Shared {
             db: Arc::new(Mutex::new(conn)),
             events: crate::bus::new(64),
+            stop: Arc::default(),
         };
         let repo = dir.path().join("be");
         std::fs::create_dir(&repo).unwrap();

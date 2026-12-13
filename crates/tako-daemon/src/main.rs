@@ -16,7 +16,6 @@ mod bus;
 mod command;
 mod commands;
 mod lifecycle;
-mod paths;
 mod reactor;
 mod rpc;
 mod timer;
@@ -34,7 +33,7 @@ use tracing_subscriber::layer::SubscriberExt as _;
 use tracing_subscriber::util::SubscriberInitExt as _;
 
 use crate::lifecycle::{Identity, LockError, Previous};
-use crate::paths::Paths;
+use tako_client::paths::Paths;
 
 /// Daily log files kept.
 const LOG_FILES_KEPT: usize = 14;
@@ -100,6 +99,7 @@ fn run(exit_on_stdin_close: bool) -> Result<()> {
     let shared = rpc::Shared {
         db: Arc::new(Mutex::new(conn)),
         events: bus::new(bus::CAPACITY),
+        stop: Arc::default(),
     };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_time()
@@ -138,6 +138,7 @@ fn run(exit_on_stdin_close: bool) -> Result<()> {
             tokio::select! {
                 () = &mut stdin => break "stdin closed",
                 reason = signals.recv() => break reason,
+                () = shared.stop.notified() => break "daemon.stop",
                 _ = tick.tick() => {
                     let at = lifecycle::now();
                     let beat = match shared.db.lock() {

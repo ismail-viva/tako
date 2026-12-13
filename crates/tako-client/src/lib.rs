@@ -4,6 +4,8 @@
 //! `\\.\pipe\tako-<user>`) and says hello; then [`Client::call`] runs typed methods from
 //! [`tako_proto::methods`], and [`Client::next_event`] reads subscription events.
 
+pub mod paths;
+
 use std::collections::VecDeque;
 
 use interprocess::local_socket::GenericFilePath;
@@ -32,7 +34,7 @@ pub enum ClientError {
     #[error("bad message from takod: {0}")]
     Json(#[from] serde_json::Error),
     /// The daemon answered with an error.
-    #[error("{0}")]
+    #[error(transparent)]
     Rpc(#[from] ErrorObject),
 }
 

@@ -1,0 +1,18 @@
+---
+source: crates/tako-cli/tests/cli.rs
+expression: "String::from_utf8(out.stdout).unwrap()"
+---
+Sets a setting, globally or for one project, workspace or agent
+
+Usage: tako config set [OPTIONS] <KEY> <VALUE>
+
+Arguments:
+  <KEY>    
+  <VALUE>  JSON when it parses (`3`, `true`), else text
+
+Options:
+      --json                   Print results as JSON
+      --project <PROJECT>      A project's key prefix or id
+      --workspace <WORKSPACE>  A workspace's short code or id
+      --agent <AGENT>          An agent's code name or id
+  -h, --help                   Print help

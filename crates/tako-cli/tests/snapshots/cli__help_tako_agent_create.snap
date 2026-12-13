@@ -1,0 +1,14 @@
+---
+source: crates/tako-cli/tests/cli.rs
+expression: "String::from_utf8(out.stdout).unwrap()"
+---
+A new agent, e.g. `tako agent create name=Nova code_name=nova role=developer rank=1 cli_adapter_id=claude default_worktree_mode=own`
+
+Usage: tako agent create [OPTIONS] <FIELD=VALUE>...
+
+Arguments:
+  <FIELD=VALUE>...  
+
+Options:
+      --json  Print results as JSON
+  -h, --help  Print help

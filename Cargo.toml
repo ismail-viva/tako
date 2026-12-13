@@ -12,6 +12,11 @@ repository = "https://github.com/ismail-viva/tako"
 [workspace.dependencies]
 # Shared dependency versions go here, one line each, as steps add them.
 anyhow = "1"
+# Test-only: run the tako binary and snapshot its output (tako-cli).
+assert_cmd = "2"
+insta = "1"
+# Command-line parsing for tako (tako-cli).
+clap = { version = "4", features = ["derive"] }
 futures = "0.3"
 # Per-user directories (takod): data, runtime, state and log dirs per OS.
 dirs = "6"

@@ -2,18 +2,18 @@
 
 Plan: docs/PLAN.md  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
 
-Overall: 15 of 57 steps (26%) · Phase 2: Daemon, 5 of 6 done
+Overall: 16 of 57 steps (28%) · Phase 2: Daemon, 6 of 6 done
 
 ## Current
 
-Step: 2.6 User CLI foundation
+Step: 3.1 PTY host and terminal grid
 Status: not started
 Branch: main (Ismail: push everything to main)
-Resume note: -
+Resume note: 2.6 done (see the step report for the commit). Follow-ups: workspace.add runs git inside the write transaction (read the repo before `command::run`); setup errors repeat the cause chain (e.g. "invalid key prefix" three times); every setup error maps to InvalidParams. For 4.1: activity entries carry full rows (agent instructions, template bodies, setting values) and any caller can read them.
 
-Next action: run step 2.6 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Before phase 3, add the Mac measurements to docs/adr/0002-stack.md (see Open questions). Prompt:
+Next action: run step 3.1 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Before phase 3, add the Mac measurements to docs/adr/0002-stack.md (see Open questions). Prompt:
 
-> Tako step 2.6. Read CLAUDE.md, PROGRESS.md and step 2.6 in PLAN.md, plus only the Agent CLI and Configuration parts of the data model doc. Gate: 2.5 is checked and `cargo xtask ci` passes. Build the user CLI foundation in crates/tako-cli on tako-client and the 2.5 setup methods (tako-proto `setup`). Tests first. Hand off tests to tako-tests and review/commit to tako-review-and-commit, with short hand-offs that ask for replies of 5 lines or fewer. Run `cargo xtask ci` once, push to main once (`git push origin HEAD:main`), check the main CI run once, update PROGRESS.md, report in about 6 lines with the session's context %. Work quickly at medium effort; read only what the step needs.
+> Tako step 3.1. Read CLAUDE.md, PROGRESS.md and step 3.1 in PLAN.md, plus only the agent_session and terminal_snapshot parts of the data model doc and docs/adr/0002-stack.md. Gate: 2.6 is checked and `cargo xtask ci` passes. Build the PTY host and terminal grid in crates/tako-pty (portable-pty, alacritty_terminal; spawn with argv, never a shell). Tests first, with tako-fake-agent. Hand off tests to tako-tests and review/commit to tako-review-and-commit, with short hand-offs that ask for replies of 5 lines or fewer. Run `cargo xtask ci` once, push to main once (`git push origin HEAD:main`), check the main CI run once (all three OSes), update PROGRESS.md, report in about 6 lines with the session's context %. Work quickly at medium effort; read only what the step needs.
 
 ### Phase 0: Foundations
 - [x] 0.1 Repo, workspace and CI — 6df60cf — 2026-12-13
@@ -35,7 +35,7 @@ Next action: run step 2.6 when Ismail says so. Sessions follow Ismail's rule (CL
 - [x] 2.3 Commands, outbox and event bus — 2026-12-13
 - [x] 2.4 Reactors and timers — 2026-12-13
 - [x] 2.5 Setup commands — 2026-12-13
-- [ ] 2.6 User CLI foundation
+- [x] 2.6 User CLI foundation — 2026-12-13
 
 ### Phase 3: Sessions and terminals
 - [ ] 3.1 PTY host and terminal grid [PTY]
@@ -97,6 +97,10 @@ Next action: run step 2.6 when Ismail says so. Sessions follow Ismail's rule (CL
 Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
+
+### 2.6 User CLI foundation - 2026-12-13 - see the step report for the commit - tag not pushed (see Open questions)
+Verified: `cargo xtask ci` green locally (249 tests). Tests: crates/tako-cli/tests/cli.rs (tako-tests; assert_cmd + 26 insta help snapshots; each test has its own TAKO_HOME and real takod): a project with 2 workspaces and 5 agents set up with the CLI alone, config export/import round trip ("no changes", dry run shows `~`), --json, exit 1 for usage and bad input, mode edit through $EDITOR, daemon status/restart/logs.
+Notes: `tako` (clap) in crates/tako-cli/src/{main,user/*}.rs. Starts takod (TAKO_DAEMON, else beside tako, else PATH) when it isn't running, unless TAKO_TOKEN is set; retries while an old daemon still holds the lock. Setup fields are `column=value` (JSON when it parses); fields naming rows take a name (project key prefix, agent code name, workspace short code, adapter code). Usage errors exit 1 (2 means unknown handle). Paths moved from takod to tako-client (`tako_client::paths`) so the CLI finds the socket and logs. New daemon methods: config.export, config.import (dry_run; one `config.imported` activity entry), daemon.stop (a Notify wakes the main loop); setup.list also lists work_mode and cli_adapter. `mode edit` writes the global mode's TOML entry to a temp file, runs $VISUAL/$EDITOR split on spaces (no shell), and imports it. Windows detach flags untested by hand.
 
 ### 2.5 Setup commands - 2026-12-13 - see the step report for the commit - tag not pushed (see Open questions)
 Verified: `cargo xtask ci` green locally (242 tests); tako-tests found no bugs. Tests: crates/tako-daemon/tests/setup.rs (tako-tests: every Setup action through the client against a real takod with temp git repos, agent callers refused, bad paths refused, a deleted workspace path is `missing` after a restart) and an in-process smoke test in commands/mod.rs (all 15 commands, 11 activity entries, refusals: duplicate or lower-case key prefix, changing the key prefix, bad setting value, non-git path, unknown permission, unknown template variable, archiving twice).

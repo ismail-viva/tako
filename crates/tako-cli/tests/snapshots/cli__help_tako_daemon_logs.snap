@@ -1,0 +1,12 @@
+---
+source: crates/tako-cli/tests/cli.rs
+expression: "String::from_utf8(out.stdout).unwrap()"
+---
+The end of takod's newest log file
+
+Usage: tako daemon logs [OPTIONS]
+
+Options:
+      --json           Print results as JSON
+  -n, --lines <LINES>  How many lines [default: 50]
+  -h, --help           Print help

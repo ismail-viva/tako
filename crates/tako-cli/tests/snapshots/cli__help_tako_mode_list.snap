@@ -1,0 +1,11 @@
+---
+source: crates/tako-cli/tests/cli.rs
+expression: "String::from_utf8(out.stdout).unwrap()"
+---
+Every work mode
+
+Usage: tako mode list [OPTIONS]
+
+Options:
+      --json  Print results as JSON
+  -h, --help  Print help

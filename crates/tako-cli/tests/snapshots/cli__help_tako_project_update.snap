@@ -1,0 +1,15 @@
+---
+source: crates/tako-cli/tests/cli.rs
+expression: "String::from_utf8(out.stdout).unwrap()"
+---
+Changes a project, named by its key prefix or id
+
+Usage: tako project update [OPTIONS] <PROJECT> <FIELD=VALUE>...
+
+Arguments:
+  <PROJECT>         
+  <FIELD=VALUE>...  
+
+Options:
+      --json  Print results as JSON
+  -h, --help  Print help

@@ -127,6 +127,27 @@ pub struct TemplateResetParams {
     pub name: String,
 }
 
+/// `config.import`: a TOML config file; `dry_run` only reports what would change.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConfigImportParams {
+    /// The file's text.
+    pub text: String,
+    /// Check and report only; write nothing.
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+/// What `config.import` did (or would do): one `+`/`~` line per row, and rows written.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConfigImportResult {
+    /// `+ section key` per added row, `~` per updated row, or `no changes`.
+    pub diff: String,
+    /// Rows added or updated (0 on a dry run).
+    pub written: usize,
+}
+
 macro_rules! methods {
     ($( $(#[$doc:meta])* $ty:ident = $name:literal ($params:ty) -> $result:ty; )*) => {
         $(
@@ -180,4 +201,10 @@ methods! {
     TemplateDuplicate = "template.duplicate" (TemplateDuplicateParams) -> Value;
     /// Puts a built-in template back as Tako ships it.
     TemplateReset = "template.reset" (TemplateResetParams) -> Value;
+    /// The configuration as TOML (keybindings, themes, templates, policy).
+    ConfigExport = "config.export" (()) -> String;
+    /// Checks a TOML config file and applies it in one transaction.
+    ConfigImport = "config.import" (ConfigImportParams) -> ConfigImportResult;
+    /// Stops the daemon; the answer may be lost as it shuts down.
+    DaemonStop = "daemon.stop" (()) -> bool;
 }

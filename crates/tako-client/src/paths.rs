@@ -12,22 +12,22 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context as _, Result};
+use std::io::{Error, Result};
 
 /// The environment variable that overrides every directory.
-pub(crate) const HOME_ENV: &str = "TAKO_HOME";
+pub const HOME_ENV: &str = "TAKO_HOME";
 
 /// takod's directories and files.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Paths {
+pub struct Paths {
     /// Persistent data: the database, the lock and pid files.
-    pub(crate) data_dir: PathBuf,
+    pub data_dir: PathBuf,
     /// Per-session runtime files: the socket.
-    pub(crate) runtime_dir: PathBuf,
+    pub runtime_dir: PathBuf,
     /// Rotated log files.
-    pub(crate) log_dir: PathBuf,
+    pub log_dir: PathBuf,
     /// The socket (a named pipe name on Windows); listened on from step 2.2.
-    pub(crate) socket: String,
+    pub socket: String,
 }
 
 impl Paths {
@@ -36,7 +36,7 @@ impl Paths {
     /// # Errors
     ///
     /// When the OS gives no home or data directory.
-    pub(crate) fn detect() -> Result<Self> {
+    pub fn detect() -> Result<Self> {
         if let Some(home) = std::env::var_os(HOME_ENV).filter(|h| !h.is_empty()) {
             return Ok(Self::under(&PathBuf::from(home)));
         }
@@ -45,7 +45,7 @@ impl Paths {
 
     /// Everything under one directory.
     #[must_use]
-    pub(crate) fn under(home: &Path) -> Self {
+    pub fn under(home: &Path) -> Self {
         let runtime_dir = home.join("run");
         Self {
             data_dir: home.to_path_buf(),
@@ -57,7 +57,7 @@ impl Paths {
 
     #[cfg(target_os = "macos")]
     fn for_os() -> Result<Self> {
-        let home = dirs::home_dir().context("no home directory")?;
+        let home = dirs::home_dir().ok_or_else(|| Error::other("no home directory"))?;
         let data_dir = home.join("Library/Application Support/Tako");
         let runtime_dir = data_dir.join("run");
         Ok(Self {
@@ -71,7 +71,7 @@ impl Paths {
     #[cfg(windows)]
     fn for_os() -> Result<Self> {
         let data_dir = dirs::data_local_dir()
-            .context("no local data directory")?
+            .ok_or_else(|| Error::other("no local data directory"))?
             .join("Tako");
         Ok(Self {
             runtime_dir: data_dir.join("run"),
@@ -83,7 +83,9 @@ impl Paths {
 
     #[cfg(not(any(target_os = "macos", windows)))]
     fn for_os() -> Result<Self> {
-        let data_dir = dirs::data_dir().context("no data directory")?.join("tako");
+        let data_dir = dirs::data_dir()
+            .ok_or_else(|| Error::other("no data directory"))?
+            .join("tako");
         let runtime_dir =
             dirs::runtime_dir().map_or_else(|| data_dir.join("run"), |d| d.join("tako"));
         let log_dir =
@@ -98,19 +100,19 @@ impl Paths {
 
     /// The SQLite database.
     #[must_use]
-    pub(crate) fn db(&self) -> PathBuf {
+    pub fn db(&self) -> PathBuf {
         self.data_dir.join("tako.db")
     }
 
     /// The single-instance lock file.
     #[must_use]
-    pub(crate) fn lock(&self) -> PathBuf {
+    pub fn lock(&self) -> PathBuf {
         self.data_dir.join("takod.lock")
     }
 
     /// The running daemon's pid, for "already running" messages.
     #[must_use]
-    pub(crate) fn pid(&self) -> PathBuf {
+    pub fn pid(&self) -> PathBuf {
         self.data_dir.join("takod.pid")
     }
 
@@ -119,9 +121,10 @@ impl Paths {
     /// # Errors
     ///
     /// When a directory can't be created, or the runtime directory is someone else's.
-    pub(crate) fn create(&self) -> Result<()> {
+    pub fn create(&self) -> Result<()> {
         for dir in [&self.data_dir, &self.log_dir] {
-            fs::create_dir_all(dir).with_context(|| format!("can't create {}", dir.display()))?;
+            fs::create_dir_all(dir)
+                .map_err(|e| Error::other(format!("can't create {}: {e}", dir.display())))?;
         }
         private_dir(&self.runtime_dir)
     }
@@ -169,7 +172,7 @@ fn private_dir(dir: &Path) -> Result<()> {
             .recursive(true)
             .mode(0o700)
             .create(dir)
-            .with_context(|| format!("can't create {}", dir.display()))?;
+            .map_err(|e| Error::other(format!("can't create {}: {e}", dir.display())))?;
     }
     let meta = fs::metadata(dir)?;
     // std has no geteuid, so compare with the owner of a file this process just made.
@@ -178,7 +181,10 @@ fn private_dir(dir: &Path) -> Result<()> {
     let me = fs::metadata(&probe)?.uid();
     fs::remove_file(&probe)?;
     if meta.uid() != me {
-        anyhow::bail!("{} belongs to another user", dir.display());
+        return Err(Error::other(format!(
+            "{} belongs to another user",
+            dir.display()
+        )));
     }
     if meta.permissions().mode() & 0o077 != 0 {
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
@@ -189,11 +195,14 @@ fn private_dir(dir: &Path) -> Result<()> {
 #[cfg(windows)]
 fn private_dir(dir: &Path) -> Result<()> {
     // %LOCALAPPDATA% is already private to the user; the pipe gets its own ACL in step 2.2.
-    fs::create_dir_all(dir).with_context(|| format!("can't create {}", dir.display()))
+    fs::create_dir_all(dir)
+        .map_err(|e| Error::other(format!("can't create {}: {e}", dir.display())))
 }
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
     use super::*;
 
     #[test]

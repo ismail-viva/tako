@@ -1,0 +1,19 @@
+---
+source: crates/tako-cli/tests/cli.rs
+expression: "String::from_utf8(out.stdout).unwrap()"
+---
+Adds a git repo's top folder to a project
+
+Usage: tako workspace add [OPTIONS] --project <PROJECT> --name <NAME> <PATH>
+
+Arguments:
+  <PATH>  The repo's top folder
+
+Options:
+      --json                       Print results as JSON
+      --project <PROJECT>          
+      --name <NAME>                
+      --description <DESCRIPTION>  [default: ""]
+      --short-code <SHORT_CODE>    Defaults to one made from the name, e.g. `bac`
+      --color <COLOR>              Defaults to the next palette colour
+  -h, --help                       Print help

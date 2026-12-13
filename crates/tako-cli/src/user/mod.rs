@@ -1,0 +1,195 @@
+//! The user's commands. Each one is a few JSON-RPC calls to takod, started here if it isn't
+//! running.
+
+pub(crate) mod config;
+pub(crate) mod daemon;
+pub(crate) mod setup;
+
+use std::path::PathBuf;
+use std::process::{Command as Process, Stdio};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context as _, Result, anyhow, bail};
+use serde_json::Value;
+use tako_client::paths::Paths;
+use tako_client::{Client, ClientError};
+use tako_proto::methods::{HelloParams, HelloResult};
+use tako_proto::setup::{ListParams, SetupList};
+
+use crate::Command;
+
+/// How long a starting daemon gets to answer.
+const START_TIMEOUT: Duration = Duration::from_secs(10);
+
+pub(crate) fn run(command: Command, json: bool) -> Result<()> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_io()
+        .enable_time()
+        .build()?;
+    runtime.block_on(async {
+        match command {
+            Command::Project(c) => setup::project(c, json).await,
+            Command::Workspace(c) => setup::workspace(c, json).await,
+            Command::Agent(c) => setup::agent(c, json).await,
+            Command::Config(c) => config::config(c, json).await,
+            Command::Mode(c) => config::mode(c, json).await,
+            Command::Daemon(c) => daemon::daemon(c, json).await,
+        }
+    })
+}
+
+fn paths() -> Result<Paths> {
+    Paths::detect().context("finding Tako's directories")
+}
+
+/// A connection and the daemon's hello, without starting it.
+async fn try_connect(paths: &Paths) -> Result<(Client, HelloResult), ClientError> {
+    let hello = HelloParams {
+        protocol_version: tako_proto::PROTOCOL_VERSION,
+        client: concat!("tako-cli ", env!("CARGO_PKG_VERSION")).into(),
+        agent: None,
+    };
+    Client::connect(&paths.socket, &hello).await
+}
+
+/// A connection to takod, starting it first if it isn't running.
+pub(crate) async fn connect() -> Result<Client> {
+    let paths = paths()?;
+    if let Ok((client, _)) = try_connect(&paths).await {
+        return Ok(client);
+    }
+    // Agents never start the daemon: theirs started them.
+    if std::env::var_os("TAKO_TOKEN").is_some() {
+        bail!("takod isn't running at {}", paths.socket);
+    }
+    start(&paths).await
+}
+
+/// takod: `TAKO_DAEMON`, else the one beside this binary, else `takod` on the PATH.
+fn takod() -> PathBuf {
+    if let Some(path) = std::env::var_os("TAKO_DAEMON") {
+        return path.into();
+    }
+    let name = format!("takod{}", std::env::consts::EXE_SUFFIX);
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.join(&name)))
+        .filter(|p| p.exists())
+        .unwrap_or_else(|| name.into())
+}
+
+/// Starts takod in the background and waits until it answers. A daemon still shutting down
+/// holds the lock (exit 3), so that start is retried.
+async fn start(paths: &Paths) -> Result<Client> {
+    let deadline = Instant::now() + START_TIMEOUT;
+    let mut child = spawn()?;
+    loop {
+        if let Ok((client, _)) = try_connect(paths).await {
+            return Ok(client);
+        }
+        if let Some(status) = child.try_wait()? {
+            if status.code() != Some(3) {
+                bail!("takod exited with {status}; see `tako daemon logs`");
+            }
+            child = spawn()?;
+        }
+        if Instant::now() > deadline {
+            bail!("takod didn't answer at {} in time", paths.socket);
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+fn spawn() -> Result<std::process::Child> {
+    let exe = takod();
+    let mut cmd = Process::new(&exe);
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    // Its own process group, so a Ctrl-C meant for the terminal doesn't reach it.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    #[cfg(windows)]
+    {
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        std::os::windows::process::CommandExt::creation_flags(
+            &mut cmd,
+            DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP,
+        );
+    }
+    cmd.spawn()
+        .with_context(|| format!("starting {}", exe.display()))
+}
+
+/// Every row of a setup table.
+pub(crate) async fn list(client: &mut Client, table: &str) -> Result<Vec<Value>> {
+    Ok(client
+        .call::<SetupList>(&ListParams {
+            table: table.into(),
+        })
+        .await?)
+}
+
+/// The id of a row named by its id or its natural key (a project's key prefix, an agent's
+/// code name, a workspace's short code, an adapter's code).
+pub(crate) async fn resolve(client: &mut Client, table: &str, name: &str) -> Result<String> {
+    let column = match table {
+        "project" => "key_prefix",
+        "agent" => "code_name",
+        "workspace" => "short_code",
+        "cli_adapter" | "work_mode" => "code",
+        _ => bail!("can't name a {table} row"),
+    };
+    let rows = list(client, table).await?;
+    let hits: Vec<&Value> = rows
+        .iter()
+        .filter(|r| r["id"] == name || r[column] == name)
+        .collect();
+    match hits.as_slice() {
+        [row] => row["id"]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| anyhow!("{table} row without an id")),
+        [] => bail!("no {table} {name:?}"),
+        _ => bail!("{name:?} names more than one {table}; use its id"),
+    }
+}
+
+/// Prints a result: JSON with `--json`, else one line per row of the table's main columns.
+pub(crate) fn print(table: &str, value: &Value, json: bool) {
+    if json {
+        println!("{value:#}");
+        return;
+    }
+    match value {
+        Value::Array(rows) if rows.is_empty() => println!("no {table} rows"),
+        Value::Array(rows) => rows.iter().for_each(|r| println!("{}", line(table, r))),
+        row => println!("{}", line(table, row)),
+    }
+}
+
+fn line(table: &str, row: &Value) -> String {
+    let columns: &[&str] = match table {
+        "project" => &["key_prefix", "name", "status"],
+        "workspace" => &["short_code", "name", "path"],
+        "agent" => &["code_name", "name", "role", "status"],
+        "work_mode" => &["code", "name"],
+        "setting" => &["scope", "key", "value_json"],
+        _ => &["id"],
+    };
+    columns
+        .iter()
+        .map(|c| match &row[c] {
+            Value::String(s) => s.clone(),
+            Value::Null => "-".into(),
+            v => v.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("  ")
+}
+
+/// A command-line value: JSON when it parses (`3`, `true`, `["a"]`), else the text itself.
+pub(crate) fn value(text: &str) -> Value {
+    serde_json::from_str(text).unwrap_or_else(|_| Value::String(text.into()))
+}

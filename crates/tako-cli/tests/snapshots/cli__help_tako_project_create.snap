@@ -1,0 +1,14 @@
+---
+source: crates/tako-cli/tests/cli.rs
+expression: "String::from_utf8(out.stdout).unwrap()"
+---
+A new project, e.g. `tako project create name=Shop key_prefix=SHOP`
+
+Usage: tako project create [OPTIONS] <FIELD=VALUE>...
+
+Arguments:
+  <FIELD=VALUE>...  `column=value` pairs; `max_parallel_tasks=N` sets the project's limit
+
+Options:
+      --json  Print results as JSON
+  -h, --help  Print help

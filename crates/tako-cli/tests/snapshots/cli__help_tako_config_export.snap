@@ -1,0 +1,11 @@
+---
+source: crates/tako-cli/tests/cli.rs
+expression: "String::from_utf8(out.stdout).unwrap()"
+---
+Writes keybindings, themes, templates and policy as TOML to stdout
+
+Usage: tako config export [OPTIONS]
+
+Options:
+      --json  Print results as JSON
+  -h, --help  Print help

@@ -1,22 +1,64 @@
-//! tako, the Tako command line for users and agents.
-//!
-//! Empty until step 2.6 of the build plan (docs/PLAN.md).
+//! tako, the Tako command line. This step builds the user side: set Tako up from a terminal
+//! (projects, workspaces, agents, config, work modes, the daemon). Every command takes `--json`;
+//! exit codes follow the data model (2 unknown handle, 3 timeout, 4 bad token, 5 not assigned)
+//! plus 1 for any other error.
 
-/// Name and version of this binary, for `--version` style output.
-fn banner() -> String {
-    format!("{} {}", env!("CARGO_BIN_NAME"), env!("CARGO_PKG_VERSION"))
+mod user;
+
+use std::process::ExitCode;
+
+use clap::{Parser, Subcommand};
+
+/// Set up and drive Tako from a terminal.
+#[derive(Debug, Parser)]
+#[command(name = "tako", version, about)]
+struct Cli {
+    /// Print results as JSON.
+    #[arg(long, global = true)]
+    json: bool,
+    #[command(subcommand)]
+    command: Command,
 }
 
-fn main() {
-    println!("{} (not built yet: step 2.6)", banner());
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Projects.
+    #[command(subcommand)]
+    Project(user::setup::Project),
+    /// Workspaces (git repos) of a project.
+    #[command(subcommand)]
+    Workspace(user::setup::Workspace),
+    /// Agents.
+    #[command(subcommand)]
+    Agent(user::setup::Agent),
+    /// Settings, and the config file (export and import).
+    #[command(subcommand)]
+    Config(user::config::Config),
+    /// Work mode templates.
+    #[command(subcommand)]
+    Mode(user::config::Mode),
+    /// The takod daemon.
+    #[command(subcommand)]
+    Daemon(user::daemon::Daemon),
 }
 
-#[cfg(test)]
-mod tests {
-    use super::banner;
-
-    #[test]
-    fn banner_names_the_binary_and_version() {
-        assert_eq!(banner(), concat!("tako ", env!("CARGO_PKG_VERSION")));
+fn main() -> ExitCode {
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(e) => {
+            let _printed = e.print();
+            // Usage errors exit 1: 2 means an unknown handle here.
+            return ExitCode::from(u8::from(e.use_stderr()));
+        }
+    };
+    match user::run(cli.command, cli.json) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("tako: {e:#}");
+            let code = e
+                .downcast_ref::<tako_client::ClientError>()
+                .map_or(1, tako_client::ClientError::exit_code);
+            ExitCode::from(code)
+        }
     }
 }

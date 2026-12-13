@@ -12,6 +12,19 @@ name = "tako"
 path = "src/main.rs"
 
 [dependencies]
+anyhow = { workspace = true }
+clap = { workspace = true }
+serde_json = { workspace = true }
+tako-client = { workspace = true }
+tako-proto = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true }
+toml = { workspace = true }
+
+[dev-dependencies]
+assert_cmd = { workspace = true }
+insta = { workspace = true }
+tako-testkit = { workspace = true }
 
 [lints]
 workspace = true

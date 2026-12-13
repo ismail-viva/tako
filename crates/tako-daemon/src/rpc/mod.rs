@@ -24,6 +24,8 @@ pub(crate) struct Shared {
     pub(crate) db: Arc<Mutex<Connection>>,
     /// Published events, fanned out to subscriptions.
     pub(crate) events: crate::bus::Bus,
+    /// `daemon.stop` wakes the main loop; a permit is kept if it isn't waiting yet.
+    pub(crate) stop: Arc<tokio::sync::Notify>,
 }
 
 /// Creates the listener at `address`. Call with the single-instance lock held: a stale socket

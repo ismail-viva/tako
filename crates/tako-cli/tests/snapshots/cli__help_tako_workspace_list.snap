@@ -1,0 +1,12 @@
+---
+source: crates/tako-cli/tests/cli.rs
+expression: "String::from_utf8(out.stdout).unwrap()"
+---
+Every workspace, or one project's
+
+Usage: tako workspace list [OPTIONS]
+
+Options:
+      --json               Print results as JSON
+      --project <PROJECT>  
+  -h, --help               Print help

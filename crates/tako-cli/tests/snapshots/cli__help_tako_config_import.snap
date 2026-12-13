@@ -1,0 +1,15 @@
+---
+source: crates/tako-cli/tests/cli.rs
+expression: "String::from_utf8(out.stdout).unwrap()"
+---
+Checks a TOML config file and applies it
+
+Usage: tako config import [OPTIONS] <FILE>
+
+Arguments:
+  <FILE>  
+
+Options:
+      --dry-run  Show what would change; write nothing
+      --json     Print results as JSON
+  -h, --help     Print help
