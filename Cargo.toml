@@ -29,6 +29,7 @@ zstd = { version = "0.13", default-features = false }
 
 # Workspace crates used as dependencies by other workspace crates.
 tako-core = { path = "crates/tako-core" }
+tako-db = { path = "crates/tako-db" }
 tako-testkit = { path = "crates/tako-testkit" }
 
 # GPUI is pinned to one exact version and upgraded on purpose (docs/adr/0002-stack.md).

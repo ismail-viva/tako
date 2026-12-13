@@ -1,0 +1,355 @@
+//! Step 1.7: settings schema and lookup, template rendering, and TOML export and import.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, missing_docs)]
+
+use std::collections::BTreeMap;
+
+use rusqlite::Connection;
+use serde_json::{Value, json};
+use tako_config::lookup::{self, Context};
+use tako_config::schema::{self, SETTINGS};
+use tako_config::toml_io::{self, Action};
+use tako_config::{ConfigError, template};
+use tako_core::UnixMs;
+use tako_core::ids::{AgentId, ProjectId, WorkspaceId};
+use tako_core::status::SettingScope;
+use tako_db::repo::{self, prompt_template::PromptTemplate, setting::Setting, theme::Theme};
+
+struct Db {
+    _dir: tempfile::TempDir,
+    conn: Connection,
+}
+
+fn seeded() -> Db {
+    let dir = tempfile::tempdir().unwrap();
+    let conn = tako_db::open(&dir.path().join("tako.db")).unwrap();
+    tako_db::seed::seed_builtins(&conn).unwrap();
+    Db { _dir: dir, conn }
+}
+
+const NOW: UnixMs = UnixMs::from_millis(1_800_000_000_000);
+
+#[test]
+fn every_default_fits_its_own_schema_and_matches_the_seed() {
+    for def in SETTINGS {
+        let value: Value = serde_json::from_str(def.default).expect(def.key);
+        def.validate(SettingScope::Global, &value).expect(def.key);
+    }
+    let db = seeded();
+    let seeded = repo::list::<Setting>(&db.conn).unwrap();
+    for r in &seeded {
+        let def = schema::find(&r.data.key).unwrap_or_else(|| panic!("{} undeclared", r.data.key));
+        let stored: Value = serde_json::from_str(&r.data.value_json).unwrap();
+        assert_eq!(stored, def.default_value(), "{}", def.key);
+    }
+    for def in SETTINGS.iter().filter(|d| !d.key.starts_with("template.")) {
+        assert!(
+            seeded.iter().any(|r| r.data.key == def.key),
+            "{} not seeded",
+            def.key
+        );
+    }
+    let mut keys: Vec<_> = SETTINGS.iter().map(|d| d.key).collect();
+    keys.dedup();
+    assert_eq!(keys.len(), SETTINGS.len());
+}
+
+fn row(scope: SettingScope, scope_id: &str, value: Value) -> Setting {
+    Setting {
+        scope,
+        scope_id: scope_id.into(),
+        key: "verify.command".into(),
+        value_json: value.to_string(),
+    }
+}
+
+#[test]
+fn lookup_goes_agent_workspace_project_global_default() {
+    let project = ProjectId::from_parts(NOW, 1);
+    let workspace = WorkspaceId::from_parts(NOW, 2);
+    let agent = AgentId::from_parts(NOW, 3);
+    let ctx = Context {
+        project: Some(project),
+        workspace: Some(workspace),
+        agent: Some(agent),
+    };
+    let global = row(SettingScope::Global, "", json!("g"));
+    let proj = row(SettingScope::Project, &project.to_string(), json!("p"));
+    let ws = row(SettingScope::Workspace, &workspace.to_string(), json!("w"));
+    let other_ws = row(SettingScope::Workspace, "other", json!("x"));
+    let cases: &[(&[&Setting], Option<SettingScope>, Value)] = &[
+        (&[], None, json!("make test")),
+        (&[&global], Some(SettingScope::Global), json!("g")),
+        (&[&global, &proj], Some(SettingScope::Project), json!("p")),
+        (
+            &[&proj, &ws, &global],
+            Some(SettingScope::Workspace),
+            json!("w"),
+        ),
+        (
+            &[&global, &other_ws],
+            Some(SettingScope::Global),
+            json!("g"),
+        ),
+    ];
+    for (rows, from, value) in cases {
+        let rows: Vec<Setting> = rows.iter().map(|r| (*r).clone()).collect();
+        let got = lookup::resolve(&rows, "verify.command", ctx).unwrap();
+        assert_eq!((&got.from, &got.value), (from, value), "{rows:?}");
+    }
+
+    // An agent row wins for a key that allows agents; for one that doesn't it is ignored.
+    let t = |key: &str, scope, id: String| Setting {
+        scope,
+        scope_id: id,
+        key: key.into(),
+        value_json: json!("mine").to_string(),
+    };
+    let rows = vec![
+        t(
+            "template.launch",
+            SettingScope::Project,
+            project.to_string(),
+        ),
+        t("template.launch", SettingScope::Agent, agent.to_string()),
+        t("verify.command", SettingScope::Agent, agent.to_string()),
+    ];
+    let got = lookup::resolve(&rows, "template.launch", ctx).unwrap();
+    assert_eq!(got.from, Some(SettingScope::Agent));
+    let got = lookup::resolve(&rows, "verify.command", ctx).unwrap();
+    assert_eq!(got.from, None);
+    // Without a project in context, a project row doesn't apply.
+    let got = lookup::resolve(&rows[..1], "template.launch", Context::default()).unwrap();
+    assert_eq!(got.from, None);
+}
+
+#[test]
+fn lookup_reads_the_database() {
+    let db = seeded();
+    let got = lookup::get(&db.conn, "automation.max_retries", Context::default()).unwrap();
+    assert_eq!(
+        (got.value, got.from),
+        (json!(2), Some(SettingScope::Global))
+    );
+    assert!(lookup::get(&db.conn, "no.such", Context::default()).is_err());
+}
+
+#[test]
+fn bad_values_come_back_readable() {
+    let cases = [
+        (
+            "automation.max_retries",
+            SettingScope::Global,
+            json!("x"),
+            "automation.max_retries must be a whole number from 0 to 10, got \"x\"",
+        ),
+        (
+            "automation.max_retries",
+            SettingScope::Global,
+            json!(11),
+            "automation.max_retries must be a whole number from 0 to 10, got 11",
+        ),
+        (
+            "automation.auto_merge",
+            SettingScope::Global,
+            json!(1),
+            "automation.auto_merge must be true or false, got 1",
+        ),
+        (
+            "ui.density",
+            SettingScope::Global,
+            json!("tiny"),
+            "ui.density must be one of compact, regular, roomy, got \"tiny\"",
+        ),
+        (
+            "automation.required_checks",
+            SettingScope::Global,
+            json!(["test", "test"]),
+            "automation.required_checks must be a list of distinct values from test, review, build, lint, final_verification, got [\"test\",\"test\"]",
+        ),
+        (
+            "ui.theme",
+            SettingScope::Project,
+            json!("x"),
+            "ui.theme can't be set per project",
+        ),
+        (
+            "verify.command",
+            SettingScope::Agent,
+            json!("x"),
+            "verify.command can't be set per agent",
+        ),
+        (
+            "ui.nope",
+            SettingScope::Global,
+            json!(1),
+            "ui.nope is not a Tako setting",
+        ),
+    ];
+    for (key, scope, value, message) in cases {
+        let err = schema::validate(key, scope, &value).unwrap_err();
+        assert_eq!(err.to_string(), message);
+    }
+    assert!(
+        schema::validate(
+            "verify.command",
+            SettingScope::Workspace,
+            &json!("cargo test")
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn templates_render_and_reject_unknown_variables() {
+    let mut values = BTreeMap::new();
+    values.insert("task.key", "TAK-1".to_owned());
+    values.insert("task.title", "Fix it".to_owned());
+    assert_eq!(
+        template::render("{{task.key}}: {{ task.title }}!", &values).unwrap(),
+        "TAK-1: Fix it!"
+    );
+    let err = |body: &str| template::render(body, &values).unwrap_err().to_string();
+    assert_eq!(
+        err("a {{task.nope}}"),
+        "unknown template variable {{task.nope}} at byte 2"
+    );
+    assert_eq!(err("a {{task.key"), "unclosed {{ at byte 2");
+    assert_eq!(
+        err("{{task.goal}}"),
+        "no value for template variable {{task.goal}}"
+    );
+    assert!(matches!(
+        template::check("{{x}}"),
+        Err(ConfigError::UnknownVariable { .. })
+    ));
+
+    for name in template::VARIABLES {
+        assert!(template::help(name).is_some(), "{name} has no help");
+    }
+    let db = seeded();
+    let all: BTreeMap<&str, String> = template::VARIABLES
+        .iter()
+        .map(|v| (*v, String::new()))
+        .collect();
+    for r in repo::list::<PromptTemplate>(&db.conn).unwrap() {
+        template::render(&r.data.body, &all).expect(&r.data.name);
+    }
+}
+
+#[test]
+fn export_then_import_is_an_identity() {
+    let db = seeded();
+    let text = toml_io::export(&db.conn).unwrap();
+    let plan = toml_io::plan_import(&db.conn, &text, NOW).unwrap();
+    assert!(plan.is_noop(), "{}", plan.diff());
+    assert_eq!(plan.diff(), "no changes\n");
+    assert_eq!(toml_io::apply(&db.conn, &plan).unwrap(), 0);
+
+    // Into an empty database, the same file recreates everything, and exports the same text.
+    let dir = tempfile::tempdir().unwrap();
+    let fresh = tako_db::open(&dir.path().join("t.db")).unwrap();
+    let plan = toml_io::plan_import(&fresh, &text, NOW).unwrap();
+    assert!(plan.changes.iter().all(|c| c.action == Action::Add));
+    toml_io::apply(&fresh, &plan).unwrap();
+    assert_eq!(toml_io::export(&fresh).unwrap(), text);
+}
+
+#[test]
+fn import_adds_updates_and_shows_a_dry_run() {
+    let db = seeded();
+    let mut file = toml_io::export_file(&db.conn).unwrap();
+    file.settings
+        .insert("automation.max_retries".into(), toml::Value::Integer(4));
+    let mut theme = file.themes[0].clone();
+    theme.name = "mine".into();
+    file.themes.push(theme);
+    let mut agent_toml = r#"
+        version = 1
+        [[agent]]
+        code_name = "nova"
+        name = "Nova"
+        role = "developer"
+        status = "active"
+        rank = 1
+        cli_adapter = "claude"
+        default_worktree_mode = "own"
+        max_concurrent_sessions = 2
+        capabilities = ["rust"]
+        permissions = {}
+        [[agent]]
+        code_name = "lead"
+        name = "Lead"
+        role = "planner"
+        status = "active"
+        rank = 0
+        cli_adapter = "claude"
+        default_worktree_mode = "own"
+        max_concurrent_sessions = 1
+        capabilities = []
+        permissions = {}
+    "#
+    .to_owned();
+    agent_toml = agent_toml.replacen("rank = 1", "rank = 1\nreports_to = \"lead\"", 1);
+    let agents: toml_io::ConfigFile = toml::from_str(&agent_toml).unwrap();
+    file.agents = agents.agents;
+
+    let plan = toml_io::plan_file(&db.conn, &file, NOW).unwrap();
+    assert_eq!(
+        plan.diff(),
+        "~ setting automation.max_retries\n+ theme mine\n+ agent nova\n+ agent lead\n"
+    );
+    // The dry run wrote nothing.
+    assert!(
+        repo::list::<Theme>(&db.conn)
+            .unwrap()
+            .iter()
+            .all(|t| t.data.name != "mine")
+    );
+    assert_eq!(toml_io::apply(&db.conn, &plan).unwrap(), 4);
+    let got = lookup::get(&db.conn, "automation.max_retries", Context::default()).unwrap();
+    assert_eq!(got.value, json!(4));
+    // And exporting again then importing is a no-op.
+    let text = toml_io::export(&db.conn).unwrap();
+    assert!(
+        toml_io::plan_import(&db.conn, &text, NOW)
+            .unwrap()
+            .is_noop()
+    );
+}
+
+#[test]
+fn bad_imports_name_the_problem_and_change_nothing() {
+    let db = seeded();
+    let before = toml_io::export(&db.conn).unwrap();
+    let cases = [
+        ("version = 2", "version must be 1, got 2"),
+        (
+            "version = 1\n[settings]\n\"automation.max_retries\" = \"x\"",
+            "automation.max_retries must be a whole number from 0 to 10, got \"x\"",
+        ),
+        (
+            "version = 1\n[[theme]]\nname = \"t\"\nbase = \"grey\"\ntokens = {}",
+            "theme t: base must be one of dark, light, got \"grey\"",
+        ),
+        (
+            "version = 1\n[[template]]\nkind = \"launch\"\nname = \"x\"\nbody = \"{{nope}}\"",
+            "template launch x: body unknown template variable {{nope}} at byte 0",
+        ),
+        (
+            "version = 1\n[[keybinding]]\ncontext = \"task\"\nkeys = \"j\"\ncommand = \"a\"\n[[keybinding]]\ncontext = \"task\"\nkeys = \"j\"\ncommand = \"b\"",
+            "keybinding task j appears twice in the file",
+        ),
+        (
+            "version = 1\n[[agent]]\ncode_name = \"nova\"\nname = \"N\"\nrole = \"developer\"\nstatus = \"active\"\nrank = 0\ncli_adapter = \"nope\"\ndefault_worktree_mode = \"own\"\nmax_concurrent_sessions = 1\ncapabilities = []\npermissions = {}",
+            "agent nova: cli_adapter names \"nope\", which is not in this file or the database",
+        ),
+    ];
+    for (text, message) in cases {
+        let err = toml_io::plan_import(&db.conn, text, NOW).unwrap_err();
+        assert_eq!(err.to_string(), message);
+    }
+    let err = toml_io::plan_import(&db.conn, "version = 1\nsurprise = 1", NOW).unwrap_err();
+    assert!(matches!(err, ConfigError::Toml(_)), "{err}");
+    assert_eq!(toml_io::export(&db.conn).unwrap(), before);
+}
