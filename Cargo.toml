@@ -13,6 +13,10 @@ repository = "https://github.com/ismail-viva/tako"
 # Shared dependency versions go here, one line each, as steps add them.
 anyhow = "1"
 futures = "0.3"
+# Per-user directories (takod): data, runtime, state and log dirs per OS.
+dirs = "6"
+# The machine name for daemon_instance.hostname (takod).
+gethostname = "1"
 # Test-only property testing; no fork or timeout features, so no extra processes.
 proptest = { version = "1", default-features = false, features = ["std"] }
 # SQLite (tako-db). Bundled, so every OS gets the same SQLite with JSON and FTS5.
@@ -22,12 +26,19 @@ serde_json = "1"
 tempfile = "3"
 thiserror = "2"
 toml = "0.9"
+# Async runtime for takod: a current-thread runtime with timers and signal handling only.
+tokio = { version = "1", default-features = false, features = ["rt", "macros", "signal", "time", "sync"] }
+# Logs: tracing everywhere; takod writes them with tracing-subscriber and rotates files daily with tracing-appender.
+tracing = { version = "0.1", default-features = false, features = ["std", "attributes"] }
+tracing-appender = "0.2"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std", "registry"] }
 # ULID ids (tako-core). No default features: tako-core is pure, so no clock or rand; the daemon supplies both.
 ulid = { version = "3", default-features = false }
 # zstd for blob columns (tako-db: transcript bodies, terminal snapshots). No default features: no legacy formats or dictionary builder.
 zstd = { version = "0.13", default-features = false }
 
 # Workspace crates used as dependencies by other workspace crates.
+tako-config = { path = "crates/tako-config" }
 tako-core = { path = "crates/tako-core" }
 tako-db = { path = "crates/tako-db" }
 tako-testkit = { path = "crates/tako-testkit" }

@@ -1,14 +1,228 @@
 //! takod, the Tako daemon: commands, outbox, event bus, reactors and sessions.
 //!
-//! Empty until step 2.1 of the build plan (docs/PLAN.md).
+//! Step 2.1: the process and its lifecycle. takod runs once per user (an exclusive lock),
+//! records each start in `daemon_instance`, heartbeats there, and on SIGINT, SIGTERM or Ctrl-C
+//! (and on Windows a console close or system shutdown) records a clean stop. A start after a
+//! daemon that never recorded its stop is reported as a crash.
+//!
+//! Once ready it prints one line to stdout: `ready pid=<pid> instance=<id> previous=<none |
+//! clean:<id> | crash:<id>>`. With `--exit-on-stdin-close` it also stops cleanly when stdin
+//! closes, so a supervisor (or a test) can stop it on every OS without signals.
+
+mod lifecycle;
+mod paths;
+
+use std::io::{Read as _, Write as _};
+use std::process::ExitCode;
+use std::time::Duration;
+
+use anyhow::{Context as _, Result};
+use tako_config::lookup::{self, Context};
+use tracing::{error, info, warn};
+use tracing_appender::rolling::{Builder, Rotation};
+use tracing_subscriber::layer::SubscriberExt as _;
+use tracing_subscriber::util::SubscriberInitExt as _;
+
+use crate::lifecycle::{Identity, LockError, Previous};
+use crate::paths::Paths;
+
+/// Daily log files kept.
+const LOG_FILES_KEPT: usize = 14;
 
 /// Name and version of this binary, for `--version` style output.
 fn banner() -> String {
     format!("{} {}", env!("CARGO_BIN_NAME"), env!("CARGO_PKG_VERSION"))
 }
 
-fn main() {
-    println!("{} (not built yet: step 2.1)", banner());
+fn main() -> ExitCode {
+    let mut exit_on_stdin_close = false;
+    for arg in std::env::args().skip(1) {
+        match arg.as_str() {
+            "--version" | "-V" => {
+                println!("{}", banner());
+                return ExitCode::SUCCESS;
+            }
+            "--exit-on-stdin-close" => exit_on_stdin_close = true,
+            other => {
+                eprintln!("takod: unknown argument {other:?}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    match run(exit_on_stdin_close) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            if let Some(lock) = e.downcast_ref::<LockError>() {
+                eprintln!("takod: {lock}");
+                return ExitCode::from(3);
+            }
+            error!("takod failed: {e:#}");
+            eprintln!("takod: {e:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(exit_on_stdin_close: bool) -> Result<()> {
+    let paths = Paths::detect()?;
+    paths.create()?;
+    let _lock = lifecycle::acquire_lock(&paths.lock(), &paths.pid())?;
+    let _log_guard = init_logs(&paths)?;
+
+    let conn = tako_db::open(&paths.db()).context("opening the database")?;
+    let seeded = tako_db::seed::seed_builtins(&conn).context("seeding built-ins")?;
+    let me = Identity {
+        hostname: gethostname::gethostname().to_string_lossy().into_owned(),
+        pid: std::process::id(),
+        version: env!("CARGO_PKG_VERSION").into(),
+        socket: paths.socket.clone(),
+    };
+    let started = lifecycle::start(&conn, &me, lifecycle::now())?;
+    match started.previous {
+        Previous::Crash(id) => warn!(previous = %id, "the previous daemon did not stop cleanly"),
+        Previous::Clean(_) | Previous::First => {}
+    }
+    let every = lookup::get(&conn, "session.heartbeat_seconds", Context::default())
+        .ok()
+        .and_then(|r| r.value.as_u64())
+        .unwrap_or(5);
+    info!(instance = %started.id, pid = me.pid, seeded, data = %paths.data_dir.display(), "takod started");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .enable_io()
+        .build()?;
+    let reason = runtime.block_on(async {
+        // Handlers go in before "ready", so a signal sent right after it is never lost.
+        let mut signals = Signals::install()?;
+        let stdin = stdin_closed(exit_on_stdin_close);
+        {
+            let mut out = std::io::stdout().lock();
+            writeln!(
+                out,
+                "ready pid={} instance={} previous={}",
+                me.pid, started.id, started.previous
+            )?;
+            out.flush()?;
+        }
+        let mut tick = tokio::time::interval(Duration::from_secs(every.max(1)));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        tick.tick().await;
+        tokio::pin!(stdin);
+        loop {
+            tokio::select! {
+                () = &mut stdin => return Ok::<_, anyhow::Error>("stdin closed"),
+                reason = signals.recv() => return Ok(reason),
+                _ = tick.tick() => {
+                    if let Err(e) = lifecycle::heartbeat(&conn, started.id, lifecycle::now()) {
+                        warn!("heartbeat failed: {e:#}");
+                    }
+                }
+            }
+        }
+    })?;
+    lifecycle::stop(&conn, started.id, lifecycle::now())?;
+    info!(instance = %started.id, reason, "takod stopped cleanly");
+    Ok(())
+}
+
+/// Resolves when stdin closes, if asked to watch it; otherwise never.
+async fn stdin_closed(watch: bool) {
+    if !watch {
+        return std::future::pending().await;
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        let mut sink = [0u8; 256];
+        let mut stdin = std::io::stdin();
+        while matches!(stdin.read(&mut sink), Ok(n) if n > 0) {}
+        let _closed = tx.send(());
+    });
+    let _sent = rx.await;
+}
+
+/// The OS stop signals, registered up front.
+#[cfg(unix)]
+struct Signals {
+    term: tokio::signal::unix::Signal,
+    int: tokio::signal::unix::Signal,
+    hup: tokio::signal::unix::Signal,
+}
+
+#[cfg(unix)]
+impl Signals {
+    fn install() -> Result<Self> {
+        use tokio::signal::unix::{SignalKind, signal};
+        Ok(Self {
+            term: signal(SignalKind::terminate())?,
+            int: signal(SignalKind::interrupt())?,
+            hup: signal(SignalKind::hangup())?,
+        })
+    }
+
+    async fn recv(&mut self) -> &'static str {
+        tokio::select! {
+            _ = self.term.recv() => "SIGTERM",
+            _ = self.int.recv() => "SIGINT",
+            _ = self.hup.recv() => "SIGHUP",
+        }
+    }
+}
+
+/// The OS stop signals, registered up front.
+#[cfg(windows)]
+struct Signals {
+    c: tokio::signal::windows::CtrlC,
+    brk: tokio::signal::windows::CtrlBreak,
+    close: tokio::signal::windows::CtrlClose,
+    shutdown: tokio::signal::windows::CtrlShutdown,
+    logoff: tokio::signal::windows::CtrlLogoff,
+}
+
+#[cfg(windows)]
+impl Signals {
+    fn install() -> Result<Self> {
+        use tokio::signal::windows;
+        Ok(Self {
+            c: windows::ctrl_c()?,
+            brk: windows::ctrl_break()?,
+            close: windows::ctrl_close()?,
+            shutdown: windows::ctrl_shutdown()?,
+            logoff: windows::ctrl_logoff()?,
+        })
+    }
+
+    async fn recv(&mut self) -> &'static str {
+        tokio::select! {
+            _ = self.c.recv() => "Ctrl-C",
+            _ = self.brk.recv() => "Ctrl-Break",
+            _ = self.close.recv() => "console closed",
+            _ = self.shutdown.recv() => "system shutdown",
+            _ = self.logoff.recv() => "logoff",
+        }
+    }
+}
+
+/// Logs to stderr and to `takod.<date>.log` in the log dir, rotated daily.
+fn init_logs(paths: &Paths) -> Result<tracing_appender::non_blocking::WorkerGuard> {
+    let appender = Builder::new()
+        .rotation(Rotation::DAILY)
+        .filename_prefix("takod")
+        .filename_suffix("log")
+        .max_log_files(LOG_FILES_KEPT)
+        .build(&paths.log_dir)
+        .context("opening the log file")?;
+    let (file, guard) = tracing_appender::non_blocking(appender);
+    tracing_subscriber::registry()
+        .with(tracing_subscriber::fmt::layer().with_writer(std::io::stderr))
+        .with(
+            tracing_subscriber::fmt::layer()
+                .with_ansi(false)
+                .with_writer(file),
+        )
+        .with(tracing_subscriber::filter::LevelFilter::INFO)
+        .try_init()
+        .context("starting logs")?;
+    Ok(guard)
 }
 
 #[cfg(test)]

@@ -12,6 +12,20 @@ name = "takod"
 path = "src/main.rs"
 
 [dependencies]
+anyhow = { workspace = true }
+dirs = { workspace = true }
+gethostname = { workspace = true }
+rusqlite = { workspace = true }
+tako-config = { workspace = true }
+tako-core = { workspace = true }
+tako-db = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-appender = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
 
 [lints]
 workspace = true
