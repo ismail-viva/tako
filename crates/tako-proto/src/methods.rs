@@ -98,11 +98,108 @@ impl Method for Ping {
 pub struct Subscribe;
 
 /// [`Subscribe`]'s parameters.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SubscribeParams {
     /// The topic; see [`topics`].
     pub topic: String,
+    /// Which activity entries to send; only for [`topics::ACTIVITY`].
+    #[serde(default)]
+    pub filter: ActivityFilter,
+}
+
+/// Picks activity entries: every field that is set must match. Empty matches everything.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActivityFilter {
+    /// Only this project's entries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    /// Only entries about this kind of entity, e.g. `task`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entity_type: Option<String>,
+    /// Only entries about this entity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entity_id: Option<String>,
+}
+
+impl ActivityFilter {
+    /// Whether `entry` passes.
+    #[must_use]
+    pub fn matches(&self, entry: &ActivityEntry) -> bool {
+        let ok = |want: &Option<String>, have: Option<&str>| {
+            want.as_deref().is_none_or(|w| Some(w) == have)
+        };
+        ok(&self.project_id, entry.project_id.as_deref())
+            && ok(&self.entity_type, Some(&entry.entity_type))
+            && ok(&self.entity_id, Some(&entry.entity_id))
+    }
+}
+
+/// One `activity_log` row, as clients see it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActivityEntry {
+    /// Event order, unique and always increasing.
+    pub seq: i64,
+    /// The row id.
+    pub id: String,
+    /// The project; absent for global events.
+    pub project_id: Option<String>,
+    /// e.g. `task`.
+    pub entity_type: String,
+    /// The entity's id.
+    pub entity_id: String,
+    /// `user`, `agent`, `daemon` or `cli`.
+    pub actor_type: String,
+    /// The actor's id, when there is one.
+    pub actor_id: Option<String>,
+    /// e.g. `task.status_changed`.
+    pub action: String,
+    /// JSON text: before and after values.
+    pub data_json: Option<String>,
+    /// Unix milliseconds.
+    pub created_at: i64,
+}
+
+/// Activity entries after a seq, for catching up after a lag or a reconnect.
+#[derive(Debug, Clone, Copy)]
+pub struct ActivitySince;
+
+/// [`ActivitySince`]'s parameters.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActivitySinceParams {
+    /// The last seq the client has; entries after it come back.
+    pub after: i64,
+    /// How many rows to scan at most (default and maximum [`ActivitySince::MAX`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+    /// Which entries to return.
+    #[serde(default)]
+    pub filter: ActivityFilter,
+}
+
+/// [`ActivitySince`]'s result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActivitySinceResult {
+    /// The matching entries, in seq order.
+    pub entries: Vec<ActivityEntry>,
+    /// The last seq scanned (the filter may skip rows): call again with `after: until` until it
+    /// stops moving.
+    pub until: i64,
+}
+
+impl ActivitySince {
+    /// The most rows one call scans.
+    pub const MAX: u32 = 1000;
+}
+
+impl Method for ActivitySince {
+    const NAME: &'static str = "activity.since";
+    type Params = ActivitySinceParams;
+    type Result = ActivitySinceResult;
 }
 
 /// A subscription's id, unique on its connection.
@@ -153,8 +250,14 @@ pub struct EventParams {
 pub mod topics {
     /// The daemon's heartbeat; data is `{"at": <unix ms>}`.
     pub const DAEMON_HEARTBEAT: &str = "daemon.heartbeat";
+    /// New `activity_log` entries in seq order, filtered by the subscription's
+    /// [`super::ActivityFilter`]; data is an [`super::ActivityEntry`]. When the client falls
+    /// behind, data is `{"lagged": <bus events skipped, other topics included>}` instead: catch
+    /// up with [`super::ActivitySince`] from the last seq seen, skipping live entries at or
+    /// below it.
+    pub const ACTIVITY: &str = "activity";
     /// Every topic the daemon serves.
-    pub const ALL: &[&str] = &[DAEMON_HEARTBEAT];
+    pub const ALL: &[&str] = &[DAEMON_HEARTBEAT, ACTIVITY];
 }
 
 #[cfg(test)]

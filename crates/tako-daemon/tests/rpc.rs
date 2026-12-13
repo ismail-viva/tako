@@ -19,8 +19,8 @@ use tako_db::repo::{
     self, agent::Agent, cli_adapter::CliAdapter, project::Project, session::AgentSession,
 };
 use tako_proto::methods::{
-    AgentProof, Caller, HelloParams, Ping, Subscribe, SubscribeParams, Unsubscribe,
-    UnsubscribeParams, topics,
+    ActivityFilter, ActivitySince, ActivitySinceParams, AgentProof, Caller, HelloParams, Ping,
+    Subscribe, SubscribeParams, Unsubscribe, UnsubscribeParams, topics,
 };
 use tako_proto::rpc::{ErrorCode, Response};
 use tako_proto::{PROTOCOL_VERSION, frame, token};
@@ -244,6 +244,7 @@ fn a_user_client_round_trips_and_gets_events() {
         assert_eq!(timeout(c.call::<Ping>(&())).await.unwrap(), "pong");
         let sub = timeout(c.call::<Subscribe>(&SubscribeParams {
             topic: topics::DAEMON_HEARTBEAT.into(),
+            ..Default::default()
         }))
         .await
         .unwrap();
@@ -252,7 +253,7 @@ fn a_user_client_round_trips_and_gets_events() {
         assert_eq!(event.topic, topics::DAEMON_HEARTBEAT);
         assert!(event.data["at"].as_i64().unwrap() > 0);
         assert!(timeout(c.call::<Unsubscribe>(&UnsubscribeParams { subscription: sub })).await.unwrap());
-        let unknown = timeout(c.call::<Subscribe>(&SubscribeParams { topic: "nope".into() })).await;
+        let unknown = timeout(c.call::<Subscribe>(&SubscribeParams { topic: "nope".into(), ..Default::default() })).await;
         assert!(matches!(unknown, Err(ClientError::Rpc(e)) if e.kind() == Some(ErrorCode::InvalidParams)));
         // Still usable after a refused call.
         assert_eq!(timeout(c.call::<Ping>(&())).await.unwrap(), "pong");
@@ -355,4 +356,30 @@ fn the_socket_is_private_and_removed_on_stop() {
     assert_eq!(mode, 0o600);
     d.stop();
     assert!(!Path::new(&d.socket).exists(), "the socket outlived takod");
+}
+
+#[test]
+fn activity_since_and_filtered_subscribe_work_over_the_socket() {
+    let d = Daemon::start();
+    rt().block_on(async {
+        let (mut c, _) = timeout(Client::connect(&d.socket, &user())).await.unwrap();
+        let r = timeout(c.call::<ActivitySince>(&ActivitySinceParams::default()))
+            .await
+            .unwrap();
+        assert!(r.entries.is_empty());
+        assert_eq!(r.until, 0);
+        let sub = |entity_type: &str| SubscribeParams {
+            topic: topics::ACTIVITY.into(),
+            filter: ActivityFilter {
+                entity_type: Some(entity_type.into()),
+                ..Default::default()
+            },
+        };
+        let bad = timeout(c.call::<Subscribe>(&sub("not_an_entity"))).await;
+        assert!(
+            matches!(bad, Err(ClientError::Rpc(e)) if e.kind() == Some(ErrorCode::InvalidParams))
+        );
+        timeout(c.call::<Subscribe>(&sub("task"))).await.unwrap();
+        assert_eq!(timeout(c.call::<Ping>(&())).await.unwrap(), "pong");
+    });
 }

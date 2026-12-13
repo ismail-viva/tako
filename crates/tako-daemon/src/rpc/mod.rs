@@ -15,26 +15,15 @@ use interprocess::local_socket::tokio::Listener;
 use interprocess::local_socket::tokio::prelude::*;
 use interprocess::local_socket::{GenericFilePath, ListenerOptions};
 use rusqlite::Connection;
-use serde_json::Value;
-use tokio::sync::broadcast;
 use tracing::{info, warn};
-
-/// One published event.
-#[derive(Debug, Clone)]
-pub(crate) struct Event {
-    /// Its topic, one of `tako_proto::methods::topics::ALL`.
-    pub(crate) topic: &'static str,
-    /// Its data.
-    pub(crate) data: Value,
-}
 
 /// What every connection shares.
 #[derive(Debug, Clone)]
 pub(crate) struct Shared {
-    /// The database, for token checks.
+    /// The database: the daemon's single writer.
     pub(crate) db: Arc<Mutex<Connection>>,
     /// Published events, fanned out to subscriptions.
-    pub(crate) events: broadcast::Sender<Event>,
+    pub(crate) events: crate::bus::Bus,
 }
 
 /// Creates the listener at `address`. Call with the single-instance lock held: a stale socket

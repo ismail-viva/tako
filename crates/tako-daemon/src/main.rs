@@ -12,6 +12,12 @@
 //! Step 2.2: before "ready" it listens for JSON-RPC clients on its socket (see `rpc`), and
 //! stops listening (removing the socket) on the way out.
 
+mod bus;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the first commands arrive in steps 2.4 and 2.5")
+)]
+mod command;
 mod lifecycle;
 mod paths;
 mod rpc;
@@ -94,7 +100,7 @@ fn run(exit_on_stdin_close: bool) -> Result<()> {
     info!(instance = %started.id, pid = me.pid, seeded, data = %paths.data_dir.display(), "takod started");
     let shared = rpc::Shared {
         db: Arc::new(Mutex::new(conn)),
-        events: tokio::sync::broadcast::channel(256).0,
+        events: bus::new(bus::CAPACITY),
     };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_time()
@@ -132,10 +138,7 @@ fn run(exit_on_stdin_close: bool) -> Result<()> {
                     if let Err(e) = beat {
                         warn!("heartbeat failed: {e:#}");
                     }
-                    let _receivers = shared.events.send(rpc::Event {
-                        topic: tako_proto::methods::topics::DAEMON_HEARTBEAT,
-                        data: serde_json::json!({ "at": at.as_millis() }),
-                    });
+                    let _receivers = shared.events.send(bus::Event::Heartbeat(at));
                 }
             }
         };

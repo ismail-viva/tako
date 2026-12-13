@@ -7,20 +7,23 @@ use serde::Serialize as _;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tako_core::ids::SessionId;
+use tako_core::status::EntityType;
 use tako_db::repo::{self, session::AgentSession};
 use tako_proto::frame::{self, Decoder};
 use tako_proto::methods::{
-    AgentProof, Caller, EVENT, EventParams, Hello, HelloParams, HelloResult, Method, Ping,
-    Subscribe, SubscribeParams, SubscriptionId, Unsubscribe, UnsubscribeParams, topics,
+    ActivitySince, ActivitySinceParams, AgentProof, Caller, Hello, HelloParams, HelloResult,
+    Method, Ping, Subscribe, SubscribeParams, SubscriptionId, Unsubscribe, UnsubscribeParams,
+    topics,
 };
-use tako_proto::rpc::{ErrorCode, ErrorObject, Id, Request, Response, Version};
+use tako_proto::rpc::{ErrorCode, ErrorObject, Id, Request, Response};
 use tako_proto::{PROTOCOL_VERSION, token};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tracing::{debug, warn};
 
 use super::Shared;
+use crate::bus;
 
 /// Outgoing messages a connection may have queued.
 const OUTBOX: usize = 64;
@@ -147,6 +150,7 @@ impl Conn {
             Ping::NAME => Ok(json!("pong")),
             Subscribe::NAME => self.subscribe(request.params),
             Unsubscribe::NAME => self.unsubscribe(request.params),
+            ActivitySince::NAME => self.since(request.params),
             other => Err(ErrorObject::new(
                 ErrorCode::MethodNotFound,
                 format!("no method {other:?}"),
@@ -249,41 +253,39 @@ impl Conn {
                 ),
             ));
         };
+        if let Some(t) = &params.filter.entity_type
+            && t.parse::<EntityType>().is_err()
+        {
+            return Err(ErrorObject::new(
+                ErrorCode::InvalidParams,
+                format!("no entity type {t:?}"),
+            ));
+        }
         self.next_sub += 1;
         let id = SubscriptionId(self.next_sub);
-        let mut events = self.shared.events.subscribe();
-        let out = self.out.clone();
-        let task = tokio::spawn(async move {
-            loop {
-                let event = match events.recv().await {
-                    Ok(e) => e,
-                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
-                    Err(broadcast::error::RecvError::Closed) => break,
-                };
-                if event.topic != topic {
-                    continue;
-                }
-                let params = EventParams {
-                    subscription: id,
-                    topic: topic.to_owned(),
-                    data: event.data,
-                };
-                let note = Request {
-                    jsonrpc: Version::V2,
-                    id: None,
-                    method: EVENT.to_owned(),
-                    params: serde_json::to_value(params).ok(),
-                };
-                let Ok(bytes) = serde_json::to_vec(&note) else {
-                    continue;
-                };
-                if out.send(bytes).await.is_err() {
-                    break;
-                }
-            }
-        });
+        let task = tokio::spawn(bus::forward(
+            self.shared.events.subscribe(),
+            id,
+            topic,
+            params.filter,
+            self.out.clone(),
+        ));
         self.subs.insert(id, task);
         Ok(json!(id))
+    }
+
+    fn since(&self, params: Option<Value>) -> Result<Value, ErrorObject> {
+        let params: ActivitySinceParams = parse(params)?;
+        let internal = |e: String| ErrorObject::new(ErrorCode::Internal, e);
+        let result = {
+            let db = self
+                .shared
+                .db
+                .lock()
+                .map_err(|_| internal("database lock poisoned".into()))?;
+            bus::since(&db, &params).map_err(|e| internal(e.to_string()))?
+        };
+        serde_json::to_value(result).map_err(|e| internal(e.to_string()))
     }
 
     fn unsubscribe(&mut self, params: Option<Value>) -> Result<Value, ErrorObject> {

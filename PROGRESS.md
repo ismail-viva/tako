@@ -2,18 +2,18 @@
 
 Plan: docs/PLAN.md  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
 
-Overall: 12 of 57 steps (21%) · Phase 2: Daemon, 2 of 6 done
+Overall: 13 of 57 steps (23%) · Phase 2: Daemon, 3 of 6 done
 
 ## Current
 
-Step: 2.3 Commands, outbox and event bus
+Step: 2.4 Reactors and timers
 Status: not started
 Branch: main (Ismail: push everything to main)
 Resume note: -
 
-Next action: run step 2.3 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Before phase 3, add the Mac measurements to docs/adr/0002-stack.md (see Open questions). Prompt:
+Next action: run step 2.4 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Before phase 3, add the Mac measurements to docs/adr/0002-stack.md (see Open questions). Prompt:
 
-> Tako step 2.3. Read CLAUDE.md, PROGRESS.md and step 2.3 in the Claude Doc "Tako build plan" (docs/PLAN.md is not in the repo), plus only the activity_log and event parts of the Claude Doc "Tako data model and agent flow". Gate: 2.2 is checked and `cargo xtask ci` passes. Build a command layer in crates/tako-daemon/src/command.rs: validate, change rows and append to activity_log in one transaction; status changes only through tako-core's state machines (1.2); after commit, publish on the tokio broadcast bus in crates/tako-daemon/src/bus.rs (replacing the plain `rpc::Event` broadcast from 2.2, which today only carries daemon.heartbeat); send JSON-RPC notifications to subscribed clients filtered by project or entity (extend `Subscribe` in tako-proto); a lagging client resyncs with `activity.since(seq)`. All writes go through the daemon's single writer (today `rpc::Shared.db`, an `Arc<Mutex<Connection>>`). Tests first: a failed command leaves no rows and no event (rollback); subscribers see events in seq order; a lagging subscriber recovers. Run `cargo xtask ci` once, commit and push to main once (the build branch is claude/project-thread-k0frli, so push with `git push origin HEAD:main`), check the main CI run once, update PROGRESS.md, report in about 10 lines with the session's context %. Work quickly at medium effort; read only what the step needs.
+> Tako step 2.4. Read CLAUDE.md, PROGRESS.md and step 2.4 in PLAN.md, plus only the event_consumer and Architecture (reactors, timers) parts of the data model doc. Gate: 2.3 is checked and `cargo xtask ci` passes. Build crates/tako-daemon/src/{reactor,timer}.rs: a Reactor trait (name, events it handles, handler that issues commands through `command::run`); event_consumer bookkeeping with replay from last seq at start (read with `bus::since`/`activity::after`, then follow the bus); idempotency helpers; a timer scheduler rebuilt from database state at start, no polling loops; a notifier reactor stub; an RPC reporting each reader's lag. Tests first, with a fake clock: a crash mid-handling replays each event once with no double effects; timers fire at the right time. Run `cargo xtask ci` once, commit and push to main once (`git push origin HEAD:main`), check the main CI run once, update PROGRESS.md, report in about 10 lines with the session's context %. Work quickly at medium effort; read only what the step needs.
 
 ### Phase 0: Foundations
 - [x] 0.1 Repo, workspace and CI — 6df60cf — 2026-12-13
@@ -32,7 +32,7 @@ Next action: run step 2.3 when Ismail says so. Sessions follow Ismail's rule (CL
 ### Phase 2: Daemon
 - [x] 2.1 Daemon process and lifecycle — 2026-12-13
 - [x] 2.2 Local JSON-RPC transport (security) — 2026-12-13
-- [ ] 2.3 Commands, outbox and event bus
+- [x] 2.3 Commands, outbox and event bus — 2026-12-13
 - [ ] 2.4 Reactors and timers
 - [ ] 2.5 Setup commands
 - [ ] 2.6 User CLI foundation
@@ -97,6 +97,10 @@ Next action: run step 2.3 when Ismail says so. Sessions follow Ismail's rule (CL
 Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
+
+### 2.3 Commands, outbox and event bus - 2026-12-13 - see the step report for the commit - tag not pushed (see Open questions)
+Verified: `cargo xtask ci` green locally (229 tests), then a socket test added (crates/tako-daemon/tests/rpc.rs: `activity.since` on a fresh daemon is empty with until 0, a bad entity_type filter is InvalidParams, a valid filter subscribes); review agent found no blocking issues. Tests (crates/tako-daemon/src/command.rs): a transition commits its row and one `task.status_changed` event (seq 1); a refused transition and a command that fails after writing leave the task unchanged, no activity row and nothing on the bus; 4 threads x 25 commands reach a subscriber as seq 1..100 in order; a subscriber 16 behind on a 4-slot bus gets `{"lagged": n}`, pages `activity.since` and ends with exactly 1..20; filters pick by project and entity.
+Notes: `command::run(db, bus, actor, f)` runs `f` in BEGIN IMMEDIATE on the single writer (`rpc::Shared.db`), appends its `Change`s to activity_log, commits, then publishes under the same lock (so bus order is seq order). `command::transition_task` goes through `tako_core::machine::task`. bus.rs: `Event::{Heartbeat, Activity}` replaces `rpc::Event`; `bus::forward` feeds one subscription. tako-proto: topic `activity`, `SubscribeParams.filter` (`ActivityFilter`: project_id, entity_type, entity_id), `ActivityEntry`, `activity.since` (after, limit up to 1000, filter; returns entries and `until`, the last seq scanned). No command is wired to RPC yet (`mod command` carries `expect(dead_code)` until 2.4/2.5). Follow-ups: at 4.1 force agent callers' `activity.since`/subscribe filter to their own project; when real commands land, move DB work off the async runtime (`spawn_blocking`) so a long transaction can't stall heartbeats and connections.
 
 ### 2.2 Local JSON-RPC transport - 2026-12-13 - see the step report for the commit - tag not pushed (see Open questions)
 Verified: `cargo xtask ci` green locally (224 tests); /security-review found nothing high-confidence. Integration tests (crates/tako-daemon/tests/rpc.rs, real takod on every OS): a user client says hello, pings, subscribes to daemon.heartbeat, gets an event and unsubscribes; an agent with the right token for an open session is `Caller::Agent`, while a wrong token, a closed session, an unknown or garbled session id are refused with exit code 4; a wrong protocol version is refused (exit 4); an oversize length, a zero length and invalid JSON get a ParseError (exit 4) and the connection closes; a request before hello is refused and closed; the daemon keeps serving after all of these; the Unix socket is 0600 and removed on stop. Proptests on the frame decoder, plus a cargo-fuzz target (fuzz/, its own workspace) run for 30 s in a new CI job on nightly.
