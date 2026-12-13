@@ -17,7 +17,7 @@ use tako_core::status::{SessionStatus as S, TaskStatus as T, WorkItemStatus as W
 type TransitionFn<St, Ev> = fn(St, Ev, &Guards) -> Result<St, TransitionError<St, Ev>>;
 type Expected<St, Ev> = &'static [(St, Ev, Option<Guard>, St)];
 
-/// Every edge in the data model's session diagram, in its order.
+/// Every edge in the data model's session diagram, in its order, then the decided ones.
 const SESSION_EDGES: Expected<S, SE> = &[
     (S::Starting, SE::Launched, None, S::Running),
     (S::Running, SE::IdleMatched, None, S::Idle),
@@ -41,14 +41,25 @@ const SESSION_EDGES: Expected<S, SE> = &[
     (S::Stopped, SE::Unassign, None, S::Closed),
     (S::Stopped, SE::ArchiveTask, None, S::Closed),
     (S::Completed, SE::ArchiveTask, None, S::Closed),
+    // Not in the diagram; decided with Ismail on 2026-12-13.
+    (S::Starting, SE::Crash, None, S::Failed),
+    (S::Starting, SE::Interrupt, None, S::Interrupted),
+    (S::Idle, SE::Crash, None, S::Failed),
+    (S::WaitingApproval, SE::Crash, None, S::Failed),
+    (S::WaitingApproval, SE::Stop, None, S::Stopped),
+    (S::Failed, SE::Unassign, None, S::Closed),
+    (S::Failed, SE::ArchiveTask, None, S::Closed),
+    (S::Interrupted, SE::Unassign, None, S::Closed),
+    (S::Interrupted, SE::ArchiveTask, None, S::Closed),
 ];
 
-/// The task workflow stages. Edges marked "inferred" are not stated in the doc (see PROGRESS.md).
+/// The task workflow stages. Edges marked "decided" are not stated in the doc; Ismail agreed
+/// them on 2026-12-13 (PROGRESS.md, Decisions).
 const TASK_EDGES: Expected<T, TE> = &[
     // Intake.
     (T::Backlog, TE::Clarify, None, T::Clarifying),
     (T::Backlog, TE::Queue, None, T::Todo),
-    (T::Clarifying, TE::ClarificationAnswered, None, T::Backlog), // inferred
+    (T::Clarifying, TE::ClarificationAnswered, None, T::Backlog), // decided
     // Planning and assignment.
     (T::Todo, TE::Plan, Some(Guard::DependenciesDone), T::Planned),
     (T::Planned, TE::Start, None, T::InProgress),
@@ -96,13 +107,26 @@ const TASK_EDGES: Expected<T, TE> = &[
     (T::AwaitingApproval, TE::RequestChanges, None, T::InProgress),
     (T::AwaitingApproval, TE::Reject, None, T::Cancelled),
     (T::Merging, TE::Merged, None, T::Done),
+    (T::Merging, TE::MergeFailed, None, T::Blocked), // decided
     // Ways out of blocked, done and cancelled.
-    (T::Blocked, TE::Unblock, None, T::InProgress), // inferred
-    (T::Done, TE::Archive, None, T::Archived),      // inferred
-    (T::Cancelled, TE::Archive, None, T::Archived), // inferred
+    (T::Blocked, TE::Unblock, None, T::InProgress), // decided
+    (T::Done, TE::Archive, None, T::Archived),      // decided
+    (T::Cancelled, TE::Archive, None, T::Archived), // decided
+    // Cancelling before the end, all decided.
+    (T::Backlog, TE::Cancel, None, T::Cancelled),
+    (T::Clarifying, TE::Cancel, None, T::Cancelled),
+    (T::Todo, TE::Cancel, None, T::Cancelled),
+    (T::Planned, TE::Cancel, None, T::Cancelled),
+    (T::InProgress, TE::Cancel, None, T::Cancelled),
+    (T::Testing, TE::Cancel, None, T::Cancelled),
+    (T::InReview, TE::Cancel, None, T::Cancelled),
+    (T::AwaitingApproval, TE::Cancel, None, T::Cancelled),
+    (T::Merging, TE::Cancel, None, T::Cancelled),
+    (T::Blocked, TE::Cancel, None, T::Cancelled),
 ];
 
-/// Work item moves. Edges marked "inferred" are not stated in the doc (see PROGRESS.md).
+/// Work item moves. Edges marked "decided" are not stated in the doc; Ismail agreed them on
+/// 2026-12-13 (PROGRESS.md, Decisions).
 const WORK_ITEM_EDGES: Expected<W, WE> = &[
     (
         W::Todo,
@@ -124,12 +148,12 @@ const WORK_ITEM_EDGES: Expected<W, WE> = &[
         Some(Guard::RetriesAtLimit),
         W::Todo,
     ),
-    (W::InProgress, WE::Block, None, W::Blocked), // inferred
-    (W::Blocked, WE::Unblock, None, W::InProgress), // inferred
-    (W::Todo, WE::Cancel, None, W::Cancelled),    // inferred
-    (W::InProgress, WE::Cancel, None, W::Cancelled), // inferred
-    (W::Blocked, WE::Cancel, None, W::Cancelled), // inferred
-    (W::Failed, WE::Cancel, None, W::Cancelled),  // inferred
+    (W::InProgress, WE::Block, None, W::Blocked), // decided
+    (W::Blocked, WE::Unblock, None, W::InProgress), // decided
+    (W::Todo, WE::Cancel, None, W::Cancelled),    // decided
+    (W::InProgress, WE::Cancel, None, W::Cancelled), // decided
+    (W::Blocked, WE::Cancel, None, W::Cancelled), // decided
+    (W::Failed, WE::Cancel, None, W::Cancelled),  // decided
 ];
 
 /// The session diagram exactly as the data model draws it.
@@ -315,7 +339,12 @@ fn session_table_is_exactly_the_diagram() {
     check_shape(&session::TABLE, S::ALL);
     assert_eq!(session::TABLE.initial, S::Starting);
     assert_eq!(session::TABLE.terminal, &[S::Closed]);
-    assert!(session::TABLE.edges.iter().all(|e| e.basis == Basis::Doc));
+    let doc_edges = session::TABLE
+        .edges
+        .iter()
+        .filter(|e| e.basis == Basis::Doc)
+        .count();
+    assert_eq!(doc_edges, 22, "every diagram edge is marked doc");
 }
 
 #[test]
@@ -335,29 +364,43 @@ fn work_item_table_is_exactly_the_list() {
 }
 
 #[test]
-fn inferred_edges_are_marked() {
-    let task_inferred: Vec<_> = task::TABLE
+fn decided_edges_are_marked() {
+    let task_decided: Vec<(String, String)> = task::TABLE
         .edges
         .iter()
-        .filter(|e| e.basis == Basis::Inferred)
+        .filter(|e| e.basis == Basis::Decided)
         .map(|e| (e.from.to_string(), e.to.to_string()))
         .collect();
+    assert_eq!(task_decided.len(), 15);
     assert_eq!(
-        task_inferred,
+        task_decided[..5],
         [
             ("clarifying", "backlog"),
+            ("merging", "blocked"),
             ("blocked", "in_progress"),
             ("done", "archived"),
-            ("cancelled", "archived")
+            ("cancelled", "archived"),
         ]
         .map(|(a, b)| (a.to_owned(), b.to_owned()))
     );
-    let work_item_inferred = work_item::TABLE
-        .edges
-        .iter()
-        .filter(|e| e.basis == Basis::Inferred)
-        .count();
-    assert_eq!(work_item_inferred, 6);
+    assert!(task_decided[5..].iter().all(|(_, to)| to == "cancelled"));
+    let decided = |basis: Basis| basis == Basis::Decided;
+    assert_eq!(
+        work_item::TABLE
+            .edges
+            .iter()
+            .filter(|e| decided(e.basis))
+            .count(),
+        6
+    );
+    assert_eq!(
+        session::TABLE
+            .edges
+            .iter()
+            .filter(|e| decided(e.basis))
+            .count(),
+        9
+    );
 }
 
 #[test]
@@ -398,7 +441,13 @@ fn errors_are_typed_and_readable() {
 
 #[test]
 fn session_mermaid_matches_the_doc() {
-    assert_eq!(session::TABLE.mermaid(), DOC_SESSION_DIAGRAM);
+    let doc_only: String = session::TABLE
+        .mermaid()
+        .lines()
+        .filter(|line| !line.ends_with(" (added)"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    assert_eq!(doc_only, DOC_SESSION_DIAGRAM);
 }
 
 /// docs/state-machines.md is generated from the tables. Run with `TAKO_BLESS=1` to rewrite it.
@@ -421,8 +470,8 @@ fn docs_markdown() -> String {
         "# State machines\n\n\
          Generated from `crates/tako-core/src/machine/` by the `docs_match_the_tables` test \
          (`TAKO_BLESS=1 cargo nextest run -p tako-core` rewrites this file). Statuses change only \
-         through these tables. Guards are in brackets. Edges marked \"inferred\" are not stated \
-         in the data model and wait for confirmation (PROGRESS.md, Open questions).\n",
+         through these tables. Guards are in brackets. Edges marked \"(added)\" are not in the \
+         data model; Ismail agreed them on 2026-12-13 (PROGRESS.md, Decisions).\n",
     );
     section(&mut out, "Task", &task::TABLE);
     section(&mut out, "Work item", &work_item::TABLE);
@@ -440,7 +489,7 @@ fn section<St: Symbol, Ev: Symbol>(out: &mut String, title: &str, table: &Table<
         let guard = e.guard.map_or_else(|| "-".to_owned(), |g| g.to_string());
         let basis = match e.basis {
             Basis::Doc => "doc",
-            Basis::Inferred => "inferred",
+            Basis::Decided => "added",
         };
         out.push_str(&format!(
             "| {} | {} | {guard} | {} | {basis} |\n",

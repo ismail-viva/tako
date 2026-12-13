@@ -1,7 +1,8 @@
 //! Work item statuses, from the data model's workflow text and the `tako work` commands.
 //!
 //! The doc states start, done, fail, retry and reassign. How an item becomes `blocked` or
-//! `cancelled` is not stated; those six edges carry [`Basis::Inferred`] until confirmed.
+//! `cancelled` is not stated; those six edges were decided with Ismail and carry
+//! [`Basis::Decided`].
 
 use super::{Basis, Edge, Guard, Guards, Table, TransitionError, events};
 use crate::status::WorkItemStatus::{self, Blocked, Cancelled, Done, Failed, InProgress, Todo};
@@ -45,7 +46,7 @@ const fn edge(
     }
 }
 
-const fn inferred(
+const fn decided(
     from: WorkItemStatus,
     event: WorkItemEvent,
     to: WorkItemStatus,
@@ -57,7 +58,7 @@ const fn inferred(
         guard: None,
         to,
         label,
-        basis: Basis::Inferred,
+        basis: Basis::Decided,
     }
 }
 
@@ -101,12 +102,12 @@ pub static TABLE: Table<WorkItemStatus, WorkItemEvent> = Table {
             Todo,
             "reassigned to another agent",
         ),
-        inferred(InProgress, E::Block, Blocked, "agent is blocked"),
-        inferred(Blocked, E::Unblock, InProgress, "blocker answered"),
-        inferred(Todo, E::Cancel, Cancelled, CANCEL),
-        inferred(InProgress, E::Cancel, Cancelled, CANCEL),
-        inferred(Blocked, E::Cancel, Cancelled, CANCEL),
-        inferred(Failed, E::Cancel, Cancelled, CANCEL),
+        decided(InProgress, E::Block, Blocked, "agent is blocked"),
+        decided(Blocked, E::Unblock, InProgress, "blocker answered"),
+        decided(Todo, E::Cancel, Cancelled, CANCEL),
+        decided(InProgress, E::Cancel, Cancelled, CANCEL),
+        decided(Blocked, E::Cancel, Cancelled, CANCEL),
+        decided(Failed, E::Cancel, Cancelled, CANCEL),
     ],
 };
 

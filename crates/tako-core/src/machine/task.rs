@@ -1,7 +1,8 @@
 //! Task statuses: the workflow stages in the data model's "Workflow" text.
 //!
-//! Four edges are inferred (the doc does not say how a task leaves `clarifying` or `blocked`, or
-//! how it reaches `archived`); they carry [`Basis::Inferred`] until confirmed.
+//! The doc does not say how a task leaves `clarifying` or `blocked`, how it reaches `archived`,
+//! how it is cancelled before approval, or what happens when a merge fails. Those edges were
+//! decided with Ismail and carry [`Basis::Decided`].
 
 use super::{Basis, Edge, Guard, Guards, Table, TransitionError, events};
 use crate::status::TaskStatus::{
@@ -40,8 +41,12 @@ events! {
         Reject => "reject",
         /// Every task branch merged and final verification passed.
         Merged => "merged",
+        /// A merge conflicted or final verification failed; a blocker approval is opened.
+        MergeFailed => "merge_failed",
         /// You answered the blocker.
         Unblock => "unblock",
+        /// You cancelled the task.
+        Cancel => "cancel",
         /// You archived the task.
         Archive => "archive",
     }
@@ -64,7 +69,7 @@ const fn edge(
     }
 }
 
-const fn inferred(
+const fn decided(
     from: TaskStatus,
     event: TaskEvent,
     to: TaskStatus,
@@ -76,11 +81,12 @@ const fn inferred(
         guard: None,
         to,
         label,
-        basis: Basis::Inferred,
+        basis: Basis::Decided,
     }
 }
 
 const QA_FAILED: &str = "a check failed, fix items created";
+const CANCEL: &str = "you cancel the task";
 const QA_LIMIT: &str = "a check failed after max_qa_iterations";
 
 use TaskEvent as E;
@@ -107,7 +113,7 @@ pub static TABLE: Table<TaskStatus, TaskEvent> = Table {
             Todo,
             "intake done, joins the queue",
         ),
-        inferred(
+        decided(
             Clarifying,
             E::ClarificationAnswered,
             Backlog,
@@ -202,10 +208,27 @@ pub static TABLE: Table<TaskStatus, TaskEvent> = Table {
             Done,
             "branches merged, final verification passed",
         ),
+        decided(
+            Merging,
+            E::MergeFailed,
+            Blocked,
+            "merge or final verification failed",
+        ),
         // Ways out of blocked, done and cancelled.
-        inferred(Blocked, E::Unblock, InProgress, "you answer the blocker"),
-        inferred(Done, E::Archive, Archived, "you archive the task"),
-        inferred(Cancelled, E::Archive, Archived, "you archive the task"),
+        decided(Blocked, E::Unblock, InProgress, "you answer the blocker"),
+        decided(Done, E::Archive, Archived, "you archive the task"),
+        decided(Cancelled, E::Archive, Archived, "you archive the task"),
+        // Cancelling before the end.
+        decided(Backlog, E::Cancel, Cancelled, CANCEL),
+        decided(Clarifying, E::Cancel, Cancelled, CANCEL),
+        decided(Todo, E::Cancel, Cancelled, CANCEL),
+        decided(Planned, E::Cancel, Cancelled, CANCEL),
+        decided(InProgress, E::Cancel, Cancelled, CANCEL),
+        decided(Testing, E::Cancel, Cancelled, CANCEL),
+        decided(InReview, E::Cancel, Cancelled, CANCEL),
+        decided(AwaitingApproval, E::Cancel, Cancelled, CANCEL),
+        decided(Merging, E::Cancel, Cancelled, CANCEL),
+        decided(Blocked, E::Cancel, Cancelled, CANCEL),
     ],
 };
 

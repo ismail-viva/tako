@@ -1,4 +1,8 @@
-//! Agent session statuses: exactly the data model's "Session lifecycle and resume" diagram.
+//! Agent session statuses: the data model's "Session lifecycle and resume" diagram, plus seven
+//! edges its lifecycle text implies but the diagram leaves out (decided with Ismail, marked
+//! [`Basis::Decided`]): a launch error or shutdown while starting, a lost heartbeat while idle or
+//! waiting for approval, stopping while waiting for approval, and closing a failed or interrupted
+//! session.
 
 use super::{Basis, Edge, Guards, Table, TransitionError, events};
 use crate::status::SessionStatus::{
@@ -22,7 +26,7 @@ events! {
         Submitted => "submitted",
         /// You stop the session, or its process exits.
         Stop => "stop",
-        /// The process crashes or fails to launch.
+        /// The process crashes, fails to launch, or stops heartbeating with no process left.
         Crash => "crash",
         /// A reboot or daemon shutdown.
         Interrupt => "interrupt",
@@ -55,6 +59,22 @@ const fn edge(
     }
 }
 
+const fn decided(
+    from: SessionStatus,
+    event: SessionEvent,
+    to: SessionStatus,
+    label: &'static str,
+) -> Edge<SessionStatus, SessionEvent> {
+    Edge {
+        from,
+        event,
+        guard: None,
+        to,
+        label,
+        basis: Basis::Decided,
+    }
+}
+
 const LAUNCHED: &str = "launch_cmd or resume_cmd runs";
 const SUBMITTED: &str = "tako done or approval submitted";
 const STOP: &str = "you stop it, or it exits";
@@ -65,7 +85,7 @@ const UNASSIGN_OR_ARCHIVE: &str = "you unassign the agent or archive the task";
 
 use SessionEvent as E;
 
-/// The session table, in the diagram's order.
+/// The session table: the diagram's edges in its order, then the decided ones.
 pub static TABLE: Table<SessionStatus, SessionEvent> = Table {
     name: "session",
     initial: Starting,
@@ -109,6 +129,20 @@ pub static TABLE: Table<SessionStatus, SessionEvent> = Table {
         edge(Stopped, E::Unassign, Closed, UNASSIGN_OR_ARCHIVE),
         edge(Stopped, E::ArchiveTask, Closed, UNASSIGN_OR_ARCHIVE),
         edge(Completed, E::ArchiveTask, Closed, "you archive the task"),
+        decided(Starting, E::Crash, Failed, "launch error"),
+        decided(Starting, E::Interrupt, Interrupted, INTERRUPT),
+        decided(Idle, E::Crash, Failed, "no heartbeat and no process"),
+        decided(
+            WaitingApproval,
+            E::Crash,
+            Failed,
+            "crash, or no heartbeat and no process",
+        ),
+        decided(WaitingApproval, E::Stop, Stopped, STOP),
+        decided(Failed, E::Unassign, Closed, UNASSIGN_OR_ARCHIVE),
+        decided(Failed, E::ArchiveTask, Closed, UNASSIGN_OR_ARCHIVE),
+        decided(Interrupted, E::Unassign, Closed, UNASSIGN_OR_ARCHIVE),
+        decided(Interrupted, E::ArchiveTask, Closed, UNASSIGN_OR_ARCHIVE),
     ],
 };
 
@@ -116,7 +150,7 @@ pub static TABLE: Table<SessionStatus, SessionEvent> = Table {
 ///
 /// # Errors
 ///
-/// A [`TransitionError`] when the session diagram has no such move.
+/// A [`TransitionError`] when the session table has no such move.
 pub fn transition(
     from: SessionStatus,
     event: SessionEvent,

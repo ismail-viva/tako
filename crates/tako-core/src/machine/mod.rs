@@ -103,9 +103,9 @@ impl fmt::Display for Guard {
 pub enum Basis {
     /// Stated in the data model's workflow text or session diagram.
     Doc,
-    /// Not stated; added so a status is not a dead end. Each one is an open question in
-    /// PROGRESS.md until confirmed.
-    Inferred,
+    /// Not stated in the data model; decided with Ismail on 2026-12-13 so no status is a dead
+    /// end (PROGRESS.md, Decisions).
+    Decided,
 }
 
 /// One allowed move: from `from` on `event`, if `guard` holds, to `to`.
@@ -193,7 +193,8 @@ impl<S: Symbol, E: Symbol> Table<S, E> {
     }
 
     /// The table as a Mermaid state diagram, one line per distinct (from, to, words), in table
-    /// order. A guard is added to the words in brackets and an inferred edge is marked.
+    /// order. A guard is added to the words in brackets and an edge not in the data model is
+    /// marked "(added)".
     #[must_use]
     pub fn mermaid(&self) -> String {
         let mut out = String::from("stateDiagram-v2\n");
@@ -207,8 +208,8 @@ impl<S: Symbol, E: Symbol> Table<S, E> {
             if let Some(guard) = edge.guard {
                 words.push_str(&format!(" [{guard}]"));
             }
-            if edge.basis == Basis::Inferred {
-                words.push_str(" (inferred)");
+            if edge.basis == Basis::Decided {
+                words.push_str(" (added)");
             }
             let line = format!("    {} --> {}: {words}\n", edge.from, edge.to);
             if !seen.contains(&line) {

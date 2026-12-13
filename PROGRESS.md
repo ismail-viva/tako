@@ -2,16 +2,16 @@
 
 Plan: docs/PLAN.md  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
 
-Overall: 4 of 57 steps (7%) · Phase 1: Core model, 1 of 7 done
+Overall: 5 of 57 steps (9%) · Phase 1: Core model, 2 of 7 done
 
 ## Current
 
-Step: 1.2 State machines
-Status: built and green, waiting on Ismail's answers about edges the data model doesn't state (Open questions, "State machine edges"). Close 1.2 once they are settled: apply the answers in crates/tako-core/src/machine/, update the expected lists in crates/tako-core/tests/machines.rs, run `TAKO_BLESS=1 cargo nextest run -p tako-core` to regenerate docs/state-machines.md, then `cargo xtask ci`.
+Step: 1.3 DB foundation and config tables
+Status: not started
 Branch: main (Ismail: push everything to main)
 Resume note: -
 
-Next action: get Ismail's answers on the 1.2 edges and close 1.2, then run step 1.3 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): a new session only when the last one is above 50% context; under 50% the same session takes the step; compact at 40%. Before phase 3, add the Mac measurements to docs/adr/0002-stack.md (see Open questions). Prompt:
+Next action: run step 1.3 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): a new session only when the last one is above 50% context; under 50% the same session takes the step; compact at 40%. Before phase 3, add the Mac measurements to docs/adr/0002-stack.md (see Open questions). Prompt:
 
 > Tako step 1.3. Read CLAUDE.md, PROGRESS.md and step 1.3 in docs/PLAN.md (if docs/PLAN.md is not in the repo yet, read step 1.3 in the Claude Doc "Tako build plan"), plus the Tables section of the Claude Doc "Tako data model and agent flow" for project, workspace, agent, cli_adapter, project_role_default, work_mode, prompt_template, setting, keybinding and theme (docs/data-model.md is not in the repo; the repo is public). Gate: 1.2 is checked and `cargo xtask ci` passes on a clean checkout. Build tako-db: rusqlite with bundled SQLite and FTS5; open with WAL, foreign keys on and a busy timeout; forward-only numbered migrations; shared conventions (ULID id from tako-core, created_at, updated_at kept by a trigger); the 10 config tables with CHECKs generated from tako-core's `status::ENUMS` (`EnumInfo::sql_check`) and every unique key and FK rule (restrict, cascade, set null) in the doc; repository functions to insert, get, list and update each. Files: crates/tako-db/src/{conn,migrate}.rs, crates/tako-db/migrations/0001_config.sql, crates/tako-db/src/repo/*.rs. Write tests first: migrate from zero on a temp file; unique and CHECK violations rejected; FK restrict, cascade and set null each tested; the updated_at trigger. Any new dependency (rusqlite) must pass `cargo deny check`. Done when a fresh database migrates and every constraint in the doc for these tables is enforced. Run `cargo xtask ci`, commit and push to main, confirm CI green on macOS, Linux and Windows, update PROGRESS.md and report with the session's context %.
 
@@ -24,7 +24,7 @@ Next action: get Ismail's answers on the 1.2 edges and close 1.2, then run step 
 
 ### Phase 1: Core model
 - [x] 1.1 Core types — e22baa8 — 2026-12-13
-- [~] 1.2 State machines (built and green; waiting on answers about unstated edges)
+- [x] 1.2 State machines — 4cfd86c — 2026-12-13
 - [ ] 1.3 DB foundation and config tables
 - [ ] 1.4 Work tables
 - [ ] 1.5 Session, messaging and log tables
@@ -100,9 +100,9 @@ Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
 
-### 1.2 State machines - 2026-12-13 - built, not closed (edge questions open) - tag not pushed (see Open questions)
+### 1.2 State machines - 2026-12-13 - commits 4cfd86c and the "add agreed edges" commit after it - tag not pushed (see Open questions)
 Verified: `cargo xtask ci` green locally; CI run in the step report. Tests (crates/tako-core/tests/machines.rs, 15): an expected edge list per machine written by hand from the data model; one assertion per allowed edge with its guard met, and a refusal with the guard unmet; an exhaustive check of every (status, event, guard facts) triple against the list, both ways, so a table can't miss an edge or hold an extra one; every status reachable and only terminal statuses without a way out; proptest random event sequences (256 cases x up to 200 events per machine) only ever land on a table edge, errors leave the state as it was, terminal statuses are never left, and `closed` refuses every event; the generated session Mermaid equals the data model's diagram character for character; docs/state-machines.md equals the generated docs. Negative check: adding one extra session edge failed three tests.
-Notes: `tako_core::machine` has a generic `Table` (from, event, guard, to, words, basis) with `transition`, `is_terminal` and `mermaid`; `task`, `work_item` and `session` each define an event enum, a `TABLE` and `transition(from, event, &Guards)`. `TransitionError` is `NoEdge` or `GuardFailed` (with the guard). Guards are facts the caller looks up: dependencies_done, required_checks_passed, iteration_at_limit, retries_at_limit (all false by default, the cautious reading). Session is exactly the diagram (22 edges, all doc). Task has 20 edges, 4 inferred; work item 11, 6 inferred; inferred edges carry `Basis::Inferred` and are marked in docs/state-machines.md. No new dependencies.
+Notes: `tako_core::machine` has a generic `Table` (from, event, guard, to, words, basis) with `transition`, `is_terminal` and `mermaid`; `task`, `work_item` and `session` each define an event enum, a `TABLE` and `transition(from, event, &Guards)`. `TransitionError` is `NoEdge` or `GuardFailed` (with the guard). Guards are facts the caller looks up: dependencies_done, required_checks_passed, iteration_at_limit, retries_at_limit (all false by default, the cautious reading). Closed after Ismail said "Keep my picks" (2026-12-13): the edges the data model leaves out are `Basis::Decided` and marked "(added)" in docs/state-machines.md. Session: the diagram's 22 edges plus 9 decided (31); the doc's diagram is checked against the doc edges. Task: 31 edges, 15 decided (new events merge_failed and cancel). Work item: 11 edges, 6 decided. No new dependencies.
 
 ### 1.1 Core types - 2026-12-13 - commit e22baa8 - tag not pushed (see Open questions)
 Verified: `cargo xtask ci` green locally (first full local run: cargo-nextest, cargo-deny and GPUI's Linux libraries now installed on the build machine) and in CI on macOS, Linux and Windows: https://github.com/ismail-viva/tako/actions/runs/49097285072 (e22baa8 on the session branch, then pushed to main). "Done when": a test holds every status and kind column copied from the data model doc (38 columns) and checks each maps to exactly one enum with exactly the doc's values in order; every enum round-trips through as_str, Display and FromStr; proptests round-trip workspace and project-level handles, any parsed handle prints back unchanged, and ids round-trip.
@@ -134,6 +134,7 @@ Notes: 13 empty crates plus xtask; binaries are takod (tako-daemon), tako (tako-
 - 2026-12-13 (0.3): Ismail changed the session rule: "Create new session if the context window is more then 50%. Use the same session if that session context window is below 50%. Compact on 40%." CLAUDE.md and the plan Doc were updated to match in 1.1 (the 60% cap is gone).
 - 2026-12-13 (1.2): Session table is exactly the data model's diagram, even where the lifecycle text implies more (see Open questions). Guards are passed in as facts (`Guards`), never looked up by tako-core; limits are stored as "at limit" so the default is cautious. When two edges share a status and event, the first whose guard holds is taken (QA failure: back to in_progress under the iteration limit, blocked at it). Retry needs retries under the limit; reassign needs retries at the limit. auto_merge goes in_review -> merging, skipping awaiting_approval.
 - 2026-12-13 (1.2): docs/state-machines.md is generated by a test (`TAKO_BLESS=1 cargo nextest run -p tako-core` rewrites it) instead of adding insta; insta can come in with the parser steps.
+- 2026-12-13 (1.2): Ismail: "Keep my picks" for the edges the data model leaves out. Task: clarifying -> backlog when the clarification is answered; blocked -> in_progress when the blocker is answered; done and cancelled -> archived; cancel from every status but done, cancelled and archived; merging -> blocked when a merge or final verification fails; an agent's blocker does not move the task (no in_progress -> blocked). Work item: blocked means the agent raised a blocker (in_progress <-> blocked), dependencies keep an item in todo; cancel from todo, in_progress, blocked and failed. Session: starting -> failed (launch error) and -> interrupted (shutdown); idle and waiting_approval -> failed (lost heartbeat); waiting_approval -> stopped; failed and interrupted -> closed on unassign or archive. These are not in the data model Doc yet.
 - 2026-12-13 (1.1): Character rules the data model doesn't spell out, chosen so handles split unambiguously: code names and workspace short codes are a lower-case letter then lower-case letters, digits, '-' or '_' (at most 32 and 16); key prefixes are an upper-case letter then upper-case letters or digits (at most 10); task numbers are 1 or more with no leading zeros. Parsing is exact (no case folding).
 - 2026-12-13 (1.1): agent.role is an enum (developer, tester, reviewer, planner, designer, custom), separate from project_role_default.role (planner, lead, developer, tester, reviewer) and task_workspace_agent.role (developer, tester, reviewer, lead), because the doc lists a different set for each column.
 - 2026-12-13 (1.1): A handle always has a task key. A planner session with no task has no handle form in the data model yet; raise it if 5.1 needs one.
@@ -148,19 +149,6 @@ Notes: 13 empty crates plus xtask; binaries are takod (tako-daemon), tako (tako-
 - Step tags: pushing the `step-0.1` tag from the build session was refused with HTTP 403, so no step tags are on the remote yet. Ismail can push tags himself or say to drop them; until then, sessions skip tagging and note it here.
 - Mac numbers for ADR 0002 (needed before phase 3): run `cargo run --release -p stack-spike -- --cold-start 10` and `-- --bench` on Ismail's Mac (window in front; built-in display and a 60 Hz display if available), plus the manual checks listed in the ADR, and add the results to docs/adr/0002-stack.md. Windows numbers come from the spike workflow only until someone runs it on a Windows laptop.
 - Possible budget misses, raised before phase 3: (1) cold start p50 was 425 to 604 ms on the macOS CI runner (budget 400 ms; Linux and Windows were 74 to 147 ms); (2) key to frame p95 was 17 to 18.5 ms on the macOS and Windows runners and 15 to 17 ms on the Linux VM (budget 16 ms; draw time is about 1 ms, so it is frame pacing). Runners are VMs without a real GPU. If the Mac numbers confirm either, Ismail decides whether to change the budget or plan the work before step 3.1.
-- State machine edges (1.2), waiting on Ismail. The tables hold my picks, marked inferred where the doc is silent; each needs a yes or a change:
-  - Task T1: after a clarification is answered, clarifying -> backlog (intake goes on, can ask again or queue). Alternative: clarifying -> todo.
-  - Task T2: blocked -> in_progress when you answer the blocker. Alternative: back to the stage it was blocked in (testing or in_review).
-  - Task T3: done -> archived and cancelled -> archived. Nothing else reaches archived.
-  - Task T4 (missing, not added): no way to cancel a task before approval; only reject (awaiting_approval -> cancelled) exists. Proposal: cancel from every status but done, cancelled and archived.
-  - Task T5 (missing, not added): no way out of merging when a merge conflicts or final verification fails. Proposal: merging -> blocked with a blocker approval.
-  - Task T6: auto_merge goes in_review -> merging (skips awaiting_approval). Alternative: awaiting_approval -> merging approved automatically.
-  - Task T7 (missing, not added): `tako approval blocker` exists for agents, but the workflow only blocks a task at the QA limit. Should in_progress -> blocked exist?
-  - Work item W1: blocked means the agent raised a blocker (in_progress -> blocked -> in_progress); waiting on dependencies stays todo, and start needs dependencies done. Alternative: items wait on dependencies in blocked (todo -> blocked -> todo), as the CSV example's "unblocks Orion's item" suggests.
-  - Work item W2: cancel from todo, in_progress, blocked and failed.
-  - Session S1 (missing, not added): the diagram has no edges out of starting except launched, but the lifecycle text says a launch error fails a session and a shutdown interrupts starting sessions. Proposal: starting -> failed and starting -> interrupted.
-  - Session S2 (missing, not added): waiting_approval can't stop, exit or fail, and the heartbeat rule ("no heartbeat for 30 s and no process means failed") isn't limited to running. Proposal: idle and waiting_approval -> failed, waiting_approval -> stopped.
-  - Session S3 (missing, not added): failed and interrupted sessions can't reach closed, so unassigning the agent or archiving the task leaves them open. Proposal: failed and interrupted -> closed on unassign or archive.
 - License: crates are `publish = false` with no license field; deny.toml ignores private crates. Choose a license before 8.5.
 
 ## Follow-ups and known issues
