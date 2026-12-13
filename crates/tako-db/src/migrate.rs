@@ -23,11 +23,18 @@ pub struct Migration {
 }
 
 /// Every migration, oldest first.
-pub const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    name: "config",
-    sql: include_str!("../migrations/0001_config.sql"),
-}];
+pub const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "config",
+        sql: include_str!("../migrations/0001_config.sql"),
+    },
+    Migration {
+        version: 2,
+        name: "work",
+        sql: include_str!("../migrations/0002_work.sql"),
+    },
+];
 
 /// The current time in unix ms, as SQL.
 const NOW_SQL: &str = "CAST(unixepoch('subsec') * 1000 AS INTEGER)";

@@ -17,18 +17,22 @@ use std::str::FromStr;
 
 use rusqlite::types::{Type, Value};
 use rusqlite::{Connection, OptionalExtension, Row as SqlRow, params_from_iter};
-use tako_core::{CodeName, KeyPrefix, ShortCode, UnixMs, ids, status};
+use tako_core::{CodeName, KeyPrefix, ShortCode, TaskKey, UnixMs, ids, status};
 
 use crate::DbError;
 
 pub mod agent;
+pub mod approval;
+pub mod check_run;
 pub mod cli_adapter;
 pub mod keybinding;
 pub mod project;
 pub mod project_role_default;
 pub mod prompt_template;
 pub mod setting;
+pub mod task;
 pub mod theme;
+pub mod work_item;
 pub mod work_mode;
 pub mod workspace;
 
@@ -279,6 +283,15 @@ text_columns!(
     ids::SettingId,
     ids::KeybindingId,
     ids::ThemeId,
+    ids::TaskId,
+    ids::TaskDependencyId,
+    ids::TaskNoteId,
+    ids::TaskWorkspaceId,
+    ids::AssignmentId,
+    ids::WorkItemId,
+    ids::WorkItemDependencyId,
+    ids::CheckRunId,
+    ids::ApprovalId,
     status::ProjectStatus,
     status::WorkspaceStatus,
     status::AgentRole,
@@ -291,10 +304,79 @@ text_columns!(
     status::SettingScope,
     status::KeyContext,
     status::ThemeBase,
+    status::TaskStatus,
+    status::TaskNoteKind,
+    status::TaskWorkspaceStatus,
+    status::AssignmentRole,
+    status::UnassignedReason,
+    status::WorkItemKind,
+    status::WorkItemStatus,
+    status::CheckKind,
+    status::CheckStatus,
+    status::ApprovalType,
+    status::ApprovalStatus,
     CodeName,
     ShortCode,
     KeyPrefix,
+    TaskKey,
 );
+
+/// Runs `f` as one write: in a new `BEGIN IMMEDIATE` transaction when `conn` has none open (so
+/// it holds the write lock from its first read, and concurrent writers wait on the busy timeout
+/// instead of failing), or in a savepoint inside the caller's transaction. Everything `f` did is
+/// rolled back when it fails.
+///
+/// # Errors
+///
+/// What `f` returned, or [`DbError::Sqlite`] when the transaction can't start or commit.
+pub fn write<T>(
+    conn: &Connection,
+    f: impl FnOnce(&Connection) -> Result<T, DbError>,
+) -> Result<T, DbError> {
+    let (begin, commit, rollback) = if conn.is_autocommit() {
+        ("BEGIN IMMEDIATE", "COMMIT", "ROLLBACK")
+    } else {
+        (
+            "SAVEPOINT tako_write",
+            "RELEASE tako_write",
+            "ROLLBACK TO tako_write; RELEASE tako_write",
+        )
+    };
+    conn.execute_batch(begin)?;
+    let done = f(conn).and_then(|value| {
+        conn.execute_batch(commit)?;
+        Ok(value)
+    });
+    if done.is_err() {
+        // The first error is the one worth reporting; a failed rollback leaves the connection
+        // as SQLite left it.
+        let _rolled_back = conn.execute_batch(rollback);
+    }
+    done
+}
+
+/// Whether a dependency edge `from -> to` in `table` (rows of `from_column` depending on
+/// `to_column`) would close a cycle: true when `from == to` or `to` already depends, directly or
+/// through other rows, on `from`.
+pub(crate) fn closes_cycle(
+    conn: &Connection,
+    table: &str,
+    from_column: &str,
+    to_column: &str,
+    from: &str,
+    to: &str,
+) -> Result<bool, DbError> {
+    if from == to {
+        return Ok(true);
+    }
+    let sql = format!(
+        "WITH RECURSIVE reach(id) AS ( \
+             SELECT ?1 \
+             UNION SELECT d.{to_column} FROM {table} d JOIN reach r ON d.{from_column} = r.id \
+         ) SELECT EXISTS (SELECT 1 FROM reach WHERE id = ?2)"
+    );
+    Ok(conn.query_row(&sql, [to, from], |row| row.get(0))?)
+}
 
 fn conversion<E: StdError + Send + Sync + 'static>(idx: usize, e: E) -> rusqlite::Error {
     rusqlite::Error::FromSqlConversionFailure(idx, Type::Text, Box::new(e))
@@ -309,12 +391,16 @@ where
     raw.parse().map_err(|e| conversion(idx, e))
 }
 
-/// Declares a table's data struct and its [`Row`] impl. Field names are column names.
+/// Declares a table's data struct and its [`Row`] impl. Field names are column names, except
+/// where a field gives its column as `field ("column"): Type` (for columns named like Rust
+/// keywords, such as `type`).
 macro_rules! table_row {
+    (@column $field:ident $column:literal) => { $column };
+    (@column $field:ident) => { stringify!($field) };
     (
         $(#[$meta:meta])*
         $name:ident = $table:literal, id $id:ty {
-            $( $(#[$fmeta:meta])* $field:ident: $ty:ty, )*
+            $( $(#[$fmeta:meta])* $field:ident $(($column:literal))?: $ty:ty, )*
         }
     ) => {
         $(#[$meta])*
@@ -325,7 +411,8 @@ macro_rules! table_row {
 
         impl $crate::repo::Row for $name {
             const TABLE: &'static str = $table;
-            const COLUMNS: &'static [&'static str] = &[$(stringify!($field)),*];
+            const COLUMNS: &'static [&'static str] =
+                &[$( $crate::repo::table_row!(@column $field $($column)?) ),*];
             type Id = $id;
 
             fn values(&self) -> Vec<rusqlite::types::Value> {

@@ -46,6 +46,25 @@ pub enum DbError {
         /// The migration's number.
         version: u32,
     },
+    /// A dependency that would make a task or work item wait on itself, directly or through
+    /// other dependencies.
+    #[error("{table}: {from} depending on {to} would close a cycle")]
+    DependencyCycle {
+        /// The dependency table.
+        table: &'static str,
+        /// The row that would wait.
+        from: String,
+        /// The row it would wait on.
+        to: String,
+    },
+    /// A row the operation needs doesn't exist.
+    #[error("{table} {id} doesn't exist")]
+    NotFound {
+        /// The table.
+        table: &'static str,
+        /// The id looked for.
+        id: String,
+    },
     /// A column name that the table doesn't have.
     #[error("{table} has no column {column}")]
     UnknownColumn {
@@ -71,6 +90,8 @@ pub enum Constraint {
     PrimaryKey,
     /// A value of the wrong type for a STRICT table's column.
     Datatype,
+    /// A rule a schema trigger enforces, such as a task key that isn't its project's next key.
+    Rule,
 }
 
 impl DbError {
@@ -96,6 +117,7 @@ impl DbError {
             {
                 Some(Constraint::ForeignKey)
             }
+            rusqlite::ffi::SQLITE_CONSTRAINT_TRIGGER => Some(Constraint::Rule),
             _ => None,
         }
     }

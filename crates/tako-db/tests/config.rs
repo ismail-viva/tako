@@ -253,7 +253,7 @@ fn a_fresh_database_migrates_from_zero() {
         migrate::current_version(conn).unwrap(),
         migrate::latest_version()
     );
-    assert_eq!(migrate::latest_version(), 1);
+    assert!(migrate::latest_version() >= 1);
 
     let journal: String = conn
         .query_row("PRAGMA journal_mode", [], |r| r.get(0))
@@ -311,10 +311,7 @@ fn a_newer_schema_is_refused() {
     conn.pragma_update(None, "user_version", 99).unwrap();
     drop(conn);
     match tako_db::open(&path) {
-        Err(DbError::NewerSchema {
-            found: 99,
-            known: 1,
-        }) => {}
+        Err(DbError::NewerSchema { found: 99, known }) if known == migrate::latest_version() => {}
         other => panic!("expected NewerSchema, got {other:?}"),
     }
 }
