@@ -1,13 +1,15 @@
 //! Agents: create, edit, retire, with capabilities and permissions checked.
 
+use std::collections::HashSet;
+
 use anyhow::{Context as _, Result, bail};
 use rusqlite::Connection;
 use serde_json::{Value, json};
-use tako_core::status::EntityType;
+use tako_core::status::{AgentStatus, EntityType};
 use tako_db::repo::{Record, agent::Agent};
 use tako_proto::setup::{CreateParams, Fields, IdParams, UpdateParams};
 
-use super::{change, done, insert, update as update_row};
+use super::{change, done, insert, read_back, update as update_row};
 use crate::command::Change;
 
 const EDIT: &[&str] = &[
@@ -58,7 +60,7 @@ const FLAGS: &[&str] = &[
 ];
 
 pub(super) fn create(c: &Connection, p: CreateParams) -> Result<(Value, Vec<Change>)> {
-    let r = checked(insert::<Agent>(c, &p.fields, CREATE)?)?;
+    let r = checked(c, insert::<Agent>(c, &p.fields, CREATE)?, &p.fields)?;
     done(&r, change(None, EntityType::Agent, "agent.created", &r))
 }
 
@@ -66,7 +68,15 @@ pub(super) fn update(c: &Connection, p: UpdateParams) -> Result<(Value, Vec<Chan
     if p.fields.get("status").and_then(Value::as_str) == Some("retired") {
         bail!("use agent.retire to retire an agent");
     }
-    let r = checked(update_row::<Agent>(c, &p.id, &p.fields, EDIT)?)?;
+    let before = update_row::<Agent>(c, &p.id, &Fields::new(), &[])?;
+    if before.data.status == AgentStatus::Retired && p.fields.contains_key("status") {
+        bail!("agent {} is retired for good", before.data.code_name);
+    }
+    let r = checked(
+        c,
+        update_row::<Agent>(c, &p.id, &p.fields, EDIT)?,
+        &p.fields,
+    )?;
     done(&r, change(None, EntityType::Agent, "agent.updated", &r))
 }
 
@@ -76,7 +86,23 @@ pub(super) fn retire(c: &Connection, p: IdParams) -> Result<(Value, Vec<Change>)
     done(&r, change(None, EntityType::Agent, "agent.retired", &r))
 }
 
-fn checked(r: Record<Agent>) -> Result<Record<Agent>> {
+/// Checks the JSON columns, and that `reports_to` names a live agent and closes no loop.
+fn checked(c: &Connection, r: Record<Agent>, fields: &Fields) -> Result<Record<Agent>> {
+    let mut seen = HashSet::from([r.id]);
+    let mut next = r.data.reports_to_agent_id;
+    while let Some(id) = next {
+        if !seen.insert(id) {
+            bail!("reports_to_agent_id would make a reporting loop");
+        }
+        let boss = read_back::<Agent>(c, id)?;
+        if seen.len() == 2
+            && fields.contains_key("reports_to_agent_id")
+            && boss.data.status == AgentStatus::Retired
+        {
+            bail!("agent {} is retired", boss.data.code_name);
+        }
+        next = boss.data.reports_to_agent_id;
+    }
     let caps: Value =
         serde_json::from_str(&r.data.capabilities_json).context("capabilities_json")?;
     if !caps

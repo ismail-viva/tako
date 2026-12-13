@@ -269,6 +269,14 @@ mod tests {
             call(
                 &s,
                 "project.create",
+                json!({"fields": {"name": "X", "key_prefix": "DONE", "status": "done"}})
+            )
+            .is_err()
+        );
+        assert!(
+            call(
+                &s,
+                "project.create",
                 json!({"fields": {"name": "X", "key_prefix": "SHOP"}})
             )
             .is_err()
@@ -351,10 +359,22 @@ mod tests {
             (r1["id"].clone(), r2["sort"].clone()),
             (r2["id"].clone(), json!(1))
         );
+        let boss = call(&s, "agent.create", json!({"fields": {"name": "Boss", "code_name": "boss", "role": "developer", "rank": 2, "cli_adapter_id": cli, "default_worktree_mode": "own", "reports_to_agent_id": aid}})).unwrap();
+        let bid = boss["id"].as_str().unwrap();
+        for to in [aid, bid] {
+            let loops = json!({"id": aid, "fields": {"reports_to_agent_id": to}});
+            assert!(call(&s, "agent.update", loops).is_err(), "{to}");
+        }
         assert_eq!(
             call(&s, "agent.retire", json!({"id": aid})).unwrap()["status"],
             "retired"
         );
+        for status in ["active", "inactive"] {
+            let back = json!({"id": aid, "fields": {"status": status}});
+            assert!(call(&s, "agent.update", back).is_err());
+        }
+        let to_retired = json!({"id": bid, "fields": {"reports_to_agent_id": aid}});
+        assert!(call(&s, "agent.update", to_retired).is_err());
 
         let t = call(
             &s,
@@ -411,7 +431,7 @@ mod tests {
                 .unwrap()
                 .query_row("SELECT count(*) FROM activity_log", [], |r| r.get(0))
                 .unwrap();
-        assert_eq!(entries, 11);
+        assert_eq!(entries, 12);
         assert!(
             dispatch(
                 &s,
