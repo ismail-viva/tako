@@ -1,0 +1,517 @@
+//! Step 1.2: the task, work item and session transition tables.
+//!
+//! The expected edges below are written out by hand from the data model ("Workflow" text and the
+//! "Session lifecycle and resume" diagram), separately from the tables in `tako_core::machine`.
+//! Each test checks every (status, event, guard facts) triple, so a table can neither miss an
+//! edge nor hold an extra one.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, missing_docs)]
+
+use proptest::prelude::*;
+use tako_core::machine::session::{self, SessionEvent as SE};
+use tako_core::machine::task::{self, TaskEvent as TE};
+use tako_core::machine::work_item::{self, WorkItemEvent as WE};
+use tako_core::machine::{Basis, Guard, Guards, Symbol, Table, TransitionError};
+use tako_core::status::{SessionStatus as S, TaskStatus as T, WorkItemStatus as W};
+
+type TransitionFn<St, Ev> = fn(St, Ev, &Guards) -> Result<St, TransitionError<St, Ev>>;
+type Expected<St, Ev> = &'static [(St, Ev, Option<Guard>, St)];
+
+/// Every edge in the data model's session diagram, in its order.
+const SESSION_EDGES: Expected<S, SE> = &[
+    (S::Starting, SE::Launched, None, S::Running),
+    (S::Running, SE::IdleMatched, None, S::Idle),
+    (S::Idle, SE::Input, None, S::Running),
+    (S::Running, SE::PermissionMatched, None, S::WaitingApproval),
+    (S::WaitingApproval, SE::ApprovalAnswered, None, S::Running),
+    (S::Running, SE::Submitted, None, S::Completed),
+    (S::Idle, SE::Submitted, None, S::Completed),
+    (S::Running, SE::Stop, None, S::Stopped),
+    (S::Idle, SE::Stop, None, S::Stopped),
+    (S::Running, SE::Crash, None, S::Failed),
+    (S::Running, SE::Interrupt, None, S::Interrupted),
+    (S::Idle, SE::Interrupt, None, S::Interrupted),
+    (S::WaitingApproval, SE::Interrupt, None, S::Interrupted),
+    (S::Interrupted, SE::DaemonStart, None, S::Starting),
+    (S::Stopped, SE::Attach, None, S::Starting),
+    (S::Completed, SE::Attach, None, S::Starting),
+    (S::Failed, SE::Attach, None, S::Starting),
+    (S::Running, SE::Clear, None, S::Closed),
+    (S::Idle, SE::Clear, None, S::Closed),
+    (S::Stopped, SE::Unassign, None, S::Closed),
+    (S::Stopped, SE::ArchiveTask, None, S::Closed),
+    (S::Completed, SE::ArchiveTask, None, S::Closed),
+];
+
+/// The task workflow stages. Edges marked "inferred" are not stated in the doc (see PROGRESS.md).
+const TASK_EDGES: Expected<T, TE> = &[
+    // Intake.
+    (T::Backlog, TE::Clarify, None, T::Clarifying),
+    (T::Backlog, TE::Queue, None, T::Todo),
+    (T::Clarifying, TE::ClarificationAnswered, None, T::Backlog), // inferred
+    // Planning and assignment.
+    (T::Todo, TE::Plan, Some(Guard::DependenciesDone), T::Planned),
+    (T::Planned, TE::Start, None, T::InProgress),
+    // Quality assurance.
+    (T::InProgress, TE::ImplementDone, None, T::Testing),
+    (T::Testing, TE::TestsPassed, None, T::InReview),
+    (
+        T::Testing,
+        TE::CheckFailed,
+        Some(Guard::IterationUnderLimit),
+        T::InProgress,
+    ),
+    (
+        T::Testing,
+        TE::CheckFailed,
+        Some(Guard::IterationAtLimit),
+        T::Blocked,
+    ),
+    (
+        T::InReview,
+        TE::CheckFailed,
+        Some(Guard::IterationUnderLimit),
+        T::InProgress,
+    ),
+    (
+        T::InReview,
+        TE::CheckFailed,
+        Some(Guard::IterationAtLimit),
+        T::Blocked,
+    ),
+    // Approval and delivery.
+    (
+        T::InReview,
+        TE::SubmitForApproval,
+        Some(Guard::RequiredChecksPassed),
+        T::AwaitingApproval,
+    ),
+    (
+        T::InReview,
+        TE::AutoMerge,
+        Some(Guard::RequiredChecksPassed),
+        T::Merging,
+    ),
+    (T::AwaitingApproval, TE::Approve, None, T::Merging),
+    (T::AwaitingApproval, TE::RequestChanges, None, T::InProgress),
+    (T::AwaitingApproval, TE::Reject, None, T::Cancelled),
+    (T::Merging, TE::Merged, None, T::Done),
+    // Ways out of blocked, done and cancelled.
+    (T::Blocked, TE::Unblock, None, T::InProgress), // inferred
+    (T::Done, TE::Archive, None, T::Archived),      // inferred
+    (T::Cancelled, TE::Archive, None, T::Archived), // inferred
+];
+
+/// Work item moves. Edges marked "inferred" are not stated in the doc (see PROGRESS.md).
+const WORK_ITEM_EDGES: Expected<W, WE> = &[
+    (
+        W::Todo,
+        WE::Start,
+        Some(Guard::DependenciesDone),
+        W::InProgress,
+    ),
+    (W::InProgress, WE::Done, None, W::Done),
+    (W::InProgress, WE::Fail, None, W::Failed),
+    (
+        W::Failed,
+        WE::Retry,
+        Some(Guard::RetriesUnderLimit),
+        W::Todo,
+    ),
+    (
+        W::Failed,
+        WE::Reassign,
+        Some(Guard::RetriesAtLimit),
+        W::Todo,
+    ),
+    (W::InProgress, WE::Block, None, W::Blocked), // inferred
+    (W::Blocked, WE::Unblock, None, W::InProgress), // inferred
+    (W::Todo, WE::Cancel, None, W::Cancelled),    // inferred
+    (W::InProgress, WE::Cancel, None, W::Cancelled), // inferred
+    (W::Blocked, WE::Cancel, None, W::Cancelled), // inferred
+    (W::Failed, WE::Cancel, None, W::Cancelled),  // inferred
+];
+
+/// The session diagram exactly as the data model draws it.
+const DOC_SESSION_DIAGRAM: &str = "stateDiagram-v2
+    [*] --> starting: task starts with the agent assigned
+    starting --> running: launch_cmd or resume_cmd runs
+    running --> idle: idle_pattern matches
+    idle --> running: input or queued messages
+    running --> waiting_approval: permission_pattern matches
+    waiting_approval --> running: you answer the approval
+    running --> completed: tako done or approval submitted
+    idle --> completed: tako done or approval submitted
+    running --> stopped: you stop it, or it exits
+    idle --> stopped: you stop it, or it exits
+    running --> failed: crash or launch error
+    running --> interrupted: reboot or daemon shutdown
+    idle --> interrupted: reboot or daemon shutdown
+    waiting_approval --> interrupted: reboot or daemon shutdown
+    interrupted --> starting: daemon starts again, no attach needed
+    stopped --> starting: you attach
+    completed --> starting: you attach
+    failed --> starting: you attach
+    running --> closed: conversation cleared or new session, opens the next tab
+    idle --> closed: conversation cleared or new session, opens the next tab
+    stopped --> closed: you unassign the agent or archive the task
+    completed --> closed: you archive the task
+    closed --> [*]
+";
+
+/// The expected result of `event` in `from` with `guards`, from a hand-written edge list.
+fn expected<St: Symbol, Ev: Symbol>(
+    edges: Expected<St, Ev>,
+    from: St,
+    event: Ev,
+    guards: &Guards,
+) -> Option<St> {
+    let mut hits = edges
+        .iter()
+        .filter(|(f, e, g, _)| *f == from && *e == event && g.is_none_or(|g| g.holds(guards)));
+    let hit = hits.next().map(|(_, _, _, to)| *to);
+    assert!(
+        hits.next().is_none(),
+        "expected list is ambiguous at {from} on {event}"
+    );
+    hit
+}
+
+/// Checks every (status, event, guards) triple against the expected list, both ways.
+fn check_exhaustive<St: Symbol, Ev: Symbol>(
+    table: &Table<St, Ev>,
+    statuses: &[St],
+    events: &[Ev],
+    edges: Expected<St, Ev>,
+) {
+    for &from in statuses {
+        for &event in events {
+            for guards in Guards::all_combinations() {
+                let want = expected(edges, from, event, &guards);
+                let got = table.transition(from, event, &guards).ok();
+                assert_eq!(
+                    got, want,
+                    "{} at {from} on {event} with {guards:?}",
+                    table.name
+                );
+            }
+        }
+    }
+    let table_edges: Vec<_> = table
+        .edges
+        .iter()
+        .map(|e| (e.from, e.event, e.guard, e.to))
+        .collect();
+    assert_eq!(
+        table_edges,
+        edges.to_vec(),
+        "{}: table order or content differs",
+        table.name
+    );
+}
+
+/// Every status is reachable from the initial one, and only terminal statuses are dead ends.
+fn check_shape<St: Symbol, Ev: Symbol>(table: &Table<St, Ev>, statuses: &[St]) {
+    let mut reached = vec![table.initial];
+    let mut i = 0;
+    while i < reached.len() {
+        let from = reached[i];
+        for edge in table.edges.iter().filter(|e| e.from == from) {
+            if !reached.contains(&edge.to) {
+                reached.push(edge.to);
+            }
+        }
+        i += 1;
+    }
+    for &status in statuses {
+        assert!(
+            reached.contains(&status),
+            "{}: {status} is unreachable",
+            table.name
+        );
+        let has_way_out = table.edges.iter().any(|e| e.from == status);
+        assert_eq!(
+            has_way_out,
+            !table.is_terminal(status),
+            "{}: {status} terminal flag does not match its edges",
+            table.name
+        );
+    }
+}
+
+// Table-driven: one assertion per allowed edge, with the edge's guard satisfied.
+
+fn satisfying(guard: Option<Guard>) -> Guards {
+    let mut guards = Guards::default();
+    match guard {
+        Some(Guard::DependenciesDone) => guards.dependencies_done = true,
+        Some(Guard::RequiredChecksPassed) => guards.required_checks_passed = true,
+        Some(Guard::IterationAtLimit) => guards.iteration_at_limit = true,
+        Some(Guard::RetriesAtLimit) => guards.retries_at_limit = true,
+        Some(Guard::IterationUnderLimit | Guard::RetriesUnderLimit) | None => {}
+    }
+    guards
+}
+
+fn violating(guard: Guard) -> Guards {
+    let mut guards = Guards::default();
+    match guard {
+        Guard::DependenciesDone | Guard::RequiredChecksPassed => {}
+        Guard::IterationUnderLimit => guards.iteration_at_limit = true,
+        Guard::RetriesUnderLimit => guards.retries_at_limit = true,
+        Guard::IterationAtLimit | Guard::RetriesAtLimit => {
+            guards.dependencies_done = true;
+            guards.required_checks_passed = true;
+        }
+    }
+    guards
+}
+
+fn check_each_edge<St: Symbol, Ev: Symbol>(
+    transition: TransitionFn<St, Ev>,
+    edges: Expected<St, Ev>,
+) {
+    for &(from, event, guard, to) in edges {
+        assert_eq!(
+            transition(from, event, &satisfying(guard)),
+            Ok(to),
+            "{from} on {event}"
+        );
+        if let Some(g) = guard {
+            let sibling = edges.iter().any(|&(f, e, sg, _)| {
+                f == from && e == event && sg.is_some_and(|sg| sg != g && sg.holds(&violating(g)))
+            });
+            let got = transition(from, event, &violating(g));
+            if sibling {
+                assert_ne!(got, Ok(to), "{from} on {event} must need {g}");
+            } else {
+                assert!(
+                    matches!(got, Err(TransitionError::GuardFailed { guard, .. }) if guard == g),
+                    "{from} on {event} must need {g}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn session_each_edge() {
+    check_each_edge(session::transition, SESSION_EDGES);
+}
+
+#[test]
+fn task_each_edge() {
+    check_each_edge(task::transition, TASK_EDGES);
+}
+
+#[test]
+fn work_item_each_edge() {
+    check_each_edge(work_item::transition, WORK_ITEM_EDGES);
+}
+
+#[test]
+fn session_table_is_exactly_the_diagram() {
+    check_exhaustive(&session::TABLE, S::ALL, SE::ALL, SESSION_EDGES);
+    check_shape(&session::TABLE, S::ALL);
+    assert_eq!(session::TABLE.initial, S::Starting);
+    assert_eq!(session::TABLE.terminal, &[S::Closed]);
+    assert!(session::TABLE.edges.iter().all(|e| e.basis == Basis::Doc));
+}
+
+#[test]
+fn task_table_is_exactly_the_workflow() {
+    check_exhaustive(&task::TABLE, T::ALL, TE::ALL, TASK_EDGES);
+    check_shape(&task::TABLE, T::ALL);
+    assert_eq!(task::TABLE.initial, T::Backlog);
+    assert_eq!(task::TABLE.terminal, &[T::Archived]);
+}
+
+#[test]
+fn work_item_table_is_exactly_the_list() {
+    check_exhaustive(&work_item::TABLE, W::ALL, WE::ALL, WORK_ITEM_EDGES);
+    check_shape(&work_item::TABLE, W::ALL);
+    assert_eq!(work_item::TABLE.initial, W::Todo);
+    assert_eq!(work_item::TABLE.terminal, &[W::Done, W::Cancelled]);
+}
+
+#[test]
+fn inferred_edges_are_marked() {
+    let task_inferred: Vec<_> = task::TABLE
+        .edges
+        .iter()
+        .filter(|e| e.basis == Basis::Inferred)
+        .map(|e| (e.from.to_string(), e.to.to_string()))
+        .collect();
+    assert_eq!(
+        task_inferred,
+        [
+            ("clarifying", "backlog"),
+            ("blocked", "in_progress"),
+            ("done", "archived"),
+            ("cancelled", "archived")
+        ]
+        .map(|(a, b)| (a.to_owned(), b.to_owned()))
+    );
+    let work_item_inferred = work_item::TABLE
+        .edges
+        .iter()
+        .filter(|e| e.basis == Basis::Inferred)
+        .count();
+    assert_eq!(work_item_inferred, 6);
+}
+
+#[test]
+fn default_guards_are_cautious() {
+    let none = Guards::default();
+    assert_eq!(
+        task::transition(T::Testing, TE::CheckFailed, &none),
+        Ok(T::InProgress)
+    );
+    assert_eq!(
+        work_item::transition(W::Failed, WE::Retry, &none),
+        Ok(W::Todo)
+    );
+    assert!(work_item::transition(W::Failed, WE::Reassign, &none).is_err());
+    assert!(task::transition(T::Todo, TE::Plan, &none).is_err());
+    assert!(work_item::transition(W::Todo, WE::Start, &none).is_err());
+}
+
+#[test]
+fn errors_are_typed_and_readable() {
+    let err = session::transition(S::Closed, SE::Attach, &Guards::default()).unwrap_err();
+    assert_eq!(
+        err,
+        TransitionError::NoEdge {
+            machine: "session",
+            from: S::Closed,
+            event: SE::Attach
+        }
+    );
+    assert_eq!(err.to_string(), "session cannot move from closed on attach");
+
+    let err = task::transition(T::Todo, TE::Plan, &Guards::default()).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "task cannot move from todo on plan: needs dependencies done"
+    );
+}
+
+#[test]
+fn session_mermaid_matches_the_doc() {
+    assert_eq!(session::TABLE.mermaid(), DOC_SESSION_DIAGRAM);
+}
+
+/// docs/state-machines.md is generated from the tables. Run with `TAKO_BLESS=1` to rewrite it.
+#[test]
+fn docs_match_the_tables() {
+    let generated = docs_markdown();
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/state-machines.md");
+    if std::env::var_os("TAKO_BLESS").is_some() {
+        std::fs::write(path, &generated).unwrap();
+    }
+    let committed = std::fs::read_to_string(path).unwrap().replace("\r\n", "\n");
+    assert_eq!(
+        committed, generated,
+        "run TAKO_BLESS=1 cargo nextest run -p tako-core"
+    );
+}
+
+fn docs_markdown() -> String {
+    let mut out = String::from(
+        "# State machines\n\n\
+         Generated from `crates/tako-core/src/machine/` by the `docs_match_the_tables` test \
+         (`TAKO_BLESS=1 cargo nextest run -p tako-core` rewrites this file). Statuses change only \
+         through these tables. Guards are in brackets. Edges marked \"inferred\" are not stated \
+         in the data model and wait for confirmation (PROGRESS.md, Open questions).\n",
+    );
+    section(&mut out, "Task", &task::TABLE);
+    section(&mut out, "Work item", &work_item::TABLE);
+    section(&mut out, "Agent session", &session::TABLE);
+    out
+}
+
+fn section<St: Symbol, Ev: Symbol>(out: &mut String, title: &str, table: &Table<St, Ev>) {
+    out.push_str(&format!(
+        "\n## {title}\n\n```mermaid\n{}```\n\n",
+        table.mermaid()
+    ));
+    out.push_str("| From | Event | Guard | To | Basis |\n| --- | --- | --- | --- | --- |\n");
+    for e in table.edges {
+        let guard = e.guard.map_or_else(|| "-".to_owned(), |g| g.to_string());
+        let basis = match e.basis {
+            Basis::Doc => "doc",
+            Basis::Inferred => "inferred",
+        };
+        out.push_str(&format!(
+            "| {} | {} | {guard} | {} | {basis} |\n",
+            e.from, e.event, e.to
+        ));
+    }
+}
+
+// Random event sequences.
+
+fn walk<St: Symbol, Ev: Symbol>(
+    table: &Table<St, Ev>,
+    statuses: &[St],
+    steps: &[(Ev, Guards)],
+) -> Result<(), TestCaseError> {
+    let mut state = table.initial;
+    for &(event, guards) in steps {
+        match table.transition(state, event, &guards) {
+            Ok(to) => {
+                prop_assert!(
+                    !table.is_terminal(state),
+                    "left terminal {state} on {event}"
+                );
+                prop_assert!(statuses.contains(&to));
+                let edge = table.edges.iter().find(|e| {
+                    e.from == state && e.event == event && e.guard.is_none_or(|g| g.holds(&guards))
+                });
+                prop_assert_eq!(edge.map(|e| e.to), Some(to));
+                state = to;
+            }
+            Err(TransitionError::NoEdge {
+                from, event: ev, ..
+            })
+            | Err(TransitionError::GuardFailed {
+                from, event: ev, ..
+            }) => {
+                prop_assert_eq!(from, state);
+                prop_assert_eq!(ev, event);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn guards() -> impl Strategy<Value = Guards> {
+    (any::<bool>(), any::<bool>(), any::<bool>(), any::<bool>()).prop_map(|(d, r, i, t)| Guards {
+        dependencies_done: d,
+        required_checks_passed: r,
+        iteration_at_limit: i,
+        retries_at_limit: t,
+    })
+}
+
+proptest! {
+    #[test]
+    fn session_random_sequences(steps in prop::collection::vec((prop::sample::select(SE::ALL), guards()), 0..200)) {
+        walk(&session::TABLE, S::ALL, &steps)?;
+    }
+
+    #[test]
+    fn task_random_sequences(steps in prop::collection::vec((prop::sample::select(TE::ALL), guards()), 0..200)) {
+        walk(&task::TABLE, T::ALL, &steps)?;
+    }
+
+    #[test]
+    fn work_item_random_sequences(steps in prop::collection::vec((prop::sample::select(WE::ALL), guards()), 0..200)) {
+        walk(&work_item::TABLE, W::ALL, &steps)?;
+    }
+
+    #[test]
+    fn closed_session_is_terminal(event in prop::sample::select(SE::ALL), g in guards()) {
+        prop_assert!(session::transition(S::Closed, event, &g).is_err());
+    }
+}
