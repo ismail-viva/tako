@@ -1018,6 +1018,33 @@ fn transcript_search_finds_entries_by_summary_and_body() {
 }
 
 #[test]
+fn transcript_search_is_bounded() {
+    let db = db();
+    let c = &db.conn;
+    let w = work(c);
+    let s = session(c, &w);
+    // One outer transaction keeps this bound test quick while exercising the public insert path.
+    repo::write(c, |c| {
+        for seq in 1..=tako_db::repo::transcript::SEARCH_LIMIT as u32 + 1 {
+            transcript::insert(
+                c,
+                new_id!(TranscriptEntryId),
+                &entry(s, seq, "bounded needle", None),
+            )?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    let hits = transcript::search(c, Some(s), "needle").unwrap();
+    assert_eq!(hits.len(), transcript::SEARCH_LIMIT as usize);
+    assert_eq!(hits.first().unwrap().data.seq, 1);
+    assert_eq!(
+        hits.last().unwrap().data.seq,
+        transcript::SEARCH_LIMIT as u32
+    );
+}
+
+#[test]
 fn transcript_kinds_are_checked() {
     let db = db();
     let c = &db.conn;

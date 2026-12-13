@@ -52,7 +52,18 @@ impl TempRepo {
             .map(|arg| arg.as_ref().to_string_lossy().into_owned())
             .collect::<Vec<_>>()
             .join(" ");
-        let output = Command::new("git")
+        let mut cmd = Command::new("git");
+        // Inherited from a git hook, these would make git act on the real repo.
+        for var in [
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_INDEX_FILE",
+            "GIT_COMMON_DIR",
+            "GIT_OBJECT_DIRECTORY",
+        ] {
+            cmd.env_remove(var);
+        }
+        let output = cmd
             .args(&args)
             .current_dir(self.path())
             .env("GIT_CONFIG_NOSYSTEM", "1")

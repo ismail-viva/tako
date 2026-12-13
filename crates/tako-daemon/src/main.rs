@@ -111,13 +111,15 @@ fn run(exit_on_stdin_close: bool) -> Result<()> {
         let stdin = stdin_closed(exit_on_stdin_close);
         let listener = rpc::listen(&paths.socket)?;
         let server = tokio::spawn(rpc::serve(listener, shared.clone()));
-        if let Err(e) = commands::workspace::check_paths(&shared.db, &shared.events) {
-            warn!("checking workspace paths failed: {e:#}");
-        }
+        let checking = shared.clone();
+        // In the background, so a slow path never holds back "ready".
+        drop(tokio::task::spawn_blocking(move || {
+            if let Err(e) = commands::workspace::check_paths(&checking.db, &checking.events) {
+                warn!("checking workspace paths failed: {e:#}");
+            }
+        }));
         let reactors = tokio::spawn(reactor::drive(
-            reactor::Runner {
-                reactors: vec![Box::new(reactor::Notifier)],
-            },
+            reactor::Runner::new(vec![Box::new(reactor::Notifier)]),
             std::sync::Arc::clone(&shared.db),
             shared.events.clone(),
         ));
@@ -141,10 +143,7 @@ fn run(exit_on_stdin_close: bool) -> Result<()> {
                 () = shared.stop.notified() => break "daemon.stop",
                 _ = tick.tick() => {
                     let at = lifecycle::now();
-                    let beat = match shared.db.lock() {
-                        Ok(conn) => lifecycle::heartbeat(&conn, started.id, at),
-                        Err(_) => Err(anyhow::anyhow!("database lock poisoned")),
-                    };
+                    let beat = lifecycle::heartbeat(&command::lock(&shared.db), started.id, at);
                     if let Err(e) = beat {
                         warn!("heartbeat failed: {e:#}");
                     }
@@ -159,11 +158,7 @@ fn run(exit_on_stdin_close: bool) -> Result<()> {
         Ok::<_, anyhow::Error>(reason)
     })?;
     rpc::remove_socket(&paths.socket);
-    let conn = shared
-        .db
-        .lock()
-        .map_err(|_| anyhow::anyhow!("database lock poisoned"))?;
-    lifecycle::stop(&conn, started.id, lifecycle::now())?;
+    lifecycle::stop(&command::lock(&shared.db), started.id, lifecycle::now())?;
     info!(instance = %started.id, reason, "takod stopped cleanly");
     Ok(())
 }

@@ -51,6 +51,29 @@ impl TranscriptBuilder {
         }
     }
 
+    /// Carries on from a transcript already on disk (a resumed session): line uuids, the parent
+    /// chain and tool-use ids continue where it stopped.
+    pub(crate) fn resume(&mut self, existing: &str) {
+        for line in existing.lines() {
+            let Ok(v) = serde_json::from_str::<Value>(line) else {
+                continue;
+            };
+            self.count += 1;
+            if let Some(uuid) = v["uuid"].as_str() {
+                self.parent = Some(uuid.to_owned());
+            }
+        }
+        self.tool_calls = existing
+            .split("toolu_fake_")
+            .skip(1)
+            .filter_map(|rest| {
+                let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+                digits.parse::<u64>().ok()
+            })
+            .max()
+            .unwrap_or(0);
+    }
+
     /// Returns the next line, without its trailing newline.
     pub(crate) fn line(&mut self, entry: Entry<'_>, timestamp: &str) -> String {
         self.count += 1;
@@ -267,6 +290,23 @@ mod tests {
         let line = builder.line(entry(EntryKind::User, "two\nlines \"quoted\""), "T");
         assert!(!line.contains('\n'));
         assert_eq!(parse(&line)["message"]["content"], "two\nlines \"quoted\"");
+    }
+
+    #[test]
+    fn a_resumed_transcript_continues_ids_and_the_parent_chain() {
+        let mut first = TranscriptBuilder::new("s1", "/w", "m");
+        let mut text = String::new();
+        for kind in [EntryKind::User, EntryKind::ToolUse] {
+            text.push_str(&first.line(entry(kind, "x"), "t"));
+            text.push('\n');
+        }
+        let mut again = TranscriptBuilder::new("s1", "/w", "m");
+        again.resume(&text);
+        let next = parse(&again.line(entry(EntryKind::ToolUse, "y"), "t"));
+        let last = parse(text.lines().last().unwrap());
+        assert_eq!(next["parentUuid"], last["uuid"]);
+        assert_ne!(next["uuid"], last["uuid"]);
+        assert!(next.to_string().contains("toolu_fake_2"), "{next}");
     }
 
     #[test]

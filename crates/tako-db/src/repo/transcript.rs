@@ -12,6 +12,9 @@ use tako_core::status::TranscriptKind;
 use super::{Record, Row, read_record, select_list, table_row, write};
 use crate::{DbError, blob};
 
+/// Maximum number of entries returned by a full-text search.
+pub const SEARCH_LIMIT: i64 = 1000;
+
 table_row! {
     /// One line of a session's conversation, as Watch mode shows it.
     TranscriptEntry = "transcript_entry", id TranscriptEntryId {
@@ -104,8 +107,8 @@ pub fn body(entry: &TranscriptEntry) -> Result<Option<String>, DbError> {
         .transpose()
 }
 
-/// Entries whose summary or body match the FTS5 `query`, oldest first, optionally in one
-/// session only.
+/// Up to [`SEARCH_LIMIT`] entries whose summary or body match the FTS5 `query`, oldest first,
+/// optionally in one session only.
 ///
 /// # Errors
 ///
@@ -122,13 +125,13 @@ pub fn search(
     let sql = format!(
         "SELECT {} FROM transcript_fts f JOIN {} e ON e.rowid = f.rowid \
          WHERE transcript_fts MATCH ?1 AND (?2 IS NULL OR e.session_id = ?2) \
-         ORDER BY e.rowid",
+         ORDER BY e.rowid LIMIT ?3",
         columns.join(", "),
         TranscriptEntry::TABLE
     );
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(
-        params![query, session_id.map(|s| s.to_string())],
+        params![query, session_id.map(|s| s.to_string()), SEARCH_LIMIT],
         read_record,
     )?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)

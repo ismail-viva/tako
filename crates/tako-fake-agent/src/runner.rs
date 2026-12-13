@@ -320,8 +320,10 @@ impl<'a, O: Write, E: Write> Runner<'a, O, E> {
                 .append(true)
                 .open(&path)
                 .map_err(|err| transcript_stop(&path, &err))?;
-            let builder =
+            let mut builder =
                 TranscriptBuilder::new(&self.session_id, &self.cwd, &self.script.agent.model);
+            // A resumed session appends to its transcript.
+            builder.resume(&fs::read_to_string(&path).unwrap_or_default());
             self.transcript = Some(OpenTranscript { builder, file });
         }
         if let Some(open) = self.transcript.as_mut() {

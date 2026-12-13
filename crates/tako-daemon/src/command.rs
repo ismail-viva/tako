@@ -2,7 +2,7 @@
 //! `activity_log` in one transaction (a transactional outbox); after commit the events go on the
 //! bus. Statuses change only through tako-core's state machines.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use anyhow::{Result, anyhow};
 use rusqlite::{Connection, TransactionBehavior};
@@ -39,6 +39,23 @@ pub(crate) struct Change {
     pub(crate) data: Option<Value>,
 }
 
+/// Locks the single writer. A panic while it was held poisons the mutex, but the connection is
+/// still good once any transaction the panic left open is rolled back, so one panic doesn't
+/// wedge every later command, heartbeat and shutdown.
+pub(crate) fn lock(db: &Mutex<Connection>) -> MutexGuard<'_, Connection> {
+    db.lock().unwrap_or_else(|poisoned| {
+        db.clear_poison();
+        let conn = poisoned.into_inner();
+        if !conn.is_autocommit() {
+            warn!("rolling back a transaction left open by a panic");
+            if let Err(e) = conn.execute_batch("ROLLBACK") {
+                warn!("rollback failed: {e}");
+            }
+        }
+        conn
+    })
+}
+
 /// Runs `command` in one `BEGIN IMMEDIATE` transaction on the single writer, appends its changes
 /// to `activity_log`, commits, then publishes them. When anything fails, nothing is written and
 /// nothing is published.
@@ -52,7 +69,7 @@ pub(crate) fn run<T>(
     actor: &Actor,
     command: impl FnOnce(&Connection) -> Result<(T, Vec<Change>)>,
 ) -> Result<T> {
-    let mut conn = db.lock().map_err(|_| anyhow!("database lock poisoned"))?;
+    let mut conn = lock(db);
     // Dropping the transaction on any early return rolls it back.
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let (value, changes) = command(&tx)?;

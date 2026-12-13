@@ -11,9 +11,9 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use serde_json::Value;
+use tako_client::Client;
 use tako_client::paths::Paths;
-use tako_client::{Client, ClientError};
-use tako_proto::methods::{HelloParams, HelloResult};
+use tako_proto::methods::{AgentProof, HelloParams, HelloResult};
 use tako_proto::setup::{ListParams, SetupList};
 
 use crate::Command;
@@ -43,26 +43,56 @@ fn paths() -> Result<Paths> {
 }
 
 /// A connection and the daemon's hello, without starting it.
-async fn try_connect(paths: &Paths) -> Result<(Client, HelloResult), ClientError> {
+async fn try_connect(paths: &Paths) -> Result<(Client, HelloResult)> {
+    let agent = agent_proof(
+        std::env::var_os("TAKO_SESSION_ID"),
+        std::env::var_os("TAKO_TOKEN"),
+    )?;
     let hello = HelloParams {
         protocol_version: tako_proto::PROTOCOL_VERSION,
         client: concat!("tako-cli ", env!("CARGO_PKG_VERSION")).into(),
-        agent: None,
+        agent,
     };
-    Client::connect(&paths.socket, &hello).await
+    Client::connect(&paths.socket, &hello)
+        .await
+        .map_err(anyhow::Error::from)
 }
 
 /// A connection to takod, starting it first if it isn't running.
 pub(crate) async fn connect() -> Result<Client> {
+    // Validate before trying to start takod: a partial agent identity must not turn a failed
+    // connection into a user-mode daemon start.
+    let agent = agent_proof(
+        std::env::var_os("TAKO_SESSION_ID"),
+        std::env::var_os("TAKO_TOKEN"),
+    )?;
     let paths = paths()?;
+    if agent.is_some() {
+        return try_connect(&paths).await.map(|(client, _)| client);
+    }
     if let Ok((client, _)) = try_connect(&paths).await {
         return Ok(client);
     }
-    // Agents never start the daemon: theirs started them.
-    if std::env::var_os("TAKO_TOKEN").is_some() {
-        bail!("takod isn't running at {}", paths.socket);
-    }
     start(&paths).await
+}
+
+fn agent_proof(
+    session_id: Option<std::ffi::OsString>,
+    token: Option<std::ffi::OsString>,
+) -> Result<Option<AgentProof>> {
+    match (session_id, token) {
+        (None, None) => Ok(None),
+        (Some(session_id), Some(token)) => Ok(Some(AgentProof {
+            session_id: session_id
+                .into_string()
+                .map_err(|_| anyhow::anyhow!("TAKO_SESSION_ID isn't valid text"))?,
+            token: token
+                .into_string()
+                .map_err(|_| anyhow::anyhow!("TAKO_TOKEN isn't valid text"))?,
+        })),
+        (None, Some(_)) => anyhow::bail!("TAKO_TOKEN is set without TAKO_SESSION_ID"),
+        (Some(_), None) => anyhow::bail!("TAKO_SESSION_ID is set without TAKO_TOKEN"),
+    }
 }
 
 /// takod: `TAKO_DAEMON`, else the one beside this binary, else `takod` on the PATH.
@@ -192,4 +222,21 @@ fn line(table: &str, row: &Value) -> String {
 /// A command-line value: JSON when it parses (`3`, `true`, `["a"]`), else the text itself.
 pub(crate) fn value(text: &str) -> Value {
     serde_json::from_str(text).unwrap_or_else(|_| Value::String(text.into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::agent_proof;
+
+    #[test]
+    fn agent_identity_is_absent_or_a_complete_pair() {
+        assert!(agent_proof(None, None).unwrap().is_none());
+        let proof = agent_proof(Some("session".into()), Some("secret".into()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(proof.session_id, "session");
+        assert_eq!(proof.token, "secret");
+        assert!(agent_proof(Some("session".into()), None).is_err());
+        assert!(agent_proof(None, Some("secret".into())).is_err());
+    }
 }

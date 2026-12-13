@@ -6,14 +6,17 @@ use std::sync::Mutex;
 use anyhow::{Result, bail};
 use rusqlite::Connection;
 use serde_json::{Value, json};
+use tako_core::ids::WorkspaceId;
 use tako_core::status::{ActivityActor, EntityType, WorkspaceStatus};
 use tako_db::repo::{self, project::Project, workspace::Workspace};
+use tako_git::RepoInfo;
 use tako_proto::setup::{Fields, WorkspaceAddParams};
 use tracing::warn;
 
 use super::{change, done, insert, read_back, update};
 use crate::bus::Bus;
 use crate::command::{self, Actor, Change};
+use crate::rpc::Shared;
 
 /// Workspace colours, handed out in order so a project's workspaces differ.
 const PALETTE: &[&str] = &[
@@ -32,12 +35,28 @@ const ADD: &[&str] = &[
     "status",
 ];
 
-pub(super) fn add(c: &Connection, p: WorkspaceAddParams) -> Result<(Value, Vec<Change>)> {
+/// Reads the repo with git before taking the database lock, then adds the row.
+pub(super) fn add(shared: &Shared, params: Option<Value>) -> Result<Value> {
+    let p: WorkspaceAddParams = serde_json::from_value(params.unwrap_or(Value::Null))?;
+    let repo = tako_git::repo_info(Path::new(&p.path))?;
+    let actor = Actor {
+        kind: ActivityActor::User,
+        id: None,
+    };
+    command::run(&shared.db, &shared.events, &actor, |c| {
+        insert_row(c, p, &repo)
+    })
+}
+
+fn insert_row(
+    c: &Connection,
+    p: WorkspaceAddParams,
+    repo: &RepoInfo,
+) -> Result<(Value, Vec<Change>)> {
     let project = read_back::<Project>(c, p.project_id.parse()?)?;
     if project.data.archived_at.is_some() {
         bail!("project {} is archived", project.id);
     }
-    let repo = tako_git::repo_info(Path::new(&p.path))?;
     let taken: Vec<(String, String)> = repo::list_by::<Workspace>(c, "project_id", &project.id)?
         .into_iter()
         .map(|w| (w.data.short_code.to_string(), w.data.color))
@@ -102,15 +121,26 @@ fn derive_code<'a>(name: &str, taken: impl Iterator<Item = &'a str> + Clone) -> 
 
 /// At startup: an active workspace whose path is gone becomes missing, and a missing one whose
 /// path is back becomes active again.
+/// Paths are checked without the database lock: a dead network mount can block for long.
 pub(crate) fn check_paths(db: &Mutex<Connection>, events: &Bus) -> Result<()> {
     let actor = Actor {
         kind: ActivityActor::Daemon,
         id: None,
     };
+    let workspaces = {
+        let conn = command::lock(db);
+        repo::list::<Workspace>(&conn)?
+    };
+    let present: Vec<(WorkspaceId, bool)> = workspaces
+        .into_iter()
+        .map(|w| (w.id, Path::new(&w.data.path).exists()))
+        .collect();
     command::run(db, events, &actor, |c| {
         let mut changes = Vec::new();
-        for w in repo::list::<Workspace>(c)? {
-            let present = Path::new(&w.data.path).exists();
+        for (id, present) in present {
+            let Some(w) = repo::get::<Workspace>(c, id)? else {
+                continue;
+            };
             let status = match (w.data.status, present) {
                 (WorkspaceStatus::Active, false) => "missing",
                 (WorkspaceStatus::Missing, true) => "active",

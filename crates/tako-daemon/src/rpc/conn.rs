@@ -152,18 +152,30 @@ impl Conn {
             Unsubscribe::NAME => self.unsubscribe(request.params),
             ActivitySince::NAME => self.since(request.params),
             ActivityReaders::NAME => self.readers(),
-            other => self
-                .caller
-                .as_ref()
-                .and_then(|caller| {
-                    crate::commands::dispatch(&self.shared, caller, other, request.params)
+            other => {
+                // Off the async thread: commands lock the database and may run git, and one
+                // slow command must not stall other clients, heartbeats or shutdown.
+                let shared = self.shared.clone();
+                let caller = self.caller.clone();
+                let method = other.to_owned();
+                let params = request.params;
+                tokio::task::spawn_blocking(move || {
+                    caller.and_then(|c| crate::commands::dispatch(&shared, &c, &method, params))
+                })
+                .await
+                .unwrap_or_else(|e| {
+                    Some(Err(ErrorObject::new(
+                        ErrorCode::Internal,
+                        format!("command failed: {e}"),
+                    )))
                 })
                 .unwrap_or_else(|| {
                     Err(ErrorObject::new(
                         ErrorCode::MethodNotFound,
                         format!("no method {other:?}"),
                     ))
-                }),
+                })
+            }
         };
         let response = match result {
             Ok(value) => Response::ok(Some(id), value),
@@ -236,12 +248,7 @@ impl Conn {
         let Ok(session_id) = proof.session_id.parse::<SessionId>() else {
             return false;
         };
-        let row = {
-            let Ok(db) = self.shared.db.lock() else {
-                return false;
-            };
-            repo::get::<AgentSession>(&db, session_id)
-        };
+        let row = { repo::get::<AgentSession>(&crate::command::lock(&self.shared.db), session_id) };
         match row {
             Ok(Some(r)) if r.data.closed_at.is_none() => {
                 token::verify(&proof.token, &r.data.token_hash)
@@ -287,12 +294,8 @@ impl Conn {
         let params: ActivitySinceParams = parse(params)?;
         let internal = |e: String| ErrorObject::new(ErrorCode::Internal, e);
         let result = {
-            let db = self
-                .shared
-                .db
-                .lock()
-                .map_err(|_| internal("database lock poisoned".into()))?;
-            bus::since(&db, &params).map_err(|e| internal(e.to_string()))?
+            bus::since(&crate::command::lock(&self.shared.db), &params)
+                .map_err(|e| internal(e.to_string()))?
         };
         serde_json::to_value(result).map_err(|e| internal(e.to_string()))
     }
@@ -300,12 +303,8 @@ impl Conn {
     fn readers(&self) -> Result<Value, ErrorObject> {
         let internal = |e: String| ErrorObject::new(ErrorCode::Internal, e);
         let lag = {
-            let db = self
-                .shared
-                .db
-                .lock()
-                .map_err(|_| internal("database lock poisoned".into()))?;
-            crate::reactor::readers(&db).map_err(|e| internal(e.to_string()))?
+            crate::reactor::readers(&crate::command::lock(&self.shared.db))
+                .map_err(|e| internal(e.to_string()))?
         };
         serde_json::to_value(lag).map_err(|e| internal(e.to_string()))
     }

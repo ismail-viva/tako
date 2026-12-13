@@ -18,7 +18,7 @@ use tako_core::ids::{
 };
 use tako_core::status::{
     AgentRole, AgentStatus, KeyContext, PromptTemplateKind, ResumeStrategy, SettingScope,
-    StringEnum, ThemeBase, TranscriptFormat, WorktreeMode,
+    StringEnum, ThemeBase, TranscriptFormat, WorkItemKind, WorktreeMode,
 };
 use tako_core::{CodeName, UnixMs};
 use tako_db::DbError;
@@ -503,15 +503,20 @@ pub fn plan_file(
         let old = existing.map(|r| &r.data);
         let order = e.work_item_order.as_ref().map(to_json);
         let checks = e.required_checks.as_ref().map(to_json);
-        if let Some(checks) = &checks
-            && !checks
-                .as_array()
-                .is_some_and(|a| a.iter().all(Json::is_string))
-        {
-            return Err(invalid(
-                &format!("{at}: required_checks"),
-                "must be a list of check names".into(),
-            ));
+        if let Some(checks) = &checks {
+            schema::validate("automation.required_checks", SettingScope::Project, checks)
+                .map_err(|e| invalid(&format!("{at}: required_checks"), e.to_string()))?;
+        }
+        if let Some(order) = &order {
+            let kinds = order.as_array().ok_or_else(|| {
+                invalid(
+                    &format!("{at}: work_item_order"),
+                    "must be a list of kinds".into(),
+                )
+            })?;
+            for kind in kinds {
+                parse_enum::<WorkItemKind>(&at, "work_item_order", kind.as_str().unwrap_or(""))?;
+            }
         }
         let row = WorkMode {
             project_id: None,
@@ -620,6 +625,8 @@ pub fn plan_file(
         .map(|r| (r.data.code_name.to_string(), r.id))
         .collect();
     seen.clear();
+    let mut all: HashMap<AgentId, Agent> = agents.iter().map(|r| (r.id, r.data.clone())).collect();
+    let mut bosses = Vec::new();
     for e in &file.agents {
         let at = format!("agent {}", e.code_name);
         once(&mut seen, &at)?;
@@ -698,9 +705,21 @@ pub fn plan_file(
             )?,
             max_concurrent_sessions: e.max_concurrent_sessions,
         };
+        crate::agent::check(&at, &row, old)?;
         let id = agent_ids[&e.code_name];
+        let new_boss = old.is_none_or(|o| o.reports_to_agent_id != row.reports_to_agent_id);
+        bosses.push((at, id, row.reports_to_agent_id, new_boss));
+        all.insert(id, row.clone());
         let (id, action) = classify(existing, &row, || id);
         plan.push("agent", e.code_name.clone(), action, Op::Agent(id, row));
+    }
+    // Loops are checked on the agents as they'll be once the whole file is applied.
+    for (at, id, boss, new_boss) in bosses {
+        crate::agent::check_reports(&at, id, boss, new_boss, |up| {
+            all.get(&up)
+                .cloned()
+                .ok_or_else(|| invalid(&at, format!("reports to unknown agent {up}")))
+        })?;
     }
     Ok(plan)
 }
@@ -715,16 +734,10 @@ pub fn plan_file(
 pub fn apply(conn: &Connection, plan: &ImportPlan) -> Result<usize, ConfigError> {
     Ok(repo::write(conn, |c| {
         let mut written = 0;
-        // New agents go in first without a manager, so `reports_to` can name any agent.
+        // New agents go in after the adapters they use and without a manager, so `reports_to`
+        // can name any agent; then every agent change is written in full.
         for change in &plan.changes {
-            if let (Action::Add, Op::Agent(id, row)) = (change.action, &change.op) {
-                let mut first = row.clone();
-                first.reports_to_agent_id = None;
-                repo::insert(c, *id, &first)?;
-            }
-        }
-        for change in &plan.changes {
-            if change.action == Action::Unchanged {
+            if change.action == Action::Unchanged || matches!(change.op, Op::Agent(..)) {
                 continue;
             }
             let add = change.action == Action::Add;
@@ -735,9 +748,23 @@ pub fn apply(conn: &Connection, plan: &ImportPlan) -> Result<usize, ConfigError>
                 Op::Template(id, row) => put(c, add, *id, row)?,
                 Op::Theme(id, row) => put(c, add, *id, row)?,
                 Op::Keybinding(id, row) => put(c, add, *id, row)?,
-                Op::Agent(id, row) => put(c, false, *id, row)?,
+                Op::Agent(..) => continue,
             }
             written += 1;
+        }
+        for change in &plan.changes {
+            if let (Action::Add, Op::Agent(id, row)) = (change.action, &change.op) {
+                let mut first = row.clone();
+                first.reports_to_agent_id = None;
+                repo::insert(c, *id, &first)?;
+            }
+        }
+        for change in &plan.changes {
+            if let (Action::Add | Action::Update, Op::Agent(id, row)) = (change.action, &change.op)
+            {
+                put(c, false, *id, row)?;
+                written += 1;
+            }
         }
         Ok(written)
     })?)

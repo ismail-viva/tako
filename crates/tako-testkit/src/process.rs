@@ -138,7 +138,13 @@ impl TestProcess {
             }
         };
         self.status = Some(status);
-        for reader in self.readers.drain(..) {
+        // A grandchild that kept the pipes open would hold the readers forever, so wait only
+        // up to the timeout and leave any still-running reader behind.
+        let readers = std::mem::take(&mut self.readers);
+        let _done = wait_for_some("the output readers to finish", timeout, || {
+            readers.iter().all(JoinHandle::is_finished).then_some(())
+        });
+        for reader in readers.into_iter().filter(JoinHandle::is_finished) {
             let _ = reader.join();
         }
         Ok(status)

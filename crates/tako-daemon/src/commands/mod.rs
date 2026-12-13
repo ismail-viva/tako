@@ -66,7 +66,7 @@ pub(crate) fn dispatch(
         m::RoleDefaultRemove::NAME => {
             run(|c, p| project::remove_role(c, parse::<m::RoleDefaultRemove>(p)?))
         }
-        m::WorkspaceAdd::NAME => run(|c, p| workspace::add(c, parse::<m::WorkspaceAdd>(p)?)),
+        m::WorkspaceAdd::NAME => workspace::add(shared, params),
         m::AgentCreate::NAME => run(|c, p| agent::create(c, parse::<m::AgentCreate>(p)?)),
         m::AgentUpdate::NAME => run(|c, p| agent::update(c, parse::<m::AgentUpdate>(p)?)),
         m::AgentRetire::NAME => run(|c, p| agent::retire(c, parse::<m::AgentRetire>(p)?)),

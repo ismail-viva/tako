@@ -353,3 +353,90 @@ fn bad_imports_name_the_problem_and_change_nothing() {
     assert!(matches!(err, ConfigError::Toml(_)), "{err}");
     assert_eq!(toml_io::export(&db.conn).unwrap(), before);
 }
+
+/// An agent entry; `extra` lines go after `rank`.
+fn agent(code: &str, adapter: &str, extra: &str) -> String {
+    format!(
+        "[[agent]]\ncode_name = \"{code}\"\nname = \"{code}\"\nrole = \"developer\"\nrank = 0\n{extra}\n\
+         cli_adapter = \"{adapter}\"\ndefault_worktree_mode = \"own\"\nmax_concurrent_sessions = 1\n\
+         capabilities = []\npermissions = {{}}\n"
+    )
+}
+
+#[test]
+fn imported_agents_follow_the_agent_rules() {
+    let db = seeded();
+    // A new adapter and an agent using it apply together (agents go in after adapters).
+    let mut file = toml_io::export_file(&db.conn).unwrap();
+    let mut adapter = file.cli_adapters[0].clone();
+    adapter.code = "mine".into();
+    let one = toml_io::ConfigFile {
+        version: 1,
+        cli_adapters: vec![adapter],
+        ..toml_io::ConfigFile::default()
+    };
+    let mut text = toml::to_string(&one).unwrap();
+    text.push_str(&agent("a", "mine", "status = \"active\""));
+    text.push_str(&agent("b", "mine", "status = \"retired\""));
+    let plan = toml_io::plan_import(&db.conn, &text, NOW).unwrap();
+    assert_eq!(toml_io::apply(&db.conn, &plan).unwrap(), 3);
+    file.agents.clear();
+
+    let v = "version = 1\n";
+    let cases = [
+        (
+            format!(
+                "{v}{}{}",
+                agent("a", "mine", "status = \"active\"\nreports_to = \"c\""),
+                agent("c", "mine", "status = \"active\"\nreports_to = \"a\"")
+            ),
+            "agent a: reports_to would make a reporting loop",
+        ),
+        (
+            format!(
+                "{v}{}",
+                agent("a", "mine", "status = \"active\"\nreports_to = \"b\"")
+            ),
+            "agent a: reports_to names b, who is retired",
+        ),
+        (
+            format!("{v}{}", agent("b", "mine", "status = \"active\"")),
+            "agent b: status is retired for good",
+        ),
+        (
+            format!("{v}{}", agent("a", "mine", "status = \"active\""))
+                .replace("permissions = {}", "permissions = { may_fly = true }"),
+            "agent a: permissions has unknown \"may_fly\"; known: may_merge, may_approve, may_assign, may_spawn_agents, may_message_user, may_create_task, allowed_tools",
+        ),
+    ];
+    for (text, message) in cases {
+        let err = toml_io::plan_import(&db.conn, &text, NOW).unwrap_err();
+        assert_eq!(err.to_string(), message);
+    }
+}
+
+#[test]
+fn work_mode_checks_and_order_are_checked() {
+    let db = seeded();
+    let mut file = toml_io::export_file(&db.conn).unwrap();
+    let mut mode = file.work_modes[0].clone();
+    mode.required_checks = Some(toml::Value::Array(vec!["tset".into()]));
+    file.work_modes = vec![mode.clone()];
+    let err = toml_io::plan_file(&db.conn, &file, NOW).unwrap_err();
+    assert!(
+        err.to_string()
+            .starts_with(&format!("work_mode {}: required_checks", mode.code)),
+        "{err}"
+    );
+    mode.required_checks = None;
+    mode.work_item_order = Some(toml::Value::Array(vec!["implement".into(), "dance".into()]));
+    file.work_modes = vec![mode.clone()];
+    let err = toml_io::plan_file(&db.conn, &file, NOW).unwrap_err();
+    assert!(
+        err.to_string().starts_with(&format!(
+            "work_mode {}: work_item_order must be one of",
+            mode.code
+        )),
+        "{err}"
+    );
+}

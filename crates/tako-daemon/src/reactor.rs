@@ -15,7 +15,7 @@ use tako_proto::methods::{ActivityEntry, ReaderLag};
 use tracing::{debug, warn};
 
 use crate::bus::{self, Bus, Event};
-use crate::command::{self, Actor, Change};
+use crate::command::{self, Actor, Change, lock};
 use crate::lifecycle::{now, random_u128};
 use crate::timer::{self, Timer};
 
@@ -83,24 +83,42 @@ impl Reactor for Notifier {
 /// Every reactor, run one after another on the single writer.
 pub(crate) struct Runner {
     pub(crate) reactors: Vec<Box<dyn Reactor>>,
+    retries: Vec<PumpRetry>,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct PumpRetry {
+    failures: u32,
+    at: Option<UnixMs>,
 }
 
 impl Runner {
-    /// Feeds every reactor the events after its checkpoint. A reactor whose handler fails stops
-    /// at that event (so nothing is skipped) and the others carry on.
-    ///
-    /// # Errors
-    ///
-    /// The first failure.
-    pub(crate) fn pump(&mut self, db: &Mutex<Connection>, events: &Bus) -> Result<()> {
+    pub(crate) fn new(reactors: Vec<Box<dyn Reactor>>) -> Self {
+        let retries = vec![PumpRetry::default(); reactors.len()];
+        Self { reactors, retries }
+    }
+
+    fn pump_at(&mut self, db: &Mutex<Connection>, events: &Bus, at: UnixMs) -> Result<()> {
         let mut first = None;
-        for r in &mut self.reactors {
-            if let Err(e) = pump_one(r.as_mut(), db, events) {
-                warn!(reactor = r.name(), "stopped: {e:#}");
-                first.get_or_insert(e);
+        for (r, retry) in self.reactors.iter_mut().zip(&mut self.retries) {
+            if retry.at.is_some_and(|retry_at| retry_at > at) {
+                continue;
+            }
+            match pump_one(r.as_mut(), db, events) {
+                Ok(()) => *retry = PumpRetry::default(),
+                Err(e) => {
+                    retry.failures = retry.failures.saturating_add(1);
+                    retry.at = Some(retry_after(at, retry.failures));
+                    warn!(reactor = r.name(), "stopped: {e:#}");
+                    first.get_or_insert(e);
+                }
             }
         }
         first.map_or(Ok(()), Err)
+    }
+
+    fn next_pump_retry(&self) -> Option<UnixMs> {
+        self.retries.iter().filter_map(|retry| retry.at).min()
     }
 
     /// Fires every timer due at `now`, earliest first, and answers when to wake next. A failed
@@ -136,7 +154,7 @@ fn fire_one(
 ) -> Result<Option<UnixMs>> {
     let mut failed = false;
     // Bound first: a guard in the `for` expression would live through the loop and deadlock.
-    let timers = r.timers(&*lock(db)?)?;
+    let timers = r.timers(&lock(db))?;
     for t in timer::due(&timers, now) {
         let actor = actor(r.name());
         if let Err(e) = command::run(db, events, &actor, |c| Ok(((), r.on_timer(c, &t, now)?))) {
@@ -145,7 +163,7 @@ fn fire_one(
         }
     }
     // Read again: firing moved or cleared what fired.
-    let next = timer::next(&r.timers(&*lock(db)?)?);
+    let next = timer::next(&r.timers(&lock(db))?);
     if failed || next.is_some_and(|t| t <= now) {
         return Err(anyhow!("a timer is still due after firing"));
     }
@@ -158,9 +176,9 @@ pub(crate) async fn drive(mut runner: Runner, db: std::sync::Arc<Mutex<Connectio
     let mut rx = events.subscribe();
     loop {
         // pump and fire_due log their own failures.
-        let _pumped = runner.pump(&db, &events);
         let at = now();
-        let next = runner.fire_due(&db, &events, at);
+        let _pumped = runner.pump_at(&db, &events, at);
+        let next = timer::earliest([runner.fire_due(&db, &events, at), runner.next_pump_retry()]);
         let sleep = async {
             match next {
                 Some(t) => {
@@ -184,11 +202,20 @@ pub(crate) async fn drive(mut runner: Runner, db: std::sync::Arc<Mutex<Connectio
     }
 }
 
+/// When to retry a pump that failed `failures` times in a row: [`RETRY_MS`], doubling, at most a
+/// minute.
+fn retry_after(at: UnixMs, failures: u32) -> UnixMs {
+    let ms = RETRY_MS
+        .saturating_mul(1 << failures.min(7).saturating_sub(1))
+        .min(60_000);
+    UnixMs::from_millis(at.as_millis().saturating_add(ms))
+}
+
 fn pump_one(r: &mut dyn Reactor, db: &Mutex<Connection>, events: &Bus) -> Result<()> {
     let name = r.name();
-    let mut last = checkpoint(&*lock(db)?, name)?;
+    let mut last = checkpoint(&lock(db), name)?;
     loop {
-        let page = activity::after(&*lock(db)?, last, PAGE)?;
+        let page = activity::after(&lock(db), last, PAGE)?;
         let Some(end) = page.last().map(|p| p.data.seq) else {
             return Ok(());
         };
@@ -203,7 +230,7 @@ fn pump_one(r: &mut dyn Reactor, db: &Mutex<Connection>, events: &Bus) -> Result
             }
         }
         // Events it doesn't handle only move the checkpoint.
-        save(&*lock(db)?, name, end)?;
+        save(&lock(db), name, end)?;
         last = end;
     }
 }
@@ -262,10 +289,6 @@ fn actor(name: &str) -> Actor {
     }
 }
 
-fn lock(db: &Mutex<Connection>) -> Result<std::sync::MutexGuard<'_, Connection>> {
-    db.lock().map_err(|_| anyhow!("database lock poisoned"))
-}
-
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -303,6 +326,20 @@ mod tests {
                 action: "test.effect",
                 data: None,
             }])
+        }
+    }
+
+    struct Observer;
+
+    impl Reactor for Observer {
+        fn name(&self) -> &'static str {
+            "test.observer"
+        }
+        fn handles(&self, action: &str) -> bool {
+            action == "task.noted"
+        }
+        fn handle(&mut self, _: &Connection, _: &ActivityEntry) -> Result<Vec<Change>> {
+            Ok(Vec::new())
         }
     }
 
@@ -372,6 +409,15 @@ mod tests {
     }
 
     #[test]
+    fn failed_pumps_back_off_to_a_minute() {
+        let at = UnixMs::from_millis(0);
+        let waits: Vec<i64> = [1, 2, 3, 7, 30]
+            .map(|n| retry_after(at, n).as_millis())
+            .to_vec();
+        assert_eq!(waits, [1000, 2000, 4000, 60_000, 60_000]);
+    }
+
+    #[test]
     fn bad_timers_retry_later_and_never_stop_the_others() {
         let f = fx();
         let bus = bus::new(64);
@@ -380,15 +426,13 @@ mod tests {
             .unwrap()
             .execute("UPDATE task SET due_at = ?1", [due])
             .unwrap();
-        let mut r = Runner {
-            reactors: vec![
-                Box::new(Bad { broken_query: true }),
-                Box::new(Bad {
-                    broken_query: false,
-                }),
-                Box::new(Due),
-            ],
-        };
+        let mut r = Runner::new(vec![
+            Box::new(Bad { broken_query: true }),
+            Box::new(Bad {
+                broken_query: false,
+            }),
+            Box::new(Due),
+        ]);
         let at = UnixMs::from_millis;
         // Not a busy loop: the stuck and broken ones wake again after RETRY_MS, not now.
         assert_eq!(r.fire_due(&f.db, &bus, at(due)), Some(at(due + RETRY_MS)));
@@ -404,9 +448,42 @@ mod tests {
     }
 
     fn runner(r: impl Reactor + 'static) -> Runner {
-        Runner {
-            reactors: vec![Box::new(r)],
-        }
+        Runner::new(vec![Box::new(r)])
+    }
+
+    #[test]
+    fn a_failing_reactor_does_not_back_off_healthy_reactors() {
+        let f = fx();
+        let bus = bus::new(64);
+        command::run(&f.db, &bus, &USER, note(&f)).unwrap();
+        let first = scalar(&f.db, "SELECT max(seq) FROM activity_log");
+        let mut r = Runner::new(vec![
+            Box::new(Bumper {
+                crash_at: Some(first),
+            }),
+            Box::new(Observer),
+        ]);
+        assert!(r.pump_at(&f.db, &bus, UnixMs::from_millis(1000)).is_err());
+        assert_eq!(
+            scalar(
+                &f.db,
+                "SELECT last_seq FROM event_consumer WHERE name = 'test.observer'"
+            ),
+            first
+        );
+
+        command::run(&f.db, &bus, &USER, note(&f)).unwrap();
+        let second = scalar(&f.db, "SELECT max(seq) FROM activity_log");
+        // The failing reactor's retry is due at 2s, but healthy reactors still pump at 1.5s.
+        let _still_failing = r.pump_at(&f.db, &bus, UnixMs::from_millis(1500));
+        assert_eq!(
+            scalar(
+                &f.db,
+                "SELECT last_seq FROM event_consumer WHERE name = 'test.observer'"
+            ),
+            second
+        );
+        assert_eq!(r.next_pump_retry(), Some(UnixMs::from_millis(2000)));
     }
 
     #[test]
@@ -422,15 +499,22 @@ mod tests {
             .unwrap();
         let base = 0;
         // First run dies inside the second event, after its write.
-        let crashed = runner(Bumper { crash_at: Some(2) }).pump(&f.db, &bus);
+        let crashed =
+            runner(Bumper { crash_at: Some(2) }).pump_at(&f.db, &bus, UnixMs::from_millis(0));
         assert!(crashed.is_err());
         assert_eq!(scalar(&f.db, "SELECT priority FROM task"), base + 1);
         assert_eq!(scalar(&f.db, "SELECT last_seq FROM event_consumer"), 1);
         // A restart replays from the checkpoint: events 2 and 3, once each.
         let mut restarted = runner(Bumper { crash_at: None });
-        restarted.pump(&f.db, &bus).unwrap();
-        restarted.pump(&f.db, &bus).unwrap();
-        runner(Bumper { crash_at: None }).pump(&f.db, &bus).unwrap();
+        restarted
+            .pump_at(&f.db, &bus, UnixMs::from_millis(0))
+            .unwrap();
+        restarted
+            .pump_at(&f.db, &bus, UnixMs::from_millis(0))
+            .unwrap();
+        runner(Bumper { crash_at: None })
+            .pump_at(&f.db, &bus, UnixMs::from_millis(0))
+            .unwrap();
         assert_eq!(scalar(&f.db, "SELECT priority FROM task"), base + 3);
         assert_eq!(
             scalar(
@@ -479,7 +563,9 @@ mod tests {
         let f = fx();
         let bus = bus::new(64);
         command::run(&f.db, &bus, &USER, note(&f)).unwrap();
-        runner(Notifier).pump(&f.db, &bus).unwrap();
+        runner(Notifier)
+            .pump_at(&f.db, &bus, UnixMs::from_millis(0))
+            .unwrap();
         let lag = readers(&f.db.lock().unwrap()).unwrap();
         assert_eq!(
             (lag[0].name.as_str(), lag[0].last_seq, lag[0].lag),

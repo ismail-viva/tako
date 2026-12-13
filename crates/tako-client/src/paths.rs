@@ -116,17 +116,17 @@ impl Paths {
         self.data_dir.join("takod.pid")
     }
 
-    /// Creates the directories; the runtime directory is private to the user on Unix.
+    /// Creates the directories, each private to the user on Unix (the database holds agent
+    /// instructions and token hashes).
     ///
     /// # Errors
     ///
     /// When a directory can't be created, or the runtime directory is someone else's.
     pub fn create(&self) -> Result<()> {
-        for dir in [&self.data_dir, &self.log_dir] {
-            fs::create_dir_all(dir)
-                .map_err(|e| Error::other(format!("can't create {}: {e}", dir.display())))?;
+        for dir in [&self.data_dir, &self.log_dir, &self.runtime_dir] {
+            private_dir(dir)?;
         }
-        private_dir(&self.runtime_dir)
+        Ok(())
     }
 }
 
@@ -176,10 +176,11 @@ fn private_dir(dir: &Path) -> Result<()> {
     }
     let meta = fs::metadata(dir)?;
     // std has no geteuid, so compare with the owner of a file this process just made.
-    let probe = dir.join(".owner");
+    // Per process: two takods starting at once must not delete each other's probe.
+    let probe = dir.join(format!(".owner-{}", std::process::id()));
     fs::write(&probe, b"")?;
     let me = fs::metadata(&probe)?.uid();
-    fs::remove_file(&probe)?;
+    let _gone = fs::remove_file(&probe);
     if meta.uid() != me {
         return Err(Error::other(format!(
             "{} belongs to another user",
@@ -228,12 +229,14 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn the_runtime_dir_is_private() {
+    fn every_dir_is_private() {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = tempfile::tempdir().unwrap();
         let p = Paths::under(dir.path());
         p.create().unwrap();
-        let mode = fs::metadata(&p.runtime_dir).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o700);
+        for dir in [&p.data_dir, &p.log_dir, &p.runtime_dir] {
+            let mode = fs::metadata(dir).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700, "{}", dir.display());
+        }
     }
 }

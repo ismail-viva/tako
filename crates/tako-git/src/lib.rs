@@ -84,9 +84,23 @@ pub fn repo_info(path: &Path) -> Result<RepoInfo, GitError> {
     })
 }
 
+/// Environment variables that pick a repo, overriding `-C`.
+const REPO_VARS: &[&str] = &[
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+];
+
 /// Runs git in `dir`: its trimmed stdout, or `None` when git exits with an error.
 fn git(dir: &Path, args: &[&str]) -> Result<Option<String>, GitError> {
-    let out = Command::new("git")
+    let mut cmd = Command::new("git");
+    // Inherited from a git hook, these would point git at another repo than `dir`.
+    for var in REPO_VARS {
+        cmd.env_remove(var);
+    }
+    let out = cmd
         .arg("-C")
         .arg(dir)
         .args(args)

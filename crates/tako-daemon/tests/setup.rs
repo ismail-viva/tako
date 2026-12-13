@@ -530,6 +530,17 @@ fn an_agent_caller_cannot_change_setup() {
     });
 }
 
+/// The path check runs in the background after "ready", so wait for it.
+async fn status_becomes(c: &mut Client, want: &str) {
+    for _ in 0..200 {
+        if list(c, "workspace").await[0]["status"] == want {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("workspace status never became {want}");
+}
+
 #[test]
 fn a_deleted_workspace_path_is_missing_after_restart() {
     let home = tempfile::tempdir().unwrap();
@@ -559,7 +570,7 @@ fn a_deleted_workspace_path_is_missing_after_restart() {
     let d = Daemon::start_at(home.path());
     rt().block_on(async {
         let (mut c, _) = timeout(Client::connect(&d.socket, &user())).await.unwrap();
-        assert_eq!(list(&mut c, "workspace").await[0]["status"], "missing");
+        status_becomes(&mut c, "missing").await;
     });
     drop(d);
     // And back to active once the path returns.
@@ -567,7 +578,7 @@ fn a_deleted_workspace_path_is_missing_after_restart() {
     let d = Daemon::start_at(home.path());
     rt().block_on(async {
         let (mut c, _) = timeout(Client::connect(&d.socket, &user())).await.unwrap();
-        assert_eq!(list(&mut c, "workspace").await[0]["status"], "active");
+        status_becomes(&mut c, "active").await;
     });
     drop(d);
 }
