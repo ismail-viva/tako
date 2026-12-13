@@ -152,10 +152,18 @@ impl Conn {
             Unsubscribe::NAME => self.unsubscribe(request.params),
             ActivitySince::NAME => self.since(request.params),
             ActivityReaders::NAME => self.readers(),
-            other => Err(ErrorObject::new(
-                ErrorCode::MethodNotFound,
-                format!("no method {other:?}"),
-            )),
+            other => self
+                .caller
+                .as_ref()
+                .and_then(|caller| {
+                    crate::commands::dispatch(&self.shared, caller, other, request.params)
+                })
+                .unwrap_or_else(|| {
+                    Err(ErrorObject::new(
+                        ErrorCode::MethodNotFound,
+                        format!("no method {other:?}"),
+                    ))
+                }),
         };
         let response = match result {
             Ok(value) => Response::ok(Some(id), value),

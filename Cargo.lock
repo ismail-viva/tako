@@ -5173,6 +5173,7 @@ dependencies = [
  "tako-config",
  "tako-core",
  "tako-db",
+ "tako-git",
  "tako-proto",
  "tempfile",
  "tokio",
@@ -5209,6 +5210,9 @@ dependencies = [
 [[package]]
 name = "tako-git"
 version = "0.0.0"
+dependencies = [
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "tako-proto"

@@ -14,6 +14,7 @@
 
 mod bus;
 mod command;
+mod commands;
 mod lifecycle;
 mod paths;
 mod reactor;
@@ -110,6 +111,9 @@ fn run(exit_on_stdin_close: bool) -> Result<()> {
         let stdin = stdin_closed(exit_on_stdin_close);
         let listener = rpc::listen(&paths.socket)?;
         let server = tokio::spawn(rpc::serve(listener, shared.clone()));
+        if let Err(e) = commands::workspace::check_paths(&shared.db, &shared.events) {
+            warn!("checking workspace paths failed: {e:#}");
+        }
         let reactors = tokio::spawn(reactor::drive(
             reactor::Runner {
                 reactors: vec![Box::new(reactor::Notifier)],

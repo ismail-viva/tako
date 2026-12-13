@@ -12,6 +12,7 @@
 pub mod frame;
 pub mod methods;
 pub mod rpc;
+pub mod setup;
 pub mod token;
 
 /// The protocol version this build speaks. Bumped on any incompatible change.

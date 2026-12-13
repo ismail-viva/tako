@@ -52,6 +52,7 @@ tako-core = { path = "crates/tako-core" }
 tako-client = { path = "crates/tako-client" }
 tako-proto = { path = "crates/tako-proto" }
 tako-db = { path = "crates/tako-db" }
+tako-git = { path = "crates/tako-git" }
 tako-testkit = { path = "crates/tako-testkit" }
 
 # GPUI is pinned to one exact version and upgraded on purpose (docs/adr/0002-stack.md).

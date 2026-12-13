@@ -23,6 +23,7 @@ tako-config = { workspace = true }
 tako-core = { workspace = true }
 tako-proto = { workspace = true }
 tako-db = { workspace = true }
+tako-git = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 tracing-appender = { workspace = true }

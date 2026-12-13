@@ -2,18 +2,18 @@
 
 Plan: docs/PLAN.md  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
 
-Overall: 14 of 57 steps (25%) · Phase 2: Daemon, 4 of 6 done
+Overall: 15 of 57 steps (26%) · Phase 2: Daemon, 5 of 6 done
 
 ## Current
 
-Step: 2.5 Setup commands
+Step: 2.6 User CLI foundation
 Status: not started
 Branch: main (Ismail: push everything to main)
 Resume note: -
 
-Next action: run step 2.5 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Before phase 3, add the Mac measurements to docs/adr/0002-stack.md (see Open questions). Prompt:
+Next action: run step 2.6 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Before phase 3, add the Mac measurements to docs/adr/0002-stack.md (see Open questions). Prompt:
 
-> Tako step 2.5. Read CLAUDE.md, PROGRESS.md and step 2.5 in PLAN.md, plus only the project, workspace, agent, project_role_default, setting and prompt_template parts of the data model doc. Gate: 2.4 is checked and `cargo xtask ci` passes. Build crates/tako-daemon/src/commands/{project,workspace,agent,setting,template}.rs on `command::run` (each change appends its activity entry): project create, update, archive (unique key prefix, tasks-at-once); workspace add (git repo check, default branch and remote, palette colour and short code; marked missing at startup when its path is gone); agent create, edit, retire with capabilities and permissions; role defaults with order; settings get and set with tako-config schema validation; templates create, duplicate, reset. Expose them over RPC (user callers only until 4.1). Tests first through the client. Hand off tests to tako-tests and commit to tako-review-and-commit. Run `cargo xtask ci` once, push to main once (`git push origin HEAD:main`), check the main CI run once, update PROGRESS.md, report in about 10 lines with the session's context %. Work quickly at medium effort; read only what the step needs.
+> Tako step 2.6. Read CLAUDE.md, PROGRESS.md and step 2.6 in PLAN.md, plus only the Agent CLI and Configuration parts of the data model doc. Gate: 2.5 is checked and `cargo xtask ci` passes. Build the user CLI foundation in crates/tako-cli on tako-client and the 2.5 setup methods (tako-proto `setup`). Tests first. Hand off tests to tako-tests and review/commit to tako-review-and-commit, with short hand-offs that ask for replies of 5 lines or fewer. Run `cargo xtask ci` once, push to main once (`git push origin HEAD:main`), check the main CI run once, update PROGRESS.md, report in about 6 lines with the session's context %. Work quickly at medium effort; read only what the step needs.
 
 ### Phase 0: Foundations
 - [x] 0.1 Repo, workspace and CI — 6df60cf — 2026-12-13
@@ -34,7 +34,7 @@ Next action: run step 2.5 when Ismail says so. Sessions follow Ismail's rule (CL
 - [x] 2.2 Local JSON-RPC transport (security) — 2026-12-13
 - [x] 2.3 Commands, outbox and event bus — 2026-12-13
 - [x] 2.4 Reactors and timers — 2026-12-13
-- [ ] 2.5 Setup commands
+- [x] 2.5 Setup commands — 2026-12-13
 - [ ] 2.6 User CLI foundation
 
 ### Phase 3: Sessions and terminals
@@ -97,6 +97,10 @@ Next action: run step 2.5 when Ismail says so. Sessions follow Ismail's rule (CL
 Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
+
+### 2.5 Setup commands - 2026-12-13 - see the step report for the commit - tag not pushed (see Open questions)
+Verified: `cargo xtask ci` green locally (242 tests); tako-tests found no bugs. Tests: crates/tako-daemon/tests/setup.rs (tako-tests: every Setup action through the client against a real takod with temp git repos, agent callers refused, bad paths refused, a deleted workspace path is `missing` after a restart) and an in-process smoke test in commands/mod.rs (all 15 commands, 11 activity entries, refusals: duplicate or lower-case key prefix, changing the key prefix, bad setting value, non-git path, unknown permission, unknown template variable, archiving twice).
+Notes: tako-proto `setup` module: rows go out as JSON (id, columns, created_at, updated_at; bools 0/1) and come in as a `fields` map. crates/tako-daemon/src/commands/: writes use a per-command column allowlist and read the row back through its typed `Row`, so bad codes, enums and ids roll back; each command is one `command::run` with its activity entry. Project "tasks at once" is the project-scope `automation.max_parallel_tasks` setting. Workspace add canonicalises the path, requires the repo top, reads the default branch (origin/HEAD, else HEAD, else main) and origin URL with `tako_git::repo_info` (git CLI, argv; tako-git's first code), derives a short code from the name (bac, bac2...) and takes the next free palette colour; takod marks workspaces missing (or active again) at start. Template activity uses entity type `setting` (the doc has no template type). Setup is user-only until 4.1. Also fixed the 2.4 timer review items: a failed or stuck timer or a failed timer query retries after 1 s and never stops other reactors' timers (test added).
 
 ### 2.4 Reactors and timers - 2026-12-13 - see the step report for the commit - tag not pushed (see Open questions)
 Verified: `cargo xtask ci` green locally (235 tests); tako-tests found no bugs. Tests (crates/tako-daemon/src/{reactor,timer}.rs, plus a socket test of `activity.readers` in tests/rpc.rs): a reactor that dies after its write inside event 2 leaves only event 1's effect and checkpoint 1; a restart and a second pump apply events 2 and 3 once each (3 effects, checkpoint at the newest seq, lag 0); with a fake clock a timer read from `task.due_at` does not fire a millisecond early, fires at its time, never twice, and a fresh runner finds it in the database; due timers come earliest first; the notifier registers in event_consumer and keeps up.

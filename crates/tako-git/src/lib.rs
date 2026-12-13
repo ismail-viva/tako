@@ -1,11 +1,146 @@
-//! Tako git support: branches, worktrees and merges.
-//!
-//! Empty until step 3.6 of the build plan (docs/PLAN.md).
+//! Tako git support: branches, worktrees and merges (step 3.6). For now: reading a repo's top,
+//! default branch and remote when a workspace is added. Git runs as the `git` CLI with argv,
+//! never through a shell.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// What went wrong reading a repo.
+#[derive(Debug, thiserror::Error)]
+pub enum GitError {
+    /// The path doesn't exist or can't be resolved.
+    #[error("{path} doesn't exist: {source}")]
+    Path {
+        /// The path.
+        path: PathBuf,
+        /// Why.
+        source: std::io::Error,
+    },
+    /// The path is not inside a git repo.
+    #[error("{0} is not a git repo")]
+    NotARepo(PathBuf),
+    /// The path is inside a repo but not its top.
+    #[error("{path} is inside a git repo; add its top, {top}")]
+    NotTop {
+        /// The path given.
+        path: PathBuf,
+        /// The repo's top.
+        top: PathBuf,
+    },
+    /// git couldn't be run.
+    #[error("can't run git: {0}")]
+    Run(std::io::Error),
+}
+
+/// A repo's main checkout, as a workspace records it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepoInfo {
+    /// The canonical path of its top.
+    pub path: PathBuf,
+    /// `origin/HEAD`'s branch, else the checked-out branch, else `main`.
+    pub default_branch: String,
+    /// `origin`'s URL, when there is one.
+    pub remote_url: Option<String>,
+}
+
+/// Reads the repo whose top is `path`.
+///
+/// # Errors
+///
+/// [`GitError`] when the path is missing, not a repo, not the repo's top, or git can't run.
+pub fn repo_info(path: &Path) -> Result<RepoInfo, GitError> {
+    let canonical = path.canonicalize().map_err(|source| GitError::Path {
+        path: path.to_owned(),
+        source,
+    })?;
+    let top = git(&canonical, &["rev-parse", "--show-toplevel"])?
+        .ok_or_else(|| GitError::NotARepo(canonical.clone()))?;
+    let top = Path::new(&top)
+        .canonicalize()
+        .map_err(|source| GitError::Path {
+            path: PathBuf::from(&top),
+            source,
+        })?;
+    if top != canonical {
+        return Err(GitError::NotTop {
+            path: canonical,
+            top,
+        });
+    }
+    let origin_head = git(
+        &canonical,
+        &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+    )?
+    .and_then(|b| b.strip_prefix("origin/").map(str::to_owned));
+    let default_branch = match origin_head {
+        Some(b) => b,
+        None => git(&canonical, &["symbolic-ref", "--short", "HEAD"])?
+            .unwrap_or_else(|| "main".to_owned()),
+    };
+    Ok(RepoInfo {
+        remote_url: git(&canonical, &["remote", "get-url", "origin"])?,
+        default_branch,
+        path: canonical,
+    })
+}
+
+/// Runs git in `dir`: its trimmed stdout, or `None` when git exits with an error.
+fn git(dir: &Path, args: &[&str]) -> Result<Option<String>, GitError> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .map_err(GitError::Run)?;
+    Ok(out
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned()))
+}
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    fn git_in(dir: &Path, args: &[&str]) {
+        assert!(
+            Command::new("git")
+                .arg("-C")
+                .arg(dir)
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+
     #[test]
-    fn crate_is_wired_into_the_workspace() {
-        assert_eq!(env!("CARGO_PKG_NAME"), "tako-git");
+    fn reads_a_repo_and_refuses_what_is_not_its_top() {
+        let dir = std::env::temp_dir().join(format!("tako-git-{}", std::process::id()));
+        let repo = dir.join("be");
+        std::fs::create_dir_all(repo.join("src")).unwrap();
+        git_in(&repo, &["init", "-q", "-b", "trunk"]);
+        git_in(
+            &repo,
+            &["remote", "add", "origin", "https://example.com/be.git"],
+        );
+        let info = repo_info(&repo).unwrap();
+        assert_eq!(info.path, repo.canonicalize().unwrap());
+        assert_eq!(info.default_branch, "trunk");
+        assert_eq!(
+            info.remote_url.as_deref(),
+            Some("https://example.com/be.git")
+        );
+        assert!(matches!(
+            repo_info(&repo.join("src")),
+            Err(GitError::NotTop { .. })
+        ));
+        assert!(matches!(
+            repo_info(&dir.join("nope")),
+            Err(GitError::Path { .. })
+        ));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
