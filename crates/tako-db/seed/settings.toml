@@ -1,0 +1,74 @@
+# Built-in global settings. Automation defaults come from the data model; the rest from the
+# Tako Mac app design's Settings screens. keys.preset is Tako's own: which keybinding preset in
+# keybindings.toml the keybinding rows hold.
+
+[settings]
+"automation.auto_queue" = true
+"automation.auto_assign" = true
+"automation.plan_approval" = false
+"automation.auto_merge" = false
+"automation.required_checks" = ["test", "review"]
+"automation.max_parallel_tasks" = 2
+"automation.max_retries" = 2
+"automation.max_qa_iterations" = 5
+"automation.stall_minutes" = 20
+"automation.notify_on" = ["approval", "blocker", "clarification", "failure"]
+
+"verify.command" = "make test"
+"task.definition_of_done" = "- [ ] Tests added and passing\n- [ ] Reviewed by a reviewer agent\n- [ ] Docs updated"
+"task.default_work_mode" = "standard"
+"task.default_priority" = 2
+
+"resume.on_start" = true
+"resume.max_parallel" = 3
+"resume.recap" = true
+
+"session.heartbeat_seconds" = 5
+"session.failed_after_seconds" = 30
+"delivery.max_attempts" = 3
+"delivery.expire_minutes" = 60
+
+"sessions.default_mode" = "attach"
+"sessions.launch_picker" = true
+
+"watch.default_view" = "minimal"
+"watch.tabs_position" = "top"
+"watch.follow_live" = true
+"watch.fold_lines" = 12
+"watch.dim_thinking" = true
+
+"transcript.retention_days" = 0
+"transcript.search" = true
+
+"terminal.font" = "SF Mono"
+"terminal.font_size" = 12
+"terminal.scrollback" = 10000
+"terminal.cursor" = "block"
+"terminal.copy_on_select" = true
+"terminal.bell" = "visual"
+
+"ui.theme" = "tako-dark"
+"ui.theme_light" = "tako-light"
+"ui.theme_dark" = "tako-dark"
+"ui.follow_system" = false
+"ui.accent" = "auto"
+"ui.font" = "SF Pro"
+"ui.font_size" = 13
+"ui.density" = "regular"
+"ui.sidebar" = "full"
+"ui.inspector" = "auto"
+"ui.agent_click" = "profile"
+"ui.avatar_role_icon" = false
+"ui.avatar_ring" = true
+"ui.avatar_photos" = true
+"ui.menu_bar" = true
+"ui.launch_at_login" = false
+"ui.sound" = false
+
+"usage.monthly_budget" = 300
+"usage.currency" = "USD"
+"usage.track_cache" = true
+"usage.price_table" = "built-in"
+
+"keys.leader" = "space"
+"keys.preset" = "vim"

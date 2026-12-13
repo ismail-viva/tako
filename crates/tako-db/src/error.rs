@@ -76,6 +76,20 @@ pub enum DbError {
         /// The id looked for.
         id: String,
     },
+    /// A bundled seed file doesn't parse or holds a value the schema rejects.
+    #[error("seed file {file}: {message}")]
+    Seed {
+        /// The file under `crates/tako-db/seed`.
+        file: &'static str,
+        /// What is wrong.
+        message: String,
+    },
+    /// A reset named something that isn't a built-in.
+    #[error("{what} is not a built-in")]
+    NotBuiltin {
+        /// What was named, e.g. `theme midnight`.
+        what: String,
+    },
     /// A column name that the table doesn't have.
     #[error("{table} has no column {column}")]
     UnknownColumn {

@@ -1,0 +1,79 @@
+# Built-in CLI adapters. Commands come from the Tako Mac app design; the regex patterns and
+# transcript paths are first guesses. Every pattern here is flagged "verify in 3.3": step 3.3
+# checks each one against a real install and fixes it.
+#
+# {resume_token} is the CLI's own session id: Tako picks it for the `flag` strategy and reads it
+# from the output with resume_pattern for `capture`.
+
+[[adapter]]
+code = "claude"
+name = "Claude Code"
+launch_cmd = "claude --session-id {resume_token}"
+resume_cmd = "claude --resume {resume_token}"
+resume_strategy = "flag"
+idle_pattern = '(?m)^[│|]?\s*>\s'                                  # verify in 3.3
+permission_pattern = 'Do you want to (proceed|make this edit|create)' # verify in 3.3
+clear_pattern = '(?m)^\s*⎿\s*\(no content\)'                       # verify in 3.3
+interrupt_keys = "Esc"
+transcript_locator = "~/.claude/projects/{cwd_slug}/{resume_token}.jsonl" # verify in 3.3
+transcript_format = "claude_jsonl"
+
+[[adapter]]
+code = "codex"
+name = "Codex"
+launch_cmd = "codex"
+resume_cmd = "codex resume {resume_token}"
+resume_strategy = "capture"
+resume_pattern = 'session id: ([0-9a-f-]{36})'                     # verify in 3.3
+idle_pattern = '(?m)^›\s'                                          # verify in 3.3
+permission_pattern = 'Allow command\?|Would you like to run'        # verify in 3.3
+interrupt_keys = "Esc"
+transcript_locator = "~/.codex/sessions/**/rollout-*-{resume_token}.jsonl" # verify in 3.3
+transcript_format = "codex_jsonl"
+
+[[adapter]]
+code = "gemini"
+name = "Gemini CLI"
+launch_cmd = "gemini"
+resume_cmd = "gemini --resume {resume_token}"
+resume_strategy = "capture"
+resume_pattern = 'Session ID:\s*([0-9a-f-]{36})'                   # verify in 3.3
+idle_pattern = '(?m)^>\s+Type your message'                        # verify in 3.3
+permission_pattern = 'Allow execution|Apply this change\?'          # verify in 3.3
+interrupt_keys = "Esc"
+transcript_locator = "~/.gemini/tmp/{project_hash}/chats/session-*.json" # verify in 3.3
+transcript_format = "gemini_json"
+
+[[adapter]]
+code = "opencode"
+name = "OpenCode"
+launch_cmd = "opencode"
+resume_cmd = "opencode --session {resume_token}"
+resume_strategy = "capture"
+resume_pattern = '(ses_[A-Za-z0-9]+)'                              # verify in 3.3
+idle_pattern = '(?m)^\s*>\s*$'                                     # verify in 3.3
+permission_pattern = 'Permission required|Allow once'              # verify in 3.3
+interrupt_keys = "Esc"
+transcript_format = "pty_only"
+
+[[adapter]]
+code = "omp"
+name = "omp"
+launch_cmd = "omp chat --id {resume_token}"
+resume_cmd = "omp chat --id {resume_token}"
+resume_strategy = "flag"
+idle_pattern = '(?m)^\s*>\s*$'                                     # verify in 3.3
+permission_pattern = '(?i)allow\b.*\?'                             # verify in 3.3
+interrupt_keys = "Esc"
+transcript_format = "pty_only"
+
+[[adapter]]
+code = "pi"
+name = "pi"
+launch_cmd = "pi --session {resume_token}"
+resume_cmd = "pi --session {resume_token}"
+resume_strategy = "flag"
+idle_pattern = '(?m)^\s*>\s*$'                                     # verify in 3.3
+permission_pattern = '(?i)allow\b.*\?'                             # verify in 3.3
+interrupt_keys = "Esc"
+transcript_format = "pty_only"

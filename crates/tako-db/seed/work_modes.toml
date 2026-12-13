@@ -1,0 +1,56 @@
+# Built-in work modes (global rows). Unset plan_approval or required_checks means the automation
+# policy decides.
+
+[[mode]]
+code = "standard"
+name = "Standard"
+description = "Build, test, then review."
+instructions = "Work in small, tested steps. Commit when a work item is done and message the lead when you finish or get stuck."
+work_item_order = ["implement", "test", "review"]
+allow_code_changes = true
+
+[[mode]]
+code = "tdd"
+name = "Test first"
+description = "Failing tests first, then the code that makes them pass."
+instructions = "Write failing tests for each acceptance criterion first and commit them. Then write the code that makes them pass, without weakening the tests."
+work_item_order = ["test", "implement", "review"]
+allow_code_changes = true
+
+[[mode]]
+code = "plan_first"
+name = "Plan first"
+description = "You approve the plan before any work starts."
+instructions = "Do not change code until the plan is approved. Then follow the approved plan and say so when you must leave it."
+work_item_order = ["implement", "test", "review"]
+plan_approval = true
+allow_code_changes = true
+
+[[mode]]
+code = "ask"
+name = "Ask"
+description = "Answer a question. No code changes."
+instructions = "Answer the question from the code and its history. Do not change files, commit or open branches."
+allow_code_changes = false
+required_checks = []
+definition_of_done = "- [ ] The question is answered, with the files and lines it rests on"
+
+[[mode]]
+code = "review"
+name = "Review"
+description = "Review existing code and report findings."
+instructions = "Review the code named in the task for correctness, security, regressions and quality. Report findings with file and line; do not change code."
+work_item_order = ["review"]
+allow_code_changes = false
+required_checks = ["review"]
+definition_of_done = "- [ ] Every finding has a file, a line and a suggested fix"
+
+[[mode]]
+code = "hotfix"
+name = "Hotfix"
+description = "The short path for an urgent fix. Still needs your approval."
+instructions = "Make the smallest change that fixes the problem, add a test that would have caught it, and leave refactoring for a later task."
+work_item_order = ["implement", "test"]
+plan_approval = false
+allow_code_changes = true
+required_checks = ["test"]

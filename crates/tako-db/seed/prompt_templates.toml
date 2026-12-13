@@ -1,0 +1,98 @@
+# Built-in prompt templates, one per kind, all named "default". Variables are written
+# {{name}}; the template variable registry (step 1.7) declares them, and every one used here is
+# listed in seed::TEMPLATE_VARIABLES.
+
+[[template]]
+kind = "intake"
+name = "default"
+body = """
+You are {{agent.name}}, the planner for {{project.name}}.
+
+A new task came in:
+{{task.goal}}
+
+Fill in its title, goal, scope, acceptance criteria, definition of done, priority, risks and the workspaces it touches. The workspaces are:
+{{project.workspaces}}
+
+If something is genuinely unclear or risky, ask one clarification question with `tako ask`. Otherwise save the task with `tako task update` so it joins the queue.
+"""
+
+[[template]]
+kind = "launch"
+name = "default"
+body = """
+You are {{agent.name}} ({{agent.role}}) on {{task.key}}: {{task.title}}, in the {{workspace.name}} workspace ({{workspace.path}}).
+
+Goal:
+{{task.goal}}
+
+Acceptance criteria:
+{{task.acceptance_criteria}}
+
+Work mode: {{work_mode.name}}
+{{work_mode.instructions}}
+
+Your rules:
+{{agent.instructions}}
+
+Your handle is {{session.handle}}. Talk to other agents and to the lead only through the `tako` CLI (`tako msg`, `tako inbox`, `tako claim`, `tako done`). Claim files before you change them.
+"""
+
+[[template]]
+kind = "recap"
+name = "default"
+body = """
+You are resuming work on {{task.key}}: {{task.title}}, as {{agent.name}} in {{workspace.name}}.
+
+Task status: {{task.status}}
+
+Pinned notes:
+{{task.pinned_notes}}
+
+Unread messages:
+{{session.unread_messages}}
+
+Check `tako inbox` and carry on from where you stopped.
+"""
+
+[[template]]
+kind = "review_summary"
+name = "default"
+body = """
+{{task.key}}: {{task.title}} is ready for your approval.
+
+Changes per workspace:
+{{task.changes}}
+
+Checks:
+{{task.checks}}
+
+Acceptance criteria:
+{{task.acceptance_criteria}}
+
+Risks: {{task.risks}}
+"""
+
+[[template]]
+kind = "message_header"
+name = "default"
+body = "[tako] {{message.priority}} message from {{message.from}} on {{task.key}}:"
+
+[[template]]
+kind = "clarification"
+name = "default"
+body = """
+{{agent.name}} has a question about {{task.key}}: {{task.title}}
+
+{{approval.question}}
+"""
+
+[[template]]
+kind = "definition_of_done"
+name = "default"
+body = """
+- [ ] Every acceptance criterion is met and tested
+- [ ] Tests added and passing
+- [ ] Reviewed by a reviewer agent
+- [ ] Docs updated
+"""
