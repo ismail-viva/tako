@@ -2,25 +2,25 @@
 
 Plan: docs/PLAN.md  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
 
-Overall: 2 of 57 steps (4%) · Phase 0: Foundations
+Overall: 3 of 57 steps (5%) · Phase 0: Foundations done; next Phase 1
 
 ## Current
 
-Step: 0.3 Test harness and fake agent
+Step: 1.1 Core types
 Status: not started
 Branch: main (Ismail: push everything to main)
 Resume note: -
 
-Next action: run step 0.3 in a fresh session. Before phase 3, add the Mac measurements to docs/adr/0002-stack.md (see Open questions). Prompt:
+Next action: run step 1.1 (Ismail's rule from 2026-12-13: a new session only when the last one is above 50% context; compact at 40%). Before phase 3, add the Mac measurements to docs/adr/0002-stack.md (see Open questions). Prompt:
 
-> Tako step 0.3. Read CLAUDE.md, PROGRESS.md and step 0.3 in docs/PLAN.md (if docs/PLAN.md is not in the repo yet, read step 0.3 in the Claude Doc "Tako build plan"). Gate: 0.2 is checked and `cargo xtask ci` passes on a clean checkout (on Linux this needs libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libfreetype-dev libfontconfig-dev, see docs/adr/0002-stack.md). Build tako-fake-agent: a binary that follows a TOML script (print text, show an idle prompt, show a permission prompt and wait for an answer, wait for input, run a command, print a session id for capture, write transcript lines in claude_jsonl format, clear its conversation, crash, exit with a code). Build tako-testkit: temp dirs, temp git repos, unique socket paths, wait-for helpers with timeouts. Add the `cargo xtask e2e <scenario>` skeleton and a nextest profile for slow tests in .config/nextest.toml. Files: crates/tako-fake-agent/, crates/tako-testkit/, xtask/src/e2e.rs, .config/nextest.toml. Write tests first for the script parser and the fake agent's behaviour, spawn processes with argv (never a shell), and keep the spike under spikes/ untouched. Verify every "Done when" item, run `cargo xtask ci`, commit and push to main, confirm CI green on macOS, Linux and Windows, update PROGRESS.md and report (skip the step tag while tag pushes are refused; see Open questions).
+> Tako step 1.1. Read CLAUDE.md, PROGRESS.md and step 1.1 in docs/PLAN.md (if docs/PLAN.md is not in the repo yet, read step 1.1 in the Claude Doc "Tako build plan"). Gate: 0.3 is checked and `cargo xtask ci` passes on a clean checkout. The data model is not in the repo (docs/data-model.md is missing and the repo is public), so read every status and kind value from the Claude Doc "Tako data model and agent flow" unless Ismail has decided otherwise; if the doc and the plan disagree, stop and ask. Build in tako-core, pure and without IO: ULID id newtypes per entity; a unix-ms time type; enums for every status and kind column in the data model (task 13 statuses, session 9, work item 6, approval types and statuses, delivery states, check kinds and statuses, transcript kinds, roles, worktree modes, stop and close reasons), each with `as_str`, parsing and an `ALL` list used later to generate SQL CHECKs; the handle type `code@TASK-KEY.ws` with parse and format (project-level handles have no workspace); the task key format `SHOP-42`. Files: crates/tako-core/src/{ids,time,status,handle}.rs. Write tests first: round-trip tests for every enum and proptest for handle parsing. Add new dependencies (ulid, proptest) through `[workspace.dependencies]` and check them with `cargo deny`. Verify every "Done when" item (every enum value in the data model exists exactly once; handles round-trip), run `cargo xtask ci`, commit and push to main, confirm CI green on macOS, Linux and Windows, update PROGRESS.md and report (skip the step tag while tag pushes are refused; see Open questions).
 
 ## Checklist
 
 ### Phase 0: Foundations
 - [x] 0.1 Repo, workspace and CI — 6df60cf — 2026-12-13
 - [x] 0.2 Stack spike [UI][PTY] — 8ff381f — 2026-12-13
-- [ ] 0.3 Test harness and fake agent
+- [x] 0.3 Test harness and fake agent — ef00a4d — 2026-12-13
 
 ### Phase 1: Core model
 - [ ] 1.1 Core types
@@ -100,6 +100,10 @@ Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
 
+### 0.3 Test harness and fake agent - 2026-12-13 - commit ef00a4d - tag not pushed (see Open questions)
+Verified: local fmt, clippy -D warnings, tests and doc tests green (stack-spike left out locally: it needs GPUI's Linux libraries and is unchanged); `cargo xtask ci` green in CI on macOS, Linux and Windows: https://github.com/ismail-viva/tako/actions/runs/49095049980 (ef00a4d on the session branch, 91 tests on each OS); main run noted in the step report. Tests: 35 fake agent unit tests (script parser, runner, claude_jsonl writer, args), 14 integration tests that spawn the fake agent as a child process and check every action, its output and exit code, 17 testkit unit tests plus 2 doc tests, 3 xtask e2e tests, and the `fake-agent-smoke` scenario. Negative checks: a scenario with a missing output line fails with "stdout lacks ..."; `cargo xtask e2e nope` lists the known scenarios.
+Notes: Fake agent: `tako-fake-agent --script s.toml [--session-id|--resume ID] [--transcript PATH]`; actions print, idle, permission, wait_input, run (argv, never a shell), session_id, transcript (claude_jsonl: user, assistant, tool_use, tool_result), clear (new session id and transcript file), sleep, crash (abort), exit. Exit codes 1 denied, 2 usage, 3 step failed, 4 stdin closed, 5 timeout. Default prompts are first guesses; step 3.3 sets them per adapter from real CLI output. Testkit: temp_dir, TempRepo (git with global and system config ignored), SocketPath, wait_for/wait_for_some/wait_for_file with `TAKO_TEST_TIMEOUT_SCALE`, TestProcess. `cargo xtask e2e <scenario>|all|--list` runs the nextest `e2e` profile; the scenario executor is crates/tako-fake-agent/tests/e2e_scenarios.rs for now and also runs in the normal suite. Slow tests are named `slow_*` or `e2e_*` (.config/nextest.toml). cargo-nextest and cargo-deny were not installed in this session, so nextest, the nextest config and cargo deny were checked only in CI.
+
 ### 0.2 Stack spike - 2026-12-13 - commits 8ff381f, cabf73c - tag not pushed (see Open questions)
 Verified: `cargo xtask ci` green locally (fmt, clippy -D warnings incl. the spike, nextest incl. 7 spike unit tests, doc tests, cargo deny) and in CI on macOS, Linux and Windows: https://github.com/ismail-viva/tako/actions/runs/49092502370 (cabf73c; 8ff381f in run 49091582818). Each commit also passed CI on the session branch before it went to main. The spike ran on all three CI runners: https://github.com/ismail-viva/tako/actions/runs/49091590188 and https://github.com/ismail-viva/tako/actions/runs/49092508673.
 Manual checklist (Linux, Xvfb + software Vulkan, release build): window opens with sidebar, 10,000-row list (Up/Down and click select) and a live shell; typed input echoes; `ls --color /` shows colors; ctrl-alt-t switches light/dark while the terminal has focus; cold start p50 147 ms (10 runs); key to frame p50 8 to 12 ms, p95 15 to 17 ms; one pane streams at 58 to 60 fps while parsing 31 to 44 MB/s. Full numbers and method in docs/adr/0002-stack.md. On the CI runners (VMs, no real GPU): macOS cold start p50 425 to 604 ms (over budget), key to frame p95 17 to 18.5 ms on macOS and Windows, one pane streams at 57 to 62 fps everywhere. Not checked by hand on macOS or Windows (no display in the build session).
@@ -118,13 +122,15 @@ Notes: 13 empty crates plus xtask; binaries are takod (tako-daemon), tako (tako-
 - 2026-12-13 (0.2): Stack accepted: GPUI pinned to `=0.3.0` (gpui and gpui_platform from crates.io), portable-pty 0.9, alacritty_terminal 0.26, Rust 1.100.1 unchanged (docs/adr/0002-stack.md).
 - 2026-12-13 (0.2): deny.toml allows MPL-2.0 for exactly three GPUI dependencies by name (cbindgen, dwrote, option-ext), not globally.
 - 2026-12-13 (0.2): The ubuntu CI job installs GPUI's Linux build libraries; spike measurements run only on demand (spike.yml, workflow_dispatch), never on a schedule.
+- 2026-12-13 (0.3): New workspace dependencies serde, serde_json, toml 0.9 (fake agent scripts and transcripts), tempfile and thiserror 2 (testkit).
+- 2026-12-13 (0.3): Ismail changed the session rule: start a new session only when the current one is above 50% context; keep using it below 50%; compact at 40%. So a session under 50% may go on to the next step. CLAUDE.md ("One step per session") and the plan still say a fresh session per step and need updating to match.
 - 2026-12-13 (0.1): The gate tools are cargo-nextest and cargo-deny 0.22; CI installs them with taiki-e/install-action. xtask has no dependencies.
 
 ## Open questions
 
 <!-- Anything a later step must resolve. -->
 - docs/PLAN.md is not in the repo yet. Every step prompt says to read it there. Until it lands, sessions read the plan from the Claude Doc "Tako build plan".
-- docs/data-model.md (named in CLAUDE.md) is not in the repo yet; step 1.1 needs it or the "Tako data model and agent flow" doc.
+- docs/data-model.md (named in CLAUDE.md) is not in the repo yet, and the repo is public. Step 1.1 needs it: unless Ismail decides otherwise, 1.1 reads the Claude Doc "Tako data model and agent flow".
 - Step tags: pushing the `step-0.1` tag from the build session was refused with HTTP 403, so no step tags are on the remote yet. Ismail can push tags himself or say to drop them; until then, sessions skip tagging and note it here.
 - Mac numbers for ADR 0002 (needed before phase 3): run `cargo run --release -p stack-spike -- --cold-start 10` and `-- --bench` on Ismail's Mac (window in front; built-in display and a 60 Hz display if available), plus the manual checks listed in the ADR, and add the results to docs/adr/0002-stack.md. Windows numbers come from the spike workflow only until someone runs it on a Windows laptop.
 - Possible budget misses, raised before phase 3: (1) cold start p50 was 425 to 604 ms on the macOS CI runner (budget 400 ms; Linux and Windows were 74 to 147 ms); (2) key to frame p95 was 17 to 18.5 ms on the macOS and Windows runners and 15 to 17 ms on the Linux VM (budget 16 ms; draw time is about 1 ms, so it is frame pacing). Runners are VMs without a real GPU. If the Mac numbers confirm either, Ismail decides whether to change the budget or plan the work before step 3.1.
