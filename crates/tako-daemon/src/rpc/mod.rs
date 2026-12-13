@@ -51,7 +51,9 @@ pub(crate) fn listen(address: &str) -> Result<Listener> {
         .name(name)
         .try_overwrite(true)
         .reclaim_name(true);
-    #[cfg(unix)]
+    // fchmod before bind, where interprocess supports it (not macOS: there the 0700 runtime
+    // dir keeps other users out until the chmod below).
+    #[cfg(any(target_os = "linux", target_os = "android", target_os = "openbsd"))]
     let options = {
         use interprocess::os::unix::local_socket::ListenerOptionsExt as _;
         options.mode(0o600)
