@@ -8,7 +8,7 @@ Source of truth: docs/PLAN.md (this build plan), docs/data-model.md (data model 
 
 ## How we work
 
-- Sessions (Ismail's rule, changed 2026-12-13: "Keep 500k", "Change the compact at 40% to 50% And new session at 80%"): Reuse the session for the next step while its context is under 80% of 500k; compact first when it is at 50% or more; start a new session at 80%.
+- Sessions (Ismail's rule, changed 2026-12-13: "Keep 500k", "Change the compact at 40% to 50%", "Change 80% to 70%, means only resume on existing session if context is less then 70%, create new session if context is 70% or more"): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact.
 - One step at a time. Read PROGRESS.md first, then the step in docs/PLAN.md. Do only that step, and start the next one only when Ismail says so.
 - Never skip a step or combine steps.
 - A step is done only when `cargo xtask ci` passes and every "Done when" item is checked.
