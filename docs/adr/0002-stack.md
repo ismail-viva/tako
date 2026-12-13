@@ -4,7 +4,7 @@ Date: 2026-12-13
 
 ## Status
 
-Accepted (Linux measured; macOS and Windows measurements still to be added, see "Not measured yet")
+Accepted. Measured on a Linux VM and on the macOS, Linux and Windows CI runners; numbers from Ismail's Mac (the reference laptop) are still to be added before phase 3, see "Not measured yet".
 
 ## Context
 
@@ -53,13 +53,31 @@ Reading: the CPU work per frame is about 1 ms, and key-to-frame is dominated by 
 
 Visual check under Xvfb with real X key input (xdotool): sidebar, list, live shell with colored `ls` output and cursor render correctly in light and dark, and ctrl-alt-t switches themes while the terminal has focus.
 
+### CI runners (measured 2026-12-13)
+
+The `spike` workflow ran the same release binary on GitHub's hosted runners: [run 49091590188](https://github.com/ismail-viva/tako/actions/runs/49091590188) and, after fixing the Windows stream command, [run 49092508673](https://github.com/ismail-viva/tako/actions/runs/49092508673). The runners are virtual machines without a real GPU (macOS uses paravirtual Metal; Linux runs Xvfb with software Vulkan), so these numbers show the spike runs on all three OSes and give a rough shape, not laptop performance. Two runs each:
+
+| Measure | macOS runner | Windows runner | Linux runner | Budget |
+| --- | --- | --- | --- | --- |
+| Cold start p50 / max (10 runs) | 425 to 604 ms / 1,751 to 1,777 ms | 74 to 92 ms / 80 to 105 ms | 109 to 137 ms / 317 to 1,574 ms | under 400 ms |
+| Key to frame, terminal p50 / p95 | 8.1 to 12.3 / 17.5 to 18.5 ms | 1.1 to 16.6 / 17.0 to 31.9 ms | 9.3 to 13.5 / 12.8 to 16.5 ms | under 16 ms |
+| Key to frame, list p50 / p95 | 9.6 / 17.5 to 17.9 ms | 1.1 to 16.2 / 16.7 to 17.0 ms | 8.1 to 8.6 / 15.3 to 15.5 ms | under 16 ms |
+| One pane streaming | 59.0 to 60.0 fps | 56.6 fps (second run) | 61.2 to 62.5 fps | 60 fps |
+| GPUI draw time p50 / p95 | 1.0 to 1.2 / 1.9 to 10.7 ms | 0.7 to 1.3 / 0.8 to 1.5 ms | 0.8 to 1.3 / 1.2 to 1.7 ms | (part of the 16 ms) |
+
+Notes on the runner numbers:
+
+- **macOS cold start is over budget on the runner** (p50 425 and 604 ms; the first launch of each run takes about 1.75 s, which includes loading Metal shaders and fonts into a cold VM). This is a possible budget miss that must be checked on a real Mac before phase 3.
+- **Key to frame p95 is 16.7 to 18.5 ms on the macOS and Windows runners** (31.9 ms once on Windows, where the terminal echo sometimes waited two frames through ConPTY) and 12.8 to 16.5 ms on the Linux runner. Draw time is about 1 ms, so this is frame pacing, not slow drawing: a key that arrives just after a 60 Hz frame waits for the next one. The same pattern shows on the Linux VM. This is a possible budget miss to confirm on a real Mac.
+- The Windows stream uses a `cmd.exe` `for /L` loop, which prints only about 1.3 MB/s, so the 30-second cap ended it after about 38 MB; frames stayed at 56.6 fps throughout with draw p95 1.5 ms. In the first run the stream did not start (the bench cleared the line with ctrl-U, which cmd.exe ignores), so that run's Windows stream numbers are absent; the bench now uses Escape on Windows.
+
 ### Not measured yet
 
-- **macOS and Windows.** Only Linux was measured here; this session has no Mac or Windows display. CI builds the spike on both. Run on Ismail's Mac (the reference machine) and add the numbers to this ADR:
+- **A real Mac and a real Windows laptop.** The build session has no Mac or Windows display; macOS and Windows were measured only on CI runners (above). Run on Ismail's Mac (the reference machine) and add the numbers to this ADR:
   1. `cargo run --release -p stack-spike -- --cold-start 10` (add `--features runtime-shaders` only if `xcrun metal` is missing)
   2. `cargo run --release -p stack-spike -- --bench` with the window left in front, on the built-in display (120 Hz ProMotion if present) and, if available, a 60 Hz external display
   3. By hand: type in the shell, run `vim` and `htop`, resize the window, switch theme with ctrl-alt-t, scroll the list fast with Down held; note anything that feels slow or draws wrong.
-  The `spike` workflow (Actions, run workflow) gives a rough first number on the macOS and Windows runners, which are not reference laptops.
+  The `spike` workflow (Actions, Stack spike measurements, Run workflow) repeats the runner numbers on demand.
 - **OS input path.** Synthetic dispatch skips the OS event queue; real key-to-glass latency needs a camera or the manual check above.
 - **9 panes streaming at 60 fps.** The spike has one pane by scope. One pane uses about 1 ms of draw time per frame, which suggests headroom, but this budget is first measured for real in step 3.1 (load test with 10 sessions) and step 7.6 (terminal pane), and gated in 8.3.
 - **Idle CPU, memory per session, RPC round trip, transcript search.** Not part of this spike; they belong to steps 2.x, 3.x and 8.3.
@@ -68,6 +86,6 @@ Visual check under Xvfb with real X key input (xdotool): sidebar, list, live she
 
 - Phases 3, 6 and 7 build on GPUI 0.3.0, portable-pty 0.9 and alacritty_terminal 0.26. Don't add another UI or terminal framework.
 - Linux CI installs five X11/font dev packages; developers on Linux need the same.
-- Before phase 3 starts, the Mac numbers above must be added here. If key-to-frame p95 on the Mac is over 16 ms at 60 Hz (or over 8 ms at 120 Hz), that is a budget miss to raise with Ismail before step 3.1.
+- Two budgets are at risk and are raised with Ismail before phase 3: cold start (over 400 ms on the macOS runner) and key to frame (p95 about 17 to 18.5 ms on the macOS and Windows runners, 15 to 17 ms on the Linux VM). Before step 3.1 the Mac numbers must be added here. If the Mac's cold start p50 is over 400 ms, or key-to-frame p95 is over 16 ms at 60 Hz (8 ms at 120 Hz), Ismail decides whether to change the budget or plan the work (for example, handling input before the next frame is scheduled, or warming shaders at install) before phase 3.
 - GPUI is pre-1.0 and changes between releases; pinning one exact version keeps every step on the same API, at the cost of deliberate upgrade work later.
 - Lessons for step 7.6: wake the UI at most once per frame from the PTY reader; record frame probes in paint, not in `on_next_frame` (which runs one frame late); GPUI throttles inactive windows to about 30 fps by default (`WindowOptions::inactive_frame_interval`); `Window::dispatch_keystroke` must not be called from inside an entity update.
