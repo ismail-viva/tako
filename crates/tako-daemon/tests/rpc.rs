@@ -407,3 +407,28 @@ fn the_notifier_reader_registers_and_has_no_lag() {
         assert_eq!(notifier.lag, 0);
     });
 }
+
+#[test]
+fn the_hello_handshake_is_enforced_and_unknown_methods_refused() {
+    let d = Daemon::start();
+    rt().block_on(async {
+        // A method before hello is refused (the connection is then closed).
+        let ping = br#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
+        let (r, _) = raw(&d.socket, &frame::encode(ping).unwrap()).await;
+        assert_eq!(code(&r), ErrorCode::InvalidRequest);
+        // A second hello and an unknown method are refused on a live connection.
+        let (mut c, _) = timeout(Client::connect(&d.socket, &user())).await.unwrap();
+        let again = timeout(c.call::<tako_proto::methods::Hello>(&user())).await;
+        assert!(matches!(again, Err(ClientError::Rpc(e)) if e.kind() == Some(ErrorCode::InvalidRequest)));
+        let unknown = timeout(c.call::<Nope>(&())).await;
+        assert!(matches!(unknown, Err(ClientError::Rpc(e)) if e.kind() == Some(ErrorCode::MethodNotFound)));
+        assert_eq!(timeout(c.call::<Ping>(&())).await.unwrap(), "pong");
+    });
+}
+
+struct Nope;
+impl tako_proto::methods::Method for Nope {
+    const NAME: &'static str = "nope";
+    type Params = ();
+    type Result = serde_json::Value;
+}

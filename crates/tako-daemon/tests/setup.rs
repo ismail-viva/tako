@@ -571,3 +571,112 @@ fn a_deleted_workspace_path_is_missing_after_restart() {
     });
     drop(d);
 }
+
+#[test]
+fn bad_setup_input_is_refused_and_leaves_the_connection_usable() {
+    let d = Daemon::start();
+    let cli_id = {
+        let _ = &d;
+        let conn = tako_db::open(&d.home().join("tako.db")).unwrap();
+        repo::list::<CliAdapter>(&conn).unwrap()[0].id.to_string()
+    };
+    rt().block_on(async {
+        let (mut c, _) = timeout(Client::connect(&d.socket, &user())).await.unwrap();
+        let set = |scope: &str, scope_id: Option<&str>| SettingSetParams {
+            key: "automation.max_parallel_tasks".into(),
+            scope: scope.into(),
+            scope_id: scope_id.map(Into::into),
+            value: json!(2),
+        };
+        // Scope rules: global takes no id, others need an existing one, scope must parse.
+        for bad in [
+            set("global", Some("x")),
+            set("project", None),
+            set("project", Some("nope")),
+            set("galaxy", None),
+        ] {
+            assert!(
+                timeout(c.call::<SettingSet>(&bad)).await.is_err(),
+                "{bad:?}"
+            );
+        }
+        assert!(
+            timeout(c.call::<SettingSet>(&SettingSetParams {
+                key: "no.such.key".into(),
+                ..set("global", None)
+            }))
+            .await
+            .is_err()
+        );
+
+        // Agent validation: capabilities and permissions shapes, retiring through update.
+        let agent = |extra: Value| {
+            let mut f = json!({
+                "name": "A", "code_name": "aa", "role": "developer", "rank": 1,
+                "cli_adapter_id": cli_id, "default_worktree_mode": "own",
+                "capabilities_json": [], "permissions_json": {}
+            });
+            f.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            fields(f)
+        };
+        for bad in [
+            json!({"capabilities_json": [1]}),
+            json!({"capabilities_json": {"a": 1}}),
+            json!({"permissions_json": []}),
+            json!({"permissions_json": {"allowed_tools": [1]}}),
+            json!({"permissions_json": {"may_merge": "yes"}}),
+            json!({"nope": 1}),
+        ] {
+            assert!(
+                timeout(c.call::<AgentCreate>(&agent(bad.clone())))
+                    .await
+                    .is_err(),
+                "{bad}"
+            );
+        }
+        let a = timeout(c.call::<AgentCreate>(&agent(
+            json!({"permissions_json": {"allowed_tools": ["Read"]}}),
+        )))
+        .await
+        .unwrap();
+        let retire_via_update = timeout(c.call::<AgentUpdate>(&UpdateParams {
+            id: id(&a),
+            fields: json!({"status": "retired"}).as_object().unwrap().clone(),
+        }))
+        .await;
+        assert!(retire_via_update.is_err());
+        timeout(c.call::<AgentRetire>(&IdParams { id: id(&a) }))
+            .await
+            .unwrap();
+        let revive = timeout(c.call::<AgentUpdate>(&UpdateParams {
+            id: id(&a),
+            fields: json!({"status": "active"}).as_object().unwrap().clone(),
+        }))
+        .await;
+        assert!(revive.is_err(), "a retired agent is never assigned again");
+
+        // Templates: unknown source, unknown kind, unknown built-in.
+        let dup = timeout(c.call::<TemplateDuplicate>(&TemplateDuplicateParams {
+            id: "nope".into(),
+            name: "x".into(),
+        }))
+        .await;
+        assert!(dup.is_err());
+        for (kind, name) in [("launch", "no such builtin"), ("galaxy", "x")] {
+            let r = timeout(c.call::<TemplateReset>(&TemplateResetParams {
+                kind: kind.into(),
+                name: name.into(),
+            }))
+            .await;
+            assert!(r.is_err(), "{kind}/{name}");
+        }
+        assert_eq!(
+            timeout(c.call::<tako_proto::methods::Ping>(&()))
+                .await
+                .unwrap(),
+            "pong"
+        );
+    });
+}
