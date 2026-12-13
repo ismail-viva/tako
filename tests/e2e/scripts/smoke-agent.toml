@@ -1,0 +1,66 @@
+# Fake agent script for fake-agent-smoke.toml: every action except crash.
+[agent]
+idle_prompt = "fake> "
+
+[[step]]
+action = "session_id"
+
+[[step]]
+action = "idle"
+
+[[step]]
+action = "wait_input"
+expect = "export the csv"
+timeout_ms = 10000
+
+[[step]]
+action = "transcript"
+kind = "user"
+text = "{input}"
+
+[[step]]
+action = "permission"
+tool = "Bash"
+detail = "cargo test"
+on_deny = "exit"
+
+[[step]]
+action = "run"
+argv = ["git", "--version"]
+expect_code = 0
+
+[[step]]
+action = "transcript"
+kind = "tool_use"
+tool = "Bash"
+input = { command = "git --version" }
+
+[[step]]
+action = "transcript"
+kind = "tool_result"
+text = "git version"
+
+[[step]]
+action = "permission"
+tool = "Edit"
+detail = "src/export.rs"
+
+[[step]]
+action = "sleep"
+ms = 10
+
+[[step]]
+action = "clear"
+
+[[step]]
+action = "transcript"
+kind = "assistant"
+text = "Starting over."
+
+[[step]]
+action = "print"
+text = "bye"
+
+[[step]]
+action = "exit"
+code = 0

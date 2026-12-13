@@ -12,6 +12,12 @@ name = "tako-fake-agent"
 path = "src/main.rs"
 
 [dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
+
+[dev-dependencies]
+tako-testkit = { workspace = true }
 
 [lints]
 workspace = true

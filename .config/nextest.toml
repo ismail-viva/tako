@@ -1,0 +1,27 @@
+# cargo-nextest configuration. https://nexte.st/docs/configuration/
+#
+# Slow tests: name a test `slow_*` or `e2e_*` (at the start of its name or
+# after a `::`). They get a longer timeout and run at most two at a time.
+# `cargo xtask e2e` uses the `e2e` profile, which runs only `e2e_*` tests
+# (the default profile's overrides still apply there).
+
+[test-groups]
+slow = { max-threads = 2 }
+
+[profile.default]
+# Flag a test as slow after 30 s and kill it after 2 minutes, so a hung
+# child process can never stall CI.
+slow-timeout = { period = "30s", terminate-after = 4 }
+fail-fast = false
+
+[[profile.default.overrides]]
+filter = 'test(/(^|::)(slow|e2e)_/)'
+test-group = "slow"
+slow-timeout = { period = "60s", terminate-after = 5 }
+
+[profile.e2e]
+default-filter = 'test(/(^|::)e2e_/)'
+slow-timeout = { period = "120s", terminate-after = 5 }
+fail-fast = false
+status-level = "all"
+success-output = "immediate"

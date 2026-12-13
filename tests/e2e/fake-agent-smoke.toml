@@ -1,0 +1,26 @@
+# Smoke scenario: drives the fake agent through every script action as a
+# child process. Real scenarios (daemon, CLI, orchestrator) start in step 5.6.
+description = "The fake agent runs every script action and exits as scripted"
+
+[[agent]]
+script = "scripts/smoke-agent.toml"
+args = ["--session-id", "smoke-1"]
+input = ["export the csv", "y", "n"]
+expect_exit = 0
+expect_stdout = [
+    "Session ID: smoke-1",
+    "fake> ",
+    "Allow Bash: cargo test",
+    "Allowed.",
+    "Allow Edit: src/export.rs",
+    "Denied.",
+    "git version",
+    "Conversation cleared. New session:",
+    "bye",
+]
+expect_transcript_lines = 4
+
+[[agent]]
+script = "scripts/crash-agent.toml"
+expect_crash = true
+expect_stderr = ["panic: out of tokens"]

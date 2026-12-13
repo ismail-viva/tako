@@ -2,7 +2,9 @@
 //!
 //! `ci` is the gate every step must pass: formatting, clippy with warnings
 //! denied, the test suite under nextest, doc tests and `cargo deny`.
-//! Later steps add `e2e` (step 0.3) and `bench`.
+//! `e2e` runs end-to-end scenarios from `tests/e2e`. A later step adds `bench`.
+
+mod e2e;
 
 use std::env;
 use std::ffi::OsString;
@@ -76,13 +78,28 @@ const USAGE: &str = "\
 usage: cargo xtask <task>
 
 tasks:
-  ci     run the full gate: fmt, clippy -D warnings, nextest, doc tests, cargo deny
-  help   show this message";
+  ci              run the full gate: fmt, clippy -D warnings, nextest, doc tests, cargo deny
+  e2e <scenario>  run one end-to-end scenario from tests/e2e (or `all`, or `--list`)
+  help            show this message";
 
 fn main() -> ExitCode {
     let task: Option<String> = env::args().nth(1);
     match task.as_deref() {
         Some("ci") => run_steps(CI_STEPS),
+        Some("e2e") => {
+            let (root, cargo) = (workspace_root(), cargo_path());
+            let nextest_ready = || {
+                let ready = tool_installed(&cargo, &root, NEXTEST);
+                if !ready {
+                    eprintln!(
+                        "xtask: `e2e` needs `cargo {}`, which is not installed. Install it with:\n    {}",
+                        NEXTEST.subcommand, NEXTEST.install
+                    );
+                }
+                ready
+            };
+            e2e::run(&root, &cargo, env::args().nth(2).as_deref(), nextest_ready)
+        }
         Some("help" | "-h" | "--help") => {
             println!("{USAGE}");
             ExitCode::SUCCESS

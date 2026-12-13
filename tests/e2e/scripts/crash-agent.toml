@@ -1,0 +1,8 @@
+# Fake agent script for fake-agent-smoke.toml: crashes after one line.
+[[step]]
+action = "print"
+text = "thinking"
+
+[[step]]
+action = "crash"
+message = "panic: out of tokens"
