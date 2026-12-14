@@ -76,6 +76,12 @@ enum Command {
     Status(agent::plan::TextArgs),
     /// Agent mode: your part is finished; your session is completed.
     Done(agent::plan::TextArgs),
+    /// Agent mode: claim paths before editing them in a shared_aware worktree.
+    Claim(agent::claim::ClaimArgs),
+    /// Agent mode: the open claims in your worktree.
+    Claims(agent::claim::ClaimsArgs),
+    /// Agent mode: release your claim on a glob, or all of them.
+    Release(agent::claim::ReleaseArgs),
 }
 
 fn main() -> ExitCode {
@@ -102,6 +108,9 @@ fn main() -> ExitCode {
         Command::Note(c) => agent::run(agent::AgentCommand::Note(c), cli.json),
         Command::Status(c) => agent::run(agent::AgentCommand::Status(c), cli.json),
         Command::Done(c) => agent::run(agent::AgentCommand::Done(c), cli.json),
+        Command::Claim(c) => agent::run(agent::AgentCommand::Claim(c), cli.json),
+        Command::Claims(c) => agent::run(agent::AgentCommand::Claims(c), cli.json),
+        Command::Release(c) => agent::run(agent::AgentCommand::Release(c), cli.json),
         other => user::run(other, cli.json),
     };
     match result {

@@ -10,7 +10,23 @@
 //! an agent, its session id and token. Anything else first, a version mismatch or a bad token
 //! ends the connection.
 
+/// Declares a method: its type, wire name, params and result.
+macro_rules! method {
+    ($(#[$doc:meta])* $name:ident = $wire:literal, $params:ty => $result:ty) => {
+        $(#[$doc])*
+        #[derive(Debug, Clone, Copy)]
+        pub struct $name;
+
+        impl Method for $name {
+            const NAME: &'static str = $wire;
+            type Params = $params;
+            type Result = $result;
+        }
+    };
+}
+
 pub mod agent;
+pub mod claim;
 pub mod frame;
 pub mod methods;
 pub mod rpc;

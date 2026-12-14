@@ -25,7 +25,7 @@ pub(crate) struct Pending {
     pub(crate) state: DeliveryState,
     /// The message's short number (`m81`).
     pub(crate) number: i64,
-    /// The sender's handle, or `user`.
+    /// The sender's handle, `user`, or `tako` for a commit note nobody claimed.
     pub(crate) from: String,
     pub(crate) urgent: bool,
     pub(crate) sent_at: UnixMs,

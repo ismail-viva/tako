@@ -30,7 +30,9 @@ const MAX_ATTEMPTS: u32 = 3;
 /// A database error.
 pub(crate) fn pending(c: &Connection, session: SessionId) -> Result<Vec<Pending>> {
     let mut stmt = c.prepare_cached(
-        "SELECT d.id, d.state, m.rowid, fs.handle, m.priority, m.created_at, m.body
+        "SELECT d.id, d.state, m.rowid,
+                ifnull(fs.handle, CASE m.to_kind WHEN 'workspace' THEN 'tako' ELSE 'user' END),
+                m.priority, m.created_at, m.body
          FROM delivery d JOIN message m ON m.id = d.message_id
          LEFT JOIN agent_session fs ON fs.id = m.from_session_id
          WHERE d.recipient_session_id = ?1 AND d.state IN ('queued', 'pasting')
@@ -41,7 +43,7 @@ pub(crate) fn pending(c: &Connection, session: SessionId) -> Result<Vec<Pending>
             r.get::<_, String>(0)?,
             r.get::<_, String>(1)?,
             r.get::<_, i64>(2)?,
-            r.get::<_, Option<String>>(3)?,
+            r.get::<_, String>(3)?,
             r.get::<_, String>(4)?,
             r.get::<_, i64>(5)?,
             r.get::<_, String>(6)?,
@@ -54,7 +56,8 @@ pub(crate) fn pending(c: &Connection, session: SessionId) -> Result<Vec<Pending>
             id: id.parse()?,
             state: state.parse()?,
             number,
-            from: from.unwrap_or_else(|| "user".into()),
+            // Nobody: you, or Tako's own note to a worktree (claims::CommitNotes).
+            from,
             urgent: priority == "urgent",
             sent_at: UnixMs::from_millis(sent_at),
             body,

@@ -2,18 +2,18 @@
 
 Plan: docs/PLAN.md  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
 
-Overall: 25 of 57 steps (44%) · Phase 4: Agent CLI and messaging, 3 of 5 done
+Overall: 26 of 57 steps (46%) · Phase 4: Agent CLI and messaging, 4 of 5 done
 
 ## Current
 
-Step: 4.4 File claims and change notes
+Step: 4.5 Checks, approvals and notifier
 Status: not started
 Branch: main (Ismail: push everything to main)
-Resume note: 4.3 done. crates/tako-daemon/src/commands/work.rs holds the agent planning and work commands (types in tako_proto::work, routed from rpc/conn.rs through auth::Identity, which now carries assignment_id and is_planner()). Shaping a task (task update, task workspace add, work add) needs the planner role or an open lead assignment on the task; assign/unassign need may_assign; a non-planner can only name its own task. Work items are `w{rowid}`, move through tako-core's work_item table (start waits for `--after` dependencies) and only their assignee (or the caller's open assignment for an unassigned item) can start/finish them. `tako status` records session.status_note (first line, 200 chars); `tako done` moves the session to completed (Submitted). CLI: crates/tako-cli/src/agent/{plan,work}.rs. Test: crates/tako-daemon/src/session/tests/work.rs.
+Resume note: 4.4 done. crates/tako-daemon/src/claims.rs: `agent.claim|claims|release` (types in tako_proto::claim; the `method!` macro now lives in tako-proto's lib.rs) for sessions whose effective worktree mode (assignment's, else the task workspace's) is shared_aware; globs are checked (relative, no . or .., only *, ? and **; a trailing / means dir/**), claims last 60 min by default (`--for`, at most 1440), a lapsed claim neither clashes nor lists, an overlap is refused with holder, time left and note; `tako done` releases the session's claims. CommitNotes (polled every 3 s by `claims::watch`, started in main) watches each shared_aware worktree with an open session from its HEAD and sends one queued note per new commit (files listed, first 20) from the session whose claims cover most of its files to the others there; a commit nobody claimed comes from Tako (header `from tako`) to everyone there. messaging::send::post writes a message from any sender. CLI: crates/tako-cli/src/agent/claim.rs. Test: crates/tako-daemon/src/session/tests/claims.rs.
 
-Next action: run step 4.4 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Prompt:
+Next action: run step 4.5 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Prompt:
 
-> Tako step 4.4 File claims and change notes. Read CLAUDE.md, PROGRESS.md and step 4.4 in the plan, plus only the file_claim and task_workspace parts of the data model. Gate: `cargo xtask ci` passes. Build `tako claim "<glob>" [--note]`, `tako claims` and `tako release [glob]` with globs and expiry, for shared_aware worktrees only; a clash prints who holds the path; on each commit in a shared worktree the daemon sends a queued note of changed files to the other agents there (crates/tako-daemon/src/claims.rs, agent CLI, routed through auth::Identity like 4.3's commands). Done when two agents in one shared_aware worktree claim, clash, release and get change notes. Tests: integration tests including the clash and expiry. Run `cargo xtask ci` once, push to main once, check the main CI run once, update PROGRESS.md, report in about 10 lines. Work quickly at medium effort; read only what the step needs.
+> Tako step 4.5 Checks, approvals and notifier. Read CLAUDE.md, PROGRESS.md and step 4.5 in the plan, plus only the check_run, approval and task_note parts of the data model and the automation.notify_on setting. Gate: `cargo xtask ci` passes. Build `tako check pass|fail --kind --criteria-file`, `tako approval clarify|plan|work|blocker`, permission approvals from 3.3 as approval rows, a user RPC to list and decide approvals (approve, request changes, reject, answer, acknowledge) with the decision note saved as a feedback task_note, answers delivered back to the waiting session, and the notifier reactor that notifies only for types in automation.notify_on (crates/tako-daemon/src/{approvals,checks,notifier}.rs, crates/tako-cli/src/agent/check.rs). Done when approving a permission lets the fake agent continue and a clarification answer reaches the planner. Tests: e2e for each approval type; notifier filter tests. Run `cargo xtask ci` once, push to main once, check the main CI run once, update PROGRESS.md, report in about 10 lines. Work quickly at medium effort; read only what the step needs.
 
 ## Phase 0: Foundations
 - [x] 0.1 Repo, workspace and CI — 6df60cf — 2026-12-13
@@ -49,7 +49,7 @@ Next action: run step 4.4 when Ismail says so. Sessions follow Ismail's rule (CL
 - [x] 4.1 Agent identity and permissions (security) — 2026-12-14
 - [x] 4.2 Messaging and delivery — 2026-12-14
 - [x] 4.3 Planning and work commands — 2026-12-14
-- [ ] 4.4 File claims and change notes
+- [x] 4.4 File claims and change notes — 2026-12-14
 - [ ] 4.5 Checks, approvals and notifier
 
 ### Phase 5: Orchestrator
@@ -97,6 +97,10 @@ Next action: run step 4.4 when Ismail says so. Sessions follow Ismail's rule (CL
 Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
+
+### 4.4 File claims and change notes - 2026-12-14 - see the step report for the commit - tag not pushed (see Open questions)
+Verified: locally fmt, clippy -D warnings (workspace but tako-app and stack-spike) and cargo test (full gate in main CI; no new dependency). session/tests/claims.rs: two fake agents in one shared_aware worktree: kai clashes with nova's claim and sees her handle, time left and note; ../ and absolute globs exit 1; kai's lapsed claim doesn't block nova; nova releases (a second release exits 1) and kai's claim goes through; nova's commit of claimed files sends kai one queued note that kai reads at its idle prompt as `[tako m1 from nova@SHOP-1.be]`; an unclaimed commit goes from Tako to both; claims in an own worktree are refused. Unit tests for glob checks, matching, overlap, note text and the claims list.
+Notes: overlap between two wildcard globs compares the parts before the first wildcard, so it can refuse a pair no real file shares (never misses one). Commit notes start at each worktree's HEAD when first seen, so commits made while the daemon is down send none. The committer is guessed from claims (git can't tell sessions apart in one worktree). Messages with no sender to a workspace show `from tako`; a user's own message to a workspace (phase 7) will need another marker. No `claim.*` expiry sweep: lapsed rows stay unreleased until `tako release` or `tako done`.
 
 ### 4.3 Planning and work commands - 2026-12-14 - see the step report for the commit - tag not pushed (see Open questions)
 Verified: locally fmt, clippy -D warnings (workspace but tako-app and stack-spike) and cargo test (full gate in main CI; cargo-nextest and cargo-deny aren't installed here, no new dependency). session/tests/work.rs: a planner fake agent fills SHOP-1 (scope from a file), adds two real repo workspaces (base commit = repo head), assigns a lead and a developer, adds w1, w2 after w1 and a review w3 after both; denials: duplicate workspace, a second lead, another task, a note without a task (exit 5), assign without may_assign, starting another's or a blocked item, a developer shaping the task. Developers list, start, finish and fail items, post a decision note and a status, and `tako done` completes the session. Unit tests for short ids, status lines and the work list format.

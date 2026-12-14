@@ -28,6 +28,9 @@ pub const ALL: &[&str] = &[
     crate::work::Note::NAME,
     crate::work::Status::NAME,
     crate::work::Done::NAME,
+    crate::claim::Claim::NAME,
+    crate::claim::Claims::NAME,
+    crate::claim::Release::NAME,
 ];
 
 /// Who the calling agent is.

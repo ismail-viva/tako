@@ -218,16 +218,46 @@ pub(crate) fn send(
     urgent: bool,
     reply_to: Option<MessageId>,
 ) -> Result<(Sent, Vec<Change>)> {
+    let task = me
+        .task_id
+        .as_deref()
+        .map(str::parse::<TaskId>)
+        .transpose()?;
+    let from = Some(me.session_id.parse()?);
+    post(
+        c,
+        me.project_id.parse()?,
+        task,
+        from,
+        target,
+        body,
+        urgent,
+        reply_to,
+    )
+}
+
+/// Writes a message from `from` (a session, or nobody for you and Tako's own notes) and one
+/// delivery per recipient.
+///
+/// # Errors
+///
+/// A database error.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn post(
+    c: &Connection,
+    project: ProjectId,
+    task: Option<TaskId>,
+    from: Option<SessionId>,
+    target: &Target,
+    body: &str,
+    urgent: bool,
+    reply_to: Option<MessageId>,
+) -> Result<(Sent, Vec<Change>)> {
     let at = now();
-    let project: ProjectId = me.project_id.parse()?;
     let message = Message {
         project_id: project,
-        task_id: me
-            .task_id
-            .as_deref()
-            .map(str::parse::<TaskId>)
-            .transpose()?,
-        from_session_id: Some(me.session_id.parse()?),
+        task_id: task,
+        from_session_id: from,
         to_kind: target.kind,
         to_ref: target.to_ref.clone(),
         priority: if urgent {

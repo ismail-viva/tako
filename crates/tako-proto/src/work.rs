@@ -6,21 +6,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::methods::Method;
 
-/// Declares a method: its type, wire name, params and result.
-macro_rules! method {
-    ($(#[$doc:meta])* $name:ident = $wire:literal, $params:ty => $result:ty) => {
-        $(#[$doc])*
-        #[derive(Debug, Clone, Copy)]
-        pub struct $name;
-
-        impl Method for $name {
-            const NAME: &'static str = $wire;
-            type Params = $params;
-            type Result = $result;
-        }
-    };
-}
-
 /// Every method here.
 pub const ALL: &[&str] = &[
     TaskUpdate::NAME,
