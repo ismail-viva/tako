@@ -2,18 +2,18 @@
 
 Plan: docs/PLAN.md  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
 
-Overall: 17 of 57 steps (30%) · Phase 3: Sessions and terminals, 1 of 6 done
+Overall: 18 of 57 steps (32%) · Phase 3: Sessions and terminals, 2 of 6 done
 
 ## Current
 
-Step: 3.2 Session actors and lifecycle
+Step: 3.3 CLI adapters (security-sensitive)
 Status: not started
 Branch: main (Ismail: push everything to main)
-Resume note: 3.1 done. 2.6 re-checked on 2026-12-14 before 3.1: its "Done when" items are covered by crates/tako-cli/tests/cli.rs, the gate passes and main CI was green at 22cef81; the review follow-ups were already on main. Left from 2.6: every setup error maps to InvalidParams (exit 1), so an unknown project or agent name exits 1, not 2; no 2.6 criterion needs 2.
+Resume note: 3.2 done. Sessions start only from tests until 3.3 launches them through adapters (Registry::start / relaunch take a ready Launch argv).
 
-Next action: run step 3.2 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Prompt:
+Next action: run step 3.3 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Prompt:
 
-> Tako step 3.2. Read CLAUDE.md, PROGRESS.md and step 3.2 in the plan, plus only the agent_session, session_status_change and terminal_snapshot parts of the data model and the session diagram in docs/state-machines.md. Gate: `cargo xtask ci` passes. Build SessionActor in crates/tako-daemon/src/session/{actor,lifecycle,attach}.rs on top of tako_pty::Pty (attach() gives the screen plus a damage stream; snapshot() gives terminal_snapshot.grid_zstd; quiet_for() is the queued-lane signal). Status changes go through tako-core's session table with session_status_change rows and the single writer; heartbeat every 5 s in batches; attach/detach/input over RPC; snapshot on detach, shutdown and periodically; no heartbeat for 30 s and no process means failed; mark live sessions interrupted on daemon stop and crash (open follow-up). Tests first with tako-fake-agent (`tako_testkit::workspace_bin`), fake clock for failure detection. Run `cargo xtask ci` once, push to main once, check the main CI run once, update PROGRESS.md, report in about 10 lines with the session's context %. Work quickly at medium effort; read only what the step needs.
+> Tako step 3.3 (security-sensitive: /security-review before commit). Read CLAUDE.md, PROGRESS.md and step 3.3 in the plan, plus only the cli_adapter, agent and prompt_template parts of the data model. Gate: `cargo xtask ci` passes. Build crates/tako-adapters/src/{render,detect,resume}.rs: render launch_cmd and resume_cmd into argv (no shell; hostile values stay single arguments), every TAKO_* variable (the daemon's session Registry already adds TAKO_SESSION and a per-session TAKO_TOKEN, storing only its hash), launch instructions from work mode, rule sets and agent rules via prompt templates; detectors for idle_pattern (session event idle_matched), permission_pattern (permission_matched plus a permission approval row) and clear_pattern (clear: close the session, open seq + 1); interrupt_keys; resume strategies flag, capture (resume_pattern) and none. Wire them to crates/tako-daemon/src/session (Registry::start/relaunch take a Launch; Registry::apply takes a lifecycle Step; the actor's deliver tick is where detectors can read the screen or quiet_for()). Record what's verified against real CLIs in docs/adapters.md, fixtures in tests/fixtures/cli/. Tests first with tako-fake-agent emulating each adapter's prompts. Run `cargo xtask ci` once, push to main once, check the main CI run once, update PROGRESS.md, report in about 10 lines with the session's context %. Work quickly at medium effort; read only what the step needs.
 
 ### Phase 0: Foundations
 - [x] 0.1 Repo, workspace and CI — 6df60cf — 2026-12-13
@@ -39,7 +39,7 @@ Next action: run step 3.2 when Ismail says so. Sessions follow Ismail's rule (CL
 
 ### Phase 3: Sessions and terminals
 - [x] 3.1 PTY host and terminal grid [PTY] — 2026-12-14
-- [ ] 3.2 Session actors and lifecycle [PTY]
+- [x] 3.2 Session actors and lifecycle [PTY] — 2026-12-14
 - [ ] 3.3 CLI adapters (security)
 - [ ] 3.4 Transcript ingestion
 - [ ] 3.5 Resume and recovery [PTY]
@@ -97,6 +97,10 @@ Next action: run step 3.2 when Ismail says so. Sessions follow Ismail's rule (CL
 Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
+
+### 3.2 Session actors and lifecycle - 2026-12-14 - see the step report for the commit - tag not pushed (see Open questions)
+Verified: locally fmt, clippy -D warnings (whole workspace) and cargo test for every crate but tako-app and stack-spike (this machine lacks GPUI's Linux libraries and cargo-nextest/cargo-deny, so the full gate ran in main CI; no new external dependency). Tests: crates/tako-daemon/src/session/lifecycle.rs takes every edge of tako-core's session table on the database (row, timestamps, stop or close reason, session_status_change row, activity entry), refuses a move the table lacks, counts tabs up, batches heartbeats, replaces snapshots, interrupts only live sessions, and judges failure timers on a fake clock (late with no process fails, late with a process heartbeats). crates/tako-daemon/src/session/mod.rs runs tako-fake-agent: launch to running, clean exit to stopped (exited) with the last screen kept, crash and launch error to failed, idle/input/permission/approval/queued line/submitted/archive, stop, shutdown to interrupted, daemon_start and attach relaunch, clear, the failure watch reactor, and attach/stream/detach/stop/attach over the RPC handlers (the stored screen comes back at once). tests/rpc.rs: a session left live is interrupted at start, attach answers its stored screen, input needs a process, agents can't use session methods.
+Notes: session::lifecycle (create with next seq per assignment or project, transition with history, touch, heartbeat batch, save/load_snapshot, interrupt_live, failure_timers/judge), session::actor (Registry: start, relaunch, apply, input, enqueue, resize, attach, snapshot, stop, kill, beat, shutdown; one SessionActor task per live session watching exit, saving the screen every 30 s when it changed, delivering queued lines when idle; a TranscriptStub for 3.4; FailureWatch reactor using session.failed_after_seconds), session::attach (RPC: session.attach answers the screen at once plus a session.grid subscription for live sessions, session.detach saves the screen, session.input/resize/stop; user only; types in tako_proto::session). The daemon heartbeats sessions on its session.heartbeat_seconds tick, marks live sessions interrupted at stop (stop_reason shutdown) and at start (crash after a crash, else shutdown). A process exit is a stop (exited) when clean, else failed; stopping a starting session fails it (the table has no starting -> stopped). Relaunch gives a fresh token; 3.5 adds the CLI's resume. Damage updates are not coalesced (7.6).
 
 ### 3.1 PTY host and terminal grid - 2026-12-14 - see the step report for the commit - tag not pushed (see Open questions)
 Verified: locally fmt, clippy -D warnings (whole workspace), nextest (267 tests), doc tests and cargo deny pass; stack-spike's tests were left out locally because this build machine lacks GPUI's Linux libraries (stack-spike is unchanged), so the full gate ran in main CI. Tests: grid unit tests in crates/tako-pty/src/grid.rs (scripted output with colours, wide characters, bounded history, 4,000 lines moving to the compact store in order and capped at the setting, resize and the minimum size, paste bracketed only when the program asks with ESC stripped, damage names changed lines and is full after a resize, terminal replies and title) and a zstd round trip; crates/tako-pty/tests/pty.rs runs tako-fake-agent in a real PTY: output and a `run` step's output reach the grid, exit code kept, the snapshot outlives the program; typed input and a paste reach it; the grid sees bracketed paste turn on (Unix; ConPTY may keep the mode to itself); resize reaches grid and program and sends a full update to an attached client, later output arrives as updates; quiet time grows while it waits; kill; empty argv and a missing program are refused; argv is not shell-expanded. Load test `slow_ten_sessions_printing_1_mb_each_stay_in_budget`: 10 sessions at 120x40 print 1 MB each (10,500 lines) in about 1.1 s on the 4 vCPU build VM, about 9.4 MB per session with 10,000 lines of scrollback (budget 15 MB; checked on Linux by RSS), idle CPU 0.00% over 1 s (budget 1%).
@@ -216,7 +220,6 @@ Notes: 13 empty crates plus xtask; binaries are takod (tako-daemon), tako (tako-
 
 - CLI adapter regexes and transcript paths in crates/tako-db/seed/cli_adapters.toml are first guesses, each marked "verify in 3.3"; step 3.3 checks them against real installs.
 - The design has leader keys for the Usage, Activity, Projects, Agents and Settings screens and the session switcher, but keybinding.context has no value for them, so they aren't seeded. Decide in phase 6 whether to add contexts (a tako-core enum and migration change).
-- On a crash or a stop, live sessions are not yet marked interrupted (stop_reason crash or shutdown); the session steps in phase 3 add this on top of `lifecycle::start` and `lifecycle::stop`.
 - verify.command defaults to "make test" globally (the design's value); most workspaces will need their own value.
 
 - 9 panes streaming at 60 fps is not measured yet (the spike has one pane by scope; one pane draws in about 1 ms). 3.1 measured the daemon side (10 x 1 MB parsed in about 1.1 s); measure drawing in 7.6, gate in 8.3. Damage updates are sent per read with no coalescing; 7.6 may want them capped at the frame rate.

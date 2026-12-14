@@ -493,3 +493,42 @@ impl tako_proto::methods::Method for Nope {
     type Params = ();
     type Result = serde_json::Value;
 }
+
+/// Step 3.2: a session the daemon found live at start is interrupted; attaching shows its
+/// stored screen (none yet) with no stream; typing into it is refused; agents can't use
+/// session methods.
+#[test]
+fn session_methods_are_the_users_and_need_a_process() {
+    use tako_proto::session::{
+        AttachResult, InputParams, SessionAttach, SessionInput, SessionParams,
+    };
+    let good = token::encode(&[7; token::TOKEN_BYTES]);
+    let (home, open, _closed) = home_with_sessions(&good);
+    let d = Daemon::start_in(home);
+    rt().block_on(async {
+        let (mut c, _) = timeout(Client::connect(&d.socket, &d.user())).await.unwrap();
+        let attached: AttachResult = timeout(c.call::<SessionAttach>(&SessionParams {
+            session: open.to_string(),
+        }))
+        .await
+        .unwrap();
+        assert_eq!(attached.status, "interrupted");
+        assert_eq!((attached.screen, attached.subscription), (None, None));
+        let typed = timeout(c.call::<SessionInput>(&InputParams {
+            session: open.to_string(),
+            text: "hi".into(),
+            paste: false,
+        }))
+        .await;
+        assert!(matches!(typed, Err(ClientError::Rpc(e)) if e.kind() == Some(ErrorCode::InvalidParams)));
+
+        let (mut a, _) = timeout(Client::connect(&d.socket, &agent(open, &good)))
+            .await
+            .unwrap();
+        let refused = timeout(a.call::<SessionAttach>(&SessionParams {
+            session: open.to_string(),
+        }))
+        .await;
+        assert!(matches!(refused, Err(ClientError::Rpc(e)) if e.kind() == Some(ErrorCode::InvalidRequest)));
+    });
+}

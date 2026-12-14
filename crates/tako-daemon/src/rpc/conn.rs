@@ -162,6 +162,9 @@ impl Conn {
             Unsubscribe::NAME => self.unsubscribe(request.params),
             ActivitySince::NAME => self.since(request.params),
             ActivityReaders::NAME => self.readers(),
+            method if tako_proto::session::ALL.contains(&method) => {
+                self.session(method, request.params).await
+            }
             other => {
                 // Off the async thread: commands lock the database and may run git, and one
                 // slow command must not stall other clients, heartbeats or shutdown.
@@ -324,6 +327,49 @@ impl Conn {
                 .map_err(|e| internal(e.to_string()))?
         };
         serde_json::to_value(lag).map_err(|e| internal(e.to_string()))
+    }
+
+    /// Attach, detach, input, resize and stop: the user's, run off the async thread (they lock
+    /// the database), with an attach's grid stream kept as one of this connection's
+    /// subscriptions.
+    async fn session(&mut self, method: &str, params: Option<Value>) -> Result<Value, ErrorObject> {
+        if !matches!(self.caller, Some(Caller::User)) {
+            return Err(ErrorObject::new(
+                ErrorCode::InvalidRequest,
+                "session methods are for the user",
+            ));
+        }
+        let bad = |e: anyhow::Error| ErrorObject::new(ErrorCode::InvalidParams, format!("{e:#}"));
+        let registry = std::sync::Arc::clone(&self.shared.sessions);
+        if method == tako_proto::session::SessionDetach::NAME {
+            let (session, sub) = crate::session::attach::detach_params(params).map_err(bad)?;
+            let existed = self.subs.remove(&sub).map(|t| t.abort()).is_some();
+            tokio::task::spawn_blocking(move || {
+                crate::session::attach::detached(&registry, session)
+            })
+            .await
+            .map_err(|e| ErrorObject::new(ErrorCode::Internal, e.to_string()))?
+            .map_err(bad)?;
+            return Ok(json!(existed));
+        }
+        let id = SubscriptionId(self.next_sub + 1);
+        let method = method.to_owned();
+        let answer = tokio::task::spawn_blocking(move || {
+            crate::session::attach::call(&registry, &method, params, id)
+        })
+        .await
+        .map_err(|e| ErrorObject::new(ErrorCode::Internal, e.to_string()))?
+        .map_err(bad)?;
+        if let Some(updates) = answer.updates {
+            self.next_sub = id.0;
+            let task = tokio::spawn(crate::session::attach::forward(
+                updates,
+                id,
+                self.out.clone(),
+            ));
+            self.subs.insert(id, task);
+        }
+        Ok(answer.value)
     }
 
     fn unsubscribe(&mut self, params: Option<Value>) -> Result<Value, ErrorObject> {

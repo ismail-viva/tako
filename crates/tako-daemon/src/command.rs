@@ -27,6 +27,16 @@ pub(crate) struct Actor {
     pub(crate) id: Option<String>,
 }
 
+impl Actor {
+    /// The daemon itself.
+    pub(crate) const fn daemon() -> Self {
+        Self {
+            kind: ActivityActor::Daemon,
+            id: None,
+        }
+    }
+}
+
 /// One event a command records.
 #[derive(Debug, Clone)]
 pub(crate) struct Change {

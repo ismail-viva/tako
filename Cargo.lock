@@ -5399,6 +5399,8 @@ dependencies = [
  "tako-db",
  "tako-git",
  "tako-proto",
+ "tako-pty",
+ "tako-testkit",
  "tempfile",
  "tokio",
  "tracing",

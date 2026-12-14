@@ -284,9 +284,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let conn = tako_db::open(&dir.path().join("t.db")).unwrap();
         tako_db::seed::seed_builtins(&conn).unwrap();
+        let db = Arc::new(Mutex::new(conn));
+        let events = crate::bus::new(64);
         let s = Shared {
-            db: Arc::new(Mutex::new(conn)),
-            events: crate::bus::new(64),
+            sessions: Arc::new(crate::session::actor::Registry::new(
+                Arc::clone(&db),
+                events.clone(),
+                crate::session::actor::SNAPSHOT_EVERY,
+            )),
+            db,
+            events,
             stop: Arc::default(),
             user_token_hash: "".into(),
         };

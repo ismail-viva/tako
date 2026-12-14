@@ -26,6 +26,7 @@ tako-core = { workspace = true }
 tako-proto = { workspace = true }
 tako-db = { workspace = true }
 tako-git = { workspace = true }
+tako-pty = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 tracing-appender = { workspace = true }
@@ -35,6 +36,7 @@ tracing-subscriber = { workspace = true }
 widestring = { workspace = true }
 
 [dev-dependencies]
+tako-testkit = { workspace = true }
 tempfile = { workspace = true }
 
 [lints]

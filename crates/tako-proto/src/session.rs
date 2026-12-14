@@ -1,0 +1,132 @@
+//! Session methods (step 3.2): attach to a session's terminal, detach, type into it, resize it
+//! and stop it. They are for the user; agents get their own commands in phase 4.
+//!
+//! An attach answers the screen at once (the live one, or the last saved one when the session
+//! has no process) and, for a live session, a subscription whose [`crate::methods::EVENT`]
+//! notifications carry [`topics::GRID`] damage updates.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::methods::{Method, SubscriptionId};
+
+/// Notification topics for sessions.
+pub mod topics {
+    /// A live session's screen changes; data is a damage update (`cols`, `rows`, `cursor`,
+    /// `full`, `lines`) or `{"lagged": <updates skipped>}`, after which the client attaches
+    /// again for a fresh screen.
+    pub const GRID: &str = "session.grid";
+}
+
+/// Parameters naming one session.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionParams {
+    /// The session id.
+    pub session: String,
+}
+
+/// Shows a session's terminal and, while it is live, streams its changes.
+#[derive(Debug, Clone, Copy)]
+pub struct SessionAttach;
+
+/// [`SessionAttach`]'s answer.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AttachResult {
+    /// The session's status.
+    pub status: String,
+    /// The screen now (live) or as last saved; null when nothing was ever saved.
+    pub screen: Option<Value>,
+    /// The grid subscription, for a live session.
+    pub subscription: Option<SubscriptionId>,
+}
+
+impl Method for SessionAttach {
+    const NAME: &'static str = "session.attach";
+    type Params = SessionParams;
+    type Result = AttachResult;
+}
+
+/// Ends a grid subscription and saves the session's screen; answers whether it was attached.
+#[derive(Debug, Clone, Copy)]
+pub struct SessionDetach;
+
+/// [`SessionDetach`]'s parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DetachParams {
+    /// The session id.
+    pub session: String,
+    /// The subscription [`SessionAttach`] answered.
+    pub subscription: SubscriptionId,
+}
+
+impl Method for SessionDetach {
+    const NAME: &'static str = "session.detach";
+    type Params = DetachParams;
+    type Result = bool;
+}
+
+/// Types into a live session.
+#[derive(Debug, Clone, Copy)]
+pub struct SessionInput;
+
+/// [`SessionInput`]'s parameters.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InputParams {
+    /// The session id.
+    pub session: String,
+    /// The text, sent as typed keys, or as one paste (bracketed when the program asked for it).
+    pub text: String,
+    /// Send it as a paste.
+    #[serde(default)]
+    pub paste: bool,
+}
+
+impl Method for SessionInput {
+    const NAME: &'static str = "session.input";
+    type Params = InputParams;
+    type Result = bool;
+}
+
+/// Resizes a live session's terminal.
+#[derive(Debug, Clone, Copy)]
+pub struct SessionResize;
+
+/// [`SessionResize`]'s parameters.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResizeParams {
+    /// The session id.
+    pub session: String,
+    /// Columns.
+    pub cols: u16,
+    /// Visible lines.
+    pub rows: u16,
+}
+
+impl Method for SessionResize {
+    const NAME: &'static str = "session.resize";
+    type Params = ResizeParams;
+    type Result = bool;
+}
+
+/// Stops a session; answers its status after.
+#[derive(Debug, Clone, Copy)]
+pub struct SessionStop;
+
+impl Method for SessionStop {
+    const NAME: &'static str = "session.stop";
+    type Params = SessionParams;
+    type Result = String;
+}
+
+/// Every session method.
+pub const ALL: &[&str] = &[
+    SessionAttach::NAME,
+    SessionDetach::NAME,
+    SessionInput::NAME,
+    SessionResize::NAME,
+    SessionStop::NAME,
+];

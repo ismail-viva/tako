@@ -18,6 +18,7 @@ mod commands;
 mod lifecycle;
 mod reactor;
 mod rpc;
+mod session;
 mod timer;
 
 use std::io::{Read as _, Write as _};
@@ -34,6 +35,7 @@ use tracing_subscriber::util::SubscriberInitExt as _;
 
 use crate::lifecycle::{Identity, LockError, Previous};
 use tako_client::paths::Paths;
+use tako_core::status::StopReason;
 
 /// Daily log files kept.
 const LOG_FILES_KEPT: usize = 14;
@@ -95,12 +97,41 @@ fn run(exit_on_stdin_close: bool) -> Result<()> {
         .ok()
         .and_then(|r| r.value.as_u64())
         .unwrap_or(5);
+    let failed_after = lookup::get(&conn, "session.failed_after_seconds", Context::default())
+        .ok()
+        .and_then(|r| r.value.as_u64())
+        .unwrap_or(30);
     info!(instance = %started.id, pid = me.pid, seeded, data = %paths.data_dir.display(), "takod started");
+    let db = Arc::new(Mutex::new(conn));
+    let events = bus::new(bus::CAPACITY);
+    // No session has a process yet: any left live (by a crash, or a stop that couldn't record
+    // them) is interrupted.
+    let (reason, stop_reason) = match started.previous {
+        Previous::Crash(_) => ("the previous daemon crashed", StopReason::Crash),
+        Previous::Clean(_) | Previous::First => {
+            ("daemon start found it live", StopReason::Shutdown)
+        }
+    };
+    let orphans = command::run(&db, &events, &command::Actor::daemon(), |c| {
+        session::lifecycle::interrupt_live(c, reason, stop_reason, lifecycle::now())
+    })?;
+    if orphans > 0 {
+        warn!(
+            orphans,
+            "marked sessions left live by the previous daemon interrupted"
+        );
+    }
+    let sessions = Arc::new(session::actor::Registry::new(
+        Arc::clone(&db),
+        events.clone(),
+        session::actor::SNAPSHOT_EVERY,
+    ));
     let shared = rpc::Shared {
-        db: Arc::new(Mutex::new(conn)),
-        events: bus::new(bus::CAPACITY),
+        db,
+        events,
         stop: Arc::default(),
         user_token_hash: write_user_token(&paths.user_token())?.into(),
+        sessions: Arc::clone(&sessions),
     };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_time()
@@ -120,7 +151,13 @@ fn run(exit_on_stdin_close: bool) -> Result<()> {
             }
         }));
         let reactors = tokio::spawn(reactor::drive(
-            reactor::Runner::new(vec![Box::new(reactor::Notifier)]),
+            reactor::Runner::new(vec![
+                Box::new(reactor::Notifier),
+                Box::new(session::actor::FailureWatch {
+                    registry: Arc::clone(&sessions),
+                    after: Duration::from_secs(failed_after.max(1)),
+                }),
+            ]),
             std::sync::Arc::clone(&shared.db),
             shared.events.clone(),
         ));
@@ -148,12 +185,20 @@ fn run(exit_on_stdin_close: bool) -> Result<()> {
                     if let Err(e) = beat {
                         warn!("heartbeat failed: {e:#}");
                     }
+                    if let Err(e) = sessions.beat(at) {
+                        warn!("session heartbeats failed: {e:#}");
+                    }
                     let _receivers = shared.events.send(bus::Event::Heartbeat(at));
                 }
             }
         };
         server.abort();
         reactors.abort();
+        match sessions.shutdown().await {
+            Ok(0) => {}
+            Ok(n) => info!(sessions = n, "marked live sessions interrupted"),
+            Err(e) => warn!("marking sessions interrupted failed: {e:#}"),
+        }
         let _stopped = server.await;
         let _stopped = reactors.await;
         Ok::<_, anyhow::Error>(reason)

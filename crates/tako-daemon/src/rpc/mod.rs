@@ -18,7 +18,7 @@ use rusqlite::Connection;
 use tracing::{info, warn};
 
 /// What every connection shares.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub(crate) struct Shared {
     /// The database: the daemon's single writer.
     pub(crate) db: Arc<Mutex<Connection>>,
@@ -28,6 +28,8 @@ pub(crate) struct Shared {
     pub(crate) stop: Arc<tokio::sync::Notify>,
     /// sha-256 of this run's user token, compared in constant time.
     pub(crate) user_token_hash: Arc<str>,
+    /// Live sessions.
+    pub(crate) sessions: Arc<crate::session::actor::Registry>,
 }
 
 /// Creates the listener at `address`. Call with the single-instance lock held: a stale socket
