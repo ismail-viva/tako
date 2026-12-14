@@ -17,7 +17,7 @@ use super::talk::body;
 #[derive(Debug, Subcommand)]
 pub(crate) enum TaskCmd {
     /// Set the task's goal, scope, acceptance criteria, definition of done and risks.
-    Update(UpdateArgs),
+    Update(Box<UpdateArgs>),
     /// The workspaces the task touches.
     #[command(subcommand)]
     Workspace(TaskWorkspaceCmd),
