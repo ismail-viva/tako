@@ -8,13 +8,15 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, missing_docs)]
 
 use proptest::prelude::*;
+use tako_core::machine::approval::{self, ApprovalEvent as AE};
 use tako_core::machine::delivery::{self, DeliveryEvent as DE};
 use tako_core::machine::session::{self, SessionEvent as SE};
 use tako_core::machine::task::{self, TaskEvent as TE};
 use tako_core::machine::work_item::{self, WorkItemEvent as WE};
 use tako_core::machine::{Basis, Guard, Guards, Symbol, Table, TransitionError};
 use tako_core::status::{
-    DeliveryState as D, SessionStatus as S, TaskStatus as T, WorkItemStatus as W,
+    ApprovalStatus as A, ApprovalType as AT, DeliveryState as D, SessionStatus as S,
+    TaskStatus as T, WorkItemStatus as W,
 };
 
 type TransitionFn<St, Ev> = fn(St, Ev, &Guards) -> Result<St, TransitionError<St, Ev>>;
@@ -386,6 +388,55 @@ fn delivery_table_is_exactly_the_list() {
     assert!(delivery::transition(D::Read, DE::Paste).is_err());
 }
 
+/// Every approval edge, from the approval statuses and step 4.5.
+const APPROVAL_EDGES: Expected<A, AE> = &[
+    (A::Pending, AE::Approve, None, A::Approved),
+    (A::Pending, AE::RequestChanges, None, A::ChangesRequested),
+    (A::Pending, AE::Reject, None, A::Rejected),
+    (A::Pending, AE::Answer, None, A::Answered),
+    (A::Pending, AE::Acknowledge, None, A::Acknowledged),
+    (A::Pending, AE::Cancel, None, A::Cancelled),
+    (A::Pending, AE::Stale, None, A::Stale),
+];
+
+#[test]
+fn approval_table_is_exactly_the_list() {
+    check_exhaustive(&approval::TABLE, A::ALL, AE::ALL, APPROVAL_EDGES);
+    check_shape(&approval::TABLE, A::ALL);
+    assert_eq!(approval::TABLE.initial, A::Pending);
+    // Each type takes only its own decisions.
+    let takes = |ty: AT| -> Vec<AE> {
+        AE::ALL
+            .iter()
+            .copied()
+            .filter(|e| !matches!(e, AE::Cancel | AE::Stale) && approval::allows(ty, *e))
+            .collect()
+    };
+    assert_eq!(takes(AT::Clarification), [AE::Answer]);
+    assert_eq!(
+        takes(AT::Plan),
+        [AE::Approve, AE::RequestChanges, AE::Reject]
+    );
+    assert_eq!(
+        takes(AT::Work),
+        [AE::Approve, AE::RequestChanges, AE::Reject]
+    );
+    assert_eq!(
+        takes(AT::Merge),
+        [AE::Approve, AE::RequestChanges, AE::Reject]
+    );
+    assert_eq!(takes(AT::Permission), [AE::Approve, AE::Reject, AE::Answer]);
+    assert_eq!(takes(AT::Blocker), [AE::Answer, AE::Acknowledge]);
+    assert_eq!(takes(AT::Failure), [AE::Acknowledge]);
+    assert_eq!(takes(AT::Delivered), [AE::Acknowledge]);
+    assert_eq!(
+        approval::transition(AT::Plan, A::Pending, AE::Approve),
+        Ok(A::Approved)
+    );
+    assert!(approval::transition(AT::Clarification, A::Pending, AE::Approve).is_err());
+    assert!(approval::transition(AT::Permission, A::Approved, AE::Reject).is_err());
+}
+
 #[test]
 fn decided_edges_are_marked() {
     let task_decided: Vec<(String, String)> = task::TABLE
@@ -500,6 +551,7 @@ fn docs_markdown() -> String {
     section(&mut out, "Work item", &work_item::TABLE);
     section(&mut out, "Agent session", &session::TABLE);
     section(&mut out, "Message delivery", &delivery::TABLE);
+    section(&mut out, "Approval", &approval::TABLE);
     out
 }
 

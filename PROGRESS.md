@@ -2,18 +2,19 @@
 
 Plan: docs/PLAN.md  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
 
-Overall: 26 of 57 steps (46%) · Phase 4: Agent CLI and messaging, 4 of 5 done
+Overall: 27 of 57 steps (47%) · Phase 4: Agent CLI and messaging, 5 of 5 done
 
 ## Current
 
-Step: 4.5 Checks, approvals and notifier
+Step: 5.1 Intake reactor
 Status: not started
 Branch: main (Ismail: push everything to main)
-Resume note: 4.4 done. crates/tako-daemon/src/claims.rs: `agent.claim|claims|release` (types in tako_proto::claim; the `method!` macro now lives in tako-proto's lib.rs) for sessions whose effective worktree mode (assignment's, else the task workspace's) is shared_aware; globs are checked (relative, no . or .., only *, ? and **; a trailing / means dir/**), claims last 60 min by default (`--for`, at most 1440), a lapsed claim neither clashes nor lists, an overlap is refused with holder, time left and note; `tako done` releases the session's claims. CommitNotes (polled every 3 s by `claims::watch`, started in main) watches each shared_aware worktree with an open session from its HEAD and sends one queued note per new commit (files listed, first 20) from the session whose claims cover most of its files to the others there; a commit nobody claimed comes from Tako (header `from tako`) to everyone there. messaging::send::post writes a message from any sender. CLI: crates/tako-cli/src/agent/claim.rs. Test: crates/tako-daemon/src/session/tests/claims.rs.
 
-Next action: run step 4.5 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Prompt:
+Resume note: 4.5 done, phase 4 finished. tako-core machine/approval.rs: the approval table (pending to approved, changes_requested, rejected, answered, acknowledged, cancelled, stale) and `approval::allows(type, event)` for which decisions each type takes. crates/tako-daemon/src/checks.rs: `agent.check` records a check_run on the session's task at the task's iteration (final_verification is Tako's own; criteria must be a JSON array), event check_run.passed or check_run.failed. crates/tako-daemon/src/approvals.rs: `agent.approval` (clarify with options, plan, work, blocker; one pending per type per session; plan and work submit the session and release its claims) and user RPC `approval.list` and `approval.decide` (answer needs text, request_changes needs a note; the note becomes a feedback task_note; a permission decision types the adapter's allow or deny keys, from tako_adapters::permission_reply, and moves the session back to running; other answers go back to a live session as a message from tako). crates/tako-daemon/src/notifier.rs: on approval.created, stamps notified_at and writes approval.notified only for types in automation.notify_on (clarification, blocker and failure by kind, everything else as approval). CLI: crates/tako-cli/src/agent/check.rs (`tako check pass|fail`, `tako approval clarify|plan|work|blocker`). Tests: crates/tako-daemon/src/session/tests/approvals.rs, notifier unit tests. Task status changes on decisions and failed checks belong to the phase 5 reactors, which react to approval.decided and check_run.failed.
 
-> Tako step 4.5 Checks, approvals and notifier. Read CLAUDE.md, PROGRESS.md and step 4.5 in the plan, plus only the check_run, approval and task_note parts of the data model and the automation.notify_on setting. Gate: `cargo xtask ci` passes. Build `tako check pass|fail --kind --criteria-file`, `tako approval clarify|plan|work|blocker`, permission approvals from 3.3 as approval rows, a user RPC to list and decide approvals (approve, request changes, reject, answer, acknowledge) with the decision note saved as a feedback task_note, answers delivered back to the waiting session, and the notifier reactor that notifies only for types in automation.notify_on (crates/tako-daemon/src/{approvals,checks,notifier}.rs, crates/tako-cli/src/agent/check.rs). Done when approving a permission lets the fake agent continue and a clarification answer reaches the planner. Tests: e2e for each approval type; notifier filter tests. Run `cargo xtask ci` once, push to main once, check the main CI run once, update PROGRESS.md, report in about 10 lines. Work quickly at medium effort; read only what the step needs.
+Next action: run step 5.1 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Prompt:
+
+> Tako step 5.1 Intake reactor. Read CLAUDE.md, PROGRESS.md and step 5.1 in the plan, plus only the task, task status and approval parts of the data model and the auto_queue setting. Gate: `cargo xtask ci` passes. Build `tako task new "goal"` and the RPC that create a backlog task; the intake reactor starts a project-level planner session with the intake prompt; the planner fills fields with `tako task update`; a clarification approval moves the task to clarifying, otherwise todo with queued_at when auto_queue is on (crates/tako-daemon/src/orchestrator/intake.rs). Done when both paths work with a scripted planner. Tests: e2e for clear and unclear goals; auto_queue on and off. Run `cargo xtask ci` once, push to main once, check the main CI run once, update PROGRESS.md, report in about 10 lines. Work quickly at medium effort; read only what the step needs.
 
 ## Phase 0: Foundations
 - [x] 0.1 Repo, workspace and CI — 6df60cf — 2026-12-13
@@ -50,7 +51,7 @@ Next action: run step 4.5 when Ismail says so. Sessions follow Ismail's rule (CL
 - [x] 4.2 Messaging and delivery — 2026-12-14
 - [x] 4.3 Planning and work commands — 2026-12-14
 - [x] 4.4 File claims and change notes — 2026-12-14
-- [ ] 4.5 Checks, approvals and notifier
+- [x] 4.5 Checks, approvals and notifier — 2026-12-14
 
 ### Phase 5: Orchestrator
 - [ ] 5.1 Intake reactor
@@ -97,6 +98,10 @@ Next action: run step 4.5 when Ismail says so. Sessions follow Ismail's rule (CL
 Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
+
+### 4.5 Checks, approvals and notifier - 2026-12-14 - see the step report for the commit - tag not pushed (see Open questions)
+Verified: full `cargo xtask ci` locally (fmt, clippy, 361 tests, doc tests, deny; no new dependency; needed libxkbcommon-dev and libxkbcommon-x11-dev in this container for the stack spike). session/tests/approvals.rs with the fake agent: allowing a permission lets it continue and denying one sends the deny keys; a clarification with options, answered with a note, reaches the planner's screen and saves a feedback note; a plan submission completes the session and is approved; a blocker answer is delivered; check pass is recorded with criteria at iteration 1, final_verification and non-JSON criteria are refused; a work submission gets request_changes with its note. Approval table test in tako-core; notifier filter tests.
+Notes: permission keys for CLIs other than claude ("y"/"n"), and claude's deny key "3", are not checked against real CLIs. Answers to a session that already completed (plan, work) are not delivered; phase 5 restarts the work. Answer messages come `from tako`. The older stale and answered-in-terminal paths still set approval status directly. No user CLI for approvals yet (app and RPC only). `tako check` has no work item link. The notifier only marks what should notify; showing the OS notification is the app's job (phase 6).
 
 ### 4.4 File claims and change notes - 2026-12-14 - see the step report for the commit - tag not pushed (see Open questions)
 Verified: locally fmt, clippy -D warnings (workspace but tako-app and stack-spike) and cargo test (full gate in main CI; no new dependency). session/tests/claims.rs: two fake agents in one shared_aware worktree: kai clashes with nova's claim and sees her handle, time left and note; ../ and absolute globs exit 1; kai's lapsed claim doesn't block nova; nova releases (a second release exits 1) and kai's claim goes through; nova's commit of claimed files sends kai one queued note that kai reads at its idle prompt as `[tako m1 from nova@SHOP-1.be]`; an unclaimed commit goes from Tako to both; claims in an own worktree are refused. Unit tests for glob checks, matching, overlap, note text and the claims list.

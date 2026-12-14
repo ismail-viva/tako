@@ -137,6 +137,14 @@ fn help_for_every_command() {
         &["inbox"],
         &["ack"],
         &["reply"],
+        &["check"],
+        &["check", "pass"],
+        &["check", "fail"],
+        &["approval"],
+        &["approval", "clarify"],
+        &["approval", "plan"],
+        &["approval", "work"],
+        &["approval", "blocker"],
     ];
     for args in all {
         let mut full = args.to_vec();

@@ -185,6 +185,9 @@ impl Conn {
             method if tako_proto::transcript::ALL.contains(&method) => {
                 self.transcript(method, request.params).await
             }
+            method if tako_proto::approval::USER.contains(&method) => {
+                self.approvals(method, request.params).await
+            }
             method if tako_proto::session::ALL.contains(&method) => {
                 self.session(method, request.params).await
             }
@@ -342,6 +345,18 @@ impl Conn {
                 .await
                 .map_err(|e| internal(e.to_string()))?;
             }
+            other if crate::approvals::METHODS.contains(&other) => {
+                let (db, events) = (
+                    std::sync::Arc::clone(&self.shared.db),
+                    self.shared.events.clone(),
+                );
+                let method = other.to_owned();
+                return tokio::task::spawn_blocking(move || {
+                    crate::approvals::call(&db, &events, &me, &method, params)
+                })
+                .await
+                .map_err(|e| internal(e.to_string()))?;
+            }
             other if crate::claims::METHODS.contains(&other) => {
                 let (db, events) = (
                     std::sync::Arc::clone(&self.shared.db),
@@ -469,6 +484,19 @@ impl Conn {
             self.subs.insert(id, task);
         }
         Ok(answer.value)
+    }
+
+    /// Listing and deciding approvals: the user's, run off the async thread (a permission's
+    /// answer is typed into its session).
+    async fn approvals(&self, method: &str, params: Option<Value>) -> Result<Value, ErrorObject> {
+        if !matches!(self.caller, Some(Caller::User)) {
+            return Err(not_permitted(method));
+        }
+        let registry = std::sync::Arc::clone(&self.shared.sessions);
+        let method = method.to_owned();
+        tokio::task::spawn_blocking(move || crate::approvals::user_call(&registry, &method, params))
+            .await
+            .map_err(|e| ErrorObject::new(ErrorCode::Internal, e.to_string()))?
     }
 
     /// Watch mode's queries and Usage's totals: the user's, run off the async thread.

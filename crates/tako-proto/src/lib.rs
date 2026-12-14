@@ -26,6 +26,7 @@ macro_rules! method {
 }
 
 pub mod agent;
+pub mod approval;
 pub mod claim;
 pub mod frame;
 pub mod methods;

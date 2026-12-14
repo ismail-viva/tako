@@ -423,6 +423,17 @@ impl Registry {
         self.wake(id, StatusChangeActor::User, "input")
     }
 
+    /// Types `keys` into a live session as they are, with no status change: the caller has
+    /// already moved the session (an approval decided over RPC).
+    ///
+    /// # Errors
+    ///
+    /// When the session has no process or the write fails.
+    pub(crate) fn type_keys(&self, id: SessionId, keys: &str) -> Result<()> {
+        self.require(id)?.pty.write_input(keys.as_bytes())?;
+        Ok(())
+    }
+
     /// You answered a permission prompt by typing into the session: it runs again, and its
     /// pending permission approvals are answered.
     fn answered_in_terminal(&self, id: SessionId) -> Result<()> {

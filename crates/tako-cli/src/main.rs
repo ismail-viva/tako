@@ -82,6 +82,12 @@ enum Command {
     Claims(agent::claim::ClaimsArgs),
     /// Agent mode: release your claim on a glob, or all of them.
     Release(agent::claim::ReleaseArgs),
+    /// Agent mode: record a check result (pass or fail) on your task.
+    #[command(subcommand)]
+    Check(agent::check::CheckCmd),
+    /// Agent mode: ask for a decision (clarify, plan, work, blocker).
+    #[command(subcommand)]
+    Approval(agent::check::ApprovalCmd),
 }
 
 fn main() -> ExitCode {
@@ -111,6 +117,8 @@ fn main() -> ExitCode {
         Command::Claim(c) => agent::run(agent::AgentCommand::Claim(c), cli.json),
         Command::Claims(c) => agent::run(agent::AgentCommand::Claims(c), cli.json),
         Command::Release(c) => agent::run(agent::AgentCommand::Release(c), cli.json),
+        Command::Check(c) => agent::run(agent::AgentCommand::Check(c), cli.json),
+        Command::Approval(c) => agent::run(agent::AgentCommand::Approval(c), cli.json),
         other => user::run(other, cli.json),
     };
     match result {

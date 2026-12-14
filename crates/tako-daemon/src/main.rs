@@ -12,13 +12,16 @@
 //! Step 2.2: before "ready" it listens for JSON-RPC clients on its socket (see `rpc`), and
 //! stops listening (removing the socket) on the way out.
 
+mod approvals;
 mod auth;
 mod bus;
+mod checks;
 mod claims;
 mod command;
 mod commands;
 mod lifecycle;
 mod messaging;
+mod notifier;
 mod reactor;
 mod rpc;
 mod session;
@@ -154,7 +157,7 @@ fn run(exit_on_stdin_close: bool) -> Result<()> {
         }));
         let reactors = tokio::spawn(reactor::drive(
             reactor::Runner::new(vec![
-                Box::new(reactor::Notifier),
+                Box::new(notifier::Notifier),
                 Box::new(messaging::deliver::Escalate {
                     after: messaging::deliver::ESCALATE_AFTER,
                 }),

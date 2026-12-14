@@ -205,3 +205,34 @@ stateDiagram-v2
 | queued | read | - | read | doc |
 | pasting | fail | - | failed | doc |
 | queued | expire | - | expired | doc |
+
+## Approval
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending: asked
+    pending --> approved: you approve
+    pending --> changes_requested: you request changes
+    pending --> rejected: you reject
+    pending --> answered: you answer
+    pending --> acknowledged: you acknowledge
+    pending --> cancelled: nobody waits for it
+    pending --> stale: its session was cut off (added)
+    approved --> [*]
+    changes_requested --> [*]
+    rejected --> [*]
+    answered --> [*]
+    acknowledged --> [*]
+    cancelled --> [*]
+    stale --> [*]
+```
+
+| From | Event | Guard | To | Basis |
+| --- | --- | --- | --- | --- |
+| pending | approve | - | approved | doc |
+| pending | request_changes | - | changes_requested | doc |
+| pending | reject | - | rejected | doc |
+| pending | answer | - | answered | doc |
+| pending | acknowledge | - | acknowledged | doc |
+| pending | cancel | - | cancelled | doc |
+| pending | stale | - | stale | added |

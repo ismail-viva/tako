@@ -2,6 +2,7 @@
 //! (the daemon sets it, with `TAKO_SOCKET`), never start takod, and the daemon checks the
 //! agent's permissions on every call.
 
+pub(crate) mod check;
 pub(crate) mod claim;
 pub(crate) mod identity;
 pub(crate) mod plan;
@@ -44,6 +45,8 @@ pub(crate) enum AgentCommand {
     Claim(claim::ClaimArgs),
     Claims(claim::ClaimsArgs),
     Release(claim::ReleaseArgs),
+    Check(check::CheckCmd),
+    Approval(check::ApprovalCmd),
 }
 
 pub(crate) fn run(command: AgentCommand, json: bool) -> Result<()> {
@@ -71,6 +74,8 @@ pub(crate) fn run(command: AgentCommand, json: bool) -> Result<()> {
             AgentCommand::Claim(a) => claim::claim(&mut client, &a, json).await,
             AgentCommand::Claims(a) => claim::claims(&mut client, &a, json).await,
             AgentCommand::Release(a) => claim::release(&mut client, &a, json).await,
+            AgentCommand::Check(c) => check::check(&mut client, &c, json).await,
+            AgentCommand::Approval(c) => check::approval(&mut client, &c, json).await,
         }
     })
 }

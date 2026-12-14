@@ -126,9 +126,14 @@ impl Served {
     /// `watched`, the opencode adapter's patterns watch the screen (its idle prompt is the fake
     /// agent's `\n>\n`), so the session goes idle and queued messages arrive.
     pub(super) fn launch(&self, steps: &str, watched: bool) -> Launch {
+        self.launch_with("", steps, watched)
+    }
+
+    /// [`Served::launch`] with more `[agent]` keys (`agent`, one per line).
+    pub(super) fn launch_with(&self, agent: &str, steps: &str, watched: bool) -> Launch {
         let tako = workspace_bin("tako", "tako-cli").unwrap();
         let script = format!(
-            "[agent]\nidle_prompt = \"\\n>\\n\"\n{}",
+            "[agent]\nidle_prompt = \"\\n>\\n\"\n{agent}{}",
             steps.replace("TAKO", &tako.display().to_string().replace('\\', "\\\\"))
         );
         let mut launch = self.live.launch(&script);

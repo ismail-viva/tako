@@ -52,7 +52,9 @@ pub(crate) fn run(command: Command, json: bool) -> Result<()> {
             | Command::Done(_)
             | Command::Claim(_)
             | Command::Claims(_)
-            | Command::Release(_) => bail!("this is an agent-mode command"),
+            | Command::Release(_)
+            | Command::Check(_)
+            | Command::Approval(_) => bail!("this is an agent-mode command"),
         }
     })
 }

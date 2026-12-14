@@ -68,6 +68,7 @@ pub(crate) mod tests {
     use crate::reactor::Reactor as _;
 
     mod adapters;
+    mod approvals;
     mod claims;
     mod identity;
     mod messaging;

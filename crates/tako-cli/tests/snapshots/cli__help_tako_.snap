@@ -31,6 +31,8 @@ Commands:
   claim      Agent mode: claim paths before editing them in a shared_aware worktree
   claims     Agent mode: the open claims in your worktree
   release    Agent mode: release your claim on a glob, or all of them
+  check      Agent mode: record a check result (pass or fail) on your task
+  approval   Agent mode: ask for a decision (clarify, plan, work, blocker)
   help       Print this message or the help of the given subcommand(s)
 
 Options:
