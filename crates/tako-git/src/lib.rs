@@ -1,9 +1,16 @@
-//! Tako git support: branches, worktrees and merges (step 3.6). For now: reading a repo's top,
-//! default branch and remote when a workspace is added. Git runs as the `git` CLI with argv,
-//! never through a shell.
+//! Tako git support: a repo's top, default branch and remote when a workspace is added; task
+//! branches ([`branch`]), worktrees in three modes ([`worktree`]), merging an agent's own branch
+//! into the task branch ([`merge`]) and commit detection ([`watch`]). Git runs as the `git` CLI
+//! with argv, never through a shell.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+pub mod branch;
+pub mod merge;
+pub mod watch;
+pub mod worktree;
 
 /// What went wrong reading a repo.
 #[derive(Debug, thiserror::Error)]
@@ -30,6 +37,20 @@ pub enum GitError {
     /// git couldn't be run.
     #[error("can't run git: {0}")]
     Run(std::io::Error),
+    /// git ran and failed.
+    #[error("git {args} failed: {stderr}")]
+    Failed {
+        /// The arguments, joined by spaces.
+        args: String,
+        /// git's trimmed stderr.
+        stderr: String,
+    },
+    /// A name can't be used as a branch or path part.
+    #[error("{0:?} can't be used as a branch name")]
+    BadName(String),
+    /// A path for a worktree is taken by something else.
+    #[error("{0} is already in use")]
+    PathInUse(PathBuf),
 }
 
 /// A repo's main checkout, as a workspace records it.
@@ -95,21 +116,47 @@ const REPO_VARS: &[&str] = &[
 
 /// Runs git in `dir`: its trimmed stdout, or `None` when git exits with an error.
 fn git(dir: &Path, args: &[&str]) -> Result<Option<String>, GitError> {
+    let out = output(dir, args)?;
+    Ok(out
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned()))
+}
+
+/// Runs git in `dir` and returns its trimmed stdout, or [`GitError::Failed`] with its stderr.
+pub(crate) fn run<S: AsRef<OsStr>>(dir: &Path, args: &[S]) -> Result<String, GitError> {
+    let out = output(dir, args)?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    } else {
+        Err(GitError::Failed {
+            args: args
+                .iter()
+                .map(|a| a.as_ref().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join(" "),
+            stderr: String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+        })
+    }
+}
+
+/// Runs git in `dir` with a scrubbed environment and returns its raw output.
+pub(crate) fn output<S: AsRef<OsStr>>(
+    dir: &Path,
+    args: &[S],
+) -> Result<std::process::Output, GitError> {
     let mut cmd = Command::new("git");
     // Inherited from a git hook, these would point git at another repo than `dir`.
     for var in REPO_VARS {
         cmd.env_remove(var);
     }
-    let out = cmd
-        .arg("-C")
+    // Never stop to ask for anything, and keep messages in one language for parsing.
+    cmd.env("GIT_TERMINAL_PROMPT", "0").env("LC_ALL", "C");
+    cmd.arg("-C")
         .arg(dir)
         .args(args)
         .output()
-        .map_err(GitError::Run)?;
-    Ok(out
-        .status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned()))
+        .map_err(GitError::Run)
 }
 
 #[cfg(test)]

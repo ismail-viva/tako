@@ -2,18 +2,18 @@
 
 Plan: docs/PLAN.md  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
 
-Overall: 21 of 57 steps (37%) · Phase 3: Sessions and terminals, 5 of 6 done
+Overall: 22 of 57 steps (38%) · Phase 3: Sessions and terminals, 6 of 6 done
 
 ## Current
 
-Step: 3.6 Git branches and worktrees
+Step: 4.1 Agent identity and permissions (security-sensitive)
 Status: not started
 Branch: main (Ismail: push everything to main)
-Resume note: 3.5 done. session::recovery: recover() at start (live sessions interrupted, crash or shutdown; pending permission approvals stale), resume_interrupted() after ready (interrupted only, resume.max_parallel per batch, each batch waits until idle or 20 s), resume() (worktree check, Registry::resume, recap when it relaunched with launch_cmd). Attaching to a stopped, completed, failed or interrupted session resumes it; a missing worktree answers watch_only. The daemon still doesn't open sessions by itself (5.2).
+Resume note: 3.6 done, phase 3 finished. tako-git has branch (task_branch tako/KEY-slug, own_branch tako/KEY-slug--agent, create at a base commit, delete_merged), worktree (Layout ~/.tako/wt/KEY/<ws>-<agent> for own, KEY/<ws> shared for shared and shared_aware; prepare, list, find_branch, cleanup), merge (merge_own: in the shared worktree when the task branch is checked out there, else a short-lived KEY/.merge-<ws> worktree; conflicts are aborted and reported with their files) and watch (CommitWatch, commits_between with files). The daemon doesn't call them yet; the orchestrator wires them in 5.x.
 
-Next action: run step 3.6 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Prompt:
+Next action: run step 4.1 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Prompt:
 
-> Tako step 3.6 Git branches and worktrees. Read CLAUDE.md, PROGRESS.md and step 3.6 in the plan, plus only the task (branch, base_commit), task_workspace, workspace (default_branch) and agent_session (worktree_mode, worktree_path, branch) parts of the data model. Gate: `cargo xtask ci` passes. Build tako-git (crates/tako-git/src/{branch,worktree,merge,watch}.rs) using the git CLI with explicit argv (no shell): task branch tako/KEY-slug from default_branch at base_commit; worktrees under ~/.tako/wt/KEY/<ws>-<agent> for own mode, one shared path for shared and shared_aware; merge an own branch into the task branch before review; commit detection for the orchestrator and claim notes; cleanup on archive. Tests with temp repos: a task across two repos gets branches and worktrees in all three modes, merges own branches and cleans up; a merge conflict is reported, never auto-resolved. Run `cargo xtask ci` once, push to main once, check the main CI run once, update PROGRESS.md, report in about 10 lines. Work quickly at medium effort; read only what the step needs.
+> Tako step 4.1 Agent identity and permissions (security-sensitive). Read CLAUDE.md, PROGRESS.md and step 4.1 in the plan, plus only the agent, agent_session (token_hash, handle) and permissions_json parts of the data model. Gate: `cargo xtask ci` passes, plus /security-review before commit. Build agent mode of the `tako` CLI when TAKO_TOKEN is set (crates/tako-cli/src/agent/{mod,identity}.rs) and crates/tako-daemon/src/auth.rs: the daemon identifies the agent by its token (not TAKO_SESSION_ID, which goes stale after /clear); whoami, who [--all]; permission checks from permissions_json on every agent command; exit codes 2 unknown handle, 4 bad token, 5 not assigned. Tests: CLI integration tests from inside fake-agent sessions (an agent sees its handle, task and teammates); a forged token exits 4; denial paths for each permission. Run `cargo xtask ci` once, push to main once, check the main CI run once, update PROGRESS.md, report in about 10 lines. Work quickly at medium effort; read only what the step needs.
 
 ## Phase 0: Foundations
 - [x] 0.1 Repo, workspace and CI — 6df60cf — 2026-12-13
@@ -43,7 +43,7 @@ Next action: run step 3.6 when Ismail says so. Sessions follow Ismail's rule (CL
 - [x] 3.3 CLI adapters (security) — 2026-12-14
 - [x] 3.4 Transcript ingestion
 - [x] 3.5 Resume and recovery [PTY] — 2026-12-14
-- [ ] 3.6 Git branches and worktrees
+- [x] 3.6 Git branches and worktrees — 2026-12-14
 
 ### Phase 4: Agent CLI and messaging
 - [ ] 4.1 Agent identity and permissions (security)
@@ -97,6 +97,10 @@ Next action: run step 3.6 when Ismail says so. Sessions follow Ismail's rule (CL
 Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
+
+### 3.6 Git branches and worktrees - 2026-12-14 - see the step report for the commit - tag not pushed (see Open questions)
+Verified: locally fmt, clippy -D warnings (workspace but tako-app) and cargo test for tako-git and tako-daemon (full gate in main CI). crates/tako-git/tests/flow.rs: a task across two temp repos with own, shared and shared_aware checkouts, commit detection, merges with and without a shared worktree, a conflict reported with its file and the task branch left as it was, cleanup that keeps an unmerged own branch and a dirty worktree, then removes the rest; a taken folder and a bad branch name are refused.
+Notes: git runs with argv, GIT_DIR-style variables removed, GIT_TERMINAL_PROMPT=0 and LC_ALL=C; `--` or --end-of-options before user values. Names in paths are slugged (no separators or ..). A merge commit uses Tako as author only when the repo has no user.email. Cleanup never forces: dirty worktrees and own branches with unmerged commits are listed, and the task branch stays. Commit order between parallel side branches isn't fixed (topo order).
 
 ### 3.5 Resume and recovery - 2026-12-14 - see the step report for the commit - tag not pushed (see Open questions)
 Verified: `cargo xtask ci` locally. Tests in crates/tako-daemon/src/session/tests/recovery.rs, each with the fake agent behind a built-in adapter and a fresh registry on the same database as the next daemon: clean restart (only the interrupted session resumes, with its token; stopped and completed wait; attach resumes the stopped one), kill -9 (stop reason crash, the pending permission approval goes stale, max_parallel 1 still resumes both), simulated reboot (daemon_instance without clean_shutdown seen as a crash at start), no token (launch_cmd plus the recap with pinned notes and unread messages, typed once idle), worktree deleted (watch only, attach answers watch_only with the saved screen); resume.* settings read.
