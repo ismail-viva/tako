@@ -2,8 +2,9 @@
 //! settings a new database starts with.
 //!
 //! The data lives in `crates/tako-db/seed/*.toml` and is compiled in. [`seed_builtins`] adds
-//! every built-in that is missing and leaves existing rows alone, so it runs on every start and
-//! after every upgrade, and running it twice changes nothing. A row counts as present by its
+//! every built-in that is missing, and brings a built-in still exactly as an earlier release
+//! shipped it up to date (see `SUPERSEDED`); edited rows are left alone. It runs on every start
+//! and after every upgrade, and running it twice changes nothing. A row counts as present by its
 //! natural key (an adapter's code, a mode's code, a template's kind and name, a theme's name, a
 //! binding's context and keys, a setting's key), so a row the user made under the same key wins.
 //! [`reset`] puts one built-in back to its shipped version.
@@ -85,25 +86,57 @@ pub enum Builtin<'a> {
 /// [`DbError::Seed`] when a bundled file doesn't parse (a build bug the tests catch), or a
 /// database error.
 pub fn seed_builtins(conn: &Connection) -> Result<usize, DbError> {
+    seed_with(conn, SUPERSEDED)
+}
+
+/// A built-in row as an earlier release shipped it: table, natural key ([`Seeded::key_text`])
+/// and [`shipped_hash`].
+type Shipped = (&'static str, &'static str, u64);
+
+/// Every built-in row an earlier release shipped and a later seed file changed. When you change
+/// a seeded row, add the old row's entry here, so installs that never edited it get the new
+/// version at their next start; a row the user edited matches no shipped version and is kept.
+const SUPERSEDED: &[Shipped] = &[];
+
+/// A stable hash of a row's column values (FNV-1a over a tagged encoding).
+fn shipped_hash<T: repo::Row>(row: &T) -> u64 {
+    use rusqlite::types::Value;
+    let mut text = String::new();
+    for v in row.values() {
+        match v {
+            Value::Null => text.push('n'),
+            Value::Integer(i) => text.push_str(&format!("i{i}")),
+            Value::Real(f) => text.push_str(&format!("r{}", f.to_bits())),
+            Value::Text(t) => text.push_str(&format!("t{}:{t}", t.len())),
+            Value::Blob(b) => text.push_str(&format!("b{}:{b:?}", b.len())),
+        }
+        text.push(';');
+    }
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+fn seed_with(conn: &Connection, superseded: &[Shipped]) -> Result<usize, DbError> {
     repo::write(conn, |conn| {
         let mut added = 0;
         for row in data::cli_adapters()? {
-            added += usize::from(ensure(conn, &row, false)?);
+            added += usize::from(ensure(conn, &row, false, superseded)?);
         }
         for row in data::work_modes()? {
-            added += usize::from(ensure(conn, &row, false)?);
+            added += usize::from(ensure(conn, &row, false, superseded)?);
         }
         for row in data::prompt_templates()? {
-            added += usize::from(ensure(conn, &row, false)?);
+            added += usize::from(ensure(conn, &row, false, superseded)?);
         }
         for row in data::themes()? {
-            added += usize::from(ensure(conn, &row, false)?);
+            added += usize::from(ensure(conn, &row, false, superseded)?);
         }
         for row in settings()? {
-            added += usize::from(ensure(conn, &row, false)?);
+            added += usize::from(ensure(conn, &row, false, superseded)?);
         }
         for row in preset_rows(&active_preset(conn)?)? {
-            added += usize::from(ensure(conn, &row, false)?);
+            added += usize::from(ensure(conn, &row, false, superseded)?);
         }
         Ok(added)
     })
@@ -191,11 +224,11 @@ pub fn apply_keybinding_preset(conn: &Connection, preset: &str) -> Result<(), Db
             conn.execute("DELETE FROM keybinding WHERE id = ?1", [id])?;
         }
         for row in &rows {
-            ensure(conn, row, true)?;
+            ensure(conn, row, true, &[])?;
         }
         let value = serde_json::Value::String(preset.to_owned()).to_string();
         let setting = setting_row(KEY_PRESET_SETTING, value);
-        ensure(conn, &setting, true)?;
+        ensure(conn, &setting, true, &[])?;
         Ok(())
     })
 }
@@ -216,8 +249,15 @@ trait Seeded: repo::Row {
 }
 
 /// Adds `row` when nothing holds its natural key, or with `overwrite` replaces the built-in that
-/// does. Returns whether it wrote. With `overwrite`, a user row on the key stays as it is.
-fn ensure<T: Seeded>(conn: &Connection, row: &T, overwrite: bool) -> Result<bool, DbError>
+/// does. Without `overwrite`, a built-in still exactly as an earlier release shipped it (listed
+/// in `superseded`) is brought up to date. Returns whether it wrote. A user row on the key, or
+/// an edited built-in, stays as it is.
+fn ensure<T: Seeded>(
+    conn: &Connection,
+    row: &T,
+    overwrite: bool,
+    superseded: &[Shipped],
+) -> Result<bool, DbError>
 where
     T::Id: Column,
 {
@@ -244,6 +284,17 @@ where
             Ok(true)
         }
         Some((id, true)) if overwrite => Ok(repo::update(conn, id, row)?.is_some()),
+        Some((id, true)) => {
+            let Some(current) = repo::get::<T>(conn, id)? else {
+                return Ok(false);
+            };
+            let (old, key) = (shipped_hash(&current.data), row.key_text());
+            let stale = old != shipped_hash(row)
+                && superseded
+                    .iter()
+                    .any(|&(t, k, h)| t == T::TABLE && k == key && h == old);
+            Ok(stale && repo::update(conn, id, row)?.is_some())
+        }
         Some(_) => Ok(false),
     }
 }
@@ -260,7 +311,7 @@ where
     let Some(row) = rows.into_iter().find(|r| pick(r)) else {
         return Ok(false);
     };
-    ensure(conn, &row, true)?;
+    ensure(conn, &row, true, &[])?;
     Ok(true)
 }
 
@@ -388,3 +439,44 @@ seeded!(
     [&r.key],
     r.key.clone()
 );
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    #[test]
+    fn unedited_old_builtins_get_the_new_version_and_edited_ones_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = crate::open(&dir.path().join("t.db")).unwrap();
+        seed_builtins(&conn).unwrap();
+        let get = |code: &str| {
+            repo::list::<WorkMode>(&conn)
+                .unwrap()
+                .into_iter()
+                .find(|m| m.data.code == code)
+                .unwrap()
+        };
+        // Pretend an earlier release shipped `tdd` and `ask` with other instructions; the user
+        // then edited `ask`.
+        conn.execute(
+            "UPDATE work_mode SET instructions = 'old' WHERE code IN ('tdd', 'ask')",
+            [],
+        )
+        .unwrap();
+        let old_tdd = shipped_hash(&get("tdd").data);
+        let old_ask = shipped_hash(&get("ask").data);
+        conn.execute(
+            "UPDATE work_mode SET instructions = 'mine' WHERE code = 'ask'",
+            [],
+        )
+        .unwrap();
+        let shipped = [("work_mode", "tdd", old_tdd), ("work_mode", "ask", old_ask)];
+        assert_eq!(seed_with(&conn, &shipped).unwrap(), 1);
+        assert_ne!(get("tdd").data.instructions, "old");
+        assert_eq!(get("ask").data.instructions, "mine");
+        // And running again changes nothing.
+        assert_eq!(seed_with(&conn, &shipped).unwrap(), 0);
+    }
+}
