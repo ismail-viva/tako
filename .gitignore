@@ -7,3 +7,4 @@
 *.key
 /.idea/
 /.vscode/
+/docs/agent

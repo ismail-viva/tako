@@ -137,6 +137,8 @@ async fn start(paths: &Paths) -> Result<Client> {
 }
 
 fn spawn() -> Result<std::process::Child> {
+    #[cfg(windows)]
+    keep_std_handles_to_self();
     let exe = takod();
     let mut cmd = Process::new(&exe);
     cmd.stdin(Stdio::null())
@@ -156,6 +158,28 @@ fn spawn() -> Result<std::process::Child> {
     }
     cmd.spawn()
         .with_context(|| format!("starting {}", exe.display()))
+}
+
+/// Windows children inherit every inheritable handle, so takod would hold this process's stdout
+/// pipe open and whoever reads it (`tako ... | more`, a test) would wait for takod to exit.
+#[cfg(windows)]
+#[allow(
+    unsafe_code,
+    reason = "std has no safe way to clear a handle's inherit flag"
+)]
+fn keep_std_handles_to_self() {
+    use std::os::windows::io::AsRawHandle as _;
+    use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
+    let handles = [
+        std::io::stdin().as_raw_handle(),
+        std::io::stdout().as_raw_handle(),
+        std::io::stderr().as_raw_handle(),
+    ];
+    for handle in handles {
+        // SAFETY: only clears a flag on this process's own standard handle; on a null or
+        // invalid handle the call fails and nothing changes.
+        let _ok = unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) };
+    }
 }
 
 /// Every row of a setup table.
