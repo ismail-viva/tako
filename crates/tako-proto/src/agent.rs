@@ -8,7 +8,15 @@ use serde::{Deserialize, Serialize};
 use crate::methods::Method;
 
 /// Every agent-mode method.
-pub const ALL: &[&str] = &[Whoami::NAME, Who::NAME];
+pub const ALL: &[&str] = &[
+    Whoami::NAME,
+    Who::NAME,
+    Send::NAME,
+    Reply::NAME,
+    Inbox::NAME,
+    Ack::NAME,
+    Answers::NAME,
+];
 
 /// Who the calling agent is.
 #[derive(Debug, Clone, Copy)]
@@ -100,4 +108,137 @@ pub struct Teammate {
     pub assigned: bool,
     /// Whether this is the caller.
     pub me: bool,
+}
+
+/// Sends a message: to a handle (`vega@SHOP-42.fe`), `@code`, `@task`, `@workspace:be`,
+/// `@lead` or `@user`, resolved at send time. Unknown recipients exit 2.
+#[derive(Debug, Clone, Copy)]
+pub struct Send;
+
+impl Method for Send {
+    const NAME: &'static str = "agent.send";
+    type Params = SendParams;
+    type Result = Sent;
+}
+
+/// [`Send`]'s parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SendParams {
+    /// Who to send to.
+    pub to: String,
+    /// The text.
+    pub body: String,
+    /// The urgent lane: interrupts the recipient instead of waiting for it to be idle.
+    #[serde(default)]
+    pub urgent: bool,
+}
+
+/// A sent message.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sent {
+    /// Its short id, like `m81`.
+    pub message: String,
+    /// Each recipient's handle (`user` for your Inbox).
+    pub to: Vec<String>,
+}
+
+/// Answers a message: to its sender (the new session after a clear), and marks it read.
+#[derive(Debug, Clone, Copy)]
+pub struct Reply;
+
+impl Method for Reply {
+    const NAME: &'static str = "agent.reply";
+    type Params = ReplyParams;
+    type Result = Sent;
+}
+
+/// [`Reply`]'s parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReplyParams {
+    /// The message answered, like `m81`.
+    pub message: String,
+    /// The text.
+    pub body: String,
+    /// The urgent lane.
+    #[serde(default)]
+    pub urgent: bool,
+}
+
+/// The caller's messages: unread ones, every one, or one in full.
+#[derive(Debug, Clone, Copy)]
+pub struct Inbox;
+
+impl Method for Inbox {
+    const NAME: &'static str = "agent.inbox";
+    type Params = InboxParams;
+    type Result = Vec<InboxItem>;
+}
+
+/// [`Inbox`]'s parameters.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InboxParams {
+    /// Read ones too.
+    #[serde(default)]
+    pub all: bool,
+    /// Just this message (one the caller sent or got).
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+/// One message as agent mode shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InboxItem {
+    /// Its short id, like `m81`.
+    pub message: String,
+    /// The sender's handle, or `user`.
+    pub from: String,
+    /// `urgent` or `normal`.
+    pub priority: String,
+    /// When it was sent, in Unix milliseconds.
+    pub sent_at: i64,
+    /// The caller's delivery state (`sent` for the caller's own messages).
+    pub state: String,
+    /// The message it answers, if any.
+    pub reply_to: Option<String>,
+    /// The text.
+    pub body: String,
+}
+
+/// Marks messages read.
+#[derive(Debug, Clone, Copy)]
+pub struct Ack;
+
+impl Method for Ack {
+    const NAME: &'static str = "agent.ack";
+    type Params = AckParams;
+    type Result = u32;
+}
+
+/// [`Ack`]'s parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AckParams {
+    /// Short ids, like `m81`.
+    pub messages: Vec<String>,
+}
+
+/// The replies to one of the caller's messages, oldest first (`tako ask --wait` polls this).
+#[derive(Debug, Clone, Copy)]
+pub struct Answers;
+
+impl Method for Answers {
+    const NAME: &'static str = "agent.answers";
+    type Params = AnswersParams;
+    type Result = Vec<InboxItem>;
+}
+
+/// [`Answers`]'s parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AnswersParams {
+    /// The caller's message, like `m81`.
+    pub message: String,
 }

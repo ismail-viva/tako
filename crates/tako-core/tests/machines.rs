@@ -1,4 +1,4 @@
-//! Step 1.2: the task, work item and session transition tables.
+//! Step 1.2: the task, work item and session transition tables (step 4.2 adds delivery).
 //!
 //! The expected edges below are written out by hand from the data model ("Workflow" text and the
 //! "Session lifecycle and resume" diagram), separately from the tables in `tako_core::machine`.
@@ -8,11 +8,14 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, missing_docs)]
 
 use proptest::prelude::*;
+use tako_core::machine::delivery::{self, DeliveryEvent as DE};
 use tako_core::machine::session::{self, SessionEvent as SE};
 use tako_core::machine::task::{self, TaskEvent as TE};
 use tako_core::machine::work_item::{self, WorkItemEvent as WE};
 use tako_core::machine::{Basis, Guard, Guards, Symbol, Table, TransitionError};
-use tako_core::status::{SessionStatus as S, TaskStatus as T, WorkItemStatus as W};
+use tako_core::status::{
+    DeliveryState as D, SessionStatus as S, TaskStatus as T, WorkItemStatus as W,
+};
 
 type TransitionFn<St, Ev> = fn(St, Ev, &Guards) -> Result<St, TransitionError<St, Ev>>;
 type Expected<St, Ev> = &'static [(St, Ev, Option<Guard>, St)];
@@ -363,6 +366,26 @@ fn work_item_table_is_exactly_the_list() {
     assert_eq!(work_item::TABLE.terminal, &[W::Done, W::Cancelled]);
 }
 
+/// Every delivery edge, from the delivery states and step 4.2.
+const DELIVERY_EDGES: Expected<D, DE> = &[
+    (D::Queued, DE::Paste, None, D::Pasting),
+    (D::Pasting, DE::Paste, None, D::Pasting),
+    (D::Pasting, DE::Pasted, None, D::Delivered),
+    (D::Delivered, DE::Read, None, D::Read),
+    (D::Queued, DE::Read, None, D::Read),
+    (D::Pasting, DE::Fail, None, D::Failed),
+    (D::Queued, DE::Expire, None, D::Expired),
+];
+
+#[test]
+fn delivery_table_is_exactly_the_list() {
+    check_exhaustive(&delivery::TABLE, D::ALL, DE::ALL, DELIVERY_EDGES);
+    check_shape(&delivery::TABLE, D::ALL);
+    assert_eq!(delivery::TABLE.initial, D::Queued);
+    assert_eq!(delivery::transition(D::Delivered, DE::Read), Ok(D::Read));
+    assert!(delivery::transition(D::Read, DE::Paste).is_err());
+}
+
 #[test]
 fn decided_edges_are_marked() {
     let task_decided: Vec<(String, String)> = task::TABLE
@@ -476,6 +499,7 @@ fn docs_markdown() -> String {
     section(&mut out, "Task", &task::TABLE);
     section(&mut out, "Work item", &work_item::TABLE);
     section(&mut out, "Agent session", &session::TABLE);
+    section(&mut out, "Message delivery", &delivery::TABLE);
     out
 }
 

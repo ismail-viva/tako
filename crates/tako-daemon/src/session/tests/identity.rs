@@ -8,14 +8,14 @@ use super::*;
 use crate::rpc;
 
 /// A registry whose sessions get `TAKO_SOCKET`, with the RPC server listening there.
-struct Served {
-    live: Live,
-    registry: Arc<Registry>,
+pub(super) struct Served {
+    pub(super) live: Live,
+    pub(super) registry: Arc<Registry>,
     _socket: SocketPath,
     home: TempDir,
 }
 
-fn served() -> Served {
+pub(super) fn served() -> Served {
     let live = live();
     let socket = SocketPath::new();
     let address = socket.path().display().to_string();
@@ -46,7 +46,7 @@ fn served() -> Served {
 }
 
 /// Assigns `agent` to the fixture's task in workspace `ws`; returns the assignment.
-fn assign(
+pub(super) fn assign(
     s: &Served,
     agent: AgentId,
     ws: &str,
@@ -97,7 +97,7 @@ fn assign(
     (a, tw.parse().unwrap())
 }
 
-fn second_agent(s: &Served, code: &str) -> AgentId {
+pub(super) fn second_agent(s: &Served, code: &str) -> AgentId {
     let conn = command::lock(&s.live.db);
     let id = AgentId::from_parts(now(), random_u128());
     conn.execute(
@@ -114,6 +114,18 @@ fn second_agent(s: &Served, code: &str) -> AgentId {
 impl Served {
     /// Starts nova's session on her assignment, running `steps` with the `tako` CLI.
     fn start(&self, assignment: AssignmentId, tw: TaskWorkspaceId, steps: &str) -> SessionId {
+        let mut new = new_session(&self.live.f);
+        new.handle = "nova@SHOP-1.be".into();
+        (new.cols, new.rows) = (120, 40);
+        new.assignment_id = Some(assignment);
+        new.task_workspace_id = Some(tw);
+        self.registry.start(new, self.launch(steps, false)).unwrap()
+    }
+
+    /// A launch of the fake agent running `steps` (`TAKO` is the `tako` binary). With
+    /// `watched`, the opencode adapter's patterns watch the screen (its idle prompt is the fake
+    /// agent's `\n>\n`), so the session goes idle and queued messages arrive.
+    pub(super) fn launch(&self, steps: &str, watched: bool) -> Launch {
         let tako = workspace_bin("tako", "tako-cli").unwrap();
         let script = format!(
             "[agent]\nidle_prompt = \"\\n>\\n\"\n{}",
@@ -137,15 +149,42 @@ impl Served {
                 launch.env.push((var.into(), v));
             }
         }
+        if watched {
+            let conn = command::lock(&self.live.db);
+            let row = conn
+                .query_row(
+                    "SELECT id FROM cli_adapter WHERE code = 'opencode'",
+                    [],
+                    |r| r.get::<_, String>(0),
+                )
+                .unwrap();
+            let row =
+                repo::get::<tako_db::repo::cli_adapter::CliAdapter>(&conn, row.parse().unwrap())
+                    .unwrap()
+                    .unwrap();
+            launch.adapter = Some(Arc::new(tako_adapters::Adapter::new(&row.data).unwrap()));
+        }
+        launch
+    }
+
+    /// Starts `agent`'s session as `handle` on its assignment.
+    pub(super) fn start_as(
+        &self,
+        agent: AgentId,
+        handle: &str,
+        (assignment, tw): (AssignmentId, TaskWorkspaceId),
+        launch: Launch,
+    ) -> SessionId {
         let mut new = new_session(&self.live.f);
-        new.handle = "nova@SHOP-1.be".into();
+        new.agent_id = agent;
+        new.handle = handle.into();
         (new.cols, new.rows) = (120, 40);
         new.assignment_id = Some(assignment);
         new.task_workspace_id = Some(tw);
         self.registry.start(new, launch).unwrap()
     }
 
-    async fn screen_has(&self, id: SessionId, needles: &[&str]) {
+    pub(super) async fn screen_has(&self, id: SessionId, needles: &[&str]) {
         let deadline = Instant::now() + scaled(WAIT) * 3;
         loop {
             let screen = match self.registry.attach(id).unwrap() {

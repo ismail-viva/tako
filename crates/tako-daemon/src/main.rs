@@ -17,6 +17,7 @@ mod bus;
 mod command;
 mod commands;
 mod lifecycle;
+mod messaging;
 mod reactor;
 mod rpc;
 mod session;
@@ -153,6 +154,9 @@ fn run(exit_on_stdin_close: bool) -> Result<()> {
         let reactors = tokio::spawn(reactor::drive(
             reactor::Runner::new(vec![
                 Box::new(reactor::Notifier),
+                Box::new(messaging::deliver::Escalate {
+                    after: messaging::deliver::ESCALATE_AFTER,
+                }),
                 Box::new(session::actor::FailureWatch {
                     registry: Arc::clone(&sessions),
                     after: Duration::from_secs(failed_after.max(1)),

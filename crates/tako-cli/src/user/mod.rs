@@ -36,9 +36,13 @@ pub(crate) fn run(command: Command, json: bool) -> Result<()> {
             Command::Mode(c) => config::mode(c, json).await,
             Command::Daemon(c) => daemon::daemon(c, json).await,
             Command::Log(c) => log::log(c, json).await,
-            Command::Whoami(_) | Command::Who(_) => {
-                bail!("whoami and who are agent-mode commands")
-            }
+            Command::Whoami(_)
+            | Command::Who(_)
+            | Command::Send(_)
+            | Command::Ask(_)
+            | Command::Inbox(_)
+            | Command::Ack(_)
+            | Command::Reply(_) => bail!("this is an agent-mode command"),
         }
     })
 }

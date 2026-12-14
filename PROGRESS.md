@@ -2,18 +2,18 @@
 
 Plan: docs/PLAN.md  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
 
-Overall: 23 of 57 steps (40%) · Phase 4: Agent CLI and messaging, 1 of 5 done
+Overall: 24 of 57 steps (42%) · Phase 4: Agent CLI and messaging, 2 of 5 done
 
 ## Current
 
-Step: 4.2 Messaging and delivery
+Step: 4.3 Planning and work commands
 Status: not started
 Branch: main (Ismail: push everything to main)
-Resume note: 4.1 done. The daemon identifies an agent by its token alone (auth::identify: open agent_session with that token_hash, newest seq, constant-time verify), on hello and again on every request, so a cleared conversation's new tab takes over and a closed session is refused with BadToken. rpc::conn::gate: agents may call hello, ping, subscribe, unsubscribe, activity.since (forced to their own project) and agent.* (agent.whoami, agent.who); everything else is the user's, refused with NotPermitted (-32006, exit 1). auth::Identity::require(Permission) checks permissions_json (a flag is on only when its value is true); the 4.2 to 4.5 commands call it. CLI agent mode: `tako whoami`, `tako who [--all]` (crates/tako-cli/src/agent/), needing only TAKO_TOKEN.
+Resume note: 4.2 done. crates/tako-daemon/src/messaging/: send.rs resolves a handle, @code, @task, @workspace:CODE, @lead and @user at send time (open sessions in the caller's project, never the caller's own tabs; @user needs may_message_user, a reply to you doesn't) and writes one message plus one delivery per recipient; lanes.rs picks what to type (urgent sent while the process runs: now, with interrupt keys when busy; everything else: one batch, oldest first, at an idle prompt after 1.5 s quiet) and formats `[tako m81 urgent from vega@SHOP-42.fe]`, long bodies as a pointer to `tako inbox m81`, control characters dropped; deliver.rs reads pending copies from the database (so stops, restarts and clears lose nothing; a clear moves queued copies to the next tab), moves them through the new tako-core delivery table and has the Escalate reactor (unread urgent copies reach your Inbox after 5 min). Message short ids are the message rowid (m81). CLI agent mode: send, ask [--wait SECS] (exit 3), inbox [mN] [--all], ack, reply (crates/tako-cli/src/agent/talk.rs).
 
-Next action: run step 4.2 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Prompt:
+Next action: run step 4.3 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Prompt:
 
-> Tako step 4.2 Messaging and delivery. Read CLAUDE.md, PROGRESS.md and step 4.2 in the plan, plus only the message, message_delivery and agent_session parts of the data model. Gate: `cargo xtask ci` passes. Build send to a handle, @code, @task, @workspace:be, @lead and @user (resolved at send time; one message plus one delivery per recipient), the urgent lane (interrupt keys, bracketed paste, Enter) and the queued lane (idle pattern plus about 1.5 s quiet, batched oldest first), the [tako mN urgent from handle] header, long bodies as a pointer to `tako inbox mN`, delivered versus read (ack or reply), `ask --wait` with exit code 3 on timeout, stopped recipients queued until idle after resume, delivery to the new session after a clear, @user to the Inbox only, unread urgent messages reaching the Inbox after a few minutes; inbox, ack, reply. Agent commands go through auth::Identity (require the permission flag where the data model asks, e.g. may_message_user). Tests from fake-agent sessions. Run `cargo xtask ci` once, push to main once, check the main CI run once, update PROGRESS.md, report in about 10 lines. Work quickly at medium effort; read only what the step needs.
+> Tako step 4.3 Planning and work commands. Read CLAUDE.md, PROGRESS.md and step 4.3 in the plan, plus only the task, task_workspace, work_item, work_item_dependency and note parts of the data model. Gate: `cargo xtask ci` passes. Build `task update` (goal, scope, criteria, DoD and risks from files), `task workspace add`, `work add|list|start|done|fail` with `--after` dependencies, `assign` and `unassign` (need may_assign, with reasons), `note` with `--decision` or `--feedback`, `status` and `done`, checking that each work item belongs to the caller's task (crates/tako-cli/src/agent/{plan,work}.rs, crates/tako-daemon/src/commands/work.rs). Agent commands go through auth::Identity (require the flag) and status changes through tako-core's work item and task tables. Done when a scripted planner fills a task and creates dependent work items and developers finish them. Tests: integration tests including permission denials. Run `cargo xtask ci` once, push to main once, check the main CI run once, update PROGRESS.md, report in about 10 lines. Work quickly at medium effort; read only what the step needs.
 
 ## Phase 0: Foundations
 - [x] 0.1 Repo, workspace and CI — 6df60cf — 2026-12-13
@@ -47,7 +47,7 @@ Next action: run step 4.2 when Ismail says so. Sessions follow Ismail's rule (CL
 
 ### Phase 4: Agent CLI and messaging
 - [x] 4.1 Agent identity and permissions (security) — 2026-12-14
-- [ ] 4.2 Messaging and delivery
+- [x] 4.2 Messaging and delivery — 2026-12-14
 - [ ] 4.3 Planning and work commands
 - [ ] 4.4 File claims and change notes
 - [ ] 4.5 Checks, approvals and notifier
@@ -97,6 +97,10 @@ Next action: run step 4.2 when Ismail says so. Sessions follow Ismail's rule (CL
 Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
+
+### 4.2 Messaging and delivery - 2026-12-14 - see the step report for the commit - tag not pushed (see Open questions)
+Verified: locally fmt, clippy -D warnings (workspace but tako-app and stack-spike) and cargo test (full gate in main CI). session/tests/messaging.rs: two fake agents through the real CLI; messages to a stopped agent wait, then arrive as one batch in order (urgent in place) at its first idle after resume; ask --wait times out with exit 3; unknown handle exits 2; @user without may_message_user exits 1; reply, ack and inbox; an urgent @task message interrupts a busy agent; unread urgent copies escalate to your Inbox once. Unit tests for lanes, the delivery table and clear hand-over.
+Notes: the header follows the plan (`[tako m81 urgent from vega@SHOP-42.fe]`), not the seeded message_header template, which isn't wired in yet. Without bracketed paste a multi-line body arrives as several lines. The user's own send and Inbox are for the app (phase 7). Copies to closed or failed sessions stay queued (Expire is in the table, unused).
 
 ### 4.1 Agent identity and permissions - 2026-12-14 - see the step report for the commit - tag not pushed (see Open questions)
 Verified: locally fmt, clippy -D warnings (workspace but tako-app and stack-spike) and cargo test (full gate in main CI); security review of the diff found nothing to fix. Tests: a fake agent inside a real session runs `tako whoami` and `tako who` (sees its handle, task and teammates) and is refused `tako project list`; a forged token exits 4 for whoami, who and setup; who with no task exits 5; the user can't call agent mode; an agent's activity.since is forced to its project; each permission flag is denied unless true.

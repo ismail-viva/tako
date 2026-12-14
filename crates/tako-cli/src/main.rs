@@ -1,6 +1,6 @@
 //! tako, the Tako command line. The user side sets Tako up from a terminal (projects,
 //! workspaces, agents, config, work modes, the daemon); agent mode (`TAKO_TOKEN` set) runs
-//! inside an agent's session (`whoami`, `who`). Every command takes `--json`;
+//! inside an agent's session (`whoami`, `who`, `send`, `ask`, `inbox`, `ack`, `reply`). Every command takes `--json`;
 //! exit codes follow the data model (2 unknown handle, 3 timeout, 4 bad token, 5 not assigned)
 //! plus 1 for any other error.
 
@@ -49,6 +49,16 @@ enum Command {
     Whoami(agent::Whoami),
     /// Agent mode: the agents on this session's task, their workspaces and status.
     Who(agent::Who),
+    /// Agent mode: send a message (to a handle, @code, @task, @workspace:be, @lead or @user).
+    Send(agent::talk::SendArgs),
+    /// Agent mode: send a question, and with --wait print the first reply (exit 3 on timeout).
+    Ask(agent::talk::AskArgs),
+    /// Agent mode: your unread messages, or one in full.
+    Inbox(agent::talk::InboxArgs),
+    /// Agent mode: mark messages read.
+    Ack(agent::talk::AckArgs),
+    /// Agent mode: answer a message (it goes to its sender and is marked read).
+    Reply(agent::talk::ReplyArgs),
 }
 
 fn main() -> ExitCode {
@@ -63,6 +73,11 @@ fn main() -> ExitCode {
     let result = match cli.command {
         Command::Whoami(c) => agent::run(agent::AgentCommand::Whoami(c), cli.json),
         Command::Who(c) => agent::run(agent::AgentCommand::Who(c), cli.json),
+        Command::Send(c) => agent::run(agent::AgentCommand::Send(c), cli.json),
+        Command::Ask(c) => agent::run(agent::AgentCommand::Ask(c), cli.json),
+        Command::Inbox(c) => agent::run(agent::AgentCommand::Inbox(c), cli.json),
+        Command::Ack(c) => agent::run(agent::AgentCommand::Ack(c), cli.json),
+        Command::Reply(c) => agent::run(agent::AgentCommand::Reply(c), cli.json),
         other => user::run(other, cli.json),
     };
     match result {

@@ -318,6 +318,18 @@ impl Conn {
                 .map_err(|e| internal(e.to_string()))??;
                 serde_json::to_value(found)
             }
+            other if crate::messaging::METHODS.contains(&other) => {
+                let (db, events) = (
+                    std::sync::Arc::clone(&self.shared.db),
+                    self.shared.events.clone(),
+                );
+                let method = other.to_owned();
+                return tokio::task::spawn_blocking(move || {
+                    crate::messaging::call(&db, &events, &me, &method, params)
+                })
+                .await
+                .map_err(|e| internal(e.to_string()))?;
+            }
             other => return Err(not_permitted(other)),
         };
         value.map_err(|e| internal(e.to_string()))

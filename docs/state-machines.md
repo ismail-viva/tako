@@ -178,3 +178,30 @@ stateDiagram-v2
 | failed | archive_task | - | closed | added |
 | interrupted | unassign | - | closed | added |
 | interrupted | archive_task | - | closed | added |
+
+## Message delivery
+
+```mermaid
+stateDiagram-v2
+    [*] --> queued: sent
+    queued --> pasting: urgent now, or queued at an idle prompt
+    pasting --> pasting: pasted again after a restart
+    pasting --> delivered: pasted with Enter
+    delivered --> read: ack or reply
+    queued --> read: ack or reply before it was pasted
+    pasting --> failed: pasting kept failing
+    queued --> expired: the recipient is gone
+    read --> [*]
+    failed --> [*]
+    expired --> [*]
+```
+
+| From | Event | Guard | To | Basis |
+| --- | --- | --- | --- | --- |
+| queued | paste | - | pasting | doc |
+| pasting | paste | - | pasting | doc |
+| pasting | pasted | - | delivered | doc |
+| delivered | read | - | read | doc |
+| queued | read | - | read | doc |
+| pasting | fail | - | failed | doc |
+| queued | expire | - | expired | doc |

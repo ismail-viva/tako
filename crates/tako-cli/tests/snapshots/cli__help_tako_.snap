@@ -16,6 +16,11 @@ Commands:
   log        A task's transcript: what its agents said and did
   whoami     Agent mode: who this session is (handle, task, workspace, worktree mode, role)
   who        Agent mode: the agents on this session's task, their workspaces and status
+  send       Agent mode: send a message (to a handle, @code, @task, @workspace:be, @lead or @user)
+  ask        Agent mode: send a question, and with --wait print the first reply (exit 3 on timeout)
+  inbox      Agent mode: your unread messages, or one in full
+  ack        Agent mode: mark messages read
+  reply      Agent mode: answer a message (it goes to its sender and is marked read)
   help       Print this message or the help of the given subcommand(s)
 
 Options:

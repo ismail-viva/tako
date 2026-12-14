@@ -69,6 +69,7 @@ pub(crate) mod tests {
 
     mod adapters;
     mod identity;
+    mod messaging;
     mod recovery;
     mod transcripts;
 

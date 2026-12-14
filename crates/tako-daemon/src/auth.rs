@@ -62,7 +62,6 @@ impl Permissions {
         }
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "used by Identity::require"))]
     pub(crate) fn has(&self, p: Permission) -> bool {
         self.on.contains(&p)
     }
@@ -75,19 +74,14 @@ pub(crate) struct Identity {
     pub(crate) agent_id: String,
     pub(crate) project_id: String,
     pub(crate) task_id: Option<String>,
+    /// Shared by every tab of the session (a clear keeps it).
+    pub(crate) token_hash: String,
     whoami: WhoamiResult,
     permissions: Permissions,
 }
 
 impl Identity {
     /// Refuses with [`ErrorCode::NotPermitted`] unless the flag is on.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the agent commands that need a flag arrive in steps 4.2 to 4.5"
-        )
-    )]
     pub(crate) fn require(&self, p: Permission) -> Result<(), ErrorObject> {
         if self.permissions.has(p) {
             Ok(())
@@ -140,12 +134,13 @@ pub(crate) fn identify(conn: &Connection, token: &str) -> rusqlite::Result<Optio
                 };
                 let permissions = Permissions::parse(&r.get::<_, String>(10)?);
                 Ok((
-                    stored,
+                    stored.clone(),
                     Identity {
                         session_id: r.get(0)?,
                         agent_id: r.get(2)?,
                         project_id: r.get(3)?,
                         task_id: r.get(4)?,
+                        token_hash: stored.clone(),
                         whoami: WhoamiResult {
                             handle: r.get(5)?,
                             session_id: r.get(0)?,
@@ -233,6 +228,7 @@ mod tests {
             agent_id: "a".into(),
             project_id: "p".into(),
             task_id: None,
+            token_hash: "h".into(),
             whoami: WhoamiResult {
                 handle: "nova@SHOP-1".into(),
                 session_id: "s".into(),

@@ -132,6 +132,11 @@ fn help_for_every_command() {
         &["log"],
         &["whoami"],
         &["who"],
+        &["send"],
+        &["ask"],
+        &["inbox"],
+        &["ack"],
+        &["reply"],
     ];
     for args in all {
         let mut full = args.to_vec();
@@ -402,6 +407,10 @@ fn agent_mode_needs_a_real_token() {
         .assert()
         .code(4);
     env.tako(&["who", "--all"])
+        .env("TAKO_TOKEN", &forged)
+        .assert()
+        .code(4);
+    env.tako(&["send", "@task", "hello"])
         .env("TAKO_TOKEN", &forged)
         .assert()
         .code(4);

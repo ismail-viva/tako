@@ -3,6 +3,7 @@
 //! agent's permissions on every call.
 
 pub(crate) mod identity;
+pub(crate) mod talk;
 
 use anyhow::{Result, bail};
 use clap::Args;
@@ -25,6 +26,11 @@ pub(crate) struct Who {
 pub(crate) enum AgentCommand {
     Whoami(Whoami),
     Who(Who),
+    Send(talk::SendArgs),
+    Ask(talk::AskArgs),
+    Inbox(talk::InboxArgs),
+    Ack(talk::AckArgs),
+    Reply(talk::ReplyArgs),
 }
 
 pub(crate) fn run(command: AgentCommand, json: bool) -> Result<()> {
@@ -37,6 +43,11 @@ pub(crate) fn run(command: AgentCommand, json: bool) -> Result<()> {
         match command {
             AgentCommand::Whoami(_) => identity::whoami(&mut client, json).await,
             AgentCommand::Who(w) => identity::who(&mut client, w.all, json).await,
+            AgentCommand::Send(a) => talk::send(&mut client, &a, json).await,
+            AgentCommand::Ask(a) => talk::ask(&mut client, &a, json).await,
+            AgentCommand::Inbox(a) => talk::inbox(&mut client, &a, json).await,
+            AgentCommand::Ack(a) => talk::ack(&mut client, &a, json).await,
+            AgentCommand::Reply(a) => talk::reply(&mut client, &a, json).await,
         }
     })
 }
