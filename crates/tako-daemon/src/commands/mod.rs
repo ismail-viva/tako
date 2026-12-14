@@ -81,7 +81,22 @@ pub(crate) fn dispatch(
         m::ConfigImport::NAME => run(|c, p| config_import(c, parse::<m::ConfigImport>(p)?)),
         _ => Err(anyhow!("no setup method {method}")),
     };
-    Some(result.map_err(|e| ErrorObject::new(ErrorCode::InvalidParams, format!("{e:#}"))))
+    Some(result.map_err(|e| ErrorObject::new(ErrorCode::InvalidParams, message(&e))))
+}
+
+/// The error and its causes, skipping a cause whose text the message already holds (database
+/// errors repeat their source's text).
+fn message(e: &anyhow::Error) -> String {
+    let mut out = String::new();
+    for cause in e.chain().map(ToString::to_string) {
+        if !out.contains(&cause) {
+            if !out.is_empty() {
+                out.push_str(": ");
+            }
+            out.push_str(&cause);
+        }
+    }
+    out
 }
 
 fn parse<M: Method>(params: Value) -> Result<M::Params> {
@@ -473,6 +488,18 @@ mod tests {
             .is_err()
         );
         assert!(dispatch(&s, &Caller::User, "ping", None).is_none());
+    }
+
+    #[test]
+    fn error_messages_skip_repeated_causes() {
+        let e = anyhow!("bad key prefix \"lower\"")
+            .context("conversion error: bad key prefix \"lower\"")
+            .context("database error: conversion error: bad key prefix \"lower\"");
+        assert_eq!(
+            message(&e),
+            "database error: conversion error: bad key prefix \"lower\""
+        );
+        assert_eq!(message(&anyhow!("inner").context("outer")), "outer: inner");
     }
 
     const PALETTE0: &str = "#4f8cff";
