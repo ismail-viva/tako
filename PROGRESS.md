@@ -2,18 +2,18 @@
 
 Plan: docs/PLAN.md  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
 
-Overall: 16 of 57 steps (28%) · Phase 2: Daemon, 6 of 6 done
+Overall: 17 of 57 steps (30%) · Phase 3: Sessions and terminals, 1 of 6 done
 
 ## Current
 
-Step: 3.1 PTY host and terminal grid
+Step: 3.2 Session actors and lifecycle
 Status: not started
 Branch: main (Ismail: push everything to main)
-Resume note: 2.6 done (`d5be353`); review follow-ups and CI fixes committed locally (20c043d, a916c2f, 32c715d, 31d4c15), push waits on the `workflow` token scope. All 16 review findings are fixed: seed fixes now reach unedited built-ins (`SUPERSEDED` in tako-db seed), and a user hello needs the per-run token takod writes to `<data>/user.token` (0600) while agent connections are re-checked on every request. Left: a same-user process can still read user.token (sandboxing in 4.1/5.5); every setup error maps to InvalidParams. For 4.1: activity entries carry full rows and any caller can read them.
+Resume note: 3.1 done. 2.6 re-checked on 2026-12-14 before 3.1: its "Done when" items are covered by crates/tako-cli/tests/cli.rs, the gate passes and main CI was green at 22cef81; the review follow-ups were already on main. Left from 2.6: every setup error maps to InvalidParams (exit 1), so an unknown project or agent name exits 1, not 2; no 2.6 criterion needs 2.
 
-Next action: run step 3.1 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Before phase 3, add the Mac measurements to docs/adr/0002-stack.md (see Open questions). Prompt:
+Next action: run step 3.2 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Prompt:
 
-> Tako step 3.1. Read CLAUDE.md, PROGRESS.md and step 3.1 in PLAN.md, plus only the agent_session and terminal_snapshot parts of the data model doc and docs/adr/0002-stack.md. Gate: 2.6 is checked and `cargo xtask ci` passes. Build the PTY host and terminal grid in crates/tako-pty (portable-pty, alacritty_terminal; spawn with argv, never a shell). Tests first, with tako-fake-agent. Hand off tests to tako-tests and review/commit to tako-review-and-commit, with short hand-offs that ask for replies of 5 lines or fewer. Run `cargo xtask ci` once, push to main once (`git push origin HEAD:main`), check the main CI run once (all three OSes), update PROGRESS.md, report in about 6 lines with the session's context %. Work quickly at medium effort; read only what the step needs.
+> Tako step 3.2. Read CLAUDE.md, PROGRESS.md and step 3.2 in the plan, plus only the agent_session, session_status_change and terminal_snapshot parts of the data model and the session diagram in docs/state-machines.md. Gate: `cargo xtask ci` passes. Build SessionActor in crates/tako-daemon/src/session/{actor,lifecycle,attach}.rs on top of tako_pty::Pty (attach() gives the screen plus a damage stream; snapshot() gives terminal_snapshot.grid_zstd; quiet_for() is the queued-lane signal). Status changes go through tako-core's session table with session_status_change rows and the single writer; heartbeat every 5 s in batches; attach/detach/input over RPC; snapshot on detach, shutdown and periodically; no heartbeat for 30 s and no process means failed; mark live sessions interrupted on daemon stop and crash (open follow-up). Tests first with tako-fake-agent (`tako_testkit::workspace_bin`), fake clock for failure detection. Run `cargo xtask ci` once, push to main once, check the main CI run once, update PROGRESS.md, report in about 10 lines with the session's context %. Work quickly at medium effort; read only what the step needs.
 
 ### Phase 0: Foundations
 - [x] 0.1 Repo, workspace and CI — 6df60cf — 2026-12-13
@@ -38,7 +38,7 @@ Next action: run step 3.1 when Ismail says so. Sessions follow Ismail's rule (CL
 - [x] 2.6 User CLI foundation — 2026-12-13
 
 ### Phase 3: Sessions and terminals
-- [ ] 3.1 PTY host and terminal grid [PTY]
+- [x] 3.1 PTY host and terminal grid [PTY] — 2026-12-14
 - [ ] 3.2 Session actors and lifecycle [PTY]
 - [ ] 3.3 CLI adapters (security)
 - [ ] 3.4 Transcript ingestion
@@ -97,6 +97,10 @@ Next action: run step 3.1 when Ismail says so. Sessions follow Ismail's rule (CL
 Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
+
+### 3.1 PTY host and terminal grid - 2026-12-14 - see the step report for the commit - tag not pushed (see Open questions)
+Verified: locally fmt, clippy -D warnings (whole workspace), nextest (267 tests), doc tests and cargo deny pass; stack-spike's tests were left out locally because this build machine lacks GPUI's Linux libraries (stack-spike is unchanged), so the full gate ran in main CI. Tests: grid unit tests in crates/tako-pty/src/grid.rs (scripted output with colours, wide characters, bounded history, 4,000 lines moving to the compact store in order and capped at the setting, resize and the minimum size, paste bracketed only when the program asks with ESC stripped, damage names changed lines and is full after a resize, terminal replies and title) and a zstd round trip; crates/tako-pty/tests/pty.rs runs tako-fake-agent in a real PTY: output and a `run` step's output reach the grid, exit code kept, the snapshot outlives the program; typed input and a paste reach it; the grid sees bracketed paste turn on (Unix; ConPTY may keep the mode to itself); resize reaches grid and program and sends a full update to an attached client, later output arrives as updates; quiet time grows while it waits; kill; empty argv and a missing program are refused; argv is not shell-expanded. Load test `slow_ten_sessions_printing_1_mb_each_stay_in_budget`: 10 sessions at 120x40 print 1 MB each (10,500 lines) in about 1.1 s on the 4 vCPU build VM, about 9.4 MB per session with 10,000 lines of scrollback (budget 15 MB; checked on Linux by RSS), idle CPU 0.00% over 1 s (budget 1%).
+Notes: tako-pty: `Pty::spawn(SpawnSpec { argv, env, cwd, cols, rows, scrollback })` (portable-pty, ConPTY on Windows, `CommandBuilder::from_argv`, TERM=xterm-256color and COLORTERM=truecolor unless env sets them), `write_input`, `paste`, `resize`, `screen`, `visible_text`, `snapshot` (Screen as JSON, zstd), `attach` (screen plus a tokio broadcast of `Update`s with no gap; a lagged client attaches again), `quiet_for`, `bytes_read`, `exit_status`, `wait_exit`, `wait_output_done`, `kill`; dropping a Pty kills the program. A reader thread feeds the grid and writes the terminal's replies (cursor reports) back outside the grid lock; a waiter thread records the exit. `Grid` wraps alacritty_terminal's Term: alacritty keeps scrollback as 24-byte cells (about 29 MB for 10,000 lines at 120 columns, over budget), so once its history reaches 1,000 lines they move to a compact store of styled text (`Line`/`Span`), capped at `terminal.scrollback`; those older lines don't reflow on resize. Damage updates carry whole changed lines; they are sent after every read while a client is attached (no frame-rate coalescing yet, see 7.6). tako-testkit gains `workspace_bin(name, package)` (finds a workspace binary beside the test, also with Cargo's newer build-dir layout, building it if missing).
 
 ### 2.6 User CLI foundation - 2026-12-13 - see the step report for the commit - tag not pushed (see Open questions)
 Verified: `cargo xtask ci` green locally (249 tests). Tests: crates/tako-cli/tests/cli.rs (tako-tests; assert_cmd + 26 insta help snapshots; each test has its own TAKO_HOME and real takod): a project with 2 workspaces and 5 agents set up with the CLI alone, config export/import round trip ("no changes", dry run shows `~`), --json, exit 1 for usage and bad input, mode edit through $EDITOR, daemon status/restart/logs.
@@ -215,5 +219,6 @@ Notes: 13 empty crates plus xtask; binaries are takod (tako-daemon), tako (tako-
 - On a crash or a stop, live sessions are not yet marked interrupted (stop_reason crash or shutdown); the session steps in phase 3 add this on top of `lifecycle::start` and `lifecycle::stop`.
 - verify.command defaults to "make test" globally (the design's value); most workspaces will need their own value.
 
-- 9 panes streaming at 60 fps is not measured yet (the spike has one pane by scope; one pane draws in about 1 ms). Measure in 3.1 (10-session load test) and 7.6, gate in 8.3.
+- 9 panes streaming at 60 fps is not measured yet (the spike has one pane by scope; one pane draws in about 1 ms). 3.1 measured the daemon side (10 x 1 MB parsed in about 1.1 s); measure drawing in 7.6, gate in 8.3. Damage updates are sent per read with no coalescing; 7.6 may want them capped at the frame rate.
+- tako-pty: scrollback older than 1,000 lines is kept as styled text and doesn't reflow on resize. Memory and idle CPU are measured only on Linux (RSS and /proc); macOS and Windows numbers come in 8.3.
 - Real key-to-glass latency (OS input path included) is not measured; the spike dispatches keys inside GPUI.

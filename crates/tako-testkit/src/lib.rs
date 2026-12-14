@@ -27,7 +27,7 @@ mod socket;
 mod wait;
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub use process::TestProcess;
@@ -92,6 +92,42 @@ pub fn write_file(path: &Path, contents: impl AsRef<[u8]>) -> Result<()> {
             .map_err(io_error(format!("creating {}", parent.display())))?;
     }
     std::fs::write(path, contents).map_err(io_error(format!("writing {}", path.display())))
+}
+
+/// Path of a workspace binary (`tako-fake-agent`, `takod`, ...) for tests in
+/// another package, which get no `CARGO_BIN_EXE_` for it. nextest builds
+/// every workspace binary; when it is missing (plain `cargo test -p`), this
+/// builds `package` first.
+pub fn workspace_bin(name: &str, package: &str) -> Result<PathBuf> {
+    let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    // The test binary sits under target/<profile>/ (in deps/ or, with
+    // Cargo's newer build-dir layout, deeper under build/); binaries sit in
+    // target/<profile>/ itself. Look upwards, stopping at the target root.
+    let find = || -> Result<Option<PathBuf>> {
+        let exe = std::env::current_exe().map_err(io_error("finding the test binary"))?;
+        for dir in exe.ancestors().skip(1) {
+            let bin = dir.join(&file);
+            if bin.is_file() {
+                return Ok(Some(bin));
+            }
+            if dir.join("CACHEDIR.TAG").exists() {
+                break;
+            }
+        }
+        Ok(None)
+    };
+    if let Some(bin) = find()? {
+        return Ok(bin);
+    }
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let status = std::process::Command::new(cargo)
+        .args(["build", "-p", package, "--bin", name])
+        .status()
+        .map_err(io_error(format!("building {name}")))?;
+    find()?.ok_or_else(|| TestkitError::Io {
+        context: format!("building {name} ({status}) left no binary beside the tests"),
+        source: io::Error::from(io::ErrorKind::NotFound),
+    })
 }
 
 #[cfg(test)]
