@@ -85,12 +85,21 @@ pub fn pattern(locator: &str, place: Place<'_>) -> Result<Vec<String>, AdapterEr
         rest = &rest[close + 1..];
     }
     filled.push_str(rest);
-    let (base, relative) = match filled.strip_prefix("~/") {
-        Some(r) => (place.home.to_path_buf(), r.to_owned()),
-        None => (
+    let bytes = filled.as_bytes();
+    let drive = bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'/' | b'\\');
+    let (base, relative) = if let Some(r) = filled.strip_prefix("~/") {
+        (place.home.to_path_buf(), r.to_owned())
+    } else if drive {
+        // A Windows drive root, `C:/`.
+        (PathBuf::from(&filled[..3]), filled[3..].to_owned())
+    } else {
+        (
             PathBuf::from("/"),
             filled.trim_start_matches('/').to_owned(),
-        ),
+        )
     };
     let mut parts = vec![base.to_string_lossy().into_owned()];
     parts.extend(
