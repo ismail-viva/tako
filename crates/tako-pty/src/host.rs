@@ -286,12 +286,19 @@ impl Pty {
         if self.exit_status().is_some() {
             return Ok(());
         }
-        match self
+        let result = self
             .killer
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .kill()
-        {
+            .kill();
+        // portable-pty 0.9's Windows killer reports TerminateProcess the wrong
+        // way round (an error with a stale last-error code when it worked, Ok
+        // when it failed), so its answer means nothing there; the waiter
+        // thread still records the exit.
+        if cfg!(windows) {
+            return Ok(());
+        }
+        match result {
             Ok(()) => Ok(()),
             Err(_) if self.exit_status().is_some() => Ok(()),
             Err(err) => Err(err.into()),
