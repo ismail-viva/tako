@@ -129,6 +129,7 @@ fn help_for_every_command() {
         &["daemon", "status"],
         &["daemon", "restart"],
         &["daemon", "logs"],
+        &["log"],
     ];
     for args in all {
         let mut full = args.to_vec();

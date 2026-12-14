@@ -2,18 +2,18 @@
 
 Plan: docs/PLAN.md  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
 
-Overall: 19 of 57 steps (33%) · Phase 3: Sessions and terminals, 3 of 6 done
+Overall: 20 of 57 steps (35%) · Phase 3: Sessions and terminals, 4 of 6 done
 
 ## Current
 
-Step: 3.4 Transcript ingestion
+Step: 3.5 Resume and recovery [PTY]
 Status: not started
 Branch: main (Ismail: push everything to main)
-Resume note: 3.3 done. Registry::open and Registry::resume launch sessions through tako-adapters (argv, TAKO_* env, launch instructions, detectors, resume); nothing in takod calls them yet (5.2 and 3.5 do). The actor still has a TranscriptStub for 3.4.
+Resume note: 3.4 done. Each session actor owns a session::transcript::Tail that copies the CLI's transcript into transcript_entry (notify plus a 2 s poll; gemini by message count; pty_only cut on idle) and publishes Event::Transcript on the "transcript" topic. transcript.query and transcript.usage are user-only RPC; `tako log` uses them. The daemon still doesn't open or resume sessions by itself (3.5 and 5.2).
 
-Next action: run step 3.4 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Prompt:
+Next action: run step 3.5 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Prompt:
 
-> Tako step 3.4 Transcript ingestion. Read CLAUDE.md, PROGRESS.md and step 3.4 in the plan, plus only the cli_adapter (transcript_format, transcript_locator), agent_session (transcript_path, transcript_offset) and transcript_entry parts of the data model, and docs/adapters.md. Gate: `cargo xtask ci` passes. Build crates/tako-adapters/src/transcript/*.rs: resolve transcript_locator (the CLI's session id is agent_session.resume_token: picked for flag adapters, captured from the screen for capture ones); parsers for claude_jsonl, codex_jsonl, gemini_json and pty_only (cut from terminal output) into transcript_entry (kind, summary, body_zstd, tool_name, file_path, tokens). Build crates/tako-daemon/src/session/transcript.rs: tail with notify from transcript_offset (replace the actor's TranscriptStub), FTS5 search, RPC for watch queries (session, kinds, tool, path, search, follow) and `tako log`, token totals per session for Usage. Fixture transcripts of each format (reproductions are fine, say so as in tests/fixtures/cli/README.md); insta snapshots per format; fuzz targets for each parser; a search benchmark over 1 million entries against the budget. New dependencies (notify, insta) must pass cargo deny. Run `cargo xtask ci` once, push to main once, check the main CI run once, update PROGRESS.md, report in about 10 lines with the session's context %. Work quickly at medium effort; read only what the step needs.
+> Tako step 3.5 Resume and recovery. Read CLAUDE.md, PROGRESS.md and step 3.5 in the plan, plus only the agent_session lifecycle (statuses, stop_reason, resume_token), daemon_instance (clean_shutdown), approval (stale) and resume.* settings parts of the data model, and docs/adapters.md (Resume). Gate: `cargo xtask ci` passes. Build crates/tako-daemon/src/session/recovery.rs: on shutdown save snapshots and mark live sessions interrupted (stop_reason shutdown) with clean_shutdown; at the next start after a crash mark them interrupted (stop_reason crash); auto-resume only sessions that were working, resume.max_parallel at a time, through Registry::resume (resume_cmd with the token in the same worktree and env); pending permission approvals become stale; attaching to a stopped or completed session resumes it; no token means launch_cmd plus a recap paste (description, pinned notes, last status, unread messages); a missing worktree opens watch only and offers a new session. Much of the shutdown and crash marking exists from 3.2 (session::lifecycle::interrupt_live); build on it. E2e scenarios with the fake agent: clean restart, kill -9, simulated reboot, no token, worktree deleted. Run `cargo xtask ci` once, push to main once, check the main CI run once, update PROGRESS.md, report in about 10 lines with the session's context %. Work quickly at medium effort; read only what the step needs.
 
 ## Phase 0: Foundations
 - [x] 0.1 Repo, workspace and CI — 6df60cf — 2026-12-13
@@ -41,7 +41,7 @@ Next action: run step 3.4 when Ismail says so. Sessions follow Ismail's rule (CL
 - [x] 3.1 PTY host and terminal grid [PTY] — 2026-12-14
 - [x] 3.2 Session actors and lifecycle [PTY] — 2026-12-14
 - [x] 3.3 CLI adapters (security) — 2026-12-14
-- [ ] 3.4 Transcript ingestion
+- [x] 3.4 Transcript ingestion
 - [ ] 3.5 Resume and recovery [PTY]
 - [ ] 3.6 Git branches and worktrees
 
@@ -97,6 +97,10 @@ Next action: run step 3.4 when Ismail says so. Sessions follow Ismail's rule (CL
 Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
+
+### 3.4 Transcript ingestion - 2026-12-14 - see the step report for the commit - tag not pushed (see Open questions)
+Verified: locally fmt, clippy -D warnings and cargo test for every crate but tako-app and stack-spike (full gate in main CI). Budget: `cargo xtask bench` fills 1,000,000 entries (1,000 sessions, 10 live at a time) and the slowest of 10 runs per search is 0.13 ms (rare word), 0.51 ms (common word, newest 100), 3.2 ms (phrase), 31.7 ms (prefix), 0.38 ms (two words), 1.3 ms (one session, kind and word), budget 50 ms. Tests: crates/tako-adapters/tests/transcripts.rs (insta snapshots of the claude, codex, gemini and pty fixtures, kinds, claude tokens once per message, split reads equal one read, half-written lines wait, bounded summaries and bodies, locator placeholders and refusals, file pick), proptests on any bytes; fuzz targets transcript_claude, transcript_codex, transcript_gemini and transcript_pty (15 s each in CI); crates/tako-daemon/src/session/tests/transcripts.rs (a fake claude session's transcript copied as it grows with offset and path kept, query by kind, path, search, after, limit, task and agent, bad search refused, usage; pty_only cut on each idle; gemini stored message by message and resumed from the row); `tako log --help` snapshot.
+Notes: tako-adapters::transcript (Parser for claude_jsonl and codex_jsonl, gemini() for gemini_json, Cutter for pty_only, locate for transcript_locator: {resume_token}, {cwd_slug}, {project_hash}, ~/, *, **; newest file since the session started that no other session took). session::transcript::Tail in each actor (notify watch plus a 2 s poll; reads whole lines from transcript_offset; gemini offset counts messages; pty_only cuts the screen above the idle prompt on idle). Entries and the offset are written in one command::run, then Event::Transcript on topic "transcript". RPC transcript.query and transcript.usage (user only); `tako log <task> [--agent] [--session] [--kind] [--tool] [--path] [--search] [--limit] [--full] [-f] [--json]`. Search walks the FTS index newest first. New workspace dependency notify 8; insta and sha2 in tako-adapters. Fixtures are reproductions, not recordings (docs/adapters.md, Transcripts).
 
 ### 3.3 CLI adapters - 2026-12-14 - see the step report for the commit - tag not pushed (see Open questions)
 Verified: locally fmt, clippy -D warnings and cargo test for every crate but tako-app and stack-spike (full gate in main CI); /security-review: no findings at confidence 8 or above. New workspace dependency: regex (already in the lock file through other crates). Tests: crates/tako-adapters/src/tests.rs (all six built-in adapters compile and match their fixtures for idle, permission, clear and session id; word splitting; argv rendering; hostile model, extra_args and tokens stay one argument or are refused, with a proptest; resume strategies; interrupt keys; instructions; env). crates/tako-daemon/src/session/tests/adapters.rs drives each adapter through tako-fake-agent: open, idle, input, permission to waiting_approval with a permission approval, answer in the terminal, clear (claude: old tab closed, seq + 1 with the same handle and token), interrupt, stop and resume (flag picks a new id, capture and none resume or launch fresh).
@@ -222,7 +226,8 @@ Notes: 13 empty crates plus xtask; binaries are takod (tako-daemon), tako (tako-
 
 ## Follow-ups and known issues
 
-- Transcript paths in crates/tako-db/seed/cli_adapters.toml are still first guesses (3.4 checks them).
+- Transcript locators and formats are checked only against reproduced fixtures (tests/fixtures/transcripts/); compare each with a real file when the CLI is installed. A pty_only cutter and a parser's tool-name memory start empty after a daemon restart, so one repeated cut or a tool_result without its tool name is possible.
+- Transcript search with sessions named walks the rowids those sessions span; a long-lived session interleaved with many others is slower (about 65 ms in the worst spread tested, 1,000 sessions round-robin). transcript.retention_days pruning is not built yet (phase 8).
 - After a clear, the CLI process keeps the old TAKO_SESSION_ID, whose row is now closed, so agent-mode calls from it would be refused. 4.1 should find the caller's live session by token hash instead (the new tab shares the hash).
 - Adapter patterns are checked only against reproduced fixtures; record real screens per CLI (docs/adapters.md) when each CLI is installed. A waiting_approval session has no stop edge in tako-core's table yet.
 - Resume token capture, pid and heartbeat writes use lifecycle::touch under the writer lock without an activity entry (bookkeeping only); revisit if the outbox should carry them.

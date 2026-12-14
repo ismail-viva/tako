@@ -3,6 +3,7 @@
 
 pub(crate) mod config;
 pub(crate) mod daemon;
+pub(crate) mod log;
 pub(crate) mod setup;
 
 use std::path::PathBuf;
@@ -34,6 +35,7 @@ pub(crate) fn run(command: Command, json: bool) -> Result<()> {
             Command::Config(c) => config::config(c, json).await,
             Command::Mode(c) => config::mode(c, json).await,
             Command::Daemon(c) => daemon::daemon(c, json).await,
+            Command::Log(c) => log::log(c, json).await,
         }
     })
 }

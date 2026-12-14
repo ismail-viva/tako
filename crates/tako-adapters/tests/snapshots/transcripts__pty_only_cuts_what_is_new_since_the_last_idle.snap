@@ -1,0 +1,13 @@
+---
+source: crates/tako-adapters/tests/transcripts.rs
+expression: "format!(\"{}\\n---\\n{}\", first.summary, first.body.unwrap_or_default())"
+---
+> fix the readme typo
+---
+> fix the readme typo
+
+● I'll fix the typo in README.md.
+
+  Edited README.md (1 line)
+
+● Done: "recieve" is now "receive".

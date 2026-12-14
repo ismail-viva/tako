@@ -55,6 +55,9 @@ ulid = { version = "3", default-features = false }
 # Adapter patterns (tako-adapters): idle, permission, clear and resume regexes. Linear-time
 # matching, so a pattern can't hang a session actor.
 regex = { version = "1", default-features = false, features = ["std", "unicode", "perf"] }
+# Tailing agent CLI transcripts (tako-daemon, step 3.4): inotify, FSEvents, kqueue or
+# ReadDirectoryChangesW, with a slow poll as the fallback.
+notify = "8"
 # zstd for blob columns (tako-db: transcript bodies, terminal snapshots). No default features: no legacy formats or dictionary builder.
 zstd = { version = "0.13", default-features = false }
 

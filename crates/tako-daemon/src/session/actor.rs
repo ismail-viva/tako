@@ -39,6 +39,7 @@ use tracing::{info, warn};
 
 use super::launch;
 use super::lifecycle::{self, Beat, NewSession, Step};
+use super::transcript::Tail;
 use crate::bus::Bus;
 use crate::command::{self, Actor, Change};
 use crate::lifecycle::{now, random_u128};
@@ -367,11 +368,16 @@ impl Registry {
             adapter: launch.adapter.clone(),
         };
         locked(&self.actors).insert(id, handle.clone());
+        let transcript = Tail::open(&command::lock(&self.db), id, handle.adapter.as_deref())
+            .unwrap_or_else(|e| {
+                warn!(session = %id, "can't read the transcript: {e:#}");
+                Tail::none(id)
+            });
         let actor = SessionActor {
             id,
             pty,
             queue: handle.queue,
-            transcript: TranscriptStub,
+            transcript,
             registry: Arc::clone(self),
             adapter: handle.adapter,
             seen: Seen::default(),
@@ -726,20 +732,12 @@ fn new_token() -> Result<String> {
     Ok(tako_proto::token::encode(&bytes))
 }
 
-/// Reads the CLI's transcript into `transcript_entry`; step 3.4 fills it in.
-struct TranscriptStub;
-
-impl TranscriptStub {
-    #[expect(clippy::unused_self, reason = "step 3.4 reads the transcript here")]
-    fn poll(&self) {}
-}
-
 /// One live session's task.
 struct SessionActor {
     id: SessionId,
     pty: Arc<Pty>,
     queue: Arc<Mutex<VecDeque<String>>>,
-    transcript: TranscriptStub,
+    transcript: Tail,
     registry: Arc<Registry>,
     adapter: Option<Arc<Adapter>>,
     seen: Seen,
@@ -770,7 +768,7 @@ impl SessionActor {
                     }
                 }
                 _ = deliver.tick() => {
-                    self.transcript.poll();
+                    self.read_transcript(false);
                     if let Err(e) = self.watch() {
                         warn!(session = %self.id, "reading the screen failed: {e:#}");
                     }
@@ -781,8 +779,33 @@ impl SessionActor {
             }
         };
         let _ = tokio::time::timeout(OUTPUT_GRACE, self.pty.wait_output_done()).await;
+        self.read_transcript(true);
         if let Err(e) = self.ended(&exit) {
             warn!(session = %self.id, "recording the exit failed: {e:#}");
+        }
+    }
+
+    /// Copies what is new in the CLI's transcript; `last` reads it all now (the conversation or
+    /// the process is ending).
+    fn read_transcript(&mut self, last: bool) {
+        let registry = Arc::clone(&self.registry);
+        if let Err(e) = self.transcript.poll(&registry.db, &registry.events, last) {
+            warn!(session = %self.id, "reading the transcript failed: {e:#}");
+        }
+        if last {
+            self.cut_transcript();
+        }
+    }
+
+    /// For CLIs with no transcript file: stores the terminal's new text.
+    fn cut_transcript(&mut self) {
+        let registry = Arc::clone(&self.registry);
+        let detector = self.adapter.as_ref().map(|a| &a.detector);
+        if let Err(e) = self
+            .transcript
+            .cut(&registry.db, &registry.events, &self.pty, detector)
+        {
+            warn!(session = %self.id, "cutting the transcript failed: {e:#}");
         }
     }
 
@@ -809,7 +832,10 @@ impl SessionActor {
         }
         self.looked_at = read;
         match adapter.detector.look(&lines, &mut self.seen) {
-            Some(Detection::Idle) => self.registry.idle_matched(self.id)?,
+            Some(Detection::Idle) => {
+                self.cut_transcript();
+                self.registry.idle_matched(self.id)?;
+            }
             Some(Detection::Permission { prompt }) => {
                 let context: Vec<&str> = lines
                     .iter()
@@ -821,8 +847,15 @@ impl SessionActor {
                     .permission_matched(self.id, &prompt, context)?;
             }
             Some(Detection::Clear) => {
+                self.read_transcript(true);
                 if let Some(next) = self.registry.cleared(self.id, &self.pty)? {
                     self.id = next;
+                    // The cleared conversation's transcript ends here; the next tab reads its own.
+                    let tail = Tail::open(&command::lock(&self.registry.db), next, Some(&adapter));
+                    match tail {
+                        Ok(t) => self.transcript = t,
+                        Err(e) => warn!(session = %next, "can't read the transcript: {e:#}"),
+                    }
                     // Keep `captured`: the old CLI id is still on screen and must not
                     // become the new tab's resume token. A new id printed later still is.
                     // Look again at once: the next tab may already be at its idle prompt.

@@ -192,7 +192,7 @@ pub(crate) async fn drive(mut runner: Runner, db: std::sync::Arc<Mutex<Connectio
         loop {
             tokio::select! {
                 r = rx.recv() => match r {
-                    Ok(Event::Heartbeat(_)) => continue,
+                    Ok(Event::Heartbeat(_) | Event::Transcript(_)) => continue,
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
                     Ok(Event::Activity(_)) | Err(_) => break,
                 },

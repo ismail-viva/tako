@@ -13,6 +13,7 @@ Commands:
   config     Settings, and the config file (export and import)
   mode       Work mode templates
   daemon     The takod daemon
+  log        A task's transcript: what its agents said and did
   help       Print this message or the help of the given subcommand(s)
 
 Options:

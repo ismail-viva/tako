@@ -118,6 +118,14 @@ impl Detector {
         self.idle.is_match(&tail).then_some(Detection::Idle)
     }
 
+    /// The last line where the idle prompt shows: the cut point for CLIs with no transcript.
+    #[must_use]
+    pub fn prompt_at(&self, lines: &[String]) -> Option<usize> {
+        lines
+            .iter()
+            .rposition(|l| self.idle.is_match(&format!("{}\n", l.trim_end())))
+    }
+
     /// The CLI's own session id, from the last `resume_pattern` match on screen, if it is a
     /// safe value. `None` when the adapter has no resume pattern.
     #[must_use]

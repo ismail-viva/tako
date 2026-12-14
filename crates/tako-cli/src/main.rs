@@ -41,6 +41,8 @@ enum Command {
     /// The takod daemon.
     #[command(subcommand)]
     Daemon(user::daemon::Daemon),
+    /// A task's transcript: what its agents said and did.
+    Log(user::log::Log),
 }
 
 fn main() -> ExitCode {

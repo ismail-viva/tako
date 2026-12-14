@@ -10,11 +10,41 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
+tako-adapters = { path = "../crates/tako-adapters" }
+tako-core = { path = "../crates/tako-core" }
 tako-proto = { path = "../crates/tako-proto" }
 
 [[bin]]
 name = "frame_decoder"
 path = "fuzz_targets/frame_decoder.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "transcript_claude"
+path = "fuzz_targets/transcript_claude.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "transcript_codex"
+path = "fuzz_targets/transcript_codex.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "transcript_gemini"
+path = "fuzz_targets/transcript_gemini.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "transcript_pty"
+path = "fuzz_targets/transcript_pty.rs"
 test = false
 doc = false
 bench = false

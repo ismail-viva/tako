@@ -9,12 +9,15 @@ repository.workspace = true
 
 [dependencies]
 regex = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
 tako-config = { workspace = true }
 tako-core = { workspace = true }
 tako-db = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
+insta = { workspace = true }
 proptest = { workspace = true }
 tempfile = { workspace = true }
 

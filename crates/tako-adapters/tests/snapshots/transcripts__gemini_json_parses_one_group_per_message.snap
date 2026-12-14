@@ -1,0 +1,13 @@
+---
+source: crates/tako-adapters/tests/transcripts.rs
+expression: render(&entries)
+---
+1797238800000 user_input tool=- file=- tokens=- | Why does the cart total round down? | body 35
+1797238805000 thinking tool=- file=- tokens=4120 | Checking rounding | body 44
+1797238804000 tool_call tool=read_file file=/work/shop/src/money.ts tokens=- | read_file: /work/shop/src/money.ts | body 48
+1797238804000 tool_result tool=read_file file=- tokens=- | export const total = (c) => Math.floor(c.sum); | body 46
+1797238805000 tool_call tool=run_shell_command file=- tokens=- | run_shell_command: npm test -- money | body 76
+1797238805000 tool_result tool=run_shell_command file=- tokens=- | error: 1 failing | body 32
+1797238820000 assistant_text tool=- file=- tokens=4340 | `total` uses `Math.floor`; it should use `Math.round`. | body 54
+1797238825000 system tool=- file=- tokens=- | Request cancelled. | body 18
+1797238830000 error tool=- file=- tokens=- | Quota exceeded for model. | body 25

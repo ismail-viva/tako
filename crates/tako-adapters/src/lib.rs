@@ -2,13 +2,14 @@
 //!
 //! An [`Adapter`] is a `cli_adapter` row made ready to use: its commands render into argv with
 //! no shell ([`render`]), its patterns watch the terminal ([`detect`]), and its resume strategy
-//! decides how a stopped session comes back ([`resume`]). Transcript parsers join in step 3.4.
+//! decides how a stopped session comes back ([`resume`]). [`transcript`] turns its transcript into Watch mode's entries.
 
 pub mod detect;
 pub mod render;
 pub mod resume;
+pub mod transcript;
 
-use tako_core::status::ResumeStrategy;
+use tako_core::status::{ResumeStrategy, TranscriptFormat};
 use tako_db::repo::cli_adapter::CliAdapter;
 
 pub use detect::{Detection, Detector};
@@ -89,6 +90,10 @@ pub struct Adapter {
     pub detector: Detector,
     /// Bytes that interrupt the agent; empty when the adapter has none.
     pub interrupt: Vec<u8>,
+    /// The transcript's format.
+    pub transcript_format: TranscriptFormat,
+    /// Where the transcript is ([`transcript::locate`]); none for pty_only.
+    pub transcript_locator: Option<String>,
 }
 
 impl Adapter {
@@ -117,6 +122,8 @@ impl Adapter {
                 .map(render::keys)
                 .transpose()?
                 .unwrap_or_default(),
+            transcript_format: row.transcript_format,
+            transcript_locator: row.transcript_locator.clone(),
         })
     }
 }

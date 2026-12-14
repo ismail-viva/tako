@@ -1,0 +1,23 @@
+{
+  "sessionId": "8c1d2e3f-4a5b-4c6d-9e7f-0a1b2c3d4e5f",
+  "projectHash": "b3f1c0de",
+  "startTime": "2026-12-14T09:00:00.000Z",
+  "lastUpdated": "2026-12-14T09:00:30.000Z",
+  "messages": [
+    {"id": "m1", "timestamp": "2026-12-14T09:00:00.000Z", "type": "user", "content": "Why does the cart total round down?"},
+    {"id": "m2", "timestamp": "2026-12-14T09:00:05.000Z", "type": "gemini", "content": "",
+     "thoughts": [{"subject": "Checking rounding", "description": "Look at the money helpers.", "timestamp": "2026-12-14T09:00:03.000Z"}],
+     "toolCalls": [
+       {"id": "read_file-1", "name": "read_file", "args": {"absolute_path": "/work/shop/src/money.ts"}, "status": "success", "timestamp": "2026-12-14T09:00:04.000Z",
+        "result": [{"functionResponse": {"id": "read_file-1", "name": "read_file", "response": {"output": "export const total = (c) => Math.floor(c.sum);"}}}],
+        "resultDisplay": ""},
+       {"id": "run_shell_command-2", "name": "run_shell_command", "args": {"command": "npm test -- money", "description": "Run the money tests"}, "status": "error", "timestamp": "2026-12-14T09:00:05.000Z",
+        "result": [{"functionResponse": {"id": "run_shell_command-2", "name": "run_shell_command", "response": {"error": "1 failing"}}}],
+        "resultDisplay": "1 failing\n  total rounds half up"}
+     ],
+     "tokens": {"input": 4000, "output": 90, "cached": 0, "thoughts": 30, "tool": 0, "total": 4120}, "model": "gemini-2.5-pro"},
+    {"id": "m3", "timestamp": "2026-12-14T09:00:20.000Z", "type": "gemini", "content": "`total` uses `Math.floor`; it should use `Math.round`.", "tokens": {"input": 4300, "output": 40, "total": 4340}},
+    {"id": "m4", "timestamp": "2026-12-14T09:00:25.000Z", "type": "info", "content": "Request cancelled."},
+    {"id": "m5", "timestamp": "2026-12-14T09:00:30.000Z", "type": "error", "content": "Quota exceeded for model."}
+  ]
+}

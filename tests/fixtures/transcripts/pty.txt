@@ -1,0 +1,11 @@
+> fix the readme typo
+
+● I'll fix the typo in README.md.
+
+  Edited README.md (1 line)
+
+● Done: "recieve" is now "receive".
+
+╭──────────────────────────────╮
+│ >                            │
+╰──────────────────────────────╯

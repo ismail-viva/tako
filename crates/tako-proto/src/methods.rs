@@ -297,8 +297,10 @@ pub mod topics {
     /// up with [`super::ActivitySince`] from the last seq seen, skipping live entries at or
     /// below it.
     pub const ACTIVITY: &str = "activity";
+    /// Transcript entries were stored (user only); data is a [`crate::transcript::Stored`].
+    pub const TRANSCRIPT: &str = "transcript";
     /// Every topic the daemon serves.
-    pub const ALL: &[&str] = &[DAEMON_HEARTBEAT, ACTIVITY];
+    pub const ALL: &[&str] = &[DAEMON_HEARTBEAT, ACTIVITY, TRANSCRIPT];
 }
 
 #[cfg(test)]

@@ -1,0 +1,23 @@
+---
+source: crates/tako-cli/tests/cli.rs
+expression: "String::from_utf8(out.stdout).unwrap()"
+---
+A task's transcript: what its agents said and did
+
+Usage: tako log [OPTIONS] [TASK]
+
+Arguments:
+  [TASK]  The task's key (e.g. `SHOP-42`) or id
+
+Options:
+      --agent <AGENT>      Only this agent's sessions (its code name)
+      --json               Print results as JSON
+      --session <SESSION>  One session by id, in place of a task
+      --kind <KINDS>       Only these kinds (repeat), e.g. `tool_call`
+      --tool <TOOL>        Only this tool
+      --path <PATH>        Only entries about files under this path
+      --search <SEARCH>    Full-text search
+      --limit <LIMIT>      How many of the newest entries [default: 200]
+      --full               Print each entry's full content
+  -f, --follow             Keep printing new entries
+  -h, --help               Print help

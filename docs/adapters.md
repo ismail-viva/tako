@@ -64,6 +64,40 @@ actor.
 `interrupt_keys` (Esc, Enter, Tab, Space, Backspace, Ctrl-A to Ctrl-Z) become the bytes typed by
 `Registry::interrupt`; urgent delivery uses them in step 4.2.
 
+## Transcripts (step 3.4)
+
+While a session runs, the daemon copies its CLI's transcript into `transcript_entry` (with the
+summary and body indexed in `transcript_fts`) and reports each batch on the `transcript` topic.
+
+- `transcript_locator` says where the file is. Placeholders: `{resume_token}` (the session's
+  CLI id; `*` when none is known yet), `{cwd_slug}` (the working directory with every character
+  but ASCII letters and digits turned into `-`), `{project_hash}` (sha256 hex of the working
+  directory), a leading `~/` for the home directory, and `*` and `**` (any directories) in path
+  parts. `..` and unknown placeholders are refused. Of the files that match, the newest one
+  written since the session started (5 s slack) that no other session has taken is used, so a
+  claude session after `/clear` finds its new file. The path found is kept on the session.
+- `claude_jsonl` and `codex_jsonl` are read line by line from `transcript_offset` (bytes), only
+  whole lines; a half-written last line waits. Lines that aren't JSON, or are over 16 MiB, are
+  skipped.
+- `gemini_json` is one document rewritten as the chat grows: `transcript_offset` counts the
+  messages stored, and the last message is stored only when the file has been still for 2 s or
+  the session ends.
+- `pty_only` (opencode, omp, pi): each time the session goes idle, the screen's text above the
+  last line that matches `idle_pattern` is compared with the last cut and what's new is stored
+  as one `assistant_text` entry. Best effort: a TUI that redraws can repeat text, and a daemon
+  restart may store one repeat.
+- Kinds: user prompts `user_input`, CLI-injected context `system`, replies `assistant_text`,
+  reasoning `thinking`, tool use `tool_call` (with tool name and file path), its output
+  `tool_result` (`error: ...` when it failed), API errors `error`, compaction `summary`.
+  Summaries are one line of at most 200 characters; bodies are cut at 256 KiB.
+- Tokens: claude, the message's input, cache and output tokens once per message; codex, each
+  `token_count` event as a `system` entry; gemini, each message's total.
+- `transcript.query` (Watch mode, `tako log`) and `transcript.usage` (Usage) are user-only; to
+  follow, subscribe to `transcript` and query again with `after`.
+
+The transcript fixtures in `tests/fixtures/transcripts/` are reproductions of each format, not
+recordings; check them against a real file before relying on a field.
+
 ## What is verified against real CLIs
 
 | Adapter | Installed here | Verified | Not yet verified |

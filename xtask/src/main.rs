@@ -2,7 +2,8 @@
 //!
 //! `ci` is the gate every step must pass: formatting, clippy with warnings
 //! denied, the test suite under nextest, doc tests and `cargo deny`.
-//! `e2e` runs end-to-end scenarios from `tests/e2e`. A later step adds `bench`.
+//! `e2e` runs end-to-end scenarios from `tests/e2e`. `bench` checks the performance budgets
+//! that have a benchmark so far (in release).
 
 mod e2e;
 
@@ -74,12 +75,31 @@ const CI_STEPS: &[Step] = &[
     },
 ];
 
+/// The steps of `cargo xtask bench`: ignored budget tests, run in release.
+const BENCH_STEPS: &[Step] = &[Step {
+    name: "transcript search",
+    args: &[
+        "test",
+        "--release",
+        "--locked",
+        "-p",
+        "tako-db",
+        "--test",
+        "transcript_bench",
+        "--",
+        "--ignored",
+        "--nocapture",
+    ],
+    needs: None,
+}];
+
 const USAGE: &str = "\
 usage: cargo xtask <task>
 
 tasks:
   ci              run the full gate: fmt, clippy -D warnings, nextest, doc tests, cargo deny
   e2e <scenario>  run one end-to-end scenario from tests/e2e (or `all`, or `--list`)
+  bench           check performance budgets in release (transcript search over 1M entries)
   help            show this message";
 
 fn main() -> ExitCode {
@@ -100,6 +120,7 @@ fn main() -> ExitCode {
             };
             e2e::run(&root, &cargo, env::args().nth(2).as_deref(), nextest_ready)
         }
+        Some("bench") => run_steps(BENCH_STEPS),
         Some("help" | "-h" | "--help") => {
             println!("{USAGE}");
             ExitCode::SUCCESS

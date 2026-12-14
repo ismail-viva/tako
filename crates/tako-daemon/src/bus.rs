@@ -24,6 +24,8 @@ pub(crate) enum Event {
     Heartbeat(UnixMs),
     /// A committed `activity_log` entry.
     Activity(Arc<ActivityEntry>),
+    /// Transcript entries were stored.
+    Transcript(Arc<tako_proto::transcript::Stored>),
 }
 
 /// The bus every publisher and subscriber shares.
@@ -90,6 +92,12 @@ pub(crate) async fn forward(
             }
             Ok(Event::Activity(e)) if topic == topics::ACTIVITY && filter.matches(&e) => {
                 match serde_json::to_value(&*e) {
+                    Ok(v) => v,
+                    Err(_) => continue,
+                }
+            }
+            Ok(Event::Transcript(t)) if topic == topics::TRANSCRIPT => {
+                match serde_json::to_value(&*t) {
                     Ok(v) => v,
                     Err(_) => continue,
                 }

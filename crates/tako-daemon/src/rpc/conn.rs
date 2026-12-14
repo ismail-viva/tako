@@ -162,6 +162,9 @@ impl Conn {
             Unsubscribe::NAME => self.unsubscribe(request.params),
             ActivitySince::NAME => self.since(request.params),
             ActivityReaders::NAME => self.readers(),
+            method if tako_proto::transcript::ALL.contains(&method) => {
+                self.transcript(method, request.params).await
+            }
             method if tako_proto::session::ALL.contains(&method) => {
                 self.session(method, request.params).await
             }
@@ -287,6 +290,12 @@ impl Conn {
                 ),
             ));
         };
+        if topic == topics::TRANSCRIPT && !matches!(self.caller, Some(Caller::User)) {
+            return Err(ErrorObject::new(
+                ErrorCode::InvalidRequest,
+                "transcript notifications are for the user",
+            ));
+        }
         if let Some(t) = &params.filter.entity_type
             && t.parse::<EntityType>().is_err()
         {
@@ -370,6 +379,22 @@ impl Conn {
             self.subs.insert(id, task);
         }
         Ok(answer.value)
+    }
+
+    /// Watch mode's queries and Usage's totals: the user's, run off the async thread.
+    async fn transcript(&self, method: &str, params: Option<Value>) -> Result<Value, ErrorObject> {
+        if !matches!(self.caller, Some(Caller::User)) {
+            return Err(ErrorObject::new(
+                ErrorCode::InvalidRequest,
+                "transcript methods are for the user",
+            ));
+        }
+        let params: tako_proto::transcript::QueryParams = parse(params)?;
+        let db = std::sync::Arc::clone(&self.shared.db);
+        let method = method.to_owned();
+        tokio::task::spawn_blocking(move || crate::session::transcript::call(&db, &method, &params))
+            .await
+            .map_err(|e| ErrorObject::new(ErrorCode::Internal, e.to_string()))?
     }
 
     fn unsubscribe(&mut self, params: Option<Value>) -> Result<Value, ErrorObject> {

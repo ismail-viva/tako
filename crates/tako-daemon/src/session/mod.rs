@@ -33,6 +33,7 @@ pub(crate) mod launch;
     )
 )]
 pub(crate) mod lifecycle;
+pub(crate) mod transcript;
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -64,6 +65,7 @@ pub(crate) mod tests {
     use crate::reactor::Reactor as _;
 
     mod adapters;
+    mod transcripts;
 
     const WAIT: Duration = Duration::from_secs(20);
 
