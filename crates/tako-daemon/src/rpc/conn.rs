@@ -6,9 +6,8 @@ use interprocess::local_socket::tokio::Stream;
 use serde::Serialize as _;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use tako_core::ids::SessionId;
 use tako_core::status::EntityType;
-use tako_db::repo::{self, session::AgentSession};
+use tako_proto::agent::{Who, WhoParams, Whoami};
 use tako_proto::frame::{self, Decoder};
 use tako_proto::methods::{
     ActivityReaders, ActivitySince, ActivitySinceParams, AgentProof, Caller, Hello, HelloParams,
@@ -17,6 +16,8 @@ use tako_proto::methods::{
 };
 use tako_proto::rpc::{ErrorCode, ErrorObject, Id, Request, Response};
 use tako_proto::{PROTOCOL_VERSION, token};
+
+use crate::auth::{self, Identity};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -145,12 +146,27 @@ impl Conn {
             }
             return self.hello(id, request.params).await;
         }
-        if let Some(proof) = &self.proof
-            && !self.verify(proof)
-        {
-            return self
-                .refuse(Some(id), ErrorCode::BadToken, "session closed".into())
-                .await;
+        // An agent is identified again on every request: a closed session stops working, and
+        // a cleared conversation's new tab takes over.
+        let me = match &self.proof {
+            None => None,
+            Some(proof) => match self.identify(proof) {
+                Some(me) => {
+                    self.caller = Some(Caller::Agent {
+                        session_id: me.session_id.clone(),
+                    });
+                    Some(me)
+                }
+                None => {
+                    return self
+                        .refuse(Some(id), ErrorCode::BadToken, "session closed".into())
+                        .await;
+                }
+            },
+        };
+        if let Err(e) = gate(me.is_some(), &request.method) {
+            self.reply(Response::err(Some(id), e)).await;
+            return Next::Continue;
         }
         let result = match request.method.as_str() {
             Hello::NAME => Err(ErrorObject::new(
@@ -160,7 +176,11 @@ impl Conn {
             Ping::NAME => Ok(json!("pong")),
             Subscribe::NAME => self.subscribe(request.params),
             Unsubscribe::NAME => self.unsubscribe(request.params),
-            ActivitySince::NAME => self.since(request.params),
+            ActivitySince::NAME => self.since(request.params, me.as_ref()),
+            method if tako_proto::agent::ALL.contains(&method) => match me {
+                Some(me) => self.agent(method, request.params, me).await,
+                None => Err(not_permitted(method)),
+            },
             ActivityReaders::NAME => self.readers(),
             method if tako_proto::transcript::ALL.contains(&method) => {
                 self.transcript(method, request.params).await
@@ -243,14 +263,14 @@ impl Conn {
                 }
             },
             Some(proof) => {
-                if !self.verify(proof) {
+                let Some(me) = self.identify(proof) else {
                     warn!(client = ?params.client, "refused an agent connection with a bad token");
                     return self
                         .refuse(Some(id), ErrorCode::BadToken, "bad token".into())
                         .await;
-                }
+                };
                 Caller::Agent {
-                    session_id: proof.session_id.clone(),
+                    session_id: me.session_id,
                 }
             }
         };
@@ -274,8 +294,33 @@ impl Conn {
         }
     }
 
-    fn verify(&self, proof: &AgentProof) -> bool {
-        session_open(&self.shared.db, proof)
+    fn identify(&self, proof: &AgentProof) -> Option<Identity> {
+        identify(&self.shared.db, proof)
+    }
+
+    /// Agent mode's methods, for an agent identified on this request.
+    async fn agent(
+        &self,
+        method: &str,
+        params: Option<Value>,
+        me: Identity,
+    ) -> Result<Value, ErrorObject> {
+        let internal = |e: String| ErrorObject::new(ErrorCode::Internal, e);
+        let value = match method {
+            Whoami::NAME => serde_json::to_value(auth::whoami(&me)),
+            Who::NAME => {
+                let params: WhoParams = parse(params)?;
+                let db = std::sync::Arc::clone(&self.shared.db);
+                let found = tokio::task::spawn_blocking(move || {
+                    auth::who(&crate::command::lock(&db), &me, params)
+                })
+                .await
+                .map_err(|e| internal(e.to_string()))??;
+                serde_json::to_value(found)
+            }
+            other => return Err(not_permitted(other)),
+        };
+        value.map_err(|e| internal(e.to_string()))
     }
 
     fn subscribe(&mut self, params: Option<Value>) -> Result<Value, ErrorObject> {
@@ -292,8 +337,8 @@ impl Conn {
         };
         if topic == topics::TRANSCRIPT && !matches!(self.caller, Some(Caller::User)) {
             return Err(ErrorObject::new(
-                ErrorCode::InvalidRequest,
-                "transcript notifications are for the user",
+                ErrorCode::NotPermitted,
+                "not permitted: transcript notifications are the user's",
             ));
         }
         if let Some(t) = &params.filter.entity_type
@@ -304,6 +349,14 @@ impl Conn {
                 format!("no entity type {t:?}"),
             ));
         }
+        let mut params = params;
+        if let Some(proof) = &self.proof {
+            // An agent sees only its own project's activity.
+            let me = self
+                .identify(proof)
+                .ok_or_else(|| ErrorObject::new(ErrorCode::BadToken, "session closed"))?;
+            params.filter.project_id = Some(me.project_id);
+        }
         self.next_sub += 1;
         let id = SubscriptionId(self.next_sub);
         let (db, proof) = (self.shared.db.clone(), self.proof.clone());
@@ -313,14 +366,18 @@ impl Conn {
             topic,
             params.filter,
             self.out.clone(),
-            move || proof.as_ref().is_none_or(|p| session_open(&db, p)),
+            move || proof.as_ref().is_none_or(|p| identify(&db, p).is_some()),
         ));
         self.subs.insert(id, task);
         Ok(json!(id))
     }
 
-    fn since(&self, params: Option<Value>) -> Result<Value, ErrorObject> {
-        let params: ActivitySinceParams = parse(params)?;
+    fn since(&self, params: Option<Value>, me: Option<&Identity>) -> Result<Value, ErrorObject> {
+        let mut params: ActivitySinceParams = parse(params)?;
+        if let Some(me) = me {
+            // An agent sees only its own project's activity.
+            params.filter.project_id = Some(me.project_id.clone());
+        }
         let internal = |e: String| ErrorObject::new(ErrorCode::Internal, e);
         let result = {
             bus::since(&crate::command::lock(&self.shared.db), &params)
@@ -343,10 +400,7 @@ impl Conn {
     /// subscriptions.
     async fn session(&mut self, method: &str, params: Option<Value>) -> Result<Value, ErrorObject> {
         if !matches!(self.caller, Some(Caller::User)) {
-            return Err(ErrorObject::new(
-                ErrorCode::InvalidRequest,
-                "session methods are for the user",
-            ));
+            return Err(not_permitted(method));
         }
         let bad = |e: anyhow::Error| ErrorObject::new(ErrorCode::InvalidParams, format!("{e:#}"));
         let registry = std::sync::Arc::clone(&self.shared.sessions);
@@ -384,10 +438,7 @@ impl Conn {
     /// Watch mode's queries and Usage's totals: the user's, run off the async thread.
     async fn transcript(&self, method: &str, params: Option<Value>) -> Result<Value, ErrorObject> {
         if !matches!(self.caller, Some(Caller::User)) {
-            return Err(ErrorObject::new(
-                ErrorCode::InvalidRequest,
-                "transcript methods are for the user",
-            ));
+            return Err(not_permitted(method));
         }
         let params: tako_proto::transcript::QueryParams = parse(params)?;
         let db = std::sync::Arc::clone(&self.shared.db);
@@ -431,16 +482,40 @@ fn parse<T: DeserializeOwned>(params: Option<Value>) -> Result<T, ErrorObject> {
         .map_err(|e| ErrorObject::new(ErrorCode::InvalidParams, format!("bad params: {e}")))
 }
 
-/// Whether the token proves a session that is still open.
-fn session_open(db: &std::sync::Mutex<rusqlite::Connection>, proof: &AgentProof) -> bool {
-    let Ok(session_id) = proof.session_id.parse::<SessionId>() else {
-        return false;
-    };
-    let row = repo::get::<AgentSession>(&crate::command::lock(db), session_id);
-    match row {
-        Ok(Some(r)) if r.data.closed_at.is_none() => {
-            token::verify(&proof.token, &r.data.token_hash)
+/// The open session the proof's token proves. The proof's session id is not used: after a
+/// clear it names the closed tab, and the token alone proves the session.
+fn identify(db: &std::sync::Mutex<rusqlite::Connection>, proof: &AgentProof) -> Option<Identity> {
+    match auth::identify(&crate::command::lock(db), &proof.token) {
+        Ok(me) => me,
+        Err(e) => {
+            warn!("identifying an agent failed: {e}");
+            None
         }
-        _ => false,
     }
+}
+
+fn not_permitted(method: &str) -> ErrorObject {
+    ErrorObject::new(
+        ErrorCode::NotPermitted,
+        format!("not permitted: {method} is not for this caller"),
+    )
+}
+
+/// What each kind of caller may call. Agents get the connection's own methods, activity (for
+/// their project) and agent mode; everything else (setup, sessions, transcripts, the daemon)
+/// is the user's. The user gets everything but agent mode.
+fn gate(agent: bool, method: &str) -> Result<(), ErrorObject> {
+    let agent_mode = tako_proto::agent::ALL.contains(&method);
+    let shared = [
+        Hello::NAME,
+        Ping::NAME,
+        Subscribe::NAME,
+        Unsubscribe::NAME,
+        ActivitySince::NAME,
+    ]
+    .contains(&method);
+    if agent_mode != agent && !shared {
+        return Err(not_permitted(method));
+    }
+    Ok(())
 }

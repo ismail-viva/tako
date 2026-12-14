@@ -2,18 +2,18 @@
 
 Plan: docs/PLAN.md  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
 
-Overall: 22 of 57 steps (38%) · Phase 3: Sessions and terminals, 6 of 6 done
+Overall: 23 of 57 steps (40%) · Phase 4: Agent CLI and messaging, 1 of 5 done
 
 ## Current
 
-Step: 4.1 Agent identity and permissions (security-sensitive)
+Step: 4.2 Messaging and delivery
 Status: not started
 Branch: main (Ismail: push everything to main)
-Resume note: 3.6 done, phase 3 finished. tako-git has branch (task_branch tako/KEY-slug, own_branch tako/KEY-slug--agent, create at a base commit, delete_merged), worktree (Layout ~/.tako/wt/KEY/<ws>-<agent> for own, KEY/<ws> shared for shared and shared_aware; prepare, list, find_branch, cleanup), merge (merge_own: in the shared worktree when the task branch is checked out there, else a short-lived KEY/.merge-<ws> worktree; conflicts are aborted and reported with their files) and watch (CommitWatch, commits_between with files). The daemon doesn't call them yet; the orchestrator wires them in 5.x.
+Resume note: 4.1 done. The daemon identifies an agent by its token alone (auth::identify: open agent_session with that token_hash, newest seq, constant-time verify), on hello and again on every request, so a cleared conversation's new tab takes over and a closed session is refused with BadToken. rpc::conn::gate: agents may call hello, ping, subscribe, unsubscribe, activity.since (forced to their own project) and agent.* (agent.whoami, agent.who); everything else is the user's, refused with NotPermitted (-32006, exit 1). auth::Identity::require(Permission) checks permissions_json (a flag is on only when its value is true); the 4.2 to 4.5 commands call it. CLI agent mode: `tako whoami`, `tako who [--all]` (crates/tako-cli/src/agent/), needing only TAKO_TOKEN.
 
-Next action: run step 4.1 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Prompt:
+Next action: run step 4.2 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Prompt:
 
-> Tako step 4.1 Agent identity and permissions (security-sensitive). Read CLAUDE.md, PROGRESS.md and step 4.1 in the plan, plus only the agent, agent_session (token_hash, handle) and permissions_json parts of the data model. Gate: `cargo xtask ci` passes, plus /security-review before commit. Build agent mode of the `tako` CLI when TAKO_TOKEN is set (crates/tako-cli/src/agent/{mod,identity}.rs) and crates/tako-daemon/src/auth.rs: the daemon identifies the agent by its token (not TAKO_SESSION_ID, which goes stale after /clear); whoami, who [--all]; permission checks from permissions_json on every agent command; exit codes 2 unknown handle, 4 bad token, 5 not assigned. Tests: CLI integration tests from inside fake-agent sessions (an agent sees its handle, task and teammates); a forged token exits 4; denial paths for each permission. Run `cargo xtask ci` once, push to main once, check the main CI run once, update PROGRESS.md, report in about 10 lines. Work quickly at medium effort; read only what the step needs.
+> Tako step 4.2 Messaging and delivery. Read CLAUDE.md, PROGRESS.md and step 4.2 in the plan, plus only the message, message_delivery and agent_session parts of the data model. Gate: `cargo xtask ci` passes. Build send to a handle, @code, @task, @workspace:be, @lead and @user (resolved at send time; one message plus one delivery per recipient), the urgent lane (interrupt keys, bracketed paste, Enter) and the queued lane (idle pattern plus about 1.5 s quiet, batched oldest first), the [tako mN urgent from handle] header, long bodies as a pointer to `tako inbox mN`, delivered versus read (ack or reply), `ask --wait` with exit code 3 on timeout, stopped recipients queued until idle after resume, delivery to the new session after a clear, @user to the Inbox only, unread urgent messages reaching the Inbox after a few minutes; inbox, ack, reply. Agent commands go through auth::Identity (require the permission flag where the data model asks, e.g. may_message_user). Tests from fake-agent sessions. Run `cargo xtask ci` once, push to main once, check the main CI run once, update PROGRESS.md, report in about 10 lines. Work quickly at medium effort; read only what the step needs.
 
 ## Phase 0: Foundations
 - [x] 0.1 Repo, workspace and CI — 6df60cf — 2026-12-13
@@ -46,7 +46,7 @@ Next action: run step 4.1 when Ismail says so. Sessions follow Ismail's rule (CL
 - [x] 3.6 Git branches and worktrees — 2026-12-14
 
 ### Phase 4: Agent CLI and messaging
-- [ ] 4.1 Agent identity and permissions (security)
+- [x] 4.1 Agent identity and permissions (security) — 2026-12-14
 - [ ] 4.2 Messaging and delivery
 - [ ] 4.3 Planning and work commands
 - [ ] 4.4 File claims and change notes
@@ -97,6 +97,10 @@ Next action: run step 4.1 when Ismail says so. Sessions follow Ismail's rule (CL
 Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
+
+### 4.1 Agent identity and permissions - 2026-12-14 - see the step report for the commit - tag not pushed (see Open questions)
+Verified: locally fmt, clippy -D warnings (workspace but tako-app and stack-spike) and cargo test (full gate in main CI); security review of the diff found nothing to fix. Tests: a fake agent inside a real session runs `tako whoami` and `tako who` (sees its handle, task and teammates) and is refused `tako project list`; a forged token exits 4 for whoami, who and setup; who with no task exits 5; the user can't call agent mode; an agent's activity.since is forced to its project; each permission flag is denied unless true.
+Notes: denial is the new NotPermitted error (exit 1; the data model lists no permission exit code). Exit 2 (unknown handle) is defined but first used by 4.2 send. Agents still see full activity rows within their own project (2.6 follow-up narrowed to the project). allowed_tools is not enforced by the daemon.
 
 ### 3.6 Git branches and worktrees - 2026-12-14 - see the step report for the commit - tag not pushed (see Open questions)
 Verified: locally fmt, clippy -D warnings (workspace but tako-app) and cargo test for tako-git and tako-daemon (full gate in main CI). crates/tako-git/tests/flow.rs: a task across two temp repos with own, shared and shared_aware checkouts, commit detection, merges with and without a shared worktree, a conflict reported with its file and the task branch left as it was, cleanup that keeps an unmerged own branch and a dirty worktree, then removes the rest; a taken folder and a bad branch name are refused.

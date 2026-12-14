@@ -1,8 +1,10 @@
-//! tako, the Tako command line. This step builds the user side: set Tako up from a terminal
-//! (projects, workspaces, agents, config, work modes, the daemon). Every command takes `--json`;
+//! tako, the Tako command line. The user side sets Tako up from a terminal (projects,
+//! workspaces, agents, config, work modes, the daemon); agent mode (`TAKO_TOKEN` set) runs
+//! inside an agent's session (`whoami`, `who`). Every command takes `--json`;
 //! exit codes follow the data model (2 unknown handle, 3 timeout, 4 bad token, 5 not assigned)
 //! plus 1 for any other error.
 
+mod agent;
 mod user;
 
 use std::process::ExitCode;
@@ -43,6 +45,10 @@ enum Command {
     Daemon(user::daemon::Daemon),
     /// A task's transcript: what its agents said and did.
     Log(user::log::Log),
+    /// Agent mode: who this session is (handle, task, workspace, worktree mode, role).
+    Whoami(agent::Whoami),
+    /// Agent mode: the agents on this session's task, their workspaces and status.
+    Who(agent::Who),
 }
 
 fn main() -> ExitCode {
@@ -54,7 +60,12 @@ fn main() -> ExitCode {
             return ExitCode::from(u8::from(e.use_stderr()));
         }
     };
-    match user::run(cli.command, cli.json) {
+    let result = match cli.command {
+        Command::Whoami(c) => agent::run(agent::AgentCommand::Whoami(c), cli.json),
+        Command::Who(c) => agent::run(agent::AgentCommand::Who(c), cli.json),
+        other => user::run(other, cli.json),
+    };
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("tako: {e:#}");

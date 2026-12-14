@@ -3,12 +3,14 @@
 //! - [`frame`]: length-delimited framing (a 4-byte big-endian length, then a JSON-RPC message).
 //! - [`rpc`]: JSON-RPC 2.0 messages and Tako's error codes, with the CLI exit code for each.
 //! - [`methods`]: the typed methods; every client and the daemon use these, never raw names.
+//! - [`agent`]: agent mode's methods (`whoami`, `who`), for callers proven by a token.
 //! - [`token`]: agent tokens (`TAKO_TOKEN`) and their stored sha-256 hash.
 //!
 //! A connection starts with [`methods::Hello`]: the client says its protocol version and, for
 //! an agent, its session id and token. Anything else first, a version mismatch or a bad token
 //! ends the connection.
 
+pub mod agent;
 pub mod frame;
 pub mod methods;
 pub mod rpc;

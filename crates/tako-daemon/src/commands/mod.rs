@@ -38,11 +38,12 @@ pub(crate) fn dispatch(
     if !m::ALL.contains(&method) {
         return None;
     }
-    // The Setup stage is yours (data model, Workflow 1); agents get permissions in step 4.1.
+    // The Setup stage is yours (data model, Workflow 1). The connection's gate refuses agents
+    // first; this stays as a second check.
     if !matches!(caller, Caller::User) {
         return Some(Err(ErrorObject::new(
-            ErrorCode::InvalidRequest,
-            "setup commands are for the user",
+            ErrorCode::NotPermitted,
+            "not permitted: setup commands are the user's",
         )));
     }
     if method == m::DaemonStop::NAME {

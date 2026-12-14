@@ -130,6 +130,8 @@ fn help_for_every_command() {
         &["daemon", "restart"],
         &["daemon", "logs"],
         &["log"],
+        &["whoami"],
+        &["who"],
     ];
     for args in all {
         let mut full = args.to_vec();
@@ -386,4 +388,29 @@ fn daemon_status_restart_and_logs() {
     assert!(logs.contains("takod"), "{logs}");
     assert!(logs.lines().count() <= 5);
     assert!(env.json(&["daemon", "logs"])["lines"].is_array());
+}
+
+#[test]
+fn agent_mode_needs_a_real_token() {
+    let env = Env::new();
+    // Starts the daemon as the user.
+    env.ok(&["project", "list"]);
+    let forged = "0".repeat(64);
+    env.tako(&["whoami"])
+        .env("TAKO_TOKEN", &forged)
+        .env("TAKO_SESSION_ID", "01JXXXXXXXXXXXXXXXXXXXXXXX")
+        .assert()
+        .code(4);
+    env.tako(&["who", "--all"])
+        .env("TAKO_TOKEN", &forged)
+        .assert()
+        .code(4);
+    // A forged token never falls back to the user, even for setup commands.
+    env.tako(&["project", "list"])
+        .env("TAKO_TOKEN", &forged)
+        .assert()
+        .code(4);
+    // Without a token, agent mode refuses before connecting.
+    let out = env.tako(&["whoami"]).assert().code(1).get_output().clone();
+    assert!(String::from_utf8_lossy(&out.stderr).contains("TAKO_TOKEN is not set"));
 }

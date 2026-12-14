@@ -12,6 +12,7 @@
 //! Step 2.2: before "ready" it listens for JSON-RPC clients on its socket (see `rpc`), and
 //! stops listening (removing the socket) on the way out.
 
+mod auth;
 mod bus;
 mod command;
 mod commands;

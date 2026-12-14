@@ -1,0 +1,50 @@
+//! Agent mode: the commands an agent runs from inside its session. They need `TAKO_TOKEN`
+//! (the daemon sets it, with `TAKO_SOCKET`), never start takod, and the daemon checks the
+//! agent's permissions on every call.
+
+pub(crate) mod identity;
+
+use anyhow::{Result, bail};
+use clap::Args;
+use tako_client::Client;
+
+/// `tako whoami`.
+#[derive(Debug, Args)]
+pub(crate) struct Whoami {}
+
+/// `tako who [--all]`.
+#[derive(Debug, Args)]
+pub(crate) struct Who {
+    /// Include agents whose assignment on the task has ended.
+    #[arg(long)]
+    pub(crate) all: bool,
+}
+
+/// An agent-mode command.
+#[derive(Debug)]
+pub(crate) enum AgentCommand {
+    Whoami(Whoami),
+    Who(Who),
+}
+
+pub(crate) fn run(command: AgentCommand, json: bool) -> Result<()> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_io()
+        .enable_time()
+        .build()?;
+    runtime.block_on(async {
+        let mut client = connect().await?;
+        match command {
+            AgentCommand::Whoami(_) => identity::whoami(&mut client, json).await,
+            AgentCommand::Who(w) => identity::who(&mut client, w.all, json).await,
+        }
+    })
+}
+
+/// A connection proven by `TAKO_TOKEN`; never starts takod.
+async fn connect() -> Result<Client> {
+    if std::env::var_os("TAKO_TOKEN").is_none_or(|t| t.is_empty()) {
+        bail!("this command runs inside an agent session: TAKO_TOKEN is not set");
+    }
+    crate::user::connect().await
+}
