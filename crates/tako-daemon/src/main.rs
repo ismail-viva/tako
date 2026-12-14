@@ -121,11 +121,14 @@ fn run(exit_on_stdin_close: bool) -> Result<()> {
             "marked sessions left live by the previous daemon interrupted"
         );
     }
-    let sessions = Arc::new(session::actor::Registry::new(
-        Arc::clone(&db),
-        events.clone(),
-        session::actor::SNAPSHOT_EVERY,
-    ));
+    let sessions = Arc::new(
+        session::actor::Registry::new(
+            Arc::clone(&db),
+            events.clone(),
+            session::actor::SNAPSHOT_EVERY,
+        )
+        .with_socket(paths.socket.clone()),
+    );
     let shared = rpc::Shared {
         db,
         events,

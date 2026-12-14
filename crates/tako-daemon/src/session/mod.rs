@@ -1,16 +1,18 @@
 //! Sessions (step 3.2): one actor per live session on top of `tako_pty::Pty`, with the status
-//! lifecycle of the data model's session diagram.
+//! lifecycle of the data model's session diagram. Step 3.3 starts them through the agent's CLI
+//! adapter and lets the adapter's patterns drive idle, permission and clear.
 //!
 //! - [`lifecycle`]: rows, status moves with `session_status_change`, heartbeats, snapshots,
 //!   interrupted sessions and failure detection.
 //! - [`actor`]: the actors and their [`actor::Registry`].
 //! - [`attach`]: attach, detach, input, resize and stop over RPC.
+//! - [`launch`]: a session's argv, environment and launch instructions from its adapter.
 
 #[cfg_attr(
     not(test),
     expect(
         dead_code,
-        reason = "step 3.3's adapters start sessions; until then only tests do"
+        reason = "the assignment reactor (5.2) and resume (3.5) open sessions; until then only tests do"
     )
 )]
 pub(crate) mod actor;
@@ -19,7 +21,15 @@ pub(crate) mod attach;
     not(test),
     expect(
         dead_code,
-        reason = "step 3.3's adapters create sessions; until then only tests do"
+        reason = "the assignment reactor (5.2) and resume (3.5) open sessions; until then only tests do"
+    )
+)]
+pub(crate) mod launch;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the assignment reactor (5.2) and resume (3.5) open sessions; until then only tests do"
     )
 )]
 pub(crate) mod lifecycle;
@@ -52,6 +62,8 @@ pub(crate) mod tests {
     use crate::command::{self, tests::Fx};
     use crate::lifecycle::{now, random_u128};
     use crate::reactor::Reactor as _;
+
+    mod adapters;
 
     const WAIT: Duration = Duration::from_secs(20);
 
@@ -166,6 +178,7 @@ pub(crate) mod tests {
                 env: Vec::new(),
                 cwd: self.dir.path().to_path_buf(),
                 scrollback: 1000,
+                adapter: None,
             }
         }
 

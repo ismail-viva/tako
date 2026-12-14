@@ -1,0 +1,5 @@
+opencode  session ses_7f3KQ2mZxA91bT
+
+>
+
+enter send   ctrl+x h help

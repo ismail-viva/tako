@@ -2,20 +2,20 @@
 
 Plan: docs/PLAN.md  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
 
-Overall: 18 of 57 steps (32%) · Phase 3: Sessions and terminals, 2 of 6 done
+Overall: 19 of 57 steps (33%) · Phase 3: Sessions and terminals, 3 of 6 done
 
 ## Current
 
-Step: 3.3 CLI adapters (security-sensitive)
+Step: 3.4 Transcript ingestion
 Status: not started
 Branch: main (Ismail: push everything to main)
-Resume note: 3.2 done. Sessions start only from tests until 3.3 launches them through adapters (Registry::start / relaunch take a ready Launch argv).
+Resume note: 3.3 done. Registry::open and Registry::resume launch sessions through tako-adapters (argv, TAKO_* env, launch instructions, detectors, resume); nothing in takod calls them yet (5.2 and 3.5 do). The actor still has a TranscriptStub for 3.4.
 
-Next action: run step 3.3 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Prompt:
+Next action: run step 3.4 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Prompt:
 
-> Tako step 3.3 (security-sensitive: /security-review before commit). Read CLAUDE.md, PROGRESS.md and step 3.3 in the plan, plus only the cli_adapter, agent and prompt_template parts of the data model. Gate: `cargo xtask ci` passes. Build crates/tako-adapters/src/{render,detect,resume}.rs: render launch_cmd and resume_cmd into argv (no shell; hostile values stay single arguments), every TAKO_* variable (the daemon's session Registry already adds TAKO_SESSION and a per-session TAKO_TOKEN, storing only its hash), launch instructions from work mode, rule sets and agent rules via prompt templates; detectors for idle_pattern (session event idle_matched), permission_pattern (permission_matched plus a permission approval row) and clear_pattern (clear: close the session, open seq + 1); interrupt_keys; resume strategies flag, capture (resume_pattern) and none. Wire them to crates/tako-daemon/src/session (Registry::start/relaunch take a Launch; Registry::apply takes a lifecycle Step; the actor's deliver tick is where detectors can read the screen or quiet_for()). Record what's verified against real CLIs in docs/adapters.md, fixtures in tests/fixtures/cli/. Tests first with tako-fake-agent emulating each adapter's prompts. Run `cargo xtask ci` once, push to main once, check the main CI run once, update PROGRESS.md, report in about 10 lines with the session's context %. Work quickly at medium effort; read only what the step needs.
+> Tako step 3.4 Transcript ingestion. Read CLAUDE.md, PROGRESS.md and step 3.4 in the plan, plus only the cli_adapter (transcript_format, transcript_locator), agent_session (transcript_path, transcript_offset) and transcript_entry parts of the data model, and docs/adapters.md. Gate: `cargo xtask ci` passes. Build crates/tako-adapters/src/transcript/*.rs: resolve transcript_locator (the CLI's session id is agent_session.resume_token: picked for flag adapters, captured from the screen for capture ones); parsers for claude_jsonl, codex_jsonl, gemini_json and pty_only (cut from terminal output) into transcript_entry (kind, summary, body_zstd, tool_name, file_path, tokens). Build crates/tako-daemon/src/session/transcript.rs: tail with notify from transcript_offset (replace the actor's TranscriptStub), FTS5 search, RPC for watch queries (session, kinds, tool, path, search, follow) and `tako log`, token totals per session for Usage. Fixture transcripts of each format (reproductions are fine, say so as in tests/fixtures/cli/README.md); insta snapshots per format; fuzz targets for each parser; a search benchmark over 1 million entries against the budget. New dependencies (notify, insta) must pass cargo deny. Run `cargo xtask ci` once, push to main once, check the main CI run once, update PROGRESS.md, report in about 10 lines with the session's context %. Work quickly at medium effort; read only what the step needs.
 
-### Phase 0: Foundations
+## Phase 0: Foundations
 - [x] 0.1 Repo, workspace and CI — 6df60cf — 2026-12-13
 - [x] 0.2 Stack spike [UI][PTY] — 8ff381f — 2026-12-13
 - [x] 0.3 Test harness and fake agent — ef00a4d — 2026-12-13
@@ -40,7 +40,7 @@ Next action: run step 3.3 when Ismail says so. Sessions follow Ismail's rule (CL
 ### Phase 3: Sessions and terminals
 - [x] 3.1 PTY host and terminal grid [PTY] — 2026-12-14
 - [x] 3.2 Session actors and lifecycle [PTY] — 2026-12-14
-- [ ] 3.3 CLI adapters (security)
+- [x] 3.3 CLI adapters (security) — 2026-12-14
 - [ ] 3.4 Transcript ingestion
 - [ ] 3.5 Resume and recovery [PTY]
 - [ ] 3.6 Git branches and worktrees
@@ -97,6 +97,10 @@ Next action: run step 3.3 when Ismail says so. Sessions follow Ismail's rule (CL
 Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
+
+### 3.3 CLI adapters - 2026-12-14 - see the step report for the commit - tag not pushed (see Open questions)
+Verified: locally fmt, clippy -D warnings and cargo test for every crate but tako-app and stack-spike (full gate in main CI); /security-review: no findings at confidence 8 or above. New workspace dependency: regex (already in the lock file through other crates). Tests: crates/tako-adapters/src/tests.rs (all six built-in adapters compile and match their fixtures for idle, permission, clear and session id; word splitting; argv rendering; hostile model, extra_args and tokens stay one argument or are refused, with a proptest; resume strategies; interrupt keys; instructions; env). crates/tako-daemon/src/session/tests/adapters.rs drives each adapter through tako-fake-agent: open, idle, input, permission to waiting_approval with a permission approval, answer in the terminal, clear (claude: old tab closed, seq + 1 with the same handle and token), interrupt, stop and resume (flag picks a new id, capture and none resume or launch fresh).
+Notes: tako-adapters has render (argv with no shell, placeholders {resume_token} and {model} filled after splitting, values checked: tokens 1-128 of A-Za-z0-9_.:- with no leading dash; TAKO_* env; launch instructions = work mode instructions then the launch template), detect (idle on the last 8 non-blank lines once output has been quiet 800 ms; permission and clear fire once per new match; capture takes the last resume_pattern match) and resume (flag picks a v4 UUID before launch). The daemon sets every TAKO_* variable (empty when unknown), renamed TAKO_SESSION to TAKO_SESSION_ID (data model name). Fixtures in tests/fixtures/cli/ are reproductions, not recordings; docs/adapters.md says what was checked against a real CLI (only claude's flags, from claude --help).
 
 ### 3.2 Session actors and lifecycle - 2026-12-14 - see the step report for the commit - tag not pushed (see Open questions)
 Verified: locally fmt, clippy -D warnings (whole workspace) and cargo test for every crate but tako-app and stack-spike (this machine lacks GPUI's Linux libraries and cargo-nextest/cargo-deny, so the full gate ran in main CI; no new external dependency). Tests: crates/tako-daemon/src/session/lifecycle.rs takes every edge of tako-core's session table on the database (row, timestamps, stop or close reason, session_status_change row, activity entry), refuses a move the table lacks, counts tabs up, batches heartbeats, replaces snapshots, interrupts only live sessions, and judges failure timers on a fake clock (late with no process fails, late with a process heartbeats). crates/tako-daemon/src/session/mod.rs runs tako-fake-agent: launch to running, clean exit to stopped (exited) with the last screen kept, crash and launch error to failed, idle/input/permission/approval/queued line/submitted/archive, stop, shutdown to interrupted, daemon_start and attach relaunch, clear, the failure watch reactor, and attach/stream/detach/stop/attach over the RPC handlers (the stored screen comes back at once). tests/rpc.rs: a session left live is interrupted at start, attach answers its stored screen, input needs a process, agents can't use session methods.
@@ -218,7 +222,10 @@ Notes: 13 empty crates plus xtask; binaries are takod (tako-daemon), tako (tako-
 
 ## Follow-ups and known issues
 
-- CLI adapter regexes and transcript paths in crates/tako-db/seed/cli_adapters.toml are first guesses, each marked "verify in 3.3"; step 3.3 checks them against real installs.
+- Transcript paths in crates/tako-db/seed/cli_adapters.toml are still first guesses (3.4 checks them).
+- After a clear, the CLI process keeps the old TAKO_SESSION_ID, whose row is now closed, so agent-mode calls from it would be refused. 4.1 should find the caller's live session by token hash instead (the new tab shares the hash).
+- Adapter patterns are checked only against reproduced fixtures; record real screens per CLI (docs/adapters.md) when each CLI is installed. A waiting_approval session has no stop edge in tako-core's table yet.
+- Resume token capture, pid and heartbeat writes use lifecycle::touch under the writer lock without an activity entry (bookkeeping only); revisit if the outbox should carry them.
 - The design has leader keys for the Usage, Activity, Projects, Agents and Settings screens and the session switcher, but keybinding.context has no value for them, so they aren't seeded. Decide in phase 6 whether to add contexts (a tako-core enum and migration change).
 - verify.command defaults to "make test" globally (the design's value); most workspaces will need their own value.
 

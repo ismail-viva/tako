@@ -52,10 +52,14 @@ widestring = "1"
 windows-sys = { version = "0.61", features = ["Win32_Foundation"] }
 # ULID ids (tako-core). No default features: tako-core is pure, so no clock or rand; the daemon supplies both.
 ulid = { version = "3", default-features = false }
+# Adapter patterns (tako-adapters): idle, permission, clear and resume regexes. Linear-time
+# matching, so a pattern can't hang a session actor.
+regex = { version = "1", default-features = false, features = ["std", "unicode", "perf"] }
 # zstd for blob columns (tako-db: transcript bodies, terminal snapshots). No default features: no legacy formats or dictionary builder.
 zstd = { version = "0.13", default-features = false }
 
 # Workspace crates used as dependencies by other workspace crates.
+tako-adapters = { path = "crates/tako-adapters" }
 tako-config = { path = "crates/tako-config" }
 tako-core = { path = "crates/tako-core" }
 tako-client = { path = "crates/tako-client" }

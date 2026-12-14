@@ -1,0 +1,8 @@
+Tips for getting started:
+1. Ask questions, edit files, or run commands.
+
+Session ID: 5f1c2a9e-3b7d-4c61-9e0a-2d84f6b1c7a3
+
+>   Type your message or @path/to/file
+
+~/shop (main)        no sandbox        gemini-2.5-pro

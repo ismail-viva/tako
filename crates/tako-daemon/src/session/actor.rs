@@ -4,10 +4,16 @@
 //! session is idle. The [`Registry`] holds every actor and does what clients ask: start, input,
 //! resize, stop, heartbeats in batches and the shutdown that marks sessions interrupted.
 //!
+//! Step 3.3: a session started through its agent's CLI adapter ([`Registry::open`],
+//! [`Registry::resume`]) also watches its screen. Once output settles the adapter's patterns
+//! move it to idle, to waiting_approval (with a permission approval row) or close it on a
+//! cleared conversation and open the next tab on the same process; the capture strategy reads
+//! the CLI's session id as it appears.
+//!
 //! Locks: the actor map is never held while the database is locked, so the failure watch (which
 //! asks [`Registry::has_process`] under the database lock) can't deadlock with it.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -15,24 +21,39 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow};
 use rusqlite::Connection;
+use serde_json::json;
+use tako_adapters::detect::Seen;
+use tako_adapters::render::var;
+use tako_adapters::{Adapter, Detection, Which};
 use tako_core::UnixMs;
-use tako_core::ids::SessionId;
+use tako_core::ids::{ApprovalId, SessionId};
 use tako_core::machine::session::SessionEvent;
-use tako_core::status::{SessionStatus, StatusChangeActor, StopReason};
-use tako_db::repo::{self, session::AgentSession};
+use tako_core::status::{
+    ApprovalStatus, ApprovalType, EntityType, ResumeStrategy, SessionStatus, StatusChangeActor,
+    StopReason,
+};
+use tako_db::repo::{self, agent::Agent, approval::Approval, session::AgentSession};
 use tako_pty::{Pty, SpawnSpec};
 use tokio::task::JoinHandle;
 use tracing::{info, warn};
 
+use super::launch;
 use super::lifecycle::{self, Beat, NewSession, Step};
 use crate::bus::Bus;
 use crate::command::{self, Actor, Change};
-use crate::lifecycle::now;
+use crate::lifecycle::{now, random_u128};
 
 /// How often a live session's screen is saved when it changed.
 pub(crate) const SNAPSHOT_EVERY: Duration = Duration::from_secs(30);
 /// How often an actor looks at its delivery queue.
 const DELIVERY_TICK: Duration = Duration::from_millis(200);
+/// How long output must be quiet before the adapter's patterns read the screen: an agent at
+/// work keeps printing (a spinner, a timer), so a settled screen is one waiting for someone.
+const SETTLE: Duration = Duration::from_millis(800);
+/// Scrollback for sessions started through an adapter.
+const SCROLLBACK: usize = 10_000;
+/// Screen lines kept as a permission approval's body.
+const PROMPT_CONTEXT: usize = 12;
 /// How long an exited program's last output may take to arrive.
 const OUTPUT_GRACE: Duration = Duration::from_secs(2);
 
@@ -41,12 +62,16 @@ const OUTPUT_GRACE: Duration = Duration::from_secs(2);
 pub(crate) struct Launch {
     /// Program and arguments (never a shell).
     pub(crate) argv: Vec<OsString>,
-    /// Extra environment; `TAKO_SESSION` and `TAKO_TOKEN` are added.
+    /// Extra environment. Every `TAKO_*` variable is set (empty when not given here), so none
+    /// leaks in from the daemon's own environment; `TAKO_SOCKET`, `TAKO_SESSION_ID` and
+    /// `TAKO_TOKEN` always come from the registry.
     pub(crate) env: Vec<(OsString, OsString)>,
     /// Working directory.
     pub(crate) cwd: PathBuf,
     /// Lines of scrollback.
     pub(crate) scrollback: usize,
+    /// The agent's CLI adapter: its patterns watch the screen. `None` runs a bare program.
+    pub(crate) adapter: Option<Arc<Adapter>>,
 }
 
 /// One live session as the registry sees it.
@@ -54,6 +79,7 @@ pub(crate) struct Launch {
 struct Handle {
     pty: Arc<Pty>,
     queue: Arc<Mutex<VecDeque<String>>>,
+    adapter: Option<Arc<Adapter>>,
 }
 
 /// The daemon's sessions.
@@ -63,6 +89,7 @@ pub(crate) struct Registry {
     actors: Mutex<HashMap<SessionId, Handle>>,
     tasks: Mutex<Vec<JoinHandle<()>>>,
     snapshot_every: Duration,
+    socket: String,
 }
 
 /// What [`Registry::attach`] found.
@@ -94,7 +121,15 @@ impl Registry {
             actors: Mutex::new(HashMap::new()),
             tasks: Mutex::new(Vec::new()),
             snapshot_every,
+            socket: String::new(),
         }
+    }
+
+    /// Sets the socket address sessions get as `TAKO_SOCKET`.
+    #[must_use]
+    pub(crate) fn with_socket(mut self, socket: String) -> Self {
+        self.socket = socket;
+        self
     }
 
     fn handle(&self, id: SessionId) -> Option<Handle> {
@@ -191,6 +226,89 @@ impl Registry {
         self.launch(id, launch, &token, cols, rows)
     }
 
+    /// Creates a session for its agent and launches the agent's CLI through its adapter. For the
+    /// `flag` strategy Tako picks the CLI's session id first. A task session's launch
+    /// instructions are delivered once the CLI is first idle.
+    ///
+    /// # Errors
+    ///
+    /// When the adapter or a row is missing or bad (nothing is written), or the program can't
+    /// start (the session is then failed).
+    pub(crate) fn open(self: &Arc<Self>, mut new: NewSession) -> Result<SessionId> {
+        let token = new_token()?;
+        new.token_hash = tako_proto::token::hash(&token);
+        let mut bytes = [0u8; 16];
+        getrandom::fill(&mut bytes).map_err(|e| anyhow!("no OS randomness: {e}"))?;
+        let (cols, rows) = (new.cols, new.rows);
+        let (id, prepared) = command::run(&self.db, &self.events, &DAEMON, |c| {
+            let agent = repo::get::<Agent>(c, new.agent_id)?
+                .ok_or_else(|| anyhow!("no agent {}", new.agent_id))?;
+            let picks = launch::adapter(c, &agent.data)?.picks_token();
+            let (row, changes) = lifecycle::create(c, &new, now())?;
+            let mut session = row.data;
+            if picks {
+                let pick = tako_adapters::resume::flag_token(bytes);
+                lifecycle::touch(c, row.id, |s| s.resume_token = Some(pick.clone()))?;
+                session.resume_token = Some(pick);
+            }
+            let prepared = launch::prepare(c, &session, false, SCROLLBACK)?;
+            Ok(((row.id, prepared), changes))
+        })?;
+        self.launch(id, &prepared.launch, &token, cols, rows)?;
+        if let Some(text) = prepared.instructions {
+            self.enqueue(id, text)?;
+        }
+        Ok(id)
+    }
+
+    /// Starts a session with no process again through its adapter: `resume_cmd` with its
+    /// resume token when the strategy allows, `launch_cmd` otherwise (step 3.5 adds the recap).
+    ///
+    /// # Errors
+    ///
+    /// As [`Registry::relaunch`], or when the adapter or a row is missing or bad.
+    pub(crate) fn resume(self: &Arc<Self>, id: SessionId, event: SessionEvent) -> Result<Which> {
+        let mut bytes = [0u8; 16];
+        getrandom::fill(&mut bytes).map_err(|e| anyhow!("no OS randomness: {e}"))?;
+        let prepared = {
+            let conn = command::lock(&self.db);
+            let mut session = repo::get::<AgentSession>(&conn, id)?
+                .ok_or_else(|| anyhow!("no session {id}"))?
+                .data;
+            let agent = repo::get::<Agent>(&conn, session.agent_id)?
+                .ok_or_else(|| anyhow!("no agent {}", session.agent_id))?;
+            // A flag session with no id of its own (the conversation was cleared) can't
+            // continue: it starts fresh under a new id.
+            let fresh = session.resume_token.is_none()
+                && launch::adapter(&conn, &agent.data)?.picks_token();
+            if fresh {
+                let pick = tako_adapters::resume::flag_token(bytes);
+                lifecycle::touch(&conn, id, |s| s.resume_token = Some(pick.clone()))?;
+                session.resume_token = Some(pick);
+            }
+            launch::prepare(&conn, &session, !fresh, SCROLLBACK)?
+        };
+        self.relaunch(id, event, &prepared.launch)?;
+        Ok(prepared.which)
+    }
+
+    /// Types the adapter's interrupt keys into a live session.
+    ///
+    /// # Errors
+    ///
+    /// When the session has no process, its adapter has no interrupt keys, or the write fails.
+    pub(crate) fn interrupt(&self, id: SessionId) -> Result<()> {
+        let h = self.require(id)?;
+        let keys = h
+            .adapter
+            .as_ref()
+            .map(|a| a.interrupt.as_slice())
+            .filter(|k| !k.is_empty())
+            .ok_or_else(|| anyhow!("session {id} has no interrupt keys"))?;
+        h.pty.write_input(keys)?;
+        Ok(())
+    }
+
     /// Spawns the program for a session in `starting` and moves it to `running`, or to `failed`
     /// when it can't start.
     fn launch(
@@ -201,9 +319,15 @@ impl Registry {
         cols: u16,
         rows: u16,
     ) -> Result<()> {
-        let mut env = launch.env.clone();
-        env.push(("TAKO_SESSION".into(), id.to_string().into()));
-        env.push(("TAKO_TOKEN".into(), token.into()));
+        let mut vars: BTreeMap<OsString, OsString> = var::ALL
+            .iter()
+            .map(|&v| (v.into(), OsString::new()))
+            .collect();
+        vars.extend(launch.env.iter().cloned());
+        vars.insert(var::SOCKET.into(), self.socket.clone().into());
+        vars.insert(var::SESSION_ID.into(), id.to_string().into());
+        vars.insert(var::TOKEN.into(), token.into());
+        let env = vars.into_iter().collect();
         let spec = SpawnSpec {
             argv: launch.argv.clone(),
             env,
@@ -240,6 +364,7 @@ impl Registry {
         let handle = Handle {
             pty: Arc::clone(&pty),
             queue: Arc::default(),
+            adapter: launch.adapter.clone(),
         };
         locked(&self.actors).insert(id, handle.clone());
         let actor = SessionActor {
@@ -248,6 +373,10 @@ impl Registry {
             queue: handle.queue,
             transcript: TranscriptStub,
             registry: Arc::clone(self),
+            adapter: handle.adapter,
+            seen: Seen::default(),
+            looked_at: 0,
+            captured: None,
         };
         let task = tokio::spawn(actor.run());
         let mut tasks = locked(&self.tasks);
@@ -269,7 +398,162 @@ impl Registry {
         } else {
             h.pty.write_input(text.as_bytes())?;
         }
+        if self.status(id)? == SessionStatus::WaitingApproval {
+            return self.answered_in_terminal(id);
+        }
         self.wake(id, StatusChangeActor::User, "input")
+    }
+
+    /// You answered a permission prompt by typing into the session: it runs again, and its
+    /// pending permission approvals are answered.
+    fn answered_in_terminal(&self, id: SessionId) -> Result<()> {
+        command::run(&self.db, &self.events, &DAEMON, |c| {
+            let step = Step::new(
+                SessionEvent::ApprovalAnswered,
+                StatusChangeActor::User,
+                "you answer in the terminal",
+            );
+            let (session, mut changes) = lifecycle::transition(c, id, &step, now())?;
+            let pending = repo::list_by::<Approval>(c, "session_id", &id)?;
+            for mut a in pending.into_iter().filter(|a| {
+                a.data.status == ApprovalStatus::Pending
+                    && a.data.approval_type == ApprovalType::Permission
+            }) {
+                a.data.status = ApprovalStatus::Answered;
+                a.data.answer = Some("answered in the terminal".into());
+                a.data.decided_at = Some(now());
+                repo::update(c, a.id, &a.data)?;
+                changes.push(Change {
+                    project_id: Some(a.data.project_id),
+                    entity_type: EntityType::Approval,
+                    entity_id: a.id.to_string(),
+                    action: "approval.answered",
+                    data: Some(json!({ "session": id.to_string() })),
+                });
+            }
+            Ok((session, changes))
+        })?;
+        Ok(())
+    }
+
+    /// The idle prompt settled at the bottom of a running session.
+    fn idle_matched(&self, id: SessionId) -> Result<()> {
+        if self.status(id)? == SessionStatus::Running {
+            let step = Step::new(
+                SessionEvent::IdleMatched,
+                StatusChangeActor::Daemon,
+                "idle_pattern matches",
+            );
+            self.apply(id, &step)?;
+        }
+        Ok(())
+    }
+
+    /// A running session asks for permission: it waits, with a permission approval for you.
+    fn permission_matched(&self, id: SessionId, prompt: &str, context: String) -> Result<()> {
+        command::run(&self.db, &self.events, &DAEMON, |c| {
+            let s = repo::get::<AgentSession>(c, id)?
+                .ok_or_else(|| anyhow!("no session {id}"))?
+                .data;
+            if s.status != SessionStatus::Running {
+                return Ok(((), Vec::new()));
+            }
+            let step = Step::new(
+                SessionEvent::PermissionMatched,
+                StatusChangeActor::Daemon,
+                "permission_pattern matches",
+            );
+            let (_, mut changes) = lifecycle::transition(c, id, &step, now())?;
+            let approval = ApprovalId::from_parts(now(), random_u128());
+            repo::insert(
+                c,
+                approval,
+                &Approval {
+                    project_id: s.project_id,
+                    task_id: s.task_id,
+                    requested_by_agent_id: Some(s.agent_id),
+                    approval_type: ApprovalType::Permission,
+                    title: format!("{} asks: {prompt}", s.handle),
+                    body: Some(context),
+                    options_json: None,
+                    status: ApprovalStatus::Pending,
+                    answer: None,
+                    decision_note: None,
+                    notified_at: None,
+                    decided_at: None,
+                    session_id: Some(id),
+                },
+            )?;
+            changes.push(Change {
+                project_id: Some(s.project_id),
+                entity_type: EntityType::Approval,
+                entity_id: approval.to_string(),
+                action: "approval.created",
+                data: Some(json!({ "type": "permission", "session": id.to_string() })),
+            });
+            Ok(((), changes))
+        })
+    }
+
+    /// A running or idle session cleared its conversation: it closes and the next tab (seq + 1)
+    /// opens on the same process, keeping its token. Returns the new session, or `None` when the
+    /// session wasn't running or idle.
+    fn cleared(&self, id: SessionId, pty: &Pty) -> Result<Option<SessionId>> {
+        save(&self.db, id, pty)?;
+        let next = command::run(&self.db, &self.events, &DAEMON, |c| {
+            let s = repo::get::<AgentSession>(c, id)?
+                .ok_or_else(|| anyhow!("no session {id}"))?
+                .data;
+            if !matches!(s.status, SessionStatus::Running | SessionStatus::Idle) {
+                return Ok((None, Vec::new()));
+            }
+            let clear = Step::new(
+                SessionEvent::Clear,
+                StatusChangeActor::Daemon,
+                "clear_pattern matches",
+            );
+            let (_, mut changes) = lifecycle::transition(c, id, &clear, now())?;
+            let size = |v: Option<u32>, d| v.and_then(|v| u16::try_from(v).ok()).unwrap_or(d);
+            let new = NewSession {
+                assignment_id: s.assignment_id,
+                project_id: s.project_id,
+                agent_id: s.agent_id,
+                task_id: s.task_id,
+                task_workspace_id: s.task_workspace_id,
+                handle: s.handle.clone(),
+                worktree_mode: s.worktree_mode,
+                worktree_path: s.worktree_path.clone(),
+                branch: s.branch.clone(),
+                cols: size(s.cols, 80),
+                rows: size(s.rows, 24),
+                token_hash: s.token_hash.clone(),
+            };
+            let (row, created) = lifecycle::create(c, &new, now())?;
+            changes.extend(created);
+            lifecycle::touch(c, row.id, |n| n.pid = s.pid)?;
+            let launched = Step::new(
+                SessionEvent::Launched,
+                StatusChangeActor::Daemon,
+                "the CLI keeps running after the clear",
+            );
+            let (_, moved) = lifecycle::transition(c, row.id, &launched, now())?;
+            changes.extend(moved);
+            Ok((Some(row.id), changes))
+        })?;
+        if let Some(next) = next {
+            let mut actors = locked(&self.actors);
+            if let Some(h) = actors.remove(&id) {
+                actors.insert(next, h);
+            }
+            info!(session = %id, next = %next, "conversation cleared; next tab opened");
+        }
+        Ok(next)
+    }
+
+    /// Stores the CLI's own session id read from its screen.
+    fn captured(&self, id: SessionId, token: &str) -> Result<()> {
+        let conn = command::lock(&self.db);
+        lifecycle::touch(&conn, id, |s| s.resume_token = Some(token.to_owned()))
     }
 
     /// Moves an idle session to running.
@@ -457,10 +741,16 @@ struct SessionActor {
     queue: Arc<Mutex<VecDeque<String>>>,
     transcript: TranscriptStub,
     registry: Arc<Registry>,
+    adapter: Option<Arc<Adapter>>,
+    seen: Seen,
+    /// Output read when the patterns last looked.
+    looked_at: u64,
+    /// The CLI's session id as last stored.
+    captured: Option<String>,
 }
 
 impl SessionActor {
-    async fn run(self) {
+    async fn run(mut self) {
         let mut snapshot = tokio::time::interval(self.registry.snapshot_every);
         snapshot.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         snapshot.tick().await;
@@ -481,6 +771,9 @@ impl SessionActor {
                 }
                 _ = deliver.tick() => {
                     self.transcript.poll();
+                    if let Err(e) = self.watch() {
+                        warn!(session = %self.id, "reading the screen failed: {e:#}");
+                    }
                     if let Err(e) = self.deliver() {
                         warn!(session = %self.id, "delivery failed: {e:#}");
                     }
@@ -491,6 +784,54 @@ impl SessionActor {
         if let Err(e) = self.ended(&exit) {
             warn!(session = %self.id, "recording the exit failed: {e:#}");
         }
+    }
+
+    /// Reads the screen with the adapter's patterns: the session id as soon as it shows, and
+    /// idle, permission or clear once output has settled.
+    fn watch(&mut self) -> Result<()> {
+        let Some(adapter) = self.adapter.clone() else {
+            return Ok(());
+        };
+        let read = self.pty.bytes_read();
+        if read == self.looked_at {
+            return Ok(());
+        }
+        let lines = self.pty.visible_text();
+        if adapter.strategy == ResumeStrategy::Capture
+            && let Some(token) = adapter.detector.capture(&lines)
+            && self.captured.as_ref() != Some(&token)
+        {
+            self.registry.captured(self.id, &token)?;
+            self.captured = Some(token);
+        }
+        if self.pty.quiet_for() < SETTLE {
+            return Ok(());
+        }
+        self.looked_at = read;
+        match adapter.detector.look(&lines, &mut self.seen) {
+            Some(Detection::Idle) => self.registry.idle_matched(self.id)?,
+            Some(Detection::Permission { prompt }) => {
+                let context: Vec<&str> = lines
+                    .iter()
+                    .map(|l| l.trim_end())
+                    .filter(|l| !l.trim().is_empty())
+                    .collect();
+                let context = context[context.len().saturating_sub(PROMPT_CONTEXT)..].join("\n");
+                self.registry
+                    .permission_matched(self.id, &prompt, context)?;
+            }
+            Some(Detection::Clear) => {
+                if let Some(next) = self.registry.cleared(self.id, &self.pty)? {
+                    self.id = next;
+                    // Keep `captured`: the old CLI id is still on screen and must not
+                    // become the new tab's resume token. A new id printed later still is.
+                    // Look again at once: the next tab may already be at its idle prompt.
+                    self.looked_at = 0;
+                }
+            }
+            None => {}
+        }
+        Ok(())
     }
 
     /// Delivers the next queued line once the session is idle.

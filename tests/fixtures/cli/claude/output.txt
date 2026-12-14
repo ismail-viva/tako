@@ -1,0 +1,6 @@
+● I'll start by reading the order service.
+
+● Read(src/orders.rs)
+  ⎿  Read 212 lines
+
+✻ Thinking… (4s · esc to interrupt)

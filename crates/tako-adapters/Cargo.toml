@@ -8,6 +8,15 @@ publish.workspace = true
 repository.workspace = true
 
 [dependencies]
+regex = { workspace = true }
+tako-config = { workspace = true }
+tako-core = { workspace = true }
+tako-db = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+tempfile = { workspace = true }
 
 [lints]
 workspace = true

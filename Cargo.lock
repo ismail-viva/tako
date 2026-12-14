@@ -5322,6 +5322,15 @@ dependencies = [
 [[package]]
 name = "tako-adapters"
 version = "0.0.0"
+dependencies = [
+ "proptest",
+ "regex",
+ "tako-config",
+ "tako-core",
+ "tako-db",
+ "tempfile",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "tako-app"
@@ -5393,6 +5402,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "tako-adapters",
  "tako-client",
  "tako-config",
  "tako-core",

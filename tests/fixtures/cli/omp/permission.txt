@@ -1,0 +1,3 @@
+Tool call: shell
+  cargo test -p shop-api
+Allow this command? [y/N]

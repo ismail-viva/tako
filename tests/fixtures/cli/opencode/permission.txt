@@ -1,0 +1,4 @@
+Permission required
+  bash: cargo test -p shop-api
+
+  Allow once   Allow always   Reject
