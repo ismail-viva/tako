@@ -67,7 +67,47 @@ highlight = "all"
 workspace-default-features = "allow"
 external-default-features = "allow"
 deny = []
-skip = []
+# Duplicates the pinned GPUI, terminal and crypto stacks bring in; by name, so version bumps
+# don't need edits here.
+skip = [
+    { crate = "ashpd", reason = "Upstream desktop backends require incompatible ashpd releases." },
+    { crate = "base64", reason = "Upstream desktop and crypto dependencies require incompatible base64 releases." },
+    { crate = "bitflags", reason = "Pinned GPUI dependencies still require bitflags 1." },
+    { crate = "block-buffer", reason = "The crypto graph contains incompatible digest generations." },
+    { crate = "cfg_aliases", reason = "Upstream platform dependencies require incompatible cfg_aliases releases." },
+    { crate = "cpufeatures", reason = "The crypto graph contains incompatible digest generations." },
+    { crate = "crypto-common", reason = "The crypto graph contains incompatible digest generations." },
+    { crate = "digest", reason = "The crypto graph contains incompatible digest generations." },
+    { crate = "fontdb", reason = "Pinned GPUI font dependencies require incompatible fontdb releases." },
+    { crate = "font-types", reason = "Pinned GPUI font dependencies require incompatible font-types releases." },
+    { crate = "getrandom", reason = "Pinned upstream dependencies require different getrandom generations." },
+    { crate = "harfrust", reason = "Pinned GPUI font dependencies require incompatible shaping releases." },
+    { crate = "hashbrown", reason = "Pinned upstream dependencies require three incompatible hashbrown generations." },
+    { crate = "heck", reason = "Pinned upstream derive dependencies require incompatible heck releases." },
+    { crate = "miniz_oxide", reason = "Pinned compression dependencies require incompatible miniz_oxide releases." },
+    { crate = "objc2", reason = "Pinned GPUI Apple-platform dependencies require incompatible objc2 generations." },
+    { crate = "objc2-app-kit", reason = "Pinned GPUI Apple-platform dependencies require incompatible objc2 generations." },
+    { crate = "objc2-foundation", reason = "Pinned GPUI Apple-platform dependencies require incompatible objc2 generations." },
+    { crate = "rand_core", reason = "Pinned upstream dependencies require different rand_core generations." },
+    { crate = "read-fonts", reason = "Pinned GPUI font dependencies require incompatible read-fonts releases." },
+    { crate = "rustc-hash", reason = "Pinned upstream dependencies require incompatible rustc-hash releases." },
+    { crate = "serde_spanned", reason = "TOML consumers require incompatible serde_spanned generations." },
+    { crate = "sha2", reason = "The crypto graph contains incompatible sha2 generations." },
+    { crate = "skrifa", reason = "Pinned GPUI font dependencies require incompatible skrifa releases." },
+    { crate = "spin", reason = "Pinned upstream dependencies require incompatible spin releases." },
+    { crate = "syn", reason = "Upstream derives still require both syn 2 and syn 3." },
+    { crate = "thiserror", reason = "filedescriptor requires thiserror 1 while the workspace uses thiserror 2." },
+    { crate = "thiserror-impl", reason = "filedescriptor requires thiserror 1 while the workspace uses thiserror 2." },
+    { crate = "toml", reason = "Pinned upstream consumers require TOML 0.8 and 1.2 beside the workspace's TOML 0.9." },
+    { crate = "toml_datetime", reason = "Different TOML generations require incompatible toml_datetime versions." },
+    { crate = "toml_edit", reason = "TOML consumers require incompatible toml_edit generations." },
+    { crate = "windows-link", reason = "Pinned Windows dependencies require incompatible windows-link generations." },
+    { crate = "windows-sys", reason = "Pinned Windows dependencies require three incompatible windows-sys generations." },
+    { crate = "winnow", reason = "Different TOML generations require incompatible winnow versions." },
+    { crate = "winreg", reason = "Pinned Windows dependencies require incompatible winreg releases." },
+    { crate = "zbus", reason = "Pinned Linux desktop backends require incompatible zbus generations." },
+    { crate = "zbus_macros", reason = "Pinned Linux desktop backends require incompatible zbus generations." },
+]
 skip-tree = []
 
 [sources]
