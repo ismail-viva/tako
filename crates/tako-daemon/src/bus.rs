@@ -81,6 +81,7 @@ pub(crate) async fn forward(
     topic: &'static str,
     filter: ActivityFilter,
     out: mpsc::Sender<Vec<u8>>,
+    allowed: impl Fn() -> bool + Send + 'static,
 ) {
     loop {
         let data = match events.recv().await {
@@ -101,6 +102,10 @@ pub(crate) async fn forward(
             Err(broadcast::error::RecvError::Lagged(_)) => continue,
             Err(broadcast::error::RecvError::Closed) => break,
         };
+        // An agent whose session closed gets nothing more.
+        if !allowed() {
+            break;
+        }
         let note = Request {
             jsonrpc: Version::V2,
             id: None,

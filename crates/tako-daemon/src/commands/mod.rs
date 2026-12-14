@@ -288,6 +288,7 @@ mod tests {
             db: Arc::new(Mutex::new(conn)),
             events: crate::bus::new(64),
             stop: Arc::default(),
+            user_token_hash: "".into(),
         };
         let repo = dir.path().join("be");
         std::fs::create_dir(&repo).unwrap();

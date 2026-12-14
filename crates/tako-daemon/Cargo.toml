@@ -16,6 +16,7 @@ path = "src/main.rs"
 tako-client = { workspace = true }
 anyhow = { workspace = true }
 gethostname = { workspace = true }
+getrandom = { workspace = true }
 interprocess = { workspace = true }
 rusqlite = { workspace = true }
 serde = { workspace = true }

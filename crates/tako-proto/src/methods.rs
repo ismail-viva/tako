@@ -20,7 +20,7 @@ pub trait Method {
 pub struct Hello;
 
 /// [`Hello`]'s parameters.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HelloParams {
     /// The client's [`crate::PROTOCOL_VERSION`].
@@ -31,6 +31,24 @@ pub struct HelloParams {
     /// the user.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<AgentProof>,
+    /// For the user: the token takod writes to `user.token` in its private data directory at
+    /// each start. A hello with neither this nor an agent proof is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_token: Option<String>,
+}
+
+impl std::fmt::Debug for HelloParams {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HelloParams")
+            .field("protocol_version", &self.protocol_version)
+            .field("client", &self.client)
+            .field("agent", &self.agent)
+            .field(
+                "user_token",
+                &self.user_token.as_ref().map(|_| "<redacted>"),
+            )
+            .finish()
+    }
 }
 
 /// What an agent sends to prove its session.

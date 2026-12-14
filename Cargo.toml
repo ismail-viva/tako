@@ -26,6 +26,8 @@ hex = "0.4"
 interprocess = { version = "2.4", features = ["tokio"] }
 # The machine name for daemon_instance.hostname (takod).
 gethostname = "1"
+# OS randomness for the user token (takod).
+getrandom = "0.4"
 # Test-only property testing; no fork or timeout features, so no extra processes.
 proptest = { version = "1", default-features = false, features = ["std"] }
 # sha-256 of agent tokens, compared in constant time (tako-proto, takod).

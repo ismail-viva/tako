@@ -104,6 +104,12 @@ impl Paths {
         self.data_dir.join("tako.db")
     }
 
+    /// The user's token for this daemon run (see `HelloParams::user_token`).
+    #[must_use]
+    pub fn user_token(&self) -> PathBuf {
+        self.data_dir.join("user.token")
+    }
+
     /// The single-instance lock file.
     #[must_use]
     pub fn lock(&self) -> PathBuf {

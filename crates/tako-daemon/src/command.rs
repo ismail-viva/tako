@@ -327,6 +327,7 @@ pub(crate) mod tests {
             topics::ACTIVITY,
             filter.clone(),
             out,
+            || true,
         ));
         drop(bus);
         let mut seen = BTreeSet::new();

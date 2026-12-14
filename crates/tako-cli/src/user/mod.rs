@@ -51,6 +51,12 @@ async fn try_connect(paths: &Paths) -> Result<(Client, HelloResult)> {
     let hello = HelloParams {
         protocol_version: tako_proto::PROTOCOL_VERSION,
         client: concat!("tako-cli ", env!("CARGO_PKG_VERSION")).into(),
+        // The user's token; missing until takod has run, when the connect fails first anyway.
+        user_token: agent
+            .is_none()
+            .then(|| std::fs::read_to_string(paths.user_token()).ok())
+            .flatten()
+            .map(|t| t.trim().to_owned()),
         agent,
     };
     Client::connect(&paths.socket, &hello)

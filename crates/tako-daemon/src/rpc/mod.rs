@@ -26,6 +26,8 @@ pub(crate) struct Shared {
     pub(crate) events: crate::bus::Bus,
     /// `daemon.stop` wakes the main loop; a permit is kept if it isn't waiting yet.
     pub(crate) stop: Arc<tokio::sync::Notify>,
+    /// sha-256 of this run's user token, compared in constant time.
+    pub(crate) user_token_hash: Arc<str>,
 }
 
 /// Creates the listener at `address`. Call with the single-instance lock held: a stale socket

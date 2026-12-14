@@ -9,7 +9,7 @@ Overall: 16 of 57 steps (28%) · Phase 2: Daemon, 6 of 6 done
 Step: 3.1 PTY host and terminal grid
 Status: not started
 Branch: main (Ismail: push everything to main)
-Resume note: 2.6 done (`d5be353`). Review follow-ups before 3.1: workspace.add now reads repo info before taking the writer lock; config seeding intentionally preserves edited built-ins (use explicit reset); same-UID agent processes can omit their proof and claim User over the local socket, so the protocol does not provide an adversarial process-identity boundary. Remaining setup issues: errors repeat the cause chain (e.g. "invalid key prefix" three times); every setup error maps to InvalidParams. For 4.1: activity entries carry full rows (agent instructions, template bodies, setting values) and any caller can read them.
+Resume note: 2.6 done (`d5be353`); review follow-ups and CI fixes committed locally (20c043d, a916c2f, 32c715d, 31d4c15), push waits on the `workflow` token scope. All 16 review findings are fixed: seed fixes now reach unedited built-ins (`SUPERSEDED` in tako-db seed), and a user hello needs the per-run token takod writes to `<data>/user.token` (0600) while agent connections are re-checked on every request. Left: a same-user process can still read user.token (sandboxing in 4.1/5.5); every setup error maps to InvalidParams. For 4.1: activity entries carry full rows and any caller can read them.
 
 Next action: run step 3.1 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Before phase 3, add the Mac measurements to docs/adr/0002-stack.md (see Open questions). Prompt:
 

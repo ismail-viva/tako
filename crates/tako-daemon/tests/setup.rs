@@ -92,6 +92,17 @@ impl Daemon {
     }
 }
 
+impl Daemon {
+    /// The user's hello, with the token this daemon wrote.
+    fn user(&self) -> HelloParams {
+        let token = std::fs::read_to_string(self.home.join("user.token")).unwrap();
+        HelloParams {
+            user_token: Some(token),
+            ..user()
+        }
+    }
+}
+
 impl Drop for Daemon {
     fn drop(&mut self) {
         self.stop();
@@ -103,6 +114,7 @@ fn user() -> HelloParams {
         protocol_version: PROTOCOL_VERSION,
         client: "test".into(),
         agent: None,
+        user_token: None,
     }
 }
 
@@ -265,7 +277,9 @@ fn every_setup_method_works_over_the_socket() {
     let be = repos.path().join("be");
     git_init(&be);
     rt().block_on(async {
-        let (mut c, _) = timeout(Client::connect(&d.socket, &user())).await.unwrap();
+        let (mut c, _) = timeout(Client::connect(&d.socket, &d.user()))
+            .await
+            .unwrap();
 
         // project.create / update, setting.get / set
         let p = timeout(c.call::<ProjectCreate>(&fields(json!({
@@ -469,7 +483,9 @@ fn non_git_and_nested_paths_are_refused() {
     let plain = repos.path().join("plain");
     std::fs::create_dir(&plain).unwrap();
     rt().block_on(async {
-        let (mut c, _) = timeout(Client::connect(&d.socket, &user())).await.unwrap();
+        let (mut c, _) = timeout(Client::connect(&d.socket, &d.user()))
+            .await
+            .unwrap();
         let p = timeout(
             c.call::<ProjectCreate>(&fields(json!({"name": "Shop", "key_prefix": "SHOP"}))),
         )
@@ -549,7 +565,9 @@ fn a_deleted_workspace_path_is_missing_after_restart() {
     git_init(&be);
     let mut d = Daemon::start_at(home.path());
     rt().block_on(async {
-        let (mut c, _) = timeout(Client::connect(&d.socket, &user())).await.unwrap();
+        let (mut c, _) = timeout(Client::connect(&d.socket, &d.user()))
+            .await
+            .unwrap();
         let p = timeout(
             c.call::<ProjectCreate>(&fields(json!({"name": "Shop", "key_prefix": "SHOP"}))),
         )
@@ -569,7 +587,9 @@ fn a_deleted_workspace_path_is_missing_after_restart() {
     std::fs::remove_dir_all(&be).unwrap();
     let d = Daemon::start_at(home.path());
     rt().block_on(async {
-        let (mut c, _) = timeout(Client::connect(&d.socket, &user())).await.unwrap();
+        let (mut c, _) = timeout(Client::connect(&d.socket, &d.user()))
+            .await
+            .unwrap();
         status_becomes(&mut c, "missing").await;
     });
     drop(d);
@@ -577,7 +597,9 @@ fn a_deleted_workspace_path_is_missing_after_restart() {
     git_init(&be);
     let d = Daemon::start_at(home.path());
     rt().block_on(async {
-        let (mut c, _) = timeout(Client::connect(&d.socket, &user())).await.unwrap();
+        let (mut c, _) = timeout(Client::connect(&d.socket, &d.user()))
+            .await
+            .unwrap();
         status_becomes(&mut c, "active").await;
     });
     drop(d);
@@ -592,7 +614,9 @@ fn bad_setup_input_is_refused_and_leaves_the_connection_usable() {
         repo::list::<CliAdapter>(&conn).unwrap()[0].id.to_string()
     };
     rt().block_on(async {
-        let (mut c, _) = timeout(Client::connect(&d.socket, &user())).await.unwrap();
+        let (mut c, _) = timeout(Client::connect(&d.socket, &d.user()))
+            .await
+            .unwrap();
         let set = |scope: &str, scope_id: Option<&str>| SettingSetParams {
             key: "automation.max_parallel_tasks".into(),
             scope: scope.into(),

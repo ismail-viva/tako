@@ -38,6 +38,8 @@ struct Conn {
     shared: Shared,
     out: mpsc::Sender<Vec<u8>>,
     caller: Option<Caller>,
+    /// An agent's proof, checked again on every request so a closed session stops working.
+    proof: Option<AgentProof>,
     subs: HashMap<SubscriptionId, JoinHandle<()>>,
     next_sub: u64,
 }
@@ -64,6 +66,7 @@ pub(super) async fn handle(stream: Stream, shared: Shared) {
         shared,
         out,
         caller: None,
+        proof: None,
         subs: HashMap::new(),
         next_sub: 0,
     };
@@ -142,6 +145,13 @@ impl Conn {
             }
             return self.hello(id, request.params).await;
         }
+        if let Some(proof) = &self.proof
+            && !self.verify(proof)
+        {
+            return self
+                .refuse(Some(id), ErrorCode::BadToken, "session closed".into())
+                .await;
+        }
         let result = match request.method.as_str() {
             Hello::NAME => Err(ErrorObject::new(
                 ErrorCode::InvalidRequest,
@@ -211,10 +221,24 @@ impl Conn {
                 .await;
         }
         let caller = match &params.agent {
-            None => Caller::User,
+            // The token stops agents that only have their own env; a process of the same OS
+            // user can still read user.token until agents are sandboxed (PROGRESS.md, 4.1).
+            None => match &params.user_token {
+                Some(t) if token::verify(t, &self.shared.user_token_hash) => Caller::User,
+                _ => {
+                    warn!(client = ?params.client, "refused a user connection without the user token");
+                    return self
+                        .refuse(
+                            Some(id),
+                            ErrorCode::BadToken,
+                            "bad token: the user's hello needs the token in user.token".into(),
+                        )
+                        .await;
+                }
+            },
             Some(proof) => {
                 if !self.verify(proof) {
-                    warn!(client = %params.client, "refused an agent connection with a bad token");
+                    warn!(client = ?params.client, "refused an agent connection with a bad token");
                     return self
                         .refuse(Some(id), ErrorCode::BadToken, "bad token".into())
                         .await;
@@ -224,13 +248,14 @@ impl Conn {
                 }
             }
         };
-        debug!(client = %params.client, ?caller, "client connected");
+        debug!(client = ?params.client, ?caller, "client connected");
         let result = HelloResult {
             protocol_version: PROTOCOL_VERSION,
             daemon_version: env!("CARGO_PKG_VERSION").into(),
             caller: caller.clone(),
         };
         self.caller = Some(caller);
+        self.proof = params.agent;
         match result.serialize(serde_json::value::Serializer) {
             Ok(value) => {
                 self.reply(Response::ok(Some(id), value)).await;
@@ -243,18 +268,8 @@ impl Conn {
         }
     }
 
-    /// Whether the token proves a session that is still open.
     fn verify(&self, proof: &AgentProof) -> bool {
-        let Ok(session_id) = proof.session_id.parse::<SessionId>() else {
-            return false;
-        };
-        let row = { repo::get::<AgentSession>(&crate::command::lock(&self.shared.db), session_id) };
-        match row {
-            Ok(Some(r)) if r.data.closed_at.is_none() => {
-                token::verify(&proof.token, &r.data.token_hash)
-            }
-            _ => false,
-        }
+        session_open(&self.shared.db, proof)
     }
 
     fn subscribe(&mut self, params: Option<Value>) -> Result<Value, ErrorObject> {
@@ -279,12 +294,14 @@ impl Conn {
         }
         self.next_sub += 1;
         let id = SubscriptionId(self.next_sub);
+        let (db, proof) = (self.shared.db.clone(), self.proof.clone());
         let task = tokio::spawn(bus::forward(
             self.shared.events.subscribe(),
             id,
             topic,
             params.filter,
             self.out.clone(),
+            move || proof.as_ref().is_none_or(|p| session_open(&db, p)),
         ));
         self.subs.insert(id, task);
         Ok(json!(id))
@@ -341,4 +358,18 @@ impl Conn {
 fn parse<T: DeserializeOwned>(params: Option<Value>) -> Result<T, ErrorObject> {
     serde_json::from_value(params.unwrap_or(Value::Null))
         .map_err(|e| ErrorObject::new(ErrorCode::InvalidParams, format!("bad params: {e}")))
+}
+
+/// Whether the token proves a session that is still open.
+fn session_open(db: &std::sync::Mutex<rusqlite::Connection>, proof: &AgentProof) -> bool {
+    let Ok(session_id) = proof.session_id.parse::<SessionId>() else {
+        return false;
+    };
+    let row = repo::get::<AgentSession>(&crate::command::lock(db), session_id);
+    match row {
+        Ok(Some(r)) if r.data.closed_at.is_none() => {
+            token::verify(&proof.token, &r.data.token_hash)
+        }
+        _ => false,
+    }
 }

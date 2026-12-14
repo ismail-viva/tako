@@ -100,6 +100,7 @@ fn run(exit_on_stdin_close: bool) -> Result<()> {
         db: Arc::new(Mutex::new(conn)),
         events: bus::new(bus::CAPACITY),
         stop: Arc::default(),
+        user_token_hash: write_user_token(&paths.user_token())?.into(),
     };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_time()
@@ -161,6 +162,28 @@ fn run(exit_on_stdin_close: bool) -> Result<()> {
     lifecycle::stop(&command::lock(&shared.db), started.id, lifecycle::now())?;
     info!(instance = %started.id, reason, "takod stopped cleanly");
     Ok(())
+}
+
+/// Writes a fresh user token, readable only by the user (the data dir is private too), and
+/// answers its hash. A new one each start, so a token copied earlier stops working.
+fn write_user_token(path: &std::path::Path) -> Result<String> {
+    let mut bytes = [0u8; tako_proto::token::TOKEN_BYTES];
+    getrandom::fill(&mut bytes).map_err(|e| anyhow::anyhow!("no OS randomness: {e}"))?;
+    let token = tako_proto::token::encode(&bytes);
+    // A new file renamed over the old one: never follows a planted symlink or keeps an old
+    // file's looser mode, and clients never read half a token.
+    let fresh = path.with_extension("token.new");
+    let _stale = std::fs::remove_file(&fresh);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options
+        .open(&fresh)
+        .and_then(|mut f| f.write_all(token.as_bytes()))
+        .and_then(|()| std::fs::rename(&fresh, path))
+        .with_context(|| format!("writing {}", path.display()))?;
+    Ok(tako_proto::token::hash(&token))
 }
 
 /// Resolves when stdin closes, if asked to watch it; otherwise never.

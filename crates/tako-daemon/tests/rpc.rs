@@ -79,6 +79,17 @@ impl Daemon {
     }
 }
 
+impl Daemon {
+    /// The user's hello, with the token this daemon wrote.
+    fn user(&self) -> HelloParams {
+        let token = std::fs::read_to_string(self._home.path().join("user.token")).unwrap();
+        HelloParams {
+            user_token: Some(token),
+            ..user()
+        }
+    }
+}
+
 impl Drop for Daemon {
     fn drop(&mut self) {
         self.stop();
@@ -90,6 +101,7 @@ fn user() -> HelloParams {
         protocol_version: PROTOCOL_VERSION,
         client: "test".into(),
         agent: None,
+        user_token: None,
     }
 }
 
@@ -238,7 +250,7 @@ fn code(r: &Response) -> ErrorCode {
 fn a_user_client_round_trips_and_gets_events() {
     let d = Daemon::start();
     rt().block_on(async {
-        let (mut c, hello) = timeout(Client::connect(&d.socket, &user())).await.unwrap();
+        let (mut c, hello) = timeout(Client::connect(&d.socket, &d.user())).await.unwrap();
         assert_eq!(hello.caller, Caller::User);
         assert_eq!(hello.protocol_version, PROTOCOL_VERSION);
         assert_eq!(timeout(c.call::<Ping>(&())).await.unwrap(), "pong");
@@ -286,6 +298,49 @@ fn agents_need_a_matching_token_for_an_open_session() {
             bad_exit(timeout(Client::connect(&d.socket, &agent(closed, &good))).await),
             BAD
         );
+        // A user hello needs this run's user token.
+        assert_eq!(
+            bad_exit(timeout(Client::connect(&d.socket, &user())).await),
+            BAD
+        );
+        let stale = HelloParams {
+            user_token: Some(token::encode(&[1; token::TOKEN_BYTES])),
+            ..user()
+        };
+        assert_eq!(
+            bad_exit(timeout(Client::connect(&d.socket, &stale)).await),
+            BAD
+        );
+        // Closing the session ends what its connection may do: its subscription gets no more
+        // events, and its next request is refused.
+        timeout(c.call::<Subscribe>(&SubscribeParams {
+            topic: topics::ACTIVITY.into(),
+            ..Default::default()
+        }))
+        .await
+        .unwrap();
+        let db = tako_db::open(&d._home.path().join("tako.db")).unwrap();
+        db.execute(
+            "UPDATE agent_session SET closed_at = 1 WHERE id = ?1",
+            [open.to_string()],
+        )
+        .unwrap();
+        let (mut u, _) = timeout(Client::connect(&d.socket, &d.user()))
+            .await
+            .unwrap();
+        timeout(
+            u.call::<tako_proto::setup::ProjectCreate>(&tako_proto::setup::CreateParams {
+                fields: serde_json::from_value(
+                    serde_json::json!({"name": "P", "key_prefix": "PP"}),
+                )
+                .unwrap(),
+            }),
+        )
+        .await
+        .unwrap();
+        let quiet = tokio::time::timeout(Duration::from_secs(1), c.next_event()).await;
+        assert!(quiet.is_err(), "a closed session still got {quiet:?}");
+        assert!(timeout(c.call::<Ping>(&())).await.is_err());
         let unknown = SessionId::from_parts(UnixMs::from_millis(1), 9);
         assert_eq!(
             bad_exit(timeout(Client::connect(&d.socket, &agent(unknown, &good))).await),
@@ -341,7 +396,9 @@ fn bad_frames_are_refused_and_the_connection_closed() {
         assert!(closed);
 
         // The daemon is still fine.
-        let (mut c, _) = timeout(Client::connect(&d.socket, &user())).await.unwrap();
+        let (mut c, _) = timeout(Client::connect(&d.socket, &d.user()))
+            .await
+            .unwrap();
         assert_eq!(timeout(c.call::<Ping>(&())).await.unwrap(), "pong");
     });
 }
@@ -362,7 +419,9 @@ fn the_socket_is_private_and_removed_on_stop() {
 fn activity_since_and_filtered_subscribe_work_over_the_socket() {
     let d = Daemon::start();
     rt().block_on(async {
-        let (mut c, _) = timeout(Client::connect(&d.socket, &user())).await.unwrap();
+        let (mut c, _) = timeout(Client::connect(&d.socket, &d.user()))
+            .await
+            .unwrap();
         let r = timeout(c.call::<ActivitySince>(&ActivitySinceParams::default()))
             .await
             .unwrap();
@@ -388,7 +447,9 @@ fn activity_since_and_filtered_subscribe_work_over_the_socket() {
 fn the_notifier_reader_registers_and_has_no_lag() {
     let d = Daemon::start();
     rt().block_on(async {
-        let (mut c, _) = timeout(Client::connect(&d.socket, &user())).await.unwrap();
+        let (mut c, _) = timeout(Client::connect(&d.socket, &d.user()))
+            .await
+            .unwrap();
         // It registers when the reactor loop starts, which can be just after the ready line.
         let readers = timeout(async {
             loop {
@@ -417,8 +478,8 @@ fn the_hello_handshake_is_enforced_and_unknown_methods_refused() {
         let (r, _) = raw(&d.socket, &frame::encode(ping).unwrap()).await;
         assert_eq!(code(&r), ErrorCode::InvalidRequest);
         // A second hello and an unknown method are refused on a live connection.
-        let (mut c, _) = timeout(Client::connect(&d.socket, &user())).await.unwrap();
-        let again = timeout(c.call::<tako_proto::methods::Hello>(&user())).await;
+        let (mut c, _) = timeout(Client::connect(&d.socket, &d.user())).await.unwrap();
+        let again = timeout(c.call::<tako_proto::methods::Hello>(&d.user())).await;
         assert!(matches!(again, Err(ClientError::Rpc(e)) if e.kind() == Some(ErrorCode::InvalidRequest)));
         let unknown = timeout(c.call::<Nope>(&())).await;
         assert!(matches!(unknown, Err(ClientError::Rpc(e)) if e.kind() == Some(ErrorCode::MethodNotFound)));
