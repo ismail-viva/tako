@@ -1,6 +1,7 @@
 //! Session methods over RPC: attach (the screen at once, then damage updates as notifications),
 //! detach (saves the screen), input, resize and stop. They are the user's; the connection
-//! refuses them for agents.
+//! refuses them for agents. Attaching to a stopped, completed or failed session resumes it
+//! (step 3.5); one whose worktree is gone is shown watch only.
 
 use std::sync::Arc;
 
@@ -17,6 +18,7 @@ use tako_pty::Update;
 use tokio::sync::{broadcast, mpsc};
 
 use super::actor::{Attached, Registry};
+use super::recovery;
 
 /// What a session method answers; an attach to a live session also hands back its stream.
 pub(crate) struct Answer {
@@ -48,7 +50,7 @@ fn session(id: &str) -> Result<SessionId> {
 ///
 /// Bad params, an unknown session, or what the registry refused.
 pub(crate) fn call(
-    registry: &Registry,
+    registry: &Arc<Registry>,
     method: &str,
     params: Option<Value>,
     subscription: SubscriptionId,
@@ -78,7 +80,19 @@ pub(crate) fn call(
     }
 }
 
-fn attach(registry: &Registry, id: SessionId, subscription: SubscriptionId) -> Result<Answer> {
+fn attach(registry: &Arc<Registry>, id: SessionId, subscription: SubscriptionId) -> Result<Answer> {
+    let mut watch_only = false;
+    if let Attached::Stored { status, .. } = registry.attach(id)?
+        && recovery::event_for(status).is_some()
+    {
+        let recap = recovery::Policy::read(&crate::command::lock(registry.db())).recap;
+        match recovery::resume(registry, id, recap) {
+            Ok(resumed) => watch_only = resumed == recovery::Resumed::WatchOnly,
+            // Auto-resume got there first.
+            Err(_) if registry.has_process(id) => {}
+            Err(e) => return Err(e),
+        }
+    }
     Ok(match registry.attach(id)? {
         Attached::Live {
             status,
@@ -89,6 +103,7 @@ fn attach(registry: &Registry, id: SessionId, subscription: SubscriptionId) -> R
                 status: status.to_string(),
                 screen: Some(serde_json::to_value(screen)?),
                 subscription: Some(subscription),
+                watch_only: false,
             })?,
             updates: Some(updates),
         },
@@ -96,6 +111,7 @@ fn attach(registry: &Registry, id: SessionId, subscription: SubscriptionId) -> R
             status: status.to_string(),
             screen: screen.map(serde_json::to_value).transpose()?,
             subscription: None,
+            watch_only,
         })?),
     })
 }

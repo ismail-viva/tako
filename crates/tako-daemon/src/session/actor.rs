@@ -133,6 +133,16 @@ impl Registry {
         self
     }
 
+    /// The database the registry writes through.
+    pub(crate) fn db(&self) -> &Mutex<Connection> {
+        &self.db
+    }
+
+    /// The event bus the registry publishes on.
+    pub(crate) fn events(&self) -> &Bus {
+        &self.events
+    }
+
     fn handle(&self, id: SessionId) -> Option<Handle> {
         locked(&self.actors).get(&id).cloned()
     }
@@ -190,7 +200,7 @@ impl Registry {
     }
 
     /// Starts a session with no process again (`attach` from stopped, completed or failed;
-    /// `daemon_start` from interrupted) with a fresh token. Step 3.5 adds the CLI's resume.
+    /// `daemon_start` from interrupted) with a fresh token.
     ///
     /// # Errors
     ///
@@ -263,7 +273,7 @@ impl Registry {
     }
 
     /// Starts a session with no process again through its adapter: `resume_cmd` with its
-    /// resume token when the strategy allows, `launch_cmd` otherwise (step 3.5 adds the recap).
+    /// resume token when the strategy allows, `launch_cmd` otherwise ([`super::recovery::resume`] adds the recap and the worktree check).
     ///
     /// # Errors
     ///

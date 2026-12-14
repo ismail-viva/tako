@@ -35,7 +35,6 @@ use tracing_subscriber::util::SubscriberInitExt as _;
 
 use crate::lifecycle::{Identity, LockError, Previous};
 use tako_client::paths::Paths;
-use tako_core::status::StopReason;
 
 /// Daily log files kept.
 const LOG_FILES_KEPT: usize = 14;
@@ -105,22 +104,19 @@ fn run(exit_on_stdin_close: bool) -> Result<()> {
     let db = Arc::new(Mutex::new(conn));
     let events = bus::new(bus::CAPACITY);
     // No session has a process yet: any left live (by a crash, or a stop that couldn't record
-    // them) is interrupted.
-    let (reason, stop_reason) = match started.previous {
-        Previous::Crash(_) => ("the previous daemon crashed", StopReason::Crash),
-        Previous::Clean(_) | Previous::First => {
-            ("daemon start found it live", StopReason::Shutdown)
-        }
-    };
-    let orphans = command::run(&db, &events, &command::Actor::daemon(), |c| {
-        session::lifecycle::interrupt_live(c, reason, stop_reason, lifecycle::now())
+    // them) is interrupted, and pending permission prompts are stale.
+    let crashed = matches!(started.previous, Previous::Crash(_));
+    let recovered = command::run(&db, &events, &command::Actor::daemon(), |c| {
+        session::recovery::recover(c, crashed, lifecycle::now())
     })?;
-    if orphans > 0 {
+    if recovered.interrupted > 0 || recovered.stale > 0 {
         warn!(
-            orphans,
-            "marked sessions left live by the previous daemon interrupted"
+            interrupted = recovered.interrupted,
+            stale = recovered.stale,
+            "recovered sessions left live by the previous daemon"
         );
     }
+    let policy = session::recovery::Policy::read(&command::lock(&db));
     let sessions = Arc::new(
         session::actor::Registry::new(
             Arc::clone(&db),
@@ -164,6 +160,13 @@ fn run(exit_on_stdin_close: bool) -> Result<()> {
             std::sync::Arc::clone(&shared.db),
             shared.events.clone(),
         ));
+        // After "ready", so a slow CLI never holds it back.
+        let resuming = policy.on_start.then(|| {
+            tokio::spawn(session::recovery::resume_interrupted(
+                Arc::clone(&sessions),
+                policy,
+            ))
+        });
         {
             let mut out = std::io::stdout().lock();
             writeln!(
@@ -197,6 +200,10 @@ fn run(exit_on_stdin_close: bool) -> Result<()> {
         };
         server.abort();
         reactors.abort();
+        if let Some(resuming) = resuming {
+            resuming.abort();
+            let _stopped = resuming.await;
+        }
         match sessions.shutdown().await {
             Ok(0) => {}
             Ok(n) => info!(sessions = n, "marked live sessions interrupted"),

@@ -2,18 +2,18 @@
 
 Plan: docs/PLAN.md  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
 
-Overall: 20 of 57 steps (35%) · Phase 3: Sessions and terminals, 4 of 6 done
+Overall: 21 of 57 steps (37%) · Phase 3: Sessions and terminals, 5 of 6 done
 
 ## Current
 
-Step: 3.5 Resume and recovery [PTY]
+Step: 3.6 Git branches and worktrees
 Status: not started
 Branch: main (Ismail: push everything to main)
-Resume note: 3.4 done. Each session actor owns a session::transcript::Tail that copies the CLI's transcript into transcript_entry (notify plus a 2 s poll; gemini by message count; pty_only cut on idle) and publishes Event::Transcript on the "transcript" topic. transcript.query and transcript.usage are user-only RPC; `tako log` uses them. The daemon still doesn't open or resume sessions by itself (3.5 and 5.2).
+Resume note: 3.5 done. session::recovery: recover() at start (live sessions interrupted, crash or shutdown; pending permission approvals stale), resume_interrupted() after ready (interrupted only, resume.max_parallel per batch, each batch waits until idle or 20 s), resume() (worktree check, Registry::resume, recap when it relaunched with launch_cmd). Attaching to a stopped, completed, failed or interrupted session resumes it; a missing worktree answers watch_only. The daemon still doesn't open sessions by itself (5.2).
 
-Next action: run step 3.5 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Prompt:
+Next action: run step 3.6 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Prompt:
 
-> Tako step 3.5 Resume and recovery. Read CLAUDE.md, PROGRESS.md and step 3.5 in the plan, plus only the agent_session lifecycle (statuses, stop_reason, resume_token), daemon_instance (clean_shutdown), approval (stale) and resume.* settings parts of the data model, and docs/adapters.md (Resume). Gate: `cargo xtask ci` passes. Build crates/tako-daemon/src/session/recovery.rs: on shutdown save snapshots and mark live sessions interrupted (stop_reason shutdown) with clean_shutdown; at the next start after a crash mark them interrupted (stop_reason crash); auto-resume only sessions that were working, resume.max_parallel at a time, through Registry::resume (resume_cmd with the token in the same worktree and env); pending permission approvals become stale; attaching to a stopped or completed session resumes it; no token means launch_cmd plus a recap paste (description, pinned notes, last status, unread messages); a missing worktree opens watch only and offers a new session. Much of the shutdown and crash marking exists from 3.2 (session::lifecycle::interrupt_live); build on it. E2e scenarios with the fake agent: clean restart, kill -9, simulated reboot, no token, worktree deleted. Run `cargo xtask ci` once, push to main once, check the main CI run once, update PROGRESS.md, report in about 10 lines with the session's context %. Work quickly at medium effort; read only what the step needs.
+> Tako step 3.6 Git branches and worktrees. Read CLAUDE.md, PROGRESS.md and step 3.6 in the plan, plus only the task (branch, base_commit), task_workspace, workspace (default_branch) and agent_session (worktree_mode, worktree_path, branch) parts of the data model. Gate: `cargo xtask ci` passes. Build tako-git (crates/tako-git/src/{branch,worktree,merge,watch}.rs) using the git CLI with explicit argv (no shell): task branch tako/KEY-slug from default_branch at base_commit; worktrees under ~/.tako/wt/KEY/<ws>-<agent> for own mode, one shared path for shared and shared_aware; merge an own branch into the task branch before review; commit detection for the orchestrator and claim notes; cleanup on archive. Tests with temp repos: a task across two repos gets branches and worktrees in all three modes, merges own branches and cleans up; a merge conflict is reported, never auto-resolved. Run `cargo xtask ci` once, push to main once, check the main CI run once, update PROGRESS.md, report in about 10 lines. Work quickly at medium effort; read only what the step needs.
 
 ## Phase 0: Foundations
 - [x] 0.1 Repo, workspace and CI — 6df60cf — 2026-12-13
@@ -42,7 +42,7 @@ Next action: run step 3.5 when Ismail says so. Sessions follow Ismail's rule (CL
 - [x] 3.2 Session actors and lifecycle [PTY] — 2026-12-14
 - [x] 3.3 CLI adapters (security) — 2026-12-14
 - [x] 3.4 Transcript ingestion
-- [ ] 3.5 Resume and recovery [PTY]
+- [x] 3.5 Resume and recovery [PTY] — 2026-12-14
 - [ ] 3.6 Git branches and worktrees
 
 ### Phase 4: Agent CLI and messaging
@@ -97,6 +97,10 @@ Next action: run step 3.5 when Ismail says so. Sessions follow Ismail's rule (CL
 Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
+
+### 3.5 Resume and recovery - 2026-12-14 - see the step report for the commit - tag not pushed (see Open questions)
+Verified: `cargo xtask ci` locally. Tests in crates/tako-daemon/src/session/tests/recovery.rs, each with the fake agent behind a built-in adapter and a fresh registry on the same database as the next daemon: clean restart (only the interrupted session resumes, with its token; stopped and completed wait; attach resumes the stopped one), kill -9 (stop reason crash, the pending permission approval goes stale, max_parallel 1 still resumes both), simulated reboot (daemon_instance without clean_shutdown seen as a crash at start), no token (launch_cmd plus the recap with pinned notes and unread messages, typed once idle), worktree deleted (watch only, attach answers watch_only with the saved screen); resume.* settings read.
+Notes: session::recovery (Policy from resume.on_start/max_parallel/recap; recover; interrupted_ids; resume; resume_interrupted; event_for). launch::recap renders the recap template (project's before global) with session.unread_messages (unread deliveries, "sender: body"). takod runs recover before the registry exists and resume_interrupted after "ready" (aborted at stop). AttachResult has watch_only (serde default false). A missing worktree leaves the session as it is and records session.worktree_missing with offer new_session. The seeded recap template has no task description or last `tako status` variable yet (no such template variable; `tako status` arrives in phase 4). Attach resumes into a fresh screen; the saved snapshot is what a stored attach shows. The scenarios are in-process, not tests/e2e TOML (daemon scenarios join there in 5.6).
 
 ### 3.4 Transcript ingestion - 2026-12-14 - see the step report for the commit - tag not pushed (see Open questions)
 Verified: locally fmt, clippy -D warnings and cargo test for every crate but tako-app and stack-spike (full gate in main CI). Budget: `cargo xtask bench` fills 1,000,000 entries (1,000 sessions, 10 live at a time) and the slowest of 10 runs per search is 0.13 ms (rare word), 0.51 ms (common word, newest 100), 3.2 ms (phrase), 31.7 ms (prefix), 0.38 ms (two words), 1.3 ms (one session, kind and word), budget 50 ms. Tests: crates/tako-adapters/tests/transcripts.rs (insta snapshots of the claude, codex, gemini and pty fixtures, kinds, claude tokens once per message, split reads equal one read, half-written lines wait, bounded summaries and bodies, locator placeholders and refusals, file pick), proptests on any bytes; fuzz targets transcript_claude, transcript_codex, transcript_gemini and transcript_pty (15 s each in CI); crates/tako-daemon/src/session/tests/transcripts.rs (a fake claude session's transcript copied as it grows with offset and path kept, query by kind, path, search, after, limit, task and agent, bad search refused, usage; pty_only cut on each idle; gemini stored message by message and resumed from the row); `tako log --help` snapshot.

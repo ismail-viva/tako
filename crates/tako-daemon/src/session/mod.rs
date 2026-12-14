@@ -6,13 +6,15 @@
 //!   interrupted sessions and failure detection.
 //! - [`actor`]: the actors and their [`actor::Registry`].
 //! - [`attach`]: attach, detach, input, resize and stop over RPC.
-//! - [`launch`]: a session's argv, environment and launch instructions from its adapter.
+//! - [`launch`]: a session's argv, environment, launch instructions and recap from its adapter.
+//! - [`recovery`]: shutdown and crash marking, stale approvals, auto-resume at start and resume
+//!   on attach (step 3.5).
 
 #[cfg_attr(
     not(test),
     expect(
         dead_code,
-        reason = "the assignment reactor (5.2) and resume (3.5) open sessions; until then only tests do"
+        reason = "the assignment reactor (5.2) opens sessions; until then only tests do"
     )
 )]
 pub(crate) mod actor;
@@ -21,7 +23,7 @@ pub(crate) mod attach;
     not(test),
     expect(
         dead_code,
-        reason = "the assignment reactor (5.2) and resume (3.5) open sessions; until then only tests do"
+        reason = "the assignment reactor (5.2) opens sessions; until then only tests do"
     )
 )]
 pub(crate) mod launch;
@@ -29,10 +31,11 @@ pub(crate) mod launch;
     not(test),
     expect(
         dead_code,
-        reason = "the assignment reactor (5.2) and resume (3.5) open sessions; until then only tests do"
+        reason = "the assignment reactor (5.2) opens sessions; until then only tests do"
     )
 )]
 pub(crate) mod lifecycle;
+pub(crate) mod recovery;
 pub(crate) mod transcript;
 
 #[cfg(test)]
@@ -65,6 +68,7 @@ pub(crate) mod tests {
     use crate::reactor::Reactor as _;
 
     mod adapters;
+    mod recovery;
     mod transcripts;
 
     const WAIT: Duration = Duration::from_secs(20);
