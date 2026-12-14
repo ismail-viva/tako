@@ -11,7 +11,8 @@ use clap::{Parser, Subcommand};
 
 /// Set up and drive Tako from a terminal.
 #[derive(Debug, Parser)]
-#[command(name = "tako", version, about)]
+// bin_name: help says `tako`, not `tako.exe`, on Windows.
+#[command(name = "tako", bin_name = "tako", version, about)]
 struct Cli {
     /// Print results as JSON.
     #[arg(long, global = true)]

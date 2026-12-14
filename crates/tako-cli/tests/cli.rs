@@ -325,13 +325,16 @@ fn json_output_and_exit_codes() {
         .code(1);
 }
 
+// The editors here (`sed`, `true`, `false`) are Unix programs.
+#[cfg(unix)]
 #[test]
 fn mode_edit_runs_the_editor_and_imports_the_result() {
     let env = Env::new();
     let list = env.ok(&["mode", "list"]);
     assert!(list.contains("standard  Standard"), "{list}");
     env.tako(&["mode", "edit", "standard"])
-        .env("EDITOR", "sed -i s/Standard/X/")
+        // `-i.bak` works with both GNU and BSD sed.
+        .env("EDITOR", "sed -i.bak s/Standard/X/")
         .assert()
         .success();
     assert!(env.ok(&["mode", "list"]).contains("standard  X"));
