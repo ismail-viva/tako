@@ -3,7 +3,9 @@
 //! agent's permissions on every call.
 
 pub(crate) mod identity;
+pub(crate) mod plan;
 pub(crate) mod talk;
+pub(crate) mod work;
 
 use anyhow::{Result, bail};
 use clap::Args;
@@ -31,6 +33,13 @@ pub(crate) enum AgentCommand {
     Inbox(talk::InboxArgs),
     Ack(talk::AckArgs),
     Reply(talk::ReplyArgs),
+    Task(plan::TaskCmd),
+    Work(work::WorkCmd),
+    Assign(plan::AssignArgs),
+    Unassign(plan::UnassignArgs),
+    Note(plan::NoteArgs),
+    Status(plan::TextArgs),
+    Done(plan::TextArgs),
 }
 
 pub(crate) fn run(command: AgentCommand, json: bool) -> Result<()> {
@@ -48,6 +57,13 @@ pub(crate) fn run(command: AgentCommand, json: bool) -> Result<()> {
             AgentCommand::Inbox(a) => talk::inbox(&mut client, &a, json).await,
             AgentCommand::Ack(a) => talk::ack(&mut client, &a, json).await,
             AgentCommand::Reply(a) => talk::reply(&mut client, &a, json).await,
+            AgentCommand::Task(c) => plan::task(&mut client, &c, json).await,
+            AgentCommand::Work(c) => work::run(&mut client, &c, json).await,
+            AgentCommand::Assign(a) => plan::assign(&mut client, &a, json).await,
+            AgentCommand::Unassign(a) => plan::unassign(&mut client, &a, json).await,
+            AgentCommand::Note(a) => plan::note(&mut client, &a, json).await,
+            AgentCommand::Status(a) => plan::status(&mut client, &a, json).await,
+            AgentCommand::Done(a) => plan::done(&mut client, &a, json).await,
         }
     })
 }

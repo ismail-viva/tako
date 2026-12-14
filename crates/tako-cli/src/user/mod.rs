@@ -42,7 +42,14 @@ pub(crate) fn run(command: Command, json: bool) -> Result<()> {
             | Command::Ask(_)
             | Command::Inbox(_)
             | Command::Ack(_)
-            | Command::Reply(_) => bail!("this is an agent-mode command"),
+            | Command::Reply(_)
+            | Command::Task(_)
+            | Command::Work(_)
+            | Command::Assign(_)
+            | Command::Unassign(_)
+            | Command::Note(_)
+            | Command::Status(_)
+            | Command::Done(_) => bail!("this is an agent-mode command"),
         }
     })
 }

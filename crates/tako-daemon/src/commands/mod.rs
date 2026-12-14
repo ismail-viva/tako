@@ -7,6 +7,7 @@ mod agent;
 mod project;
 mod setting;
 mod template;
+pub(crate) mod work;
 pub(crate) mod workspace;
 
 use anyhow::{Context as _, Result, anyhow, bail};

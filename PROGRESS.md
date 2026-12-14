@@ -2,18 +2,18 @@
 
 Plan: docs/PLAN.md  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
 
-Overall: 24 of 57 steps (42%) · Phase 4: Agent CLI and messaging, 2 of 5 done
+Overall: 25 of 57 steps (44%) · Phase 4: Agent CLI and messaging, 3 of 5 done
 
 ## Current
 
-Step: 4.3 Planning and work commands
+Step: 4.4 File claims and change notes
 Status: not started
 Branch: main (Ismail: push everything to main)
-Resume note: 4.2 done. crates/tako-daemon/src/messaging/: send.rs resolves a handle, @code, @task, @workspace:CODE, @lead and @user at send time (open sessions in the caller's project, never the caller's own tabs; @user needs may_message_user, a reply to you doesn't) and writes one message plus one delivery per recipient; lanes.rs picks what to type (urgent sent while the process runs: now, with interrupt keys when busy; everything else: one batch, oldest first, at an idle prompt after 1.5 s quiet) and formats `[tako m81 urgent from vega@SHOP-42.fe]`, long bodies as a pointer to `tako inbox m81`, control characters dropped; deliver.rs reads pending copies from the database (so stops, restarts and clears lose nothing; a clear moves queued copies to the next tab), moves them through the new tako-core delivery table and has the Escalate reactor (unread urgent copies reach your Inbox after 5 min). Message short ids are the message rowid (m81). CLI agent mode: send, ask [--wait SECS] (exit 3), inbox [mN] [--all], ack, reply (crates/tako-cli/src/agent/talk.rs).
+Resume note: 4.3 done. crates/tako-daemon/src/commands/work.rs holds the agent planning and work commands (types in tako_proto::work, routed from rpc/conn.rs through auth::Identity, which now carries assignment_id and is_planner()). Shaping a task (task update, task workspace add, work add) needs the planner role or an open lead assignment on the task; assign/unassign need may_assign; a non-planner can only name its own task. Work items are `w{rowid}`, move through tako-core's work_item table (start waits for `--after` dependencies) and only their assignee (or the caller's open assignment for an unassigned item) can start/finish them. `tako status` records session.status_note (first line, 200 chars); `tako done` moves the session to completed (Submitted). CLI: crates/tako-cli/src/agent/{plan,work}.rs. Test: crates/tako-daemon/src/session/tests/work.rs.
 
-Next action: run step 4.3 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Prompt:
+Next action: run step 4.4 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Prompt:
 
-> Tako step 4.3 Planning and work commands. Read CLAUDE.md, PROGRESS.md and step 4.3 in the plan, plus only the task, task_workspace, work_item, work_item_dependency and note parts of the data model. Gate: `cargo xtask ci` passes. Build `task update` (goal, scope, criteria, DoD and risks from files), `task workspace add`, `work add|list|start|done|fail` with `--after` dependencies, `assign` and `unassign` (need may_assign, with reasons), `note` with `--decision` or `--feedback`, `status` and `done`, checking that each work item belongs to the caller's task (crates/tako-cli/src/agent/{plan,work}.rs, crates/tako-daemon/src/commands/work.rs). Agent commands go through auth::Identity (require the flag) and status changes through tako-core's work item and task tables. Done when a scripted planner fills a task and creates dependent work items and developers finish them. Tests: integration tests including permission denials. Run `cargo xtask ci` once, push to main once, check the main CI run once, update PROGRESS.md, report in about 10 lines. Work quickly at medium effort; read only what the step needs.
+> Tako step 4.4 File claims and change notes. Read CLAUDE.md, PROGRESS.md and step 4.4 in the plan, plus only the file_claim and task_workspace parts of the data model. Gate: `cargo xtask ci` passes. Build `tako claim "<glob>" [--note]`, `tako claims` and `tako release [glob]` with globs and expiry, for shared_aware worktrees only; a clash prints who holds the path; on each commit in a shared worktree the daemon sends a queued note of changed files to the other agents there (crates/tako-daemon/src/claims.rs, agent CLI, routed through auth::Identity like 4.3's commands). Done when two agents in one shared_aware worktree claim, clash, release and get change notes. Tests: integration tests including the clash and expiry. Run `cargo xtask ci` once, push to main once, check the main CI run once, update PROGRESS.md, report in about 10 lines. Work quickly at medium effort; read only what the step needs.
 
 ## Phase 0: Foundations
 - [x] 0.1 Repo, workspace and CI — 6df60cf — 2026-12-13
@@ -48,7 +48,7 @@ Next action: run step 4.3 when Ismail says so. Sessions follow Ismail's rule (CL
 ### Phase 4: Agent CLI and messaging
 - [x] 4.1 Agent identity and permissions (security) — 2026-12-14
 - [x] 4.2 Messaging and delivery — 2026-12-14
-- [ ] 4.3 Planning and work commands
+- [x] 4.3 Planning and work commands — 2026-12-14
 - [ ] 4.4 File claims and change notes
 - [ ] 4.5 Checks, approvals and notifier
 
@@ -97,6 +97,10 @@ Next action: run step 4.3 when Ismail says so. Sessions follow Ismail's rule (CL
 Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
+
+### 4.3 Planning and work commands - 2026-12-14 - see the step report for the commit - tag not pushed (see Open questions)
+Verified: locally fmt, clippy -D warnings (workspace but tako-app and stack-spike) and cargo test (full gate in main CI; cargo-nextest and cargo-deny aren't installed here, no new dependency). session/tests/work.rs: a planner fake agent fills SHOP-1 (scope from a file), adds two real repo workspaces (base commit = repo head), assigns a lead and a developer, adds w1, w2 after w1 and a review w3 after both; denials: duplicate workspace, a second lead, another task, a note without a task (exit 5), assign without may_assign, starting another's or a blocked item, a developer shaping the task. Developers list, start, finish and fail items, post a decision note and a status, and `tako done` completes the session. Unit tests for short ids, status lines and the work list format.
+Notes: task update doesn't queue the task (intake reactor, 5.1). Unassign closes the assignment but leaves the agent's live session and its todo items (phase 5). `tako done` completes the session, not the assignment (5.3). `tako status` is an activity entry only (the 3.5 recap can read it later). A workspace is added only when its default branch resolves in git.
 
 ### 4.2 Messaging and delivery - 2026-12-14 - see the step report for the commit - tag not pushed (see Open questions)
 Verified: locally fmt, clippy -D warnings (workspace but tako-app and stack-spike) and cargo test (full gate in main CI). session/tests/messaging.rs: two fake agents through the real CLI; messages to a stopped agent wait, then arrive as one batch in order (urgent in place) at its first idle after resume; ask --wait times out with exit 3; unknown handle exits 2; @user without may_message_user exits 1; reply, ack and inbox; an urgent @task message interrupts a busy agent; unread urgent copies escalate to your Inbox once. Unit tests for lanes, the delivery table and clear hand-over.

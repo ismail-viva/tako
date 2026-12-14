@@ -18,6 +18,7 @@ pub mod session;
 pub mod setup;
 pub mod token;
 pub mod transcript;
+pub mod work;
 
 /// The protocol version this build speaks. Bumped on any incompatible change.
 pub const PROTOCOL_VERSION: u32 = 1;

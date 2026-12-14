@@ -72,6 +72,7 @@ pub(crate) mod tests {
     mod messaging;
     mod recovery;
     mod transcripts;
+    mod work;
 
     const WAIT: Duration = Duration::from_secs(20);
 

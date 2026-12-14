@@ -70,7 +70,7 @@ pub(crate) struct ReplyArgs {
     pub(crate) urgent: bool,
 }
 
-fn body(text: &[String]) -> Result<String> {
+pub(crate) fn body(text: &[String]) -> Result<String> {
     if text == ["-"] {
         let mut s = String::new();
         std::io::stdin()

@@ -74,6 +74,8 @@ pub(crate) struct Identity {
     pub(crate) agent_id: String,
     pub(crate) project_id: String,
     pub(crate) task_id: Option<String>,
+    /// The session's assignment, if it has one.
+    pub(crate) assignment_id: Option<String>,
     /// Shared by every tab of the session (a clear keeps it).
     pub(crate) token_hash: String,
     whoami: WhoamiResult,
@@ -91,6 +93,16 @@ impl Identity {
                 format!("not permitted: {} needs {}", self.whoami.handle, p.key()),
             ))
         }
+    }
+
+    /// The handle, like `nova@SHOP-42.be`.
+    pub(crate) fn handle(&self) -> &str {
+        &self.whoami.handle
+    }
+
+    /// Whether the agent's role is planner.
+    pub(crate) fn is_planner(&self) -> bool {
+        self.whoami.agent_role == "planner"
     }
 
     /// The task, or [`ErrorCode::NotAssigned`] for a session with none (such as the planner's).
@@ -115,7 +127,8 @@ pub(crate) fn identify(conn: &Connection, token: &str) -> rusqlite::Result<Optio
         .query_row(
             "SELECT s.id, s.token_hash, s.agent_id, s.project_id, s.task_id, s.handle,
                     s.worktree_mode, a.name, a.code_name, a.role, a.permissions_json,
-                    p.key_prefix, t.key, t.title, t.status, w.name, twa.role, twa.is_lead
+                    p.key_prefix, t.key, t.title, t.status, w.name, twa.role, twa.is_lead,
+                    s.assignment_id
              FROM agent_session s
              JOIN agent a ON a.id = s.agent_id
              JOIN project p ON p.id = s.project_id
@@ -140,6 +153,7 @@ pub(crate) fn identify(conn: &Connection, token: &str) -> rusqlite::Result<Optio
                         agent_id: r.get(2)?,
                         project_id: r.get(3)?,
                         task_id: r.get(4)?,
+                        assignment_id: r.get(18)?,
                         token_hash: stored.clone(),
                         whoami: WhoamiResult {
                             handle: r.get(5)?,
@@ -228,6 +242,7 @@ mod tests {
             agent_id: "a".into(),
             project_id: "p".into(),
             task_id: None,
+            assignment_id: None,
             token_hash: "h".into(),
             whoami: WhoamiResult {
                 handle: "nova@SHOP-1".into(),
