@@ -178,3 +178,61 @@ stateDiagram-v2
 | failed | archive_task | - | closed | added |
 | interrupted | unassign | - | closed | added |
 | interrupted | archive_task | - | closed | added |
+
+## Message delivery
+
+```mermaid
+stateDiagram-v2
+    [*] --> queued: sent
+    queued --> pasting: urgent now, or queued at an idle prompt
+    pasting --> pasting: pasted again after a restart
+    pasting --> delivered: pasted with Enter
+    delivered --> read: ack or reply
+    queued --> read: ack or reply before it was pasted
+    pasting --> failed: pasting kept failing
+    queued --> expired: the recipient is gone
+    read --> [*]
+    failed --> [*]
+    expired --> [*]
+```
+
+| From | Event | Guard | To | Basis |
+| --- | --- | --- | --- | --- |
+| queued | paste | - | pasting | doc |
+| pasting | paste | - | pasting | doc |
+| pasting | pasted | - | delivered | doc |
+| delivered | read | - | read | doc |
+| queued | read | - | read | doc |
+| pasting | fail | - | failed | doc |
+| queued | expire | - | expired | doc |
+
+## Approval
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending: asked
+    pending --> approved: you approve
+    pending --> changes_requested: you request changes
+    pending --> rejected: you reject
+    pending --> answered: you answer
+    pending --> acknowledged: you acknowledge
+    pending --> cancelled: nobody waits for it
+    pending --> stale: its session was cut off (added)
+    approved --> [*]
+    changes_requested --> [*]
+    rejected --> [*]
+    answered --> [*]
+    acknowledged --> [*]
+    cancelled --> [*]
+    stale --> [*]
+```
+
+| From | Event | Guard | To | Basis |
+| --- | --- | --- | --- | --- |
+| pending | approve | - | approved | doc |
+| pending | request_changes | - | changes_requested | doc |
+| pending | reject | - | rejected | doc |
+| pending | answer | - | answered | doc |
+| pending | acknowledge | - | acknowledged | doc |
+| pending | cancel | - | cancelled | doc |
+| pending | stale | - | stale | added |

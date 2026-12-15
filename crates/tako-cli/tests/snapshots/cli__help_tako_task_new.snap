@@ -1,0 +1,16 @@
+---
+source: crates/tako-cli/tests/cli.rs
+expression: "String::from_utf8(out.stdout).unwrap()"
+---
+You: a new task from a goal; the planner takes it from there
+
+Usage: tako task new [OPTIONS] <GOAL>
+
+Arguments:
+  <GOAL>  What you want done, in your own words
+
+Options:
+      --json                 Print results as JSON
+      --project <PROJECT>    The project's key prefix; needed when there is more than one
+      --priority <PRIORITY>  0 (highest) to 4
+  -h, --help                 Print help

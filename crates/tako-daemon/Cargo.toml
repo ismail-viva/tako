@@ -41,6 +41,7 @@ widestring = { workspace = true }
 [dev-dependencies]
 tako-testkit = { workspace = true }
 tempfile = { workspace = true }
+toml = { workspace = true }
 
 [lints]
 workspace = true

@@ -12,7 +12,7 @@ use tako_core::ids::EventConsumerId;
 use tako_core::status::ActivityActor;
 use tako_db::repo::activity;
 use tako_proto::methods::{ActivityEntry, ReaderLag};
-use tracing::{debug, warn};
+use tracing::warn;
 
 use crate::bus::{self, Bus, Event};
 use crate::command::{self, Actor, Change, lock};
@@ -58,24 +58,6 @@ pub(crate) trait Reactor: Send {
         _timer: &Timer,
         _now: UnixMs,
     ) -> Result<Vec<Change>> {
-        Ok(Vec::new())
-    }
-}
-
-/// The notifier: tells you about approvals. A stub until step 4.5.
-pub(crate) struct Notifier;
-
-impl Reactor for Notifier {
-    fn name(&self) -> &'static str {
-        "notifier"
-    }
-
-    fn handles(&self, action: &str) -> bool {
-        action.starts_with("approval.")
-    }
-
-    fn handle(&mut self, _conn: &Connection, event: &ActivityEntry) -> Result<Vec<Change>> {
-        debug!(seq = event.seq, action = %event.action, "notifier: nothing to send yet");
         Ok(Vec::new())
     }
 }
@@ -563,7 +545,7 @@ mod tests {
         let f = fx();
         let bus = bus::new(64);
         command::run(&f.db, &bus, &USER, note(&f)).unwrap();
-        runner(Notifier)
+        runner(crate::notifier::Notifier)
             .pump_at(&f.db, &bus, UnixMs::from_millis(0))
             .unwrap();
         let lag = readers(&f.db.lock().unwrap()).unwrap();

@@ -1,0 +1,14 @@
+---
+source: crates/tako-cli/tests/cli.rs
+expression: "String::from_utf8(out.stdout).unwrap()"
+---
+Report a blocker; the answer arrives as a message
+
+Usage: tako approval blocker [OPTIONS] <REASON>
+
+Arguments:
+  <REASON>  Why you are stuck
+
+Options:
+      --json  Print results as JSON
+  -h, --help  Print help

@@ -1,0 +1,18 @@
+---
+source: crates/tako-cli/tests/cli.rs
+expression: "String::from_utf8(out.stdout).unwrap()"
+---
+Agent mode: ask for a decision (clarify, plan, work, blocker)
+
+Usage: tako approval [OPTIONS] <COMMAND>
+
+Commands:
+  clarify  Ask a question (the planner, at intake); the answer arrives as a message
+  plan     Submit a plan for approval; your session completes
+  work     Submit the review summary (the lead); your session completes
+  blocker  Report a blocker; the answer arrives as a message
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+      --json  Print results as JSON
+  -h, --help  Print help

@@ -1,0 +1,17 @@
+---
+source: crates/tako-cli/tests/cli.rs
+expression: "String::from_utf8(out.stdout).unwrap()"
+---
+Agent mode: send a question, and with --wait print the first reply (exit 3 on timeout)
+
+Usage: tako ask [OPTIONS] <TO> <TEXT>...
+
+Arguments:
+  <TO>       A handle (vega@SHOP-42.fe), @code, @task, @workspace:be, @lead or @user
+  <TEXT>...  The message; `-` reads it from stdin
+
+Options:
+      --json         Print results as JSON
+      --urgent       Interrupt the recipient now instead of waiting for its idle prompt
+      --wait <SECS>  Wait this many seconds for the first reply and print it (exit 3 on timeout)
+  -h, --help         Print help

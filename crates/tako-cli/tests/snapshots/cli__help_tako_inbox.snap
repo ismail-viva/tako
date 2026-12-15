@@ -1,0 +1,15 @@
+---
+source: crates/tako-cli/tests/cli.rs
+expression: "String::from_utf8(out.stdout).unwrap()"
+---
+Agent mode: your unread messages, or one in full
+
+Usage: tako inbox [OPTIONS] [MESSAGE]
+
+Arguments:
+  [MESSAGE]  Show this message in full, like m81
+
+Options:
+      --all   Include messages already read
+      --json  Print results as JSON
+  -h, --help  Print help

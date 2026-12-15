@@ -1,0 +1,15 @@
+---
+source: crates/tako-cli/tests/cli.rs
+expression: "String::from_utf8(out.stdout).unwrap()"
+---
+Ask a question (the planner, at intake); the answer arrives as a message
+
+Usage: tako approval clarify [OPTIONS] <QUESTION>
+
+Arguments:
+  <QUESTION>  The question
+
+Options:
+      --json               Print results as JSON
+      --options <OPTIONS>  Choices, comma-separated
+  -h, --help               Print help

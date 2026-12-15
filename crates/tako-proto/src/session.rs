@@ -39,6 +39,10 @@ pub struct AttachResult {
     pub screen: Option<Value>,
     /// The grid subscription, for a live session.
     pub subscription: Option<SubscriptionId>,
+    /// The session's worktree is gone: it can't resume, only be watched; a new session can be
+    /// opened instead.
+    #[serde(default)]
+    pub watch_only: bool,
 }
 
 impl Method for SessionAttach {

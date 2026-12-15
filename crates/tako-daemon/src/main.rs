@@ -12,10 +12,17 @@
 //! Step 2.2: before "ready" it listens for JSON-RPC clients on its socket (see `rpc`), and
 //! stops listening (removing the socket) on the way out.
 
+mod approvals;
+mod auth;
 mod bus;
+mod checks;
+mod claims;
 mod command;
 mod commands;
 mod lifecycle;
+mod messaging;
+mod notifier;
+mod orchestrator;
 mod reactor;
 mod rpc;
 mod session;
@@ -35,7 +42,6 @@ use tracing_subscriber::util::SubscriberInitExt as _;
 
 use crate::lifecycle::{Identity, LockError, Previous};
 use tako_client::paths::Paths;
-use tako_core::status::StopReason;
 
 /// Daily log files kept.
 const LOG_FILES_KEPT: usize = 14;
@@ -105,22 +111,19 @@ fn run(exit_on_stdin_close: bool) -> Result<()> {
     let db = Arc::new(Mutex::new(conn));
     let events = bus::new(bus::CAPACITY);
     // No session has a process yet: any left live (by a crash, or a stop that couldn't record
-    // them) is interrupted.
-    let (reason, stop_reason) = match started.previous {
-        Previous::Crash(_) => ("the previous daemon crashed", StopReason::Crash),
-        Previous::Clean(_) | Previous::First => {
-            ("daemon start found it live", StopReason::Shutdown)
-        }
-    };
-    let orphans = command::run(&db, &events, &command::Actor::daemon(), |c| {
-        session::lifecycle::interrupt_live(c, reason, stop_reason, lifecycle::now())
+    // them) is interrupted, and pending permission prompts are stale.
+    let crashed = matches!(started.previous, Previous::Crash(_));
+    let recovered = command::run(&db, &events, &command::Actor::daemon(), |c| {
+        session::recovery::recover(c, crashed, lifecycle::now())
     })?;
-    if orphans > 0 {
+    if recovered.interrupted > 0 || recovered.stale > 0 {
         warn!(
-            orphans,
-            "marked sessions left live by the previous daemon interrupted"
+            interrupted = recovered.interrupted,
+            stale = recovered.stale,
+            "recovered sessions left live by the previous daemon"
         );
     }
+    let policy = session::recovery::Policy::read(&command::lock(&db));
     let sessions = Arc::new(
         session::actor::Registry::new(
             Arc::clone(&db),
@@ -155,7 +158,11 @@ fn run(exit_on_stdin_close: bool) -> Result<()> {
         }));
         let reactors = tokio::spawn(reactor::drive(
             reactor::Runner::new(vec![
-                Box::new(reactor::Notifier),
+                Box::new(notifier::Notifier),
+                Box::new(orchestrator::intake::Intake),
+                Box::new(messaging::deliver::Escalate {
+                    after: messaging::deliver::ESCALATE_AFTER,
+                }),
                 Box::new(session::actor::FailureWatch {
                     registry: Arc::clone(&sessions),
                     after: Duration::from_secs(failed_after.max(1)),
@@ -164,6 +171,13 @@ fn run(exit_on_stdin_close: bool) -> Result<()> {
             std::sync::Arc::clone(&shared.db),
             shared.events.clone(),
         ));
+        // After "ready", so a slow CLI never holds it back.
+        let resuming = policy.on_start.then(|| {
+            tokio::spawn(session::recovery::resume_interrupted(
+                Arc::clone(&sessions),
+                policy,
+            ))
+        });
         {
             let mut out = std::io::stdout().lock();
             writeln!(
@@ -173,6 +187,25 @@ fn run(exit_on_stdin_close: bool) -> Result<()> {
             )?;
             out.flush()?;
         }
+        let intake = tokio::spawn(orchestrator::intake::run(
+            Arc::clone(&sessions),
+            shared.events.clone(),
+        ));
+        // Worktrees go under ~/.tako/wt (step 3.6); with TAKO_HOME, under it.
+        let worktrees = std::env::var_os("TAKO_HOME")
+            .map(|home| tako_git::worktree::Layout::new(std::path::PathBuf::from(home).join("wt")))
+            .or_else(tako_git::worktree::Layout::under_home)
+            .unwrap_or_else(|| tako_git::worktree::Layout::new(paths.data_dir.join("wt")));
+        let queue = tokio::spawn(orchestrator::queue::run(
+            Arc::clone(&sessions),
+            shared.events.clone(),
+            worktrees,
+        ));
+        let notes = tokio::spawn(claims::watch(
+            shared.db.clone(),
+            shared.events.clone(),
+            claims::WATCH_EVERY,
+        ));
         let mut tick = tokio::time::interval(Duration::from_secs(every.max(1)));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         tick.tick().await;
@@ -197,6 +230,13 @@ fn run(exit_on_stdin_close: bool) -> Result<()> {
         };
         server.abort();
         reactors.abort();
+        notes.abort();
+        intake.abort();
+        queue.abort();
+        if let Some(resuming) = resuming {
+            resuming.abort();
+            let _stopped = resuming.await;
+        }
         match sessions.shutdown().await {
             Ok(0) => {}
             Ok(n) => info!(sessions = n, "marked live sessions interrupted"),

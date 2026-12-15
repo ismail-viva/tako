@@ -125,7 +125,23 @@ impl<'a, O: Write, E: Write> Runner<'a, O, E> {
             );
             return Outcome::Exit(EXIT_USAGE);
         }
-        for step in &self.script.steps {
+        let mut next = 0;
+        while let Some(step) = self.script.steps.get(next) {
+            next += 1;
+            if let Step::Goto {
+                to,
+                if_input_contains,
+            } = step
+            {
+                if if_input_contains
+                    .as_deref()
+                    .is_none_or(|text| self.last_input.contains(text))
+                {
+                    // Validation made sure every goto names a label.
+                    next = self.script.label(to).unwrap_or(self.script.steps.len());
+                }
+                continue;
+            }
             let result = self.step(step);
             let _ = self.out.flush();
             let _ = self.err.flush();
@@ -243,6 +259,31 @@ impl<'a, O: Write, E: Write> Runner<'a, O, E> {
                 return Ok(Some(Outcome::Crash));
             }
             Step::Exit { code } => return Ok(Some(Outcome::Exit(*code))),
+            Step::Label { .. } | Step::Goto { .. } => {}
+            Step::WaitFile { path, timeout_ms } => {
+                let path = PathBuf::from(self.expand(path, &[]));
+                let ms = timeout_ms.unwrap_or(60_000);
+                let deadline = std::time::Instant::now() + Duration::from_millis(ms);
+                while !path.exists() {
+                    if std::time::Instant::now() >= deadline {
+                        return Err(Stop::new(
+                            EXIT_TIMEOUT,
+                            format!("{} did not appear within {ms} ms", path.display()),
+                        ));
+                    }
+                    thread::sleep(Duration::from_millis(20));
+                }
+            }
+            Step::WriteFile { path, text } => {
+                let path = PathBuf::from(self.expand(path, &[]));
+                let text = self.expand(text, &[]);
+                if let Some(parent) = path.parent()
+                    && !parent.as_os_str().is_empty()
+                {
+                    fs::create_dir_all(parent).map_err(io_stop)?;
+                }
+                fs::write(&path, text).map_err(io_stop)?;
+            }
         }
         Ok(None)
     }
@@ -676,5 +717,46 @@ mod tests {
         assert_eq!(second.lines().count(), 1);
         assert!(second.contains(r#""content":"again""#));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn goto_branches_on_the_last_input() {
+        let script = "[[step]]\naction = \"label\"\nname = \"read\"\n\
+             [[step]]\naction = \"wait_input\"\n\
+             [[step]]\naction = \"goto\"\nto = \"plan\"\nif_input_contains = \"PLAN\"\n\
+             [[step]]\naction = \"goto\"\nto = \"read\"\n\
+             [[step]]\naction = \"label\"\nname = \"plan\"\n\
+             [[step]]\naction = \"print\"\ntext = \"planning {input}\"\n";
+        let (outcome, out, _) = run(script, &["hello", "noise", "PLAN SHOP-1"]);
+        assert_eq!(outcome, Outcome::Finished);
+        assert_eq!(out, "planning PLAN SHOP-1\n");
+    }
+
+    #[test]
+    fn write_file_then_wait_file_sees_it() {
+        let dir = std::env::temp_dir().join(format!("fake-agent-{}", new_session_id()));
+        let path = dir.join("gate").join("open");
+        let path = path.display().to_string().replace('\\', "\\\\");
+        let script = format!(
+            "[[step]]\naction = \"write_file\"\npath = \"{path}\"\ntext = \"s={{session_id}}\"\n\
+             [[step]]\naction = \"wait_file\"\npath = \"{path}\"\ntimeout_ms = 1000\n\
+             [[step]]\naction = \"print\"\ntext = \"open\"\n"
+        );
+        let (outcome, out, _) = run(&script, &[]);
+        assert_eq!(outcome, Outcome::Finished);
+        assert_eq!(out, "open\n");
+        let written = std::fs::read_to_string(dir.join("gate").join("open")).unwrap();
+        assert!(written.starts_with("s="), "{written}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn wait_file_times_out() {
+        let (outcome, _, err) = run(
+            "[[step]]\naction = \"wait_file\"\npath = \"no/such/fake-agent-gate\"\ntimeout_ms = 50\n",
+            &[],
+        );
+        assert_eq!(outcome, Outcome::Exit(EXIT_TIMEOUT));
+        assert!(err.contains("did not appear"), "{err}");
     }
 }

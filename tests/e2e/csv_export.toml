@@ -1,0 +1,266 @@
+# The CSV export story from the data model's example, headless: a real takod, the real `tako`
+# CLI and five scripted fake agents (tests/e2e/agents). Run it with `cargo xtask e2e csv_export`.
+#
+# The runner is crates/tako-daemon/tests/e2e.rs. It fills in $TAKO (the CLI), $FAKE (the fake
+# agent), $DIR (this run's folder), $AGENTS (the agent scripts, copied there), $GATES (files the
+# steps create to let an agent go on) and $REPO_<name> (each temp repo). Each step does one
+# thing: `tako` runs the CLI as you, `wait` polls an SQL query on tako.db until it prints
+# `equals`, `gate` opens a gate, `restart` stops takod cleanly and starts it again, `decide`
+# answers the approval its SQL finds over RPC (approval.decide, as the app will), `git` runs git
+# in a repo.
+description = "SHOP-1, CSV export: intake, plan, build with a crash and a daemon restart, a failed test, iteration 2, your approval, merge and verify"
+kind = "daemon"
+time_limit_secs = 180
+
+[[repo]]
+name = "be"
+files = { "src/lib.rs" = "pub mod reports;\n", "src/reports/mod.rs" = "pub mod csv;\n" }
+
+[[repo]]
+name = "fe"
+files = { "web/reports/page.tsx" = "export const ReportsPage = () => null;\n" }
+
+[files]
+"config.toml" = """
+version = 1
+
+[settings]
+"automation.stall_minutes" = 20
+
+[[cli_adapter]]
+code = "fake-atlas"
+name = "Fake Atlas"
+launch_cmd = "'$FAKE' --script '$AGENTS/atlas.toml' --session-id {resume_token}"
+resume_cmd = "'$FAKE' --script '$AGENTS/atlas.toml' --resume {resume_token}"
+resume_strategy = "flag"
+idle_pattern = '(?m)^>$'
+transcript_format = "claude_jsonl"
+
+[[cli_adapter]]
+code = "fake-nova"
+name = "Fake Nova"
+launch_cmd = "'$FAKE' --script '$AGENTS/nova.toml' --session-id {resume_token}"
+resume_cmd = "'$FAKE' --script '$AGENTS/nova-resume.toml' --resume {resume_token}"
+resume_strategy = "flag"
+idle_pattern = '(?m)^>$'
+transcript_format = "claude_jsonl"
+
+[[cli_adapter]]
+code = "fake-orion"
+name = "Fake Orion"
+launch_cmd = "'$FAKE' --script '$AGENTS/orion.toml' --session-id {resume_token}"
+resume_cmd = "'$FAKE' --script '$AGENTS/orion-resume.toml' --resume {resume_token}"
+resume_strategy = "flag"
+idle_pattern = '(?m)^>$'
+transcript_format = "claude_jsonl"
+
+[[cli_adapter]]
+code = "fake-vega"
+name = "Fake Vega"
+launch_cmd = "'$FAKE' --script '$AGENTS/vega.toml' --session-id {resume_token}"
+resume_cmd = "'$FAKE' --script '$AGENTS/vega.toml' --resume {resume_token}"
+resume_strategy = "flag"
+idle_pattern = '(?m)^>$'
+transcript_format = "claude_jsonl"
+
+[[cli_adapter]]
+code = "fake-lyra"
+name = "Fake Lyra"
+launch_cmd = "'$FAKE' --script '$AGENTS/lyra.toml' --session-id {resume_token}"
+resume_cmd = "'$FAKE' --script '$AGENTS/lyra.toml' --resume {resume_token}"
+resume_strategy = "flag"
+idle_pattern = '(?m)^>$'
+transcript_format = "claude_jsonl"
+
+[[agent]]
+code_name = "atlas"
+name = "Atlas"
+role = "planner"
+status = "active"
+rank = 3
+cli_adapter = "fake-atlas"
+default_worktree_mode = "shared"
+max_concurrent_sessions = 2
+capabilities = ["planning"]
+permissions = { may_assign = true }
+
+[[agent]]
+code_name = "nova"
+name = "Nova"
+role = "developer"
+status = "active"
+rank = 3
+cli_adapter = "fake-nova"
+default_worktree_mode = "shared"
+max_concurrent_sessions = 2
+capabilities = ["rust", "api"]
+permissions = {}
+
+[[agent]]
+code_name = "orion"
+name = "Orion"
+role = "developer"
+status = "active"
+rank = 2
+cli_adapter = "fake-orion"
+default_worktree_mode = "shared"
+max_concurrent_sessions = 2
+capabilities = ["typescript", "ui"]
+permissions = {}
+
+[[agent]]
+code_name = "vega"
+name = "Vega"
+role = "tester"
+status = "active"
+rank = 2
+cli_adapter = "fake-vega"
+default_worktree_mode = "shared"
+max_concurrent_sessions = 2
+capabilities = ["testing"]
+permissions = {}
+
+[[agent]]
+code_name = "lyra"
+name = "Lyra"
+role = "reviewer"
+status = "active"
+rank = 2
+cli_adapter = "fake-lyra"
+default_worktree_mode = "shared"
+max_concurrent_sessions = 2
+capabilities = ["review"]
+permissions = {}
+"""
+"criteria.md" = """
+1. The reports page has an Export CSV button.
+2. The CSV has one row per report line, with a header row.
+3. An empty report exports a file with only the header row.
+"""
+"criteria-fail.json" = """
+[
+  {"criterion": "The reports page has an Export CSV button.", "met": true, "note": ""},
+  {"criterion": "The CSV has one row per report line, with a header row.", "met": true, "note": ""},
+  {"criterion": "An empty report exports a file with only the header row.", "met": false, "note": "The file is empty: no header row."}
+]
+"""
+"criteria-pass.json" = """
+[
+  {"criterion": "The reports page has an Export CSV button.", "met": true, "note": ""},
+  {"criterion": "The CSV has one row per report line, with a header row.", "met": true, "note": ""},
+  {"criterion": "An empty report exports a file with only the header row.", "met": true, "note": ""}
+]
+"""
+"fail-details.md" = """
+`csv(&[])` returns an empty string; expected `name,total\\n`.
+"""
+"summary.md" = """
+- be: `GET /reports.csv`, header row always present (fixed in iteration 2).
+- fe: Export CSV button on the reports page.
+- Tests and review pass.
+"""
+
+# You set up the project, its two workspaces and the team.
+[[step]]
+tako = ["project", "create", "name=Shop", "key_prefix=SHOP"]
+
+[[step]]
+tako = ["workspace", "add", "--project", "SHOP", "--name", "Backend", "--short-code", "be", "--description", "Rust reports API", "$REPO_be"]
+
+[[step]]
+tako = ["workspace", "add", "--project", "SHOP", "--name", "Frontend", "--short-code", "fe", "--description", "React reports page", "$REPO_fe"]
+
+[[step]]
+tako = ["config", "import", "$DIR/config.toml"]
+
+# verify.command per workspace: portable argv (git), no shell.
+[[step]]
+tako = ["config", "set", "verify.command", "git ls-files --error-unmatch src/reports/csv.rs", "--workspace", "be"]
+
+[[step]]
+tako = ["config", "set", "verify.command", "git ls-files --error-unmatch web/reports/export-button.tsx", "--workspace", "fe"]
+
+# You ask. That's all you do until approval.
+[[step]]
+tako = ["task", "new", "--project", "SHOP", "Add CSV export to the reports page"]
+
+# Intake and plan: Atlas fills in SHOP-1, it is queued, Atlas plans it and the sessions start.
+[[step]]
+wait = "SELECT title, priority FROM task WHERE key = 'SHOP-1' AND queued_at IS NOT NULL"
+equals = "CSV export on the reports page 1"
+
+[[step]]
+wait = "SELECT status FROM task WHERE key = 'SHOP-1'"
+equals = "in_progress"
+
+[[step]]
+wait = "SELECT count(*) FROM work_item"
+equals = "4"
+
+# Build: Nova finishes the endpoint; Orion crashes and is resumed.
+[[step]]
+wait = "SELECT status FROM work_item WHERE title = 'CSV export endpoint'"
+equals = "done"
+
+[[step]]
+wait = "SELECT count(*) FROM session_status_change c JOIN agent_session s ON s.id = c.session_id WHERE s.handle LIKE 'orion@%' AND c.to_status = 'failed'"
+equals = "1"
+
+[[step]]
+wait = "SELECT count(*) FROM agent_session WHERE handle LIKE 'orion@%' AND status IN ('running', 'idle')"
+equals = "1"
+
+# The daemon restarts mid-build; the working sessions resume on their own.
+[[step]]
+restart = true
+
+[[step]]
+wait = "SELECT count(*) FROM agent_session WHERE handle LIKE 'orion@%' AND status IN ('running', 'idle')"
+equals = "1"
+
+[[step]]
+gate = "build"
+
+# Test and review: Vega fails the empty report, Nova fixes it, iteration 2 passes.
+[[step]]
+wait = "SELECT status || ' ' || iteration FROM task WHERE key = 'SHOP-1'"
+equals = "awaiting_approval 2"
+timeout_secs = 90
+
+[[step]]
+wait = "SELECT kind, status, iteration FROM check_run ORDER BY rowid"
+equals = "test failed 1\ntest passed 2\nreview passed 2"
+
+# Approve: Nova's summary is waiting; you approve it.
+[[step]]
+decide = "SELECT id FROM approval WHERE type = 'work' AND status = 'pending'"
+decision = "approve"
+
+# Deliver: both branches merged, verify passed, SHOP-1 done, every session completed.
+[[step]]
+wait = "SELECT status FROM task WHERE key = 'SHOP-1' AND completed_at IS NOT NULL"
+equals = "done"
+
+[[step]]
+wait = "SELECT kind, status FROM check_run WHERE kind = 'final_verification'"
+equals = "final_verification passed"
+
+[[step]]
+wait = "SELECT count(*) FROM task_workspace WHERE status = 'merged' AND merge_commit IS NOT NULL"
+equals = "2"
+
+[[step]]
+wait = "SELECT count(*) FROM agent_session WHERE task_id IS NOT NULL AND status <> 'completed' AND closed_at IS NULL"
+equals = "0"
+
+[[step]]
+wait = "SELECT count(*) FROM task_workspace_agent WHERE unassigned_at IS NULL"
+equals = "0"
+
+[[step]]
+git = { repo = "be", args = ["show", "main:src/reports/csv.rs"] }
+expect_stdout = "name,total"
+
+[[step]]
+git = { repo = "fe", args = ["show", "main:web/reports/export-button.tsx"] }
+expect_stdout = "Export CSV"

@@ -1,0 +1,133 @@
+# Atlas, the planner, for csv_export.toml. Tako starts it twice with the same command, once for
+# intake and once for planning, so the script branches on the prompt's first line.
+# $TAKO, $DIR and $GATES are filled in by the scenario runner.
+[agent]
+idle_prompt = "\n> "
+
+[[step]]
+action = "session_id"
+
+[[step]]
+action = "label"
+name = "read"
+
+[[step]]
+action = "idle"
+
+[[step]]
+action = "wait_input"
+timeout_ms = 120000
+
+[[step]]
+action = "goto"
+to = "plan"
+if_input_contains = "PLAN SHOP-"
+
+[[step]]
+action = "goto"
+to = "intake"
+if_input_contains = "the planner for"
+
+[[step]]
+action = "goto"
+to = "read"
+
+# Intake: title, priority, scope, criteria, definition of done and the one risk.
+[[step]]
+action = "label"
+name = "intake"
+
+[[step]]
+action = "run"
+argv = [
+    "$TAKO", "task", "update",
+    "--title", "CSV export on the reports page",
+    "--priority", "1",
+    "--scope", "A CSV endpoint in be and an export button in fe.",
+    "--criteria-file", "$DIR/criteria.md",
+    "--dod", "Merged with tests passing and verify green in both workspaces.",
+    "--risks", "Large reports could be slow to export.",
+]
+expect_code = 0
+
+[[step]]
+action = "run"
+argv = ["$TAKO", "done", "SHOP-1 is clear; nothing to ask."]
+expect_code = 0
+
+[[step]]
+action = "exit"
+code = 0
+
+# Planning: both workspaces, the role defaults with Nova as lead, four work items.
+[[step]]
+action = "label"
+name = "plan"
+
+[[step]]
+action = "run"
+argv = ["$TAKO", "task", "workspace", "add", "be"]
+expect_code = 0
+
+[[step]]
+action = "run"
+argv = ["$TAKO", "task", "workspace", "add", "fe"]
+expect_code = 0
+
+[[step]]
+action = "run"
+argv = ["$TAKO", "assign", "nova", "--workspace", "be", "--lead"]
+expect_code = 0
+
+[[step]]
+action = "run"
+argv = ["$TAKO", "assign", "orion", "--workspace", "fe"]
+expect_code = 0
+
+[[step]]
+action = "run"
+argv = ["$TAKO", "assign", "vega", "--workspace", "be", "--role", "tester"]
+expect_code = 0
+
+[[step]]
+action = "run"
+argv = ["$TAKO", "assign", "lyra", "--workspace", "be", "--role", "reviewer"]
+expect_code = 0
+
+[[step]]
+action = "run"
+argv = ["$TAKO", "work", "add", "CSV export endpoint", "--workspace", "be", "--assign", "nova"]
+expect_code = 0
+
+[[step]]
+action = "run"
+argv = [
+    "$TAKO", "work", "add", "Export button on the reports page",
+    "--workspace", "fe", "--assign", "orion", "--after", "w1",
+]
+expect_code = 0
+
+[[step]]
+action = "run"
+argv = [
+    "$TAKO", "work", "add", "Test the CSV export",
+    "--kind", "test", "--workspace", "be", "--assign", "vega", "--after", "w2",
+]
+expect_code = 0
+
+[[step]]
+action = "run"
+argv = [
+    "$TAKO", "work", "add", "Review the CSV export",
+    "--kind", "review", "--workspace", "be", "--assign", "lyra", "--after", "w3",
+]
+expect_code = 0
+
+[[step]]
+action = "run"
+argv = ["$TAKO", "done", "Four work items; Nova leads."]
+expect_code = 0
+
+[[step]]
+action = "exit"
+code = 0
