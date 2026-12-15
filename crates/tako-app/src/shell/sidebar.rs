@@ -8,7 +8,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
 
-use super::actions::{CycleSidebar, SwitchProject};
+use super::actions::{Activate, CycleSidebar, SwitchProject};
 use super::nav::{Destination, SECTIONS};
 use super::state::PanelMode;
 use crate::app::TakoApp;
@@ -16,6 +16,7 @@ use crate::components::badge::{CountBadge, Kbd};
 use crate::components::hsla;
 use crate::components::icon::{Icon, path};
 use crate::components::tooltip::Tooltip;
+use crate::keys::registry;
 
 /// Width with labels.
 pub(crate) const FULL_WIDTH: f32 = 232.0;
@@ -43,6 +44,7 @@ impl TakoApp {
             .gap(px(1.0))
             .px(px(10.0))
             .py(px(4.0));
+        let mut row = 0;
         for section in SECTIONS {
             nav = nav.child(if icons {
                 div().h(px(1.0)).mx(px(4.0)).my(px(8.0)).bg(hsla(t.c.line))
@@ -57,7 +59,8 @@ impl TakoApp {
                     .child(section.head)
             });
             for d in section.items {
-                nav = nav.child(self.nav_row(*d, icons, cx));
+                nav = nav.child(self.nav_row(*d, row, icons, cx));
+                row += 1;
             }
         }
         div()
@@ -99,13 +102,33 @@ impl TakoApp {
                             .tooltip(Tooltip::with_shortcut(
                                 t,
                                 format!("Sidebar: {}", self.shell.sidebar.next().label()),
-                                Some("⌘B"),
+                                self.key_hint("sidebar.cycle"),
                             ))
                             .on_click(|_, window, cx| {
                                 window.dispatch_action(Box::new(CycleSidebar), cx);
                             })
                             .child(Icon::new(path::SIDE_LEFT, t.c.fg2).size(15.0)),
-                    ),
+                    )
+                    .when(!icons, |d| {
+                        let pair = |key: Option<String>, what: &'static str| {
+                            key.map(|k| {
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(4.0))
+                                    .ml(px(8.0))
+                                    .text_size(px(11.0))
+                                    .text_color(hsla(t.c.fg2))
+                                    .child(Kbd::new(t, k))
+                                    .child(what)
+                            })
+                        };
+                        let leader = (self.keymap.leader_bindings("global").next().is_some())
+                            .then(|| self.keymap.show(crate::keys::bindings::LEADER));
+                        d.children(pair(leader, "Leader"))
+                            .children(pair(self.key_hint("palette.open"), "Commands"))
+                    }),
             )
             .into_any_element()
     }
@@ -203,8 +226,20 @@ impl TakoApp {
         )
     }
 
-    fn nav_row(&self, d: Destination, icons: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The key hint for a destination, from the bindings.
+    fn destination_hint(&self, d: Destination) -> Option<String> {
+        registry::for_destination(d).and_then(|c| self.key_hint(&c.id()))
+    }
+
+    fn nav_row(
+        &self,
+        d: Destination,
+        index: usize,
+        icons: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let t = &self.theme;
+        let hint = self.destination_hint(d);
         let on = self.shell.destination == d;
         let count = if d == Destination::NeedsYou {
             self.needs_you()
@@ -240,18 +275,24 @@ impl TakoApp {
             .px(px(if icons { 0.0 } else { 8.0 }))
             .py(px(5.0))
             .rounded(px(t.radii.control))
+            .border_1()
+            .border_color(gpui::transparent_black())
             .cursor_pointer()
+            .when_some(self.nav_focus.get(index), |el, focus| el.track_focus(focus))
+            .key_context("Focusable")
+            .focus_visible(|s| s.border_color(hsla(t.c.accent_ring)))
             .when(on, |el| el.bg(hsla(t.c.sel)))
             .when(!on, |el| el.hover(|s| s.bg(hsla(t.c.hover))))
-            .tooltip(Tooltip::with_shortcut(t, d.label(), Some(d.key())))
+            .tooltip(Tooltip::with_shortcut(t, d.label(), hint.clone()))
             .on_click(cx.listener(move |app, _, _, cx| app.go(d, cx)))
+            .on_action(cx.listener(move |app, _: &Activate, _, cx| app.go(d, cx)))
             .child(icon)
             .when(!icons, |el| {
                 let el = el.child(div().flex_1().truncate().child(d.label()));
                 if count > 0 {
                     el.child(CountBadge::new(t, count))
                 } else {
-                    el.child(Kbd::new(t, d.key()))
+                    el.children(hint.map(|h| Kbd::new(t, h)))
                 }
             })
     }

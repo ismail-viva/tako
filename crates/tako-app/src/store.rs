@@ -3,6 +3,7 @@
 //! The connection ([`crate::connection`]) turns the daemon's answers and events into
 //! [`Update`]s; the reducer is pure, so its rules are tested without a window or a daemon.
 
+use crate::keys::bindings::Binding;
 use serde_json::Value;
 use tako_proto::setup::Counts;
 
@@ -77,6 +78,35 @@ pub(crate) enum Update {
     Look(Look),
     /// The projects that aren't archived, in takod's order.
     Projects(Vec<ProjectInfo>),
+    /// Tasks, sessions and agents for the command palette.
+    Finder(Finder),
+    /// The keybinding rows (built-ins first, then yours) and the leader key.
+    Keys {
+        /// The rows that aren't disabled.
+        rows: Vec<Binding>,
+        /// `keys.leader`, lower case (`space`).
+        leader: String,
+    },
+}
+
+/// One thing the palette can find: a task, a session or an agent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Found {
+    /// What the row says (`SHOP-42 Add CSV export`).
+    pub(crate) label: String,
+    /// The dim text beside it (a status or a role).
+    pub(crate) hint: String,
+}
+
+/// What the palette searches besides commands.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Finder {
+    /// Tasks.
+    pub(crate) tasks: Vec<Found>,
+    /// Sessions.
+    pub(crate) sessions: Vec<Found>,
+    /// Agents.
+    pub(crate) agents: Vec<Found>,
 }
 
 /// The main area's state: what a screen shows instead of, or with, its content.
@@ -107,6 +137,10 @@ pub(crate) struct Store {
     pub(crate) look: Option<Look>,
     /// The projects, once read.
     pub(crate) projects: Vec<ProjectInfo>,
+    /// Tasks, sessions and agents for the palette.
+    pub(crate) finder: Finder,
+    /// The keybinding rows and leader key from takod, once read.
+    pub(crate) keys: Option<(Vec<Binding>, String)>,
 }
 
 impl Default for Store {
@@ -117,6 +151,8 @@ impl Default for Store {
             reconnects: 0,
             look: None,
             projects: Vec::new(),
+            finder: Finder::default(),
+            keys: None,
         }
     }
 }
@@ -164,6 +200,8 @@ impl Store {
             Update::Stopped => self.link = Link::Stopped,
             Update::Look(look) => self.look = Some(look),
             Update::Projects(projects) => self.projects = projects,
+            Update::Finder(finder) => self.finder = finder,
+            Update::Keys { rows, leader } => self.keys = Some((rows, leader)),
         }
         *self != before
     }
@@ -193,6 +231,18 @@ impl Store {
             _ => None,
         }
     }
+}
+
+/// Whether an activity entry about `entity_type` can change what the palette finds.
+#[must_use]
+pub(crate) fn affects_finder(entity_type: &str) -> bool {
+    matches!(entity_type, "task" | "agent_session" | "session" | "agent")
+}
+
+/// Whether an activity entry about `entity_type` can change the key bindings.
+#[must_use]
+pub(crate) fn affects_keys(entity_type: &str) -> bool {
+    matches!(entity_type, "keybinding" | "setting")
 }
 
 /// Whether an activity entry about `entity_type` can change the project list.

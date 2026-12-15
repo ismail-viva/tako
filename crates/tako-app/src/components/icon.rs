@@ -41,6 +41,10 @@ pub(crate) mod path {
     pub(crate) const TAKO: &str = "M3.5 8a4.5 4.5 0 0 1 9 0v1.5M3.5 9.5c0 2-1 3-2 3.5M6 10c0 2-.5 3-1.2 3.6M10 10c0 2 .5 3 1.2 3.6M12.5 9.5c0 2 1 3 2 3.5";
     /// Tick.
     pub(crate) const CHECK: &str = "M3 8.5l3 3 7-7";
+    /// Search (the palette).
+    pub(crate) const SEARCH: &str = "M7 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10zM14 14l-3.5-3.5";
+    /// A command.
+    pub(crate) const COMMAND: &str = "M9 1.5 3.5 9H8l-1 5.5L12.5 7H8z";
 }
 
 /// `#rrggbb` (alpha dropped: icons take the colour solid).

@@ -12,6 +12,7 @@ mod app;
 mod components;
 mod connection;
 mod gallery;
+mod keys;
 mod shell;
 mod store;
 #[allow(

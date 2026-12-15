@@ -1,11 +1,8 @@
-//! The shell's actions, their keys and the native menu bar.
-//!
-//! Keys use ⌘ on macOS and Ctrl elsewhere. Step 6.4 moves these into the action registry and
-//! the keybinding table.
+//! The shell's actions, the few keys that aren't in the keybinding table (Escape, Tab, quit
+//! and window keys) and the native menu bar. Everything else is bound from the keybinding
+//! table through [`crate::keys`].
 
 use gpui::{App, KeyBinding, Menu, MenuItem, OsAction, actions};
-
-use super::nav::Destination;
 
 actions!(
     tako,
@@ -52,6 +49,18 @@ actions!(
         Zoom,
         /// Closes the window.
         CloseWindow,
+        /// ⌘K: the command palette.
+        OpenPalette,
+        /// The which-key panel, as if the leader key was pressed.
+        OpenLeader,
+        /// Starts takod after a manual stop.
+        StartDaemon,
+        /// Tab: the next focusable control.
+        FocusNext,
+        /// Shift-Tab: the previous one.
+        FocusPrev,
+        /// Enter on a focused control.
+        Activate,
         /// Edit › Undo.
         Undo,
         /// Edit › Redo.
@@ -77,43 +86,15 @@ pub(crate) const fn key(mac: &'static str, other: &'static str) -> &'static str 
     }
 }
 
-/// The key for a destination, as the keymap writes it.
+/// The keys that aren't in the keybinding table: Escape, Tab and Shift-Tab, Enter on a focused
+/// control, and the standard quit, close, hide and minimize keys.
 #[must_use]
-pub(crate) fn destination_key(d: Destination) -> &'static str {
-    match d {
-        Destination::Dashboard => key("cmd-1", "ctrl-1"),
-        Destination::NeedsYou => key("cmd-2", "ctrl-2"),
-        Destination::Tasks => key("cmd-3", "ctrl-3"),
-        Destination::Sessions => key("cmd-4", "ctrl-4"),
-        Destination::Activity => key("cmd-5", "ctrl-5"),
-        Destination::Usage => key("cmd-6", "ctrl-6"),
-        Destination::Projects => key("cmd-7", "ctrl-7"),
-        Destination::Agents => key("cmd-8", "ctrl-8"),
-        Destination::Settings => key("cmd-,", "ctrl-,"),
-    }
-}
-
-/// The key that cycles the sidebar.
-pub(crate) const SIDEBAR_KEY: &str = key("cmd-b", "ctrl-b");
-/// The key that cycles the side panel.
-pub(crate) const SIDE_PANEL_KEY: &str = key("alt-cmd-b", "alt-ctrl-b");
-
-/// The shell's key bindings.
-#[must_use]
-pub(crate) fn bindings() -> Vec<KeyBinding> {
+pub(crate) fn base_bindings() -> Vec<KeyBinding> {
     let mut b = vec![
-        KeyBinding::new(destination_key(Destination::Dashboard), GoDashboard, None),
-        KeyBinding::new(destination_key(Destination::NeedsYou), GoNeedsYou, None),
-        KeyBinding::new(destination_key(Destination::Tasks), GoTasks, None),
-        KeyBinding::new(destination_key(Destination::Sessions), GoSessions, None),
-        KeyBinding::new(destination_key(Destination::Activity), GoActivity, None),
-        KeyBinding::new(destination_key(Destination::Usage), GoUsage, None),
-        KeyBinding::new(destination_key(Destination::Projects), GoProjects, None),
-        KeyBinding::new(destination_key(Destination::Agents), GoAgents, None),
-        KeyBinding::new(destination_key(Destination::Settings), GoSettings, None),
-        KeyBinding::new(SIDEBAR_KEY, CycleSidebar, None),
-        KeyBinding::new(SIDE_PANEL_KEY, CycleSidePanel, None),
         KeyBinding::new("escape", Dismiss, None),
+        KeyBinding::new("tab", FocusNext, None),
+        KeyBinding::new("shift-tab", FocusPrev, None),
+        KeyBinding::new("enter", Activate, Some("Focusable")),
         KeyBinding::new(key("cmd-q", "ctrl-q"), Quit, None),
         KeyBinding::new(key("cmd-w", "ctrl-w"), CloseWindow, None),
     ];
@@ -157,6 +138,9 @@ pub(crate) fn menus() -> Vec<Menu> {
             MenuItem::os_action("Select All", SelectAll, OsAction::SelectAll),
         ]),
         Menu::new("View").items([
+            MenuItem::action("Command Palette…", OpenPalette),
+            MenuItem::action("Leader Keys", OpenLeader),
+            MenuItem::separator(),
             MenuItem::action("Cycle Sidebar", CycleSidebar),
             MenuItem::action("Cycle Side Panel", CycleSidePanel),
         ]),
@@ -170,18 +154,19 @@ pub(crate) fn menus() -> Vec<Menu> {
             MenuItem::separator(),
             MenuItem::action("Projects", GoProjects),
             MenuItem::action("Agents", GoAgents),
+            MenuItem::action("Settings", GoSettings),
         ]),
         Menu::new("Window").items([
             MenuItem::action("Minimize", Minimize),
             MenuItem::action("Zoom", Zoom),
+            MenuItem::action("Close", CloseWindow),
         ]),
         Menu::new("Help").items([MenuItem::action("About Tako", About)]),
     ]
 }
 
-/// Binds the keys, sets the menu bar and handles the app-wide actions.
+/// Sets the menu bar and handles the app-wide actions (the window binds the keys).
 pub(crate) fn install(cx: &mut App) {
-    cx.bind_keys(bindings());
     cx.set_menus(menus());
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.on_action(|_: &Hide, cx| cx.hide());

@@ -1,0 +1,211 @@
+//! The action registry: every command the app can run, with its id, title, group and context.
+//! Key bindings, the leader and the command palette all resolve to these entries, so a command
+//! that isn't here can't be bound or found.
+
+use gpui::Action;
+use serde_json::Value;
+
+use crate::shell::actions::{
+    About, CloseWindow, CycleSidePanel, CycleSidebar, GoActivity, GoAgents, GoDashboard,
+    GoNeedsYou, GoProjects, GoSessions, GoSettings, GoTasks, GoUsage, Hide, HideOthers, Minimize,
+    OpenLeader, OpenPalette, Quit, ShowAll, StartDaemon, SwitchProject, Zoom,
+};
+use crate::shell::nav::Destination;
+
+/// One command.
+#[derive(Debug)]
+pub(crate) struct Command {
+    /// The keybinding table's command name (`nav.go`).
+    pub(crate) command: &'static str,
+    /// The one argument that tells same-named commands apart (`screen = "tasks"`).
+    pub(crate) arg: Option<(&'static str, &'static str)>,
+    /// What the palette and the which-key panel show.
+    pub(crate) title: &'static str,
+    /// The palette group.
+    pub(crate) group: &'static str,
+    /// Where it applies: a keybinding context (`global` for now).
+    pub(crate) context: &'static str,
+    /// The sidebar icon it borrows, if any.
+    pub(crate) destination: Option<Destination>,
+    /// Builds the GPUI action that runs it.
+    pub(crate) action: fn() -> Box<dyn Action>,
+}
+
+impl PartialEq for Command {
+    fn eq(&self, other: &Self) -> bool {
+        self.command == other.command && self.arg == other.arg
+    }
+}
+
+impl Command {
+    /// A stable id: the command, with its argument when it has one (`nav.go:tasks`).
+    #[must_use]
+    pub(crate) fn id(&self) -> String {
+        match self.arg {
+            Some((_, v)) => format!("{}:{v}", self.command),
+            None => self.command.to_owned(),
+        }
+    }
+
+    /// Whether a keybinding row's command and arguments name this entry.
+    #[must_use]
+    pub(crate) fn matches(&self, command: &str, args: Option<&Value>) -> bool {
+        self.command == command
+            && self
+                .arg
+                .is_none_or(|(k, v)| args.and_then(|a| a.get(k)).and_then(Value::as_str) == Some(v))
+    }
+}
+
+const fn go(
+    screen: &'static str,
+    title: &'static str,
+    d: Destination,
+    action: fn() -> Box<dyn Action>,
+) -> Command {
+    Command {
+        command: "nav.go",
+        arg: Some(("screen", screen)),
+        title,
+        group: "Go to",
+        context: "global",
+        destination: Some(d),
+        action,
+    }
+}
+
+const fn cmd(
+    command: &'static str,
+    title: &'static str,
+    group: &'static str,
+    action: fn() -> Box<dyn Action>,
+) -> Command {
+    Command {
+        command,
+        arg: None,
+        title,
+        group,
+        context: "global",
+        destination: None,
+        action,
+    }
+}
+
+/// Every command, in palette order.
+pub(crate) const COMMANDS: &[Command] = &[
+    go("dashboard", "Dashboard", Destination::Dashboard, || {
+        Box::new(GoDashboard)
+    }),
+    go("inbox", "Needs you", Destination::NeedsYou, || {
+        Box::new(GoNeedsYou)
+    }),
+    go("tasks", "Tasks", Destination::Tasks, || Box::new(GoTasks)),
+    go("sessions", "Sessions", Destination::Sessions, || {
+        Box::new(GoSessions)
+    }),
+    go("activity", "Activity", Destination::Activity, || {
+        Box::new(GoActivity)
+    }),
+    go("usage", "Usage", Destination::Usage, || Box::new(GoUsage)),
+    go("projects", "Projects", Destination::Projects, || {
+        Box::new(GoProjects)
+    }),
+    go("agents", "Agents", Destination::Agents, || {
+        Box::new(GoAgents)
+    }),
+    go("settings", "Settings", Destination::Settings, || {
+        Box::new(GoSettings)
+    }),
+    cmd(
+        "palette.open",
+        "Open the command palette",
+        "Commands",
+        || Box::new(OpenPalette),
+    ),
+    cmd("leader.open", "Show the leader keys", "Commands", || {
+        Box::new(OpenLeader)
+    }),
+    cmd("keys.show", "Show keyboard shortcuts", "Commands", || {
+        Box::new(OpenLeader)
+    }),
+    cmd(
+        "sidebar.cycle",
+        "Sidebar: full, icons or hidden",
+        "View",
+        || Box::new(CycleSidebar),
+    ),
+    cmd(
+        "inspector.cycle",
+        "Side panel: full, icons or hidden",
+        "View",
+        || Box::new(CycleSidePanel),
+    ),
+    cmd("project.switch", "Switch project", "Commands", || {
+        Box::new(SwitchProject)
+    }),
+    cmd("daemon.start", "Start takod", "Commands", || {
+        Box::new(StartDaemon)
+    }),
+    cmd("app.about", "About Tako", "App", || Box::new(About)),
+    cmd("window.minimize", "Minimize the window", "Window", || {
+        Box::new(Minimize)
+    }),
+    cmd("window.zoom", "Zoom the window", "Window", || {
+        Box::new(Zoom)
+    }),
+    cmd("window.close", "Close the window", "Window", || {
+        Box::new(CloseWindow)
+    }),
+    cmd("app.hide", "Hide Tako", "App", || Box::new(Hide)),
+    cmd("app.hide_others", "Hide other apps", "App", || {
+        Box::new(HideOthers)
+    }),
+    cmd("app.show_all", "Show all apps", "App", || Box::new(ShowAll)),
+    cmd("app.quit", "Quit Tako", "App", || Box::new(Quit)),
+];
+
+/// The registry entry a keybinding row names, if the app has that command yet.
+#[must_use]
+pub(crate) fn find(command: &str, args: Option<&Value>) -> Option<&'static Command> {
+    COMMANDS.iter().find(|c| c.matches(command, args))
+}
+
+/// The entry with this id.
+#[cfg(test)]
+#[must_use]
+pub(crate) fn by_id(id: &str) -> Option<&'static Command> {
+    COMMANDS.iter().find(|c| c.id() == id)
+}
+
+/// The Go to entry for a destination.
+#[must_use]
+pub(crate) fn for_destination(d: Destination) -> Option<&'static Command> {
+    COMMANDS.iter().find(|c| c.destination == Some(d))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ids_are_unique_and_every_destination_has_an_entry() {
+        let mut ids: Vec<_> = COMMANDS.iter().map(Command::id).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), COMMANDS.len());
+        for d in Destination::ALL {
+            assert!(for_destination(d).is_some(), "{d:?}");
+        }
+        let args = serde_json::json!({ "screen": "tasks" });
+        assert_eq!(
+            find("nav.go", Some(&args)).map(Command::id).as_deref(),
+            Some("nav.go:tasks")
+        );
+        assert!(find("nav.go", None).is_none());
+        assert!(find("task.new", None).is_none(), "not built yet");
+        assert_eq!(
+            by_id("sidebar.cycle").map(|c| c.title),
+            Some("Sidebar: full, icons or hidden")
+        );
+    }
+}

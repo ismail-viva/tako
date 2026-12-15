@@ -26,6 +26,8 @@ use crate::components::card::Card;
 use crate::components::feedback::{Banner, StateView};
 use crate::components::hsla;
 use crate::connection::{self, Control};
+use crate::keys::bindings::Keymap;
+use crate::keys::palette::PaletteState;
 use crate::shell::nav::Destination;
 use crate::shell::state::ShellState;
 use crate::store::{Link, Screen, Store, Update};
@@ -220,6 +222,15 @@ pub(crate) struct TakoApp {
     pub(crate) toast_timer: Option<Task<()>>,
     /// The root's focus, so the shell's keys work before anything else has focus.
     pub(crate) focus: gpui::FocusHandle,
+    /// The sidebar rows' focus, in order, for Tab.
+    pub(crate) nav_focus: Vec<gpui::FocusHandle>,
+    /// The key bindings in use.
+    pub(crate) keymap: Keymap,
+    /// The command palette, while open.
+    pub(crate) palette: Option<PaletteState>,
+    /// The keys pressed since the leader, while the which-key panel is open.
+    pub(crate) leader: Option<Vec<String>>,
+    _keys: gpui::Subscription,
 }
 
 impl TakoApp {
@@ -234,7 +245,11 @@ impl TakoApp {
             while let Some(update) = updates.next().await {
                 let alive = this.update_in(cx, |app, window, cx| {
                     let look = matches!(update, Update::Look(_));
+                    let keys = matches!(update, Update::Keys { .. });
                     if app.store.apply(update) {
+                        if keys && let Some((rows, leader)) = app.store.keys.clone() {
+                            app.set_keymap(Keymap::load(rows, &leader), cx);
+                        }
                         if look {
                             app.themes = app
                                 .store
@@ -273,6 +288,24 @@ impl TakoApp {
         cx.set_global(ActiveTheme(Arc::clone(&theme)));
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        let nav_focus = crate::shell::nav::SECTIONS
+            .iter()
+            .flat_map(|s| s.items.iter())
+            .map(|_| cx.focus_handle().tab_stop(true))
+            .collect();
+        let keymap = Keymap::builtin("vim");
+        crate::keys::apply(&keymap, cx);
+        let this = cx.entity().downgrade();
+        let keys = cx.intercept_keystrokes(move |event, window, cx| {
+            let used = this
+                .update(cx, |app, cx| {
+                    app.intercept(&event.keystroke, &event.context_stack, window, cx)
+                })
+                .unwrap_or(false);
+            if used {
+                cx.stop_propagation();
+            }
+        });
         Self {
             store: Store::default(),
             state_file,
@@ -292,6 +325,11 @@ impl TakoApp {
             toast: None,
             toast_timer: None,
             focus,
+            nav_focus,
+            keymap,
+            palette: None,
+            leader: None,
+            _keys: keys,
         }
     }
 

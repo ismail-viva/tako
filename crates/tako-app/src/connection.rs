@@ -22,7 +22,12 @@ use tako_proto::setup::{
     Counts, DashboardCounts, ListParams, SettingGet, SettingGetParams, SetupList,
 };
 
-use crate::store::{Look, ProjectInfo, Update, affects_counts, affects_projects};
+use crate::components::badge::status_label;
+use crate::keys::bindings::Binding;
+use crate::store::{
+    Finder, Found, Look, ProjectInfo, Update, affects_counts, affects_finder, affects_keys,
+    affects_projects,
+};
 use crate::theme::Choice;
 
 /// The name the app gives in its hello.
@@ -162,7 +167,11 @@ async fn session(
     if tx.unbounded_send(connected).is_err() {
         return (true, "the window closed".into());
     }
-    if !send_look(&mut client, tx).await || !send_projects(&mut client, tx).await {
+    if !send_look(&mut client, tx).await
+        || !send_projects(&mut client, tx).await
+        || !send_finder(&mut client, tx).await
+        || !send_keys(&mut client, tx).await
+    {
         return (true, "the window closed".into());
     }
     loop {
@@ -174,6 +183,12 @@ async fn session(
             return (true, "the window closed".into());
         }
         if changes_projects(&event.data) && !send_projects(&mut client, tx).await {
+            return (true, "the window closed".into());
+        }
+        if changes(&event.data, affects_finder) && !send_finder(&mut client, tx).await {
+            return (true, "the window closed".into());
+        }
+        if changes(&event.data, affects_keys) && !send_keys(&mut client, tx).await {
             return (true, "the window closed".into());
         }
         if !needs_recount(&event.data) {
@@ -280,6 +295,140 @@ fn project_infos(projects: &[Value], workspaces: &[Value]) -> Vec<ProjectInfo> {
             }
         })
         .collect()
+}
+
+/// Reads tasks, sessions and agents for the palette and sends them; false once the window has
+/// gone. A failed read keeps what the app has.
+async fn send_finder(client: &mut Client, tx: &UnboundedSender<Update>) -> bool {
+    let read = async {
+        let list = |table: &str| ListParams {
+            table: table.into(),
+        };
+        let tasks = client.call::<SetupList>(&list("task")).await?;
+        let sessions = client.call::<SetupList>(&list("session")).await?;
+        let agents = client.call::<SetupList>(&list("agent")).await?;
+        Ok::<_, ClientError>(finder(&tasks, &sessions, &agents))
+    };
+    match read.await {
+        Ok(f) => tx.unbounded_send(Update::Finder(f)).is_ok(),
+        Err(e) => {
+            tracing::warn!(%e, "can't read tasks, sessions and agents");
+            true
+        }
+    }
+}
+
+fn text(v: &Value, k: &str) -> String {
+    v.get(k)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// The palette's tasks (newest first), sessions not closed, and agents not retired.
+fn finder(tasks: &[Value], sessions: &[Value], agents: &[Value]) -> Finder {
+    let tasks = tasks
+        .iter()
+        .rev()
+        .map(|t| Found {
+            label: format!("{} {}", text(t, "key"), text(t, "title")),
+            hint: status_label(&text(t, "status")),
+        })
+        .collect();
+    let sessions = sessions
+        .iter()
+        .rev()
+        .filter(|s| text(s, "status") != "closed")
+        .map(|s| Found {
+            label: text(s, "handle"),
+            hint: status_label(&text(s, "status")),
+        })
+        .collect();
+    let agents = agents
+        .iter()
+        .filter(|a| text(a, "status") != "retired")
+        .map(|a| Found {
+            label: text(a, "name"),
+            hint: text(a, "title")
+                .chars()
+                .next()
+                .map_or_else(|| status_label(&text(a, "role")), |_| text(a, "title")),
+        })
+        .collect();
+    Finder {
+        tasks,
+        sessions,
+        agents,
+    }
+}
+
+/// Reads the keybinding rows and the leader key and sends them; false once the window has gone.
+async fn send_keys(client: &mut Client, tx: &UnboundedSender<Update>) -> bool {
+    let read = async {
+        let rows = client
+            .call::<SetupList>(&ListParams {
+                table: "keybinding".into(),
+            })
+            .await?;
+        let leader = setting(client, "keys.leader").await?;
+        Ok::<_, ClientError>((rows, leader))
+    };
+    match read.await {
+        Ok((rows, leader)) => tx
+            .unbounded_send(Update::Keys {
+                rows: key_rows(&rows),
+                leader: leader
+                    .as_str()
+                    .filter(|l| !l.trim().is_empty())
+                    .unwrap_or("space")
+                    .trim()
+                    .to_lowercase(),
+            })
+            .is_ok(),
+        Err(e) => {
+            tracing::warn!(%e, "can't read the key bindings");
+            true
+        }
+    }
+}
+
+/// The rows that aren't disabled, built-ins first so your own rows are checked against them.
+fn key_rows(rows: &[Value]) -> Vec<Binding> {
+    let flag = |v: &Value, k: &str| match v.get(k) {
+        Some(Value::Bool(b)) => *b,
+        Some(Value::Number(n)) => n.as_i64() == Some(1),
+        _ => false,
+    };
+    let mut out: Vec<(bool, Binding)> = rows
+        .iter()
+        .filter(|r| !flag(r, "disabled"))
+        .map(|r| {
+            let args = r
+                .get("args_json")
+                .and_then(Value::as_str)
+                .and_then(|a| serde_json::from_str(a).ok());
+            (
+                !flag(r, "is_builtin"),
+                Binding {
+                    context: text(r, "context"),
+                    keys: text(r, "keys"),
+                    command: text(r, "command"),
+                    args,
+                },
+            )
+        })
+        .collect();
+    out.sort_by_key(|(mine, _)| *mine);
+    out.into_iter().map(|(_, b)| b).collect()
+}
+
+/// Whether an activity event is about an entity `affects` cares for (or entries were skipped).
+fn changes(data: &Value, affects: fn(&str) -> bool) -> bool {
+    data.get("lagged").is_some()
+        || data
+            .get("entity_type")
+            .and_then(Value::as_str)
+            .is_some_and(affects)
 }
 
 /// Whether an activity event can change the project list.
@@ -485,11 +634,22 @@ mod tests {
         let first = until_connected(&mut rx);
         assert_eq!(first.total_tasks(), 0);
         let mut saw_projects = false;
+        let mut saw_task = false;
         loop {
-            if let Update::Look(look) = next(&mut rx, 20) {
-                assert!(look.themes.len() >= 19, "the seeded themes");
-                assert_eq!(look.choice, Choice::default());
-                break;
+            match next(&mut rx, 20) {
+                Update::Look(look) => {
+                    assert!(look.themes.len() >= 19, "the seeded themes");
+                    assert_eq!(look.choice, Choice::default());
+                }
+                Update::Keys { rows, leader } => {
+                    assert_eq!(leader, "space");
+                    assert!(
+                        rows.iter().any(|r| r.keys == "<leader> g t"),
+                        "the vim preset"
+                    );
+                    break;
+                }
+                _ => {}
             }
         }
 
@@ -502,7 +662,11 @@ mod tests {
                     assert_eq!(p[0].name, "Shop");
                     saw_projects = true;
                 }
-                Update::Counts(c) if c.total_tasks() >= 1 => {
+                Update::Finder(f) if f.tasks.len() == 1 => {
+                    assert!(f.tasks[0].label.starts_with("SHOP-1 "), "{:?}", f.tasks);
+                    saw_task = true;
+                }
+                Update::Counts(c) if c.total_tasks() >= 1 && saw_task => {
                     assert_eq!(c.projects, 1);
                     break;
                 }
@@ -511,6 +675,7 @@ mod tests {
             assert!(Instant::now() < deadline, "task never counted");
         }
         assert!(saw_projects, "the new project reached the switcher");
+        assert!(saw_task, "the new task reached the palette");
 
         let old_pid = std::fs::read_to_string(paths.pid()).unwrap();
         stop(&paths);

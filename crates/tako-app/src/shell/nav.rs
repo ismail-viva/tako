@@ -98,22 +98,6 @@ impl Destination {
         }
     }
 
-    /// The shortcut as the design writes it.
-    #[must_use]
-    pub(crate) fn key(self) -> &'static str {
-        match self {
-            Self::Dashboard => "⌘1",
-            Self::NeedsYou => "⌘2",
-            Self::Tasks => "⌘3",
-            Self::Sessions => "⌘4",
-            Self::Activity => "⌘5",
-            Self::Usage => "⌘6",
-            Self::Projects => "⌘7",
-            Self::Agents => "⌘8",
-            Self::Settings => "⌘,",
-        }
-    }
-
     /// The sidebar icon.
     #[must_use]
     pub(crate) fn icon(self) -> &'static str {
@@ -171,9 +155,6 @@ mod tests {
     fn numbers_follow_the_sidebar_and_settings_has_none() {
         let keys: Vec<_> = (1..=8).filter_map(Destination::numbered).collect();
         assert_eq!(keys.len(), 8);
-        for (i, d) in keys.iter().enumerate() {
-            assert_eq!(d.key(), format!("⌘{}", i + 1));
-        }
         assert_eq!(Destination::numbered(0), None);
         assert_eq!(Destination::numbered(9), None);
         assert!(!keys.contains(&Destination::Settings));

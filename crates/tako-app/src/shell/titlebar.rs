@@ -7,10 +7,11 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
-use super::actions::{CycleSidePanel, CycleSidebar};
+use super::actions::{CycleSidePanel, CycleSidebar, OpenPalette};
 use super::sidebar::TOP;
 use super::state::PanelMode;
 use crate::app::TakoApp;
+use crate::components::badge::Kbd;
 use crate::components::hsla;
 use crate::components::icon::{Icon, path};
 use crate::components::tooltip::Tooltip;
@@ -64,7 +65,7 @@ impl TakoApp {
                     .tooltip(Tooltip::with_shortcut(
                         t,
                         format!("Sidebar: {} next", self.shell.sidebar.next().label()),
-                        Some("⌘B"),
+                        self.key_hint("sidebar.cycle"),
                     ))
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(CycleSidebar), cx)),
             )
@@ -100,6 +101,33 @@ impl TakoApp {
                     ),
             )
             .child(div().flex_1())
+            .child(
+                div()
+                    .id("titlebar-search")
+                    .w(px(300.0))
+                    .h(px(28.0))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .pl(px(10.0))
+                    .pr(px(8.0))
+                    .rounded(px(7.0))
+                    .bg(hsla(t.c.raised2))
+                    .border_1()
+                    .border_color(hsla(t.c.line2))
+                    .text_color(hsla(t.c.fg2))
+                    .cursor_pointer()
+                    .tooltip(Tooltip::with_shortcut(
+                        t,
+                        "Command palette",
+                        self.key_hint("palette.open"),
+                    ))
+                    .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenPalette), cx))
+                    .child(Icon::new(path::SEARCH, t.c.fg2).size(14.0))
+                    .child(div().flex_1().child("Search or run a command"))
+                    .children(self.key_hint("palette.open").map(|k| Kbd::new(t, k))),
+            )
             .when(to.has_side_panel(), |d| {
                 d.child(
                     button(
@@ -110,7 +138,7 @@ impl TakoApp {
                     .tooltip(Tooltip::with_shortcut(
                         t,
                         "Side panel: full, icons or hidden",
-                        Some("⌥⌘B"),
+                        self.key_hint("inspector.cycle"),
                     ))
                     .on_click(|_, window, cx| {
                         window.dispatch_action(Box::new(CycleSidePanel), cx);

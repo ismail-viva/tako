@@ -1,0 +1,610 @@
+//! The keyboard system: the action registry, key bindings from the keybinding table, the
+//! leader with its which-key panel, and the ⌘K command palette.
+//!
+//! Plain keys reach the leader and the palette through a keystroke interceptor, ahead of GPUI's
+//! own bindings, so a sequence or a query never triggers a shortcut halfway.
+
+pub(crate) mod bindings;
+pub(crate) mod leader;
+pub(crate) mod palette;
+pub(crate) mod registry;
+
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
+    AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement, KeyContext,
+    Keystroke, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+};
+
+use self::bindings::Keymap;
+use self::leader::Step;
+use self::palette::{Item, PaletteState, Run};
+use crate::app::TakoApp;
+use crate::components::badge::Kbd;
+use crate::components::hsla;
+use crate::components::icon::{Icon, path};
+use crate::shell::actions::base_bindings;
+
+/// The context the leader reads until screens add their own.
+const LEADER_CONTEXT: &str = "global";
+/// How many rows the palette shows at most.
+const PALETTE_ROWS: usize = 60;
+
+/// Binds the base keys and the keymap's keys, replacing what was bound.
+pub(crate) fn apply(map: &Keymap, cx: &mut App) {
+    let keys = map.gpui_bindings(cx);
+    cx.clear_key_bindings();
+    cx.bind_keys(base_bindings());
+    cx.bind_keys(keys);
+}
+
+/// A key as the leader and the palette read it: the typed character for plain or shifted keys
+/// (`T`, `?`), else GPUI's key name (`space`, `escape`).
+fn plain_key(ks: &Keystroke) -> Option<String> {
+    let m = ks.modifiers;
+    if m.control || m.platform || m.alt || m.function {
+        return None;
+    }
+    match ks.key_char.as_deref() {
+        Some(c) if !c.is_empty() && c != " " && !c.chars().any(char::is_control) => {
+            Some(c.to_owned())
+        }
+        _ => Some(ks.key.clone()),
+    }
+}
+
+impl TakoApp {
+    /// Uses `map` from now on, and says if any of its rows were refused.
+    pub(crate) fn set_keymap(&mut self, map: Keymap, cx: &mut Context<Self>) {
+        apply(&map, cx);
+        if let Some(first) = map.refused.first() {
+            let more = map.refused.len() - 1;
+            let text = if more == 0 {
+                format!("Key binding refused: {first}")
+            } else {
+                format!("Key binding refused: {first} (and {more} more)")
+            };
+            self.toast(text, cx);
+        }
+        self.keymap = map;
+        cx.notify();
+    }
+
+    /// The key hint for a registry id, as the app shows it.
+    #[must_use]
+    pub(crate) fn key_hint(&self, id: &str) -> Option<String> {
+        self.keymap.hint(id)
+    }
+
+    /// Handles a keystroke before GPUI's bindings; true when it was used.
+    pub(crate) fn intercept(
+        &mut self,
+        ks: &Keystroke,
+        contexts: &[KeyContext],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.palette.is_some() {
+            return self.palette_key(ks, window, cx);
+        }
+        if self.leader.is_some() {
+            self.leader_key(ks, window, cx);
+            return true;
+        }
+        let typing = contexts.iter().any(|c| c.contains("TextInput"));
+        if !typing
+            && plain_key(ks).is_some_and(|k| k == self.keymap.leader)
+            && self.keymap.leader_bindings(LEADER_CONTEXT).next().is_some()
+        {
+            self.open_leader(cx);
+            return true;
+        }
+        false
+    }
+
+    /// Opens the which-key panel at its first level.
+    pub(crate) fn open_leader(&mut self, cx: &mut Context<Self>) {
+        self.palette = None;
+        self.switcher_open = false;
+        self.leader = Some(Vec::new());
+        cx.notify();
+    }
+
+    /// Opens the palette, or closes it when open.
+    pub(crate) fn toggle_palette(&mut self, cx: &mut Context<Self>) {
+        self.leader = None;
+        self.switcher_open = false;
+        self.palette = match self.palette {
+            Some(_) => None,
+            None => Some(PaletteState::default()),
+        };
+        cx.notify();
+    }
+
+    fn leader_key(&mut self, ks: &Keystroke, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(prefix) = self.leader.clone() else {
+            return;
+        };
+        let Some(key) = plain_key(ks) else {
+            self.leader = None;
+            cx.notify();
+            return;
+        };
+        match key.as_str() {
+            "escape" => self.leader = None,
+            "backspace" => {
+                let mut p = prefix;
+                if p.pop().is_some() {
+                    self.leader = Some(p);
+                } else {
+                    self.leader = None;
+                }
+            }
+            _ => match leader::step(&self.keymap, LEADER_CONTEXT, &prefix, &key) {
+                Step::Run(c) => {
+                    self.leader = None;
+                    window.dispatch_action((c.action)(), cx);
+                }
+                Step::More => {
+                    let mut p = prefix;
+                    p.push(key);
+                    self.leader = Some(p);
+                }
+                Step::Nothing => {
+                    self.leader = None;
+                    let mut keys = vec![bindings::LEADER.to_owned()];
+                    keys.extend(prefix);
+                    keys.push(key);
+                    let shown = self.keymap.show(&keys.join(" "));
+                    self.toast(format!("Nothing is bound to {shown}"), cx);
+                }
+            },
+        }
+        cx.notify();
+    }
+
+    /// The palette's rows for the current query.
+    #[must_use]
+    pub(crate) fn palette_items(&self) -> Vec<Item> {
+        let query = self
+            .palette
+            .as_ref()
+            .map(|p| p.query.as_str())
+            .unwrap_or("");
+        let mut rows = palette::filter(palette::items(&self.keymap, &self.store.finder), query);
+        rows.truncate(PALETTE_ROWS);
+        rows
+    }
+
+    fn palette_key(&mut self, ks: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let m = ks.modifiers;
+        let count = self.palette_items().len();
+        let Some(state) = self.palette.as_mut() else {
+            return false;
+        };
+        let ctrl = m.control && !m.platform && !m.alt;
+        match (ks.key.as_str(), ctrl) {
+            ("escape", _) => self.palette = None,
+            ("enter", _) => {
+                let pick = state.selected;
+                self.run_palette_row(pick, window, cx);
+            }
+            ("down", false) | ("n", true) => {
+                state.selected = (state.selected + 1).min(count.saturating_sub(1));
+            }
+            ("up", false) | ("p", true) => state.selected = state.selected.saturating_sub(1),
+            ("backspace", false) => {
+                state.query.pop();
+                state.selected = 0;
+            }
+            _ => match plain_key(ks) {
+                Some(k) if k.chars().count() == 1 || k == "space" => {
+                    state.query.push_str(if k == "space" { " " } else { &k });
+                    state.selected = 0;
+                }
+                // ⌘K and other shortcuts go on to their bindings.
+                _ => return false,
+            },
+        }
+        cx.notify();
+        true
+    }
+
+    /// Runs palette row `index` and closes the palette.
+    pub(crate) fn run_palette_row(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let row = self.palette_items().into_iter().nth(index);
+        self.palette = None;
+        match row.map(|r| r.run) {
+            Some(Run::Command(c)) => window.dispatch_action((c.action)(), cx),
+            Some(Run::Go(d)) => self.go(d, cx),
+            None => {}
+        }
+        cx.notify();
+    }
+
+    /// The which-key panel, while the leader is active.
+    pub(crate) fn leader_panel(&self) -> Option<AnyElement> {
+        let prefix = self.leader.as_ref()?;
+        let t = &self.theme;
+        let hints = leader::hints(&self.keymap, LEADER_CONTEXT, prefix);
+        let mut grid = div().flex().flex_row().flex_wrap().gap_y(px(4.0));
+        for h in hints {
+            let key = self.keymap.show(&h.key);
+            grid = grid.child(
+                div()
+                    .w(px(209.0))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(6.0))
+                    .px(px(6.0))
+                    .py(px(4.0))
+                    .child(Kbd::new(t, key))
+                    .when(h.group, |d| {
+                        d.child(
+                            div()
+                                .text_size(px(11.0))
+                                .text_color(hsla(t.c.accent_fg))
+                                .child("→"),
+                        )
+                    })
+                    .child(div().truncate().child(h.label)),
+            );
+        }
+        let hint = if prefix.is_empty() {
+            "esc to cancel"
+        } else {
+            "⌫ back · esc cancel"
+        };
+        Some(
+            div()
+                .id("leader-panel")
+                .absolute()
+                .right(px(18.0))
+                .bottom(px(40.0))
+                .w(px(470.0))
+                .p(px(14.0))
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .bg(hsla(t.c.win))
+                .rounded(px(12.0))
+                .border_1()
+                .border_color(hsla(t.c.line2))
+                .shadow(crate::components::pop_shadow(t.is_dark()))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(Kbd::new(t, self.keymap.show(bindings::LEADER)))
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(leader::title(prefix)),
+                        )
+                        .child(div().flex_1())
+                        .child(
+                            div()
+                                .text_size(px(11.5))
+                                .text_color(hsla(t.c.fg2))
+                                .child(hint),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(hsla(t.c.fg3))
+                        .child(if prefix.is_empty() {
+                            "Global"
+                        } else {
+                            "Screens"
+                        }),
+                )
+                .child(grid)
+                .into_any_element(),
+        )
+    }
+
+    /// The palette, while open.
+    pub(crate) fn palette_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let state = self.palette.as_ref()?;
+        let t = &self.theme;
+        let rows = self.palette_items();
+        let mut list = div()
+            .id("palette-list")
+            .flex()
+            .flex_col()
+            .max_h(px(400.0))
+            .overflow_y_scroll()
+            .p(px(6.0));
+        let mut group = "";
+        for (i, row) in rows.iter().enumerate() {
+            if row.group != group {
+                group = row.group;
+                list = list.child(
+                    div()
+                        .px(px(10.0))
+                        .pt(px(8.0))
+                        .pb(px(4.0))
+                        .text_size(px(11.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(hsla(t.c.fg3))
+                        .child(group),
+                );
+            }
+            let on = i == state.selected;
+            list = list.child(
+                div()
+                    .id(("palette-row", i))
+                    .min_h(px(34.0))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(10.0))
+                    .px(px(10.0))
+                    .rounded(px(t.radii.control))
+                    .cursor_pointer()
+                    .when(on, |d| d.bg(hsla(t.c.sel)))
+                    .when(!on, |d| d.hover(|s| s.bg(hsla(t.c.hover))))
+                    .on_click(cx.listener(move |app, _, window, cx| {
+                        app.run_palette_row(i, window, cx);
+                    }))
+                    .child(Icon::new(
+                        row.icon,
+                        if on { t.c.accent_fg } else { t.c.fg2 },
+                    ))
+                    .child(div().flex_1().truncate().child(row.label.clone()))
+                    .child(
+                        div()
+                            .text_size(px(12.0))
+                            .text_color(hsla(t.c.fg2))
+                            .child(row.hint.clone()),
+                    )
+                    .children(row.keys.clone().map(|k| Kbd::new(t, k))),
+            );
+        }
+        if rows.is_empty() {
+            list = list.child(
+                div()
+                    .p(px(22.0))
+                    .flex()
+                    .justify_center()
+                    .text_color(hsla(t.c.fg2))
+                    .child("Nothing matches. Press Esc to close."),
+            );
+        }
+        let query = if state.query.is_empty() {
+            div()
+                .flex_1()
+                .text_color(hsla(t.c.fg3))
+                .child("Type a command, task, agent or setting")
+        } else {
+            div().flex_1().child(state.query.clone())
+        };
+        let footer = |keys: &[&str], what: &'static str| {
+            let mut d = div().flex().flex_row().items_center().gap(px(4.0));
+            for k in keys {
+                d = d.child(Kbd::new(t, (*k).to_owned()));
+            }
+            d.child(what)
+        };
+        Some(
+            div()
+                .id("palette-scrim")
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .flex()
+                .justify_center()
+                .pt(px(96.0))
+                .bg(hsla(t.c.scrim))
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(|app, _, _, cx| {
+                        app.palette = None;
+                        cx.notify();
+                    }),
+                )
+                .child(
+                    div()
+                        .id("palette")
+                        .w(px(620.0))
+                        .h_auto()
+                        .flex()
+                        .flex_col()
+                        .bg(hsla(t.c.win))
+                        .rounded(px(13.0))
+                        .overflow_hidden()
+                        .shadow(crate::components::pop_shadow(t.is_dark()))
+                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(
+                            div()
+                                .h(px(50.0))
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(10.0))
+                                .px(px(16.0))
+                                .border_b_1()
+                                .border_color(hsla(t.c.line))
+                                .text_size(px(15.0))
+                                .child(Icon::new(path::SEARCH, t.c.fg2))
+                                .child(query)
+                                .child(Kbd::new(t, "esc")),
+                        )
+                        .child(list)
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .gap(px(14.0))
+                                .px(px(14.0))
+                                .py(px(8.0))
+                                .border_t_1()
+                                .border_color(hsla(t.c.line))
+                                .bg(hsla(t.c.raised))
+                                .text_size(px(11.5))
+                                .text_color(hsla(t.c.fg2))
+                                .child(footer(&["↑", "↓"], "move"))
+                                .child(footer(&["⏎"], "run"))
+                                .child(footer(&["⌃n", "⌃p"], "also move")),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use futures::channel::mpsc::unbounded;
+    use gpui::{TestAppContext, VisualTestContext};
+
+    use super::bindings::{Binding, platform_keys};
+    use super::registry::COMMANDS;
+    use super::*;
+    use crate::shell::actions::menus;
+    use crate::shell::nav::Destination;
+    use crate::store::{Finder, Found, Update};
+
+    fn open(
+        cx: &mut TestAppContext,
+    ) -> (
+        gpui::Entity<TakoApp>,
+        &mut VisualTestContext,
+        futures::channel::mpsc::UnboundedSender<Update>,
+    ) {
+        let (tx, rx) = unbounded();
+        let (view, cx) = cx.add_window_view(move |window, cx| TakoApp::new(rx, None, window, cx));
+        (view, cx, tx)
+    }
+
+    /// Space g t opens Tasks through the which-key panel; Backspace steps back, Escape closes.
+    #[gpui::test]
+    fn the_leader_sequence_runs_its_command(cx: &mut TestAppContext) {
+        let (view, cx, _tx) = open(cx);
+        cx.simulate_keystrokes("space");
+        view.read_with(cx, |app, _| {
+            assert_eq!(app.leader, Some(Vec::new()));
+            assert!(app.leader_panel().is_some());
+        });
+        cx.simulate_keystrokes("g");
+        view.read_with(cx, |app, _| {
+            assert_eq!(app.leader, Some(vec!["g".to_owned()]))
+        });
+        cx.simulate_keystrokes("backspace g t");
+        view.read_with(cx, |app, _| {
+            assert_eq!(app.leader, None);
+            assert_eq!(app.shell.destination, Destination::Tasks);
+        });
+        cx.simulate_keystrokes("space escape");
+        view.read_with(cx, |app, _| assert_eq!(app.leader, None));
+        cx.simulate_keystrokes("space q");
+        view.read_with(cx, |app, _| {
+            assert_eq!(app.leader, None);
+            assert_eq!(app.toast.as_deref(), Some("Nothing is bound to ␣ q"));
+        });
+        // Space k opens the palette, and plain keys then go to its query, not the leader.
+        cx.simulate_keystrokes("space k");
+        view.read_with(cx, |app, _| assert!(app.palette.is_some()));
+    }
+
+    /// ⌘K opens the palette; typing narrows it; Enter runs the row; tasks are found too.
+    #[gpui::test]
+    fn the_palette_finds_and_runs(cx: &mut TestAppContext) {
+        let (view, cx, tx) = open(cx);
+        tx.unbounded_send(Update::Finder(Finder {
+            tasks: vec![Found {
+                label: "SHOP-42 Add CSV export".into(),
+                hint: "In progress".into(),
+            }],
+            ..Finder::default()
+        }))
+        .unwrap();
+        cx.run_until_parked();
+        cx.simulate_keystrokes(&platform_keys("cmd-k"));
+        view.read_with(cx, |app, _| assert!(app.palette.is_some()));
+        cx.simulate_keystrokes("u s a g");
+        view.read_with(cx, |app, _| {
+            assert_eq!(app.palette.as_ref().map(|p| p.query.as_str()), Some("usag"));
+            assert_eq!(app.palette_items()[0].label, "Usage");
+        });
+        cx.simulate_keystrokes("enter");
+        view.read_with(cx, |app, _| {
+            assert!(app.palette.is_none());
+            assert_eq!(app.shell.destination, Destination::Usage);
+        });
+        cx.simulate_keystrokes(&platform_keys("cmd-k"));
+        cx.simulate_keystrokes("c s v enter");
+        view.read_with(cx, |app, _| {
+            assert_eq!(app.shell.destination, Destination::Tasks)
+        });
+        cx.simulate_keystrokes(&platform_keys("cmd-k"));
+        cx.simulate_keystrokes("escape");
+        view.read_with(cx, |app, _| assert!(app.palette.is_none()));
+    }
+
+    /// takod's rows replace the built-ins; your conflicting row is refused with a message and
+    /// your own binding works.
+    #[gpui::test]
+    fn your_rows_bind_and_a_conflict_is_refused(cx: &mut TestAppContext) {
+        let (view, cx, tx) = open(cx);
+        let row = |keys: &str, command: &str, screen: Option<&str>| Binding {
+            context: "global".into(),
+            keys: keys.into(),
+            command: command.into(),
+            args: screen.map(|s| serde_json::json!({ "screen": s })),
+        };
+        tx.unbounded_send(Update::Keys {
+            rows: vec![
+                row("cmd-k", "palette.open", None),
+                row("cmd-j", "nav.go", Some("agents")),
+                row("cmd-k", "sidebar.cycle", None),
+            ],
+            leader: "space".into(),
+        })
+        .unwrap();
+        cx.run_until_parked();
+        view.read_with(cx, |app, _| {
+            let toast = app.toast.as_deref().unwrap_or_default().to_owned();
+            assert!(toast.starts_with("Key binding refused: "), "{toast}");
+            assert!(toast.contains("Open the command palette"), "{toast}");
+        });
+        cx.simulate_keystrokes(&platform_keys("cmd-j"));
+        view.read_with(cx, |app, _| {
+            assert_eq!(app.shell.destination, Destination::Agents)
+        });
+        // No leader rows: Space does nothing.
+        cx.simulate_keystrokes("space");
+        view.read_with(cx, |app, _| assert_eq!(app.leader, None));
+    }
+
+    /// Every action the menu bar offers is a registered command, so the palette has it too.
+    #[test]
+    fn every_menu_action_is_in_the_registry() {
+        let names: Vec<&str> = COMMANDS.iter().map(|c| (c.action)().name()).collect();
+        for menu in menus() {
+            for item in menu.items {
+                if let gpui::MenuItem::Action {
+                    action, os_action, ..
+                } = item
+                    && os_action.is_none()
+                {
+                    assert!(
+                        names.contains(&action.name()),
+                        "{} isn't registered",
+                        action.name()
+                    );
+                }
+            }
+        }
+    }
+}

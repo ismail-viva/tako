@@ -22,9 +22,9 @@ use gpui::{
 use tako_client::paths::Paths;
 
 use self::actions::{
-    About, CloseWindow, CycleSidePanel, CycleSidebar, Dismiss, GoActivity, GoAgents, GoDashboard,
-    GoNeedsYou, GoProjects, GoSessions, GoSettings, GoTasks, GoUsage, Minimize, SwitchProject,
-    Zoom,
+    About, CloseWindow, CycleSidePanel, CycleSidebar, Dismiss, FocusNext, FocusPrev, GoActivity,
+    GoAgents, GoDashboard, GoNeedsYou, GoProjects, GoSessions, GoSettings, GoTasks, GoUsage,
+    Minimize, OpenLeader, OpenPalette, StartDaemon, SwitchProject, Zoom,
 };
 use self::nav::Destination;
 use self::state::PanelMode;
@@ -195,9 +195,22 @@ impl TakoApp {
                     app.shell.sidebar = PanelMode::Full;
                     app.save_shell();
                 }
+                app.palette = None;
+                app.leader = None;
                 app.switcher_open = true;
                 cx.notify();
             }))
+            .on_action(cx.listener(|app, _: &OpenPalette, _, cx| app.toggle_palette(cx)))
+            .on_action(cx.listener(|app, _: &OpenLeader, _, cx| app.open_leader(cx)))
+            .on_action(cx.listener(|app, _: &StartDaemon, _, cx| {
+                if let Some(control) = &app.control {
+                    control.start();
+                } else {
+                    app.toast("takod isn't stopped".into(), cx);
+                }
+            }))
+            .on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
+            .on_action(|_: &FocusPrev, window, cx| window.focus_prev(cx))
             .on_action(cx.listener(|app, _: &Dismiss, _, cx| {
                 if app.switcher_open {
                     app.switcher_open = false;
@@ -216,6 +229,12 @@ impl TakoApp {
         root = root.child(column);
         if self.switcher_open {
             root = root.child(self.switcher(cx));
+        }
+        if let Some(panel) = self.leader_panel() {
+            root = root.child(panel);
+        }
+        if let Some(palette) = self.palette_view(cx) {
+            root = root.child(palette);
         }
         if let Some(text) = self.toast.clone() {
             root = root.child(Toast::new(&t, ToastKind::Info, text).floating());
@@ -314,10 +333,24 @@ mod tests {
     use gpui::{TestAppContext, VisualTestContext};
     use tako_proto::setup::Counts;
 
-    use super::actions::{SIDE_PANEL_KEY, SIDEBAR_KEY, bindings, destination_key};
     use super::state::ShellState;
     use super::*;
+    use crate::keys::bindings::platform_keys;
     use crate::store::Update;
+
+    fn destination_key(d: Destination) -> String {
+        platform_keys(match d {
+            Destination::Dashboard => "cmd-1",
+            Destination::NeedsYou => "cmd-2",
+            Destination::Tasks => "cmd-3",
+            Destination::Sessions => "cmd-4",
+            Destination::Activity => "cmd-5",
+            Destination::Usage => "cmd-6",
+            Destination::Projects => "cmd-7",
+            Destination::Agents => "cmd-8",
+            Destination::Settings => "cmd-,",
+        })
+    }
 
     fn counts(waiting: u64) -> Counts {
         Counts {
@@ -338,7 +371,6 @@ mod tests {
         &mut VisualTestContext,
         futures::channel::mpsc::UnboundedSender<Update>,
     ) {
-        cx.update(|cx| cx.bind_keys(bindings()));
         let (tx, rx) = unbounded();
         let (view, cx) = cx.add_window_view(move |window, cx| {
             let mut app = TakoApp::new(rx, None, window, cx);
@@ -353,7 +385,7 @@ mod tests {
     fn every_destination_opens_by_key(cx: &mut TestAppContext) {
         let (view, cx, _tx) = open(cx, None);
         for d in Destination::ALL.iter().rev() {
-            cx.simulate_keystrokes(destination_key(*d));
+            cx.simulate_keystrokes(&destination_key(*d));
             view.read_with(cx, |app, _| assert_eq!(app.shell.destination, *d, "{d:?}"));
         }
         view.update(cx, |app, cx| app.go(Destination::Agents, cx));
@@ -372,7 +404,7 @@ mod tests {
         let (view, cx, _tx) = open(cx, None);
         let mut seen = Vec::new();
         for _ in 0..3 {
-            cx.simulate_keystrokes(SIDEBAR_KEY);
+            cx.simulate_keystrokes(&platform_keys("cmd-b"));
             seen.push(view.read_with(cx, |app, _| app.shell.sidebar));
         }
         assert_eq!(seen, [PanelMode::Icons, PanelMode::Hidden, PanelMode::Full]);
@@ -380,12 +412,12 @@ mod tests {
             assert_eq!(app.toast.as_deref(), Some("Sidebar: Full"));
         });
 
-        cx.simulate_keystrokes(SIDE_PANEL_KEY);
+        cx.simulate_keystrokes(&platform_keys("alt-cmd-b"));
         view.read_with(cx, |app, _| {
             assert_eq!(app.shell.side_panel, PanelMode::Icons);
         });
-        cx.simulate_keystrokes(destination_key(Destination::Tasks));
-        cx.simulate_keystrokes(SIDE_PANEL_KEY);
+        cx.simulate_keystrokes(&destination_key(Destination::Tasks));
+        cx.simulate_keystrokes(&platform_keys("alt-cmd-b"));
         view.read_with(cx, |app, _| {
             assert_eq!(app.shell.side_panel, PanelMode::Icons, "unchanged");
             assert_eq!(app.toast.as_deref(), Some("This screen has no side panel"));
@@ -439,8 +471,8 @@ mod tests {
         view.read_with(cx, |app, _| assert!(!app.switcher_open));
 
         view.update(cx, |app, cx| app.pick_project(1, cx));
-        cx.simulate_keystrokes(SIDEBAR_KEY);
-        cx.simulate_keystrokes(destination_key(Destination::Usage));
+        cx.simulate_keystrokes(&platform_keys("cmd-b"));
+        cx.simulate_keystrokes(&destination_key(Destination::Usage));
         view.read_with(cx, |app, _| {
             assert_eq!(app.current_project().map(|p| p.name.as_str()), Some("Blog"));
             assert_eq!(app.breadcrumb(), Destination::Usage.subtitle(Some("Blog")));

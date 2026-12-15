@@ -155,9 +155,10 @@ fn counts(c: &Connection) -> Result<m::Counts> {
 /// Every row of a setup table as JSON.
 fn list(conn: &Connection, table: &str) -> Result<Value> {
     use tako_db::repo::{
-        agent::Agent, cli_adapter::CliAdapter, project::Project,
+        agent::Agent, cli_adapter::CliAdapter, keybinding::Keybinding, project::Project,
         project_role_default::ProjectRoleDefault, prompt_template::PromptTemplate,
-        setting::Setting, theme::Theme, work_mode::WorkMode, workspace::Workspace,
+        session::AgentSession, setting::Setting, task::Task, theme::Theme, work_mode::WorkMode,
+        workspace::Workspace,
     };
     fn all<T: Row>(conn: &Connection) -> Result<Value> {
         Ok(Value::Array(
@@ -174,6 +175,11 @@ fn list(conn: &Connection, table: &str) -> Result<Value> {
         "work_mode" => all::<WorkMode>(conn),
         "cli_adapter" => all::<CliAdapter>(conn),
         "theme" => all::<Theme>(conn),
+        "keybinding" => all::<Keybinding>(conn),
+        // Read by the app's command palette until the task and session screens get their own
+        // queries (phase 7).
+        "task" => all::<Task>(conn),
+        "session" => all::<AgentSession>(conn),
         other => bail!("no setup table {other:?}"),
     }
 }
