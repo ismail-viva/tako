@@ -41,7 +41,8 @@ pub struct IdParams {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ListParams {
-    /// `project`, `workspace`, `agent`, `project_role_default`, `prompt_template` or `setting`.
+    /// `project`, `workspace`, `agent`, `project_role_default`, `prompt_template`, `setting`,
+    /// `work_mode`, `cli_adapter` or `theme`.
     pub table: String,
 }
 

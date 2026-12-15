@@ -2,11 +2,22 @@
 //! running.
 //!
 //! `tako-app --first-frame` prints the time to the first frame and quits (the cold-start
-//! check); `--version` prints the version.
+//! check); `--gallery` opens the hidden component gallery; `--version` prints the version.
 
 mod app;
+#[allow(
+    dead_code,
+    reason = "the kit's API is for the screens from step 6.3 on"
+)]
+mod components;
 mod connection;
+mod gallery;
 mod store;
+#[allow(
+    dead_code,
+    reason = "the theme API is for the screens from step 6.3 on"
+)]
+mod theme;
 
 use std::time::Instant;
 
@@ -25,6 +36,10 @@ fn main() {
                 return;
             }
             "--first-frame" => first_frame = true,
+            "--gallery" => {
+                gallery::run();
+                return;
+            }
             other => {
                 eprintln!("tako-app: unknown argument {other:?}");
                 std::process::exit(2);

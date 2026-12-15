@@ -1,0 +1,159 @@
+//! Buttons: plain (the design's `.btn`), primary (accent fill), secondary (raised with a line)
+//! and danger.
+
+use std::sync::Arc;
+
+use gpui::{
+    App, ClickEvent, ElementId, FontWeight, IntoElement, ParentElement as _, RenderOnce,
+    SharedString, Styled as _, Window, div, prelude::*, px,
+};
+
+use super::{hsla, wash};
+use crate::theme::Theme;
+
+/// How a button looks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ButtonKind {
+    /// Text only; washes on hover (toolbar and inline actions).
+    Plain,
+    /// The one main action: accent fill, white text.
+    Primary,
+    /// A second action: raised fill with a line.
+    Secondary,
+    /// Destroys something: red text on a red wash.
+    Danger,
+}
+
+type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+
+/// A push button.
+#[derive(IntoElement)]
+pub(crate) struct Button {
+    theme: Arc<Theme>,
+    id: ElementId,
+    label: SharedString,
+    kind: ButtonKind,
+    disabled: bool,
+    shortcut: Option<SharedString>,
+    on_click: Option<OnClick>,
+}
+
+impl Button {
+    /// A plain button.
+    pub(crate) fn new(
+        theme: &Arc<Theme>,
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+    ) -> Self {
+        Self {
+            theme: Arc::clone(theme),
+            id: id.into(),
+            label: label.into(),
+            kind: ButtonKind::Plain,
+            disabled: false,
+            shortcut: None,
+            on_click: None,
+        }
+    }
+
+    /// Sets the look.
+    #[must_use]
+    pub(crate) fn kind(mut self, kind: ButtonKind) -> Self {
+        self.kind = kind;
+        self
+    }
+
+    /// Greys it out and ignores clicks.
+    #[must_use]
+    pub(crate) fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    /// Shows a shortcut keycap after the label.
+    #[must_use]
+    pub(crate) fn shortcut(mut self, keys: impl Into<SharedString>) -> Self {
+        self.shortcut = Some(keys.into());
+        self
+    }
+
+    /// Runs `f` on click.
+    #[must_use]
+    pub(crate) fn on_click(
+        mut self,
+        f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_click = Some(Box::new(f));
+        self
+    }
+}
+
+impl RenderOnce for Button {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let t = &self.theme;
+        let c = &t.c;
+        let kind = self.kind;
+        let (bg, fg, border, hover) = match kind {
+            ButtonKind::Plain => (None, c.fg, None, hsla(c.hover)),
+            ButtonKind::Primary => (Some(hsla(c.accent)), white(), None, hsla(c.accent)),
+            ButtonKind::Secondary => (
+                Some(hsla(c.raised2)),
+                c.fg,
+                Some(hsla(c.line2)),
+                hsla(c.sel),
+            ),
+            ButtonKind::Danger => (Some(wash(c.red, 0.15)), c.red, None, wash(c.red, 0.24)),
+        };
+        let mut el = div()
+            .id(self.id)
+            .flex()
+            .flex_row()
+            .flex_none()
+            .items_center()
+            .gap(px(6.0))
+            .px(px(10.0))
+            .h(px(26.0))
+            .rounded(px(t.radii.control - 1.0))
+            .text_size(px(t.sizes.ui))
+            .font_weight(if kind == ButtonKind::Plain {
+                FontWeight::NORMAL
+            } else {
+                FontWeight::MEDIUM
+            })
+            .text_color(hsla(fg))
+            .child(self.label);
+        if let Some(bg) = bg {
+            el = el.bg(bg);
+        }
+        if let Some(b) = border {
+            el = el.border_1().border_color(b);
+        }
+        if let Some(keys) = self.shortcut {
+            el = el.child(super::badge::Kbd::new(t, keys));
+        }
+        if self.disabled {
+            return el.opacity(0.45);
+        }
+        el = el.hover(move |s| {
+            if kind == ButtonKind::Primary {
+                s.opacity(0.88)
+            } else {
+                s.bg(hover)
+            }
+        });
+        if let Some(f) = self.on_click {
+            el = el.on_click(f);
+        }
+        el
+    }
+}
+
+/// White text on the accent (the design's `#fff`).
+fn white() -> gpui::Rgba {
+    gpui::Rgba {
+        r: 1.0,
+        g: 1.0,
+        b: 1.0,
+        a: 1.0,
+    }
+}

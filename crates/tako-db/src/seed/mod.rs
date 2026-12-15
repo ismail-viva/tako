@@ -96,7 +96,28 @@ type Shipped = (&'static str, &'static str, u64);
 /// Every built-in row an earlier release shipped and a later seed file changed. When you change
 /// a seeded row, add the old row's entry here, so installs that never edited it get the new
 /// version at their next start; a row the user edited matches no shipped version and is kept.
-const SUPERSEDED: &[Shipped] = &[];
+const SUPERSEDED: &[Shipped] = &[
+    // Step 6.2: text colours raised to WCAG AA contrast (the app's contrast check).
+    ("theme", "tako-dark", 7300177041877345172),
+    ("theme", "tako-light", 7543190704146637298),
+    ("theme", "tokyo-night", 12689715809325023719),
+    ("theme", "tokyo-storm", 15321848276021889861),
+    ("theme", "tokyo-day", 11100829949489995900),
+    ("theme", "catppuccin-mocha", 16172092203852233456),
+    ("theme", "catppuccin-macchiato", 18202323532321339216),
+    ("theme", "catppuccin-latte", 11964981685441450299),
+    ("theme", "dracula", 4722020976025275930),
+    ("theme", "nord", 2152014363773811609),
+    ("theme", "gruvbox-dark", 10574252510819556224),
+    ("theme", "gruvbox-light", 17593848005196715808),
+    ("theme", "one-dark", 15226217722756443385),
+    ("theme", "rose-pine", 3319085449012675118),
+    ("theme", "kanagawa", 5716491981993267563),
+    ("theme", "solarized-dark", 9900609946757859047),
+    ("theme", "solarized-light", 5785452501287297470),
+    ("theme", "github-dark", 16054277751769766427),
+    ("theme", "github-light", 12939683336706996660),
+];
 
 /// A stable hash of a row's column values (FNV-1a over a tagged encoding).
 fn shipped_hash<T: repo::Row>(row: &T) -> u64 {

@@ -84,6 +84,8 @@ fn run(exit_on_stdin_close: bool) -> Result<()> {
     let paths = Paths::detect()?;
     paths.create()?;
     let _lock = lifecycle::acquire_lock(&paths.lock(), &paths.pid())?;
+    // A fresh start: the app may connect again.
+    let _absent = std::fs::remove_file(paths.stopped_marker());
     let _log_guard = init_logs(&paths)?;
 
     let conn = tako_db::open(&paths.db()).context("opening the database")?;
@@ -228,6 +230,11 @@ fn run(exit_on_stdin_close: bool) -> Result<()> {
                 }
             }
         };
+        // Written before the socket closes, so a client that sees the drop finds it and knows
+        // the stop was deliberate (not a crash) and leaves takod stopped.
+        if let Err(e) = std::fs::write(paths.stopped_marker(), reason) {
+            warn!("can't write the stopped marker: {e}");
+        }
         server.abort();
         reactors.abort();
         notes.abort();

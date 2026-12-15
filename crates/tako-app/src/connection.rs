@@ -2,10 +2,14 @@
 //! starts takod if it isn't running), subscribes to the activity topic, reads the dashboard
 //! counts, and reports everything as [`Update`]s on a channel the window reads.
 //!
-//! When the connection drops (takod killed, restarted or stopped) the thread reconnects,
-//! starting takod again, with a short back-off between failed tries. It ends once the window
-//! side drops the receiver.
+//! When the connection drops because takod crashed or was killed, the thread reconnects,
+//! starting takod again, with a short back-off between failed tries. When takod was stopped on
+//! purpose (`tako daemon stop`, which leaves a marker file) it stays stopped: the thread waits
+//! until takod is started some other way or the user asks the app to start it
+//! ([`Control::start`]). It ends once the window side drops the receiver.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
@@ -14,9 +18,12 @@ use tako_client::launch::Launcher;
 use tako_client::paths::Paths;
 use tako_client::{Client, ClientError};
 use tako_proto::methods::{ActivityFilter, Subscribe, SubscribeParams, topics};
-use tako_proto::setup::{Counts, DashboardCounts};
+use tako_proto::setup::{
+    Counts, DashboardCounts, ListParams, SettingGet, SettingGetParams, SetupList,
+};
 
-use crate::store::{Update, affects_counts};
+use crate::store::{Look, Update, affects_counts};
+use crate::theme::Choice;
 
 /// The name the app gives in its hello.
 pub(crate) const CLIENT: &str = concat!("tako-app ", env!("CARGO_PKG_VERSION"));
@@ -24,6 +31,22 @@ pub(crate) const CLIENT: &str = concat!("tako-app ", env!("CARGO_PKG_VERSION"));
 /// Waits between failed tries: the first retry is immediate (a killed daemon is restarted at
 /// once), then it backs off.
 const BACKOFF_MS: &[u64] = &[0, 250, 500, 1000, 2000];
+
+/// How often a stopped takod is checked for (started from the CLI, or asked for).
+const STOPPED_POLL: Duration = Duration::from_millis(300);
+
+/// The window side's handle on the connection thread.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Control {
+    start: Arc<AtomicBool>,
+}
+
+impl Control {
+    /// Asks the thread to start takod after a manual stop.
+    pub(crate) fn start(&self) {
+        self.start.store(true, Ordering::SeqCst);
+    }
+}
 
 /// Starts the connection thread; its updates arrive on the returned receiver.
 ///
@@ -33,15 +56,17 @@ const BACKOFF_MS: &[u64] = &[0, 250, 500, 1000, 2000];
 pub(crate) fn spawn(
     paths: Paths,
     launcher: Launcher,
-) -> std::io::Result<UnboundedReceiver<Update>> {
+) -> std::io::Result<(UnboundedReceiver<Update>, Control)> {
     let (tx, rx) = unbounded();
+    let control = Control::default();
+    let thread_control = control.clone();
     std::thread::Builder::new()
         .name("tako-connection".into())
-        .spawn(move || run(&paths, &launcher, &tx))?;
-    Ok(rx)
+        .spawn(move || run(&paths, &launcher, &tx, &thread_control))?;
+    Ok((rx, control))
 }
 
-fn run(paths: &Paths, launcher: &Launcher, tx: &UnboundedSender<Update>) {
+fn run(paths: &Paths, launcher: &Launcher, tx: &UnboundedSender<Update>, control: &Control) {
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -63,6 +88,18 @@ fn run(paths: &Paths, launcher: &Launcher, tx: &UnboundedSender<Update>) {
             let (was_live, error) = session(paths, launcher, tx).await;
             if was_live {
                 failures = 0;
+                // takod writes the marker before it closes its socket, so it is there by now
+                // when the stop was on purpose; a crash or a kill leaves none.
+                if paths.stopped_marker().exists() {
+                    tracing::info!("takod was stopped; leaving it stopped");
+                    if tx.unbounded_send(Update::Stopped).is_err() {
+                        return;
+                    }
+                    if !wait_while_stopped(paths, tx, control).await {
+                        return;
+                    }
+                    continue;
+                }
             }
             tracing::info!(%error, "takod connection lost");
             if tx.unbounded_send(Update::Disconnected { error }).is_err() {
@@ -73,6 +110,25 @@ fn run(paths: &Paths, launcher: &Launcher, tx: &UnboundedSender<Update>) {
             tokio::time::sleep(Duration::from_millis(wait)).await;
         }
     });
+}
+
+/// Waits until takod was started elsewhere (its marker is gone) or the user asked for a start;
+/// false once the window has gone.
+async fn wait_while_stopped(
+    paths: &Paths,
+    tx: &UnboundedSender<Update>,
+    control: &Control,
+) -> bool {
+    control.start.store(false, Ordering::SeqCst);
+    loop {
+        if tx.is_closed() {
+            return false;
+        }
+        if control.start.swap(false, Ordering::SeqCst) || !paths.stopped_marker().exists() {
+            return true;
+        }
+        tokio::time::sleep(STOPPED_POLL).await;
+    }
 }
 
 /// One connection, until it fails: whether it got live, and why it ended.
@@ -106,11 +162,17 @@ async fn session(
     if tx.unbounded_send(connected).is_err() {
         return (true, "the window closed".into());
     }
+    if !send_look(&mut client, tx).await {
+        return (true, "the window closed".into());
+    }
     loop {
         let event = match client.next_event().await {
             Ok(e) => e,
             Err(e) => return (true, e.to_string()),
         };
+        if changes_look(&event.data) && !send_look(&mut client, tx).await {
+            return (true, "the window closed".into());
+        }
         if !needs_recount(&event.data) {
             continue;
         }
@@ -123,6 +185,59 @@ async fn session(
             Err(e) => return (true, e.to_string()),
         }
     }
+}
+
+/// Reads the theme rows and settings and sends them; false once the window has gone. A read
+/// that fails keeps the look the app already has (the built-in themes at first).
+async fn send_look(client: &mut Client, tx: &UnboundedSender<Update>) -> bool {
+    match read_look(client).await {
+        Ok(look) => tx.unbounded_send(Update::Look(look)).is_ok(),
+        Err(e) => {
+            tracing::warn!(%e, "can't read the theme settings");
+            true
+        }
+    }
+}
+
+async fn read_look(client: &mut Client) -> Result<Look, ClientError> {
+    let themes = client
+        .call::<SetupList>(&ListParams {
+            table: "theme".into(),
+        })
+        .await?;
+    let mut choice = Choice::default();
+    for (key, slot) in [
+        ("ui.theme", &mut choice.theme),
+        ("ui.theme_light", &mut choice.theme_light),
+        ("ui.theme_dark", &mut choice.theme_dark),
+    ] {
+        if let Some(v) = setting(client, key).await?.as_str() {
+            v.clone_into(slot);
+        }
+    }
+    if let Some(v) = setting(client, "ui.follow_system").await?.as_bool() {
+        choice.follow_system = v;
+    }
+    Ok(Look { themes, choice })
+}
+
+async fn setting(client: &mut Client, key: &str) -> Result<Value, ClientError> {
+    Ok(client
+        .call::<SettingGet>(&SettingGetParams {
+            key: key.into(),
+            ..Default::default()
+        })
+        .await?
+        .value)
+}
+
+/// Whether an activity event can change the theme: a setting or a theme row changed.
+fn changes_look(data: &Value) -> bool {
+    data.get("lagged").is_some()
+        || matches!(
+            data.get("entity_type").and_then(Value::as_str),
+            Some("setting" | "theme")
+        )
 }
 
 async fn read_counts(client: &mut Client) -> Result<Counts, ClientError> {
@@ -159,6 +274,8 @@ mod tests {
         assert!(needs_recount(&json!({"lagged": 4})));
         assert!(!needs_recount(&json!({"entity_type": "message"})));
         assert!(!needs_recount(&json!({})));
+        assert!(changes_look(&json!({"entity_type": "setting"})));
+        assert!(!changes_look(&json!({"entity_type": "task"})));
     }
 
     /// takod, built by cargo (a no-op when it's fresh); cargo names the binary, wherever the
@@ -279,10 +396,17 @@ mod tests {
             takod: takod(),
             home: Some(home.path().to_path_buf()),
         };
-        let mut rx = spawn(paths.clone(), launcher).unwrap();
+        let (mut rx, _control) = spawn(paths.clone(), launcher).unwrap();
 
         let first = until_connected(&mut rx);
         assert_eq!(first.total_tasks(), 0);
+        loop {
+            if let Update::Look(look) = next(&mut rx, 20) {
+                assert!(look.themes.len() >= 19, "the seeded themes");
+                assert_eq!(look.choice, Choice::default());
+                break;
+            }
+        }
 
         let project = create_project(&paths);
         create_task(&paths, &project);
@@ -300,14 +424,68 @@ mod tests {
         let old_pid = std::fs::read_to_string(paths.pid()).unwrap();
         stop(&paths);
         loop {
-            if let Update::Disconnected { .. } = next(&mut rx, 20) {
-                break;
+            match next(&mut rx, 20) {
+                Update::Disconnected { .. } => break,
+                Update::Stopped => panic!("a kill is a crash, not a manual stop"),
+                _ => {}
             }
         }
         let back = until_connected(&mut rx);
         assert!(back.total_tasks() >= 1, "data survives the restart");
         let new_pid = std::fs::read_to_string(paths.pid()).unwrap();
         assert_ne!(old_pid.trim(), new_pid.trim(), "takod was started again");
+
+        drop(rx);
+        stop(&paths);
+    }
+
+    /// `tako daemon stop` leaves takod stopped: the app shows it stopped and starts nothing
+    /// until asked, then starts it.
+    #[test]
+    fn a_manual_stop_stays_stopped_until_the_user_starts_takod() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = Paths::under(home.path());
+        let launcher = Launcher {
+            takod: takod(),
+            home: Some(home.path().to_path_buf()),
+        };
+        let (mut rx, control) = spawn(paths.clone(), launcher).unwrap();
+        until_connected(&mut rx);
+
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let (mut c, _) = Client::connect(&paths.socket, &user_hello(&paths, "test"))
+                    .await
+                    .unwrap();
+                c.call::<tako_proto::setup::DaemonStop>(&()).await.unwrap();
+            });
+        loop {
+            match next(&mut rx, 20) {
+                Update::Stopped => break,
+                Update::Connected { .. } => panic!("takod was started again"),
+                _ => {}
+            }
+        }
+        assert!(paths.stopped_marker().exists());
+        // Nothing restarts it while it is left alone.
+        std::thread::sleep(Duration::from_millis(1500));
+        while let Ok(u) = rx.try_recv() {
+            assert!(
+                !matches!(u, Update::Connected { .. } | Update::Connecting),
+                "takod was started again: {u:?}"
+            );
+        }
+        assert!(paths.stopped_marker().exists(), "takod is still stopped");
+
+        control.start();
+        until_connected(&mut rx);
+        assert!(
+            !paths.stopped_marker().exists(),
+            "a start clears the marker"
+        );
 
         drop(rx);
         stop(&paths);

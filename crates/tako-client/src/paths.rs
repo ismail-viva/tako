@@ -116,6 +116,14 @@ impl Paths {
         self.data_dir.join("takod.lock")
     }
 
+    /// Written by takod when it stops cleanly (`tako daemon stop` or a stop signal) and removed
+    /// when it starts, so the app can tell a deliberate stop from a crash and leave takod
+    /// stopped.
+    #[must_use]
+    pub fn stopped_marker(&self) -> PathBuf {
+        self.data_dir.join("takod.stopped")
+    }
+
     /// The running daemon's pid, for "already running" messages.
     #[must_use]
     pub fn pid(&self) -> PathBuf {

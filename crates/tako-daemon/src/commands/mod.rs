@@ -157,7 +157,7 @@ fn list(conn: &Connection, table: &str) -> Result<Value> {
     use tako_db::repo::{
         agent::Agent, cli_adapter::CliAdapter, project::Project,
         project_role_default::ProjectRoleDefault, prompt_template::PromptTemplate,
-        setting::Setting, work_mode::WorkMode, workspace::Workspace,
+        setting::Setting, theme::Theme, work_mode::WorkMode, workspace::Workspace,
     };
     fn all<T: Row>(conn: &Connection) -> Result<Value> {
         Ok(Value::Array(
@@ -173,6 +173,7 @@ fn list(conn: &Connection, table: &str) -> Result<Value> {
         "setting" => all::<Setting>(conn),
         "work_mode" => all::<WorkMode>(conn),
         "cli_adapter" => all::<CliAdapter>(conn),
+        "theme" => all::<Theme>(conn),
         other => bail!("no setup table {other:?}"),
     }
 }

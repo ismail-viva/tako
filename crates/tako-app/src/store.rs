@@ -3,7 +3,10 @@
 //! The connection ([`crate::connection`]) turns the daemon's answers and events into
 //! [`Update`]s; the reducer is pure, so its rules are tested without a window or a daemon.
 
+use serde_json::Value;
 use tako_proto::setup::Counts;
+
+use crate::theme::Choice;
 
 /// The link to takod, as the views show it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,6 +25,18 @@ pub(crate) enum Link {
         /// Why the last try failed.
         error: String,
     },
+    /// takod was stopped on purpose (`tako daemon stop`); the app leaves it stopped until the
+    /// user starts it.
+    Stopped,
+}
+
+/// The theme rows and the settings that pick one, as read from takod.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Look {
+    /// `theme` table rows.
+    pub(crate) themes: Vec<Value>,
+    /// The `ui.theme*` settings.
+    pub(crate) choice: Choice,
 }
 
 /// What the connection reports.
@@ -43,6 +58,10 @@ pub(crate) enum Update {
         /// Why.
         error: String,
     },
+    /// The live connection ended because takod was stopped on purpose.
+    Stopped,
+    /// Fresh theme rows and theme settings.
+    Look(Look),
 }
 
 /// The main area's state: what a screen shows instead of, or with, its content.
@@ -52,6 +71,8 @@ pub(crate) enum Screen<'a> {
     Loading,
     /// Nothing loaded and the daemon can't be reached.
     Error(&'a str),
+    /// Nothing loaded and takod was stopped on purpose.
+    Stopped,
     /// Loaded, and there is nothing yet (no projects and no tasks).
     Empty,
     /// Loaded counts (possibly stale while reconnecting: see [`Store::banner`]).
@@ -67,6 +88,8 @@ pub(crate) struct Store {
     pub(crate) counts: Option<Counts>,
     /// How many times the connection came back after dropping.
     pub(crate) reconnects: u32,
+    /// Theme rows and settings from takod, once read.
+    pub(crate) look: Option<Look>,
 }
 
 impl Default for Store {
@@ -75,6 +98,7 @@ impl Default for Store {
             link: Link::Connecting,
             counts: None,
             reconnects: 0,
+            look: None,
         }
     }
 }
@@ -87,7 +111,9 @@ impl Store {
             Update::Connecting => {
                 // A retry keeps showing Reconnecting (with its attempt count); only the first
                 // try shows Connecting.
-                if self.counts.is_none() && !matches!(self.link, Link::Reconnecting { .. }) {
+                if self.counts.is_none()
+                    && !matches!(self.link, Link::Reconnecting { .. } | Link::Stopped)
+                {
                     self.link = Link::Connecting;
                 }
             }
@@ -95,7 +121,9 @@ impl Store {
                 daemon_version,
                 counts,
             } => {
-                if matches!(self.link, Link::Reconnecting { .. }) && self.counts.is_some() {
+                if matches!(self.link, Link::Reconnecting { .. } | Link::Stopped)
+                    && self.counts.is_some()
+                {
                     self.reconnects += 1;
                 }
                 self.link = Link::Live { daemon_version };
@@ -115,6 +143,8 @@ impl Store {
                 };
                 self.link = Link::Reconnecting { attempt, error };
             }
+            Update::Stopped => self.link = Link::Stopped,
+            Update::Look(look) => self.look = Some(look),
         }
         *self != before
     }
@@ -126,6 +156,7 @@ impl Store {
             (Some(c), _) if c.projects == 0 && c.total_tasks() == 0 => Screen::Empty,
             (Some(c), _) => Screen::Counts(c),
             (None, Link::Reconnecting { error, .. }) => Screen::Error(error),
+            (None, Link::Stopped) => Screen::Stopped,
             (None, _) => Screen::Loading,
         }
     }
@@ -137,6 +168,9 @@ impl Store {
             (Link::Reconnecting { attempt, .. }, Some(_)) => Some(format!(
                 "Lost the connection to takod. Reconnecting (try {attempt})…"
             )),
+            (Link::Stopped, Some(_)) => {
+                Some("takod is stopped. These counts may be out of date.".into())
+            }
             _ => None,
         }
     }
@@ -230,6 +264,38 @@ mod tests {
         assert_eq!(store.banner(), None);
         assert_eq!(store.screen(), Screen::Counts(&fresh));
         assert_eq!(store.reconnects, 1);
+    }
+
+    #[test]
+    fn a_manual_stop_stays_stopped_until_takod_is_back() {
+        let mut store = Store::default();
+        store.apply(connected(counts(1, &[("backlog", 1)], 3)));
+        assert!(store.apply(Update::Stopped));
+        assert_eq!(store.link, Link::Stopped);
+        assert!(store.banner().is_some_and(|b| b.contains("stopped")));
+        assert!(matches!(store.screen(), Screen::Counts(_)));
+        // A start shows Connecting only through the link it ends in.
+        store.apply(Update::Connecting);
+        assert_eq!(store.link, Link::Stopped);
+        store.apply(connected(counts(1, &[("backlog", 1)], 4)));
+        assert!(matches!(store.link, Link::Live { .. }));
+        assert_eq!(store.banner(), None);
+
+        let mut cold = Store::default();
+        cold.apply(Update::Stopped);
+        assert_eq!(cold.screen(), Screen::Stopped);
+    }
+
+    #[test]
+    fn look_is_kept() {
+        let mut store = Store::default();
+        let look = Look {
+            themes: vec![serde_json::json!({"name": "x"})],
+            choice: Choice::default(),
+        };
+        assert!(store.apply(Update::Look(look.clone())));
+        assert!(!store.apply(Update::Look(look.clone())));
+        assert_eq!(store.look, Some(look));
     }
 
     #[test]

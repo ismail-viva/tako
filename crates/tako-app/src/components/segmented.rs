@@ -1,0 +1,90 @@
+//! A segmented control (the design's `.seg`): one choice of a few, the chosen one lifted.
+
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui::{
+    App, ElementId, IntoElement, ParentElement as _, RenderOnce, SharedString, Styled as _, Window,
+    div, prelude::*, px,
+};
+
+use super::hsla;
+use crate::theme::Theme;
+
+type OnSelect = Rc<dyn Fn(usize, &mut Window, &mut App) + 'static>;
+
+/// A row of options; the caller keeps which one is selected.
+#[derive(IntoElement)]
+pub(crate) struct Segmented {
+    theme: Arc<Theme>,
+    id: ElementId,
+    options: Vec<SharedString>,
+    selected: usize,
+    on_select: Option<OnSelect>,
+}
+
+impl Segmented {
+    /// `options`, with `selected` chosen.
+    pub(crate) fn new(
+        theme: &Arc<Theme>,
+        id: impl Into<ElementId>,
+        options: impl IntoIterator<Item = impl Into<SharedString>>,
+        selected: usize,
+    ) -> Self {
+        Self {
+            theme: Arc::clone(theme),
+            id: id.into(),
+            options: options.into_iter().map(Into::into).collect(),
+            selected,
+            on_select: None,
+        }
+    }
+
+    /// Called with the option's index on click.
+    #[must_use]
+    pub(crate) fn on_select(mut self, f: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
+        self.on_select = Some(Rc::new(f));
+        self
+    }
+}
+
+impl RenderOnce for Segmented {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let t = &self.theme;
+        let c = &t.c;
+        let options = self.options.into_iter().enumerate().map(|(i, label)| {
+            let on = i == self.selected;
+            let mut seg = div()
+                .id(i)
+                .flex()
+                .items_center()
+                .h(px(22.0))
+                .px(px(10.0))
+                .rounded(px(5.0))
+                .text_size(px(12.0))
+                .text_color(hsla(if on { c.fg } else { c.fg2 }))
+                .child(label);
+            if on {
+                seg = seg.bg(hsla(c.content)).shadow_sm();
+            } else {
+                seg = seg.hover(|s| s.text_color(hsla(c.fg)));
+            }
+            if let Some(f) = self.on_select.clone() {
+                seg = seg.on_click(move |_, w, cx| f(i, w, cx));
+            }
+            seg
+        });
+        div()
+            .id(self.id)
+            .flex()
+            .flex_row()
+            .flex_none()
+            .p(px(2.0))
+            .gap(px(2.0))
+            .rounded(px(t.radii.control))
+            .bg(hsla(c.raised2))
+            .border_1()
+            .border_color(hsla(c.line2))
+            .children(options)
+    }
+}
