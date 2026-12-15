@@ -708,8 +708,9 @@ mod tests {
 
     use super::*;
 
+    // A fixed time, so the same n always gives the same id (now() can tick between calls).
     fn id(n: u128) -> CheckRunId {
-        CheckRunId::from_parts(now(), n)
+        CheckRunId::from_parts(tako_core::time::UnixMs::from_millis(1_700_000_000_000), n)
     }
 
     fn facts(status: TaskStatus) -> Facts {
