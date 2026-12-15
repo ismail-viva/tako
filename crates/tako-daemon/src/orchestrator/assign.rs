@@ -362,7 +362,9 @@ fn planning_session(conn: &Connection, t: &Planned) -> Result<Option<NewSession>
         agent_id: best.agent,
         task_id: Some(t.id),
         task_workspace_id: None,
-        handle: format!("{}@{}", agent.data.code_name, t.key),
+        // `.plan`: the planner's intake session for this task keeps `code@KEY` (it stays live
+        // as completed), and live handles are unique.
+        handle: format!("{}@{}.plan", agent.data.code_name, t.key),
         worktree_mode: WorktreeMode::Shared,
         worktree_path: path,
         branch,

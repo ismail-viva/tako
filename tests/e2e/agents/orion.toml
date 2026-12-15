@@ -1,0 +1,17 @@
+# Orion, fe developer, first start: crashes as soon as it gets its prompt.
+[agent]
+idle_prompt = "\n> "
+
+[[step]]
+action = "session_id"
+
+[[step]]
+action = "idle"
+
+[[step]]
+action = "wait_input"
+timeout_ms = 120000
+
+[[step]]
+action = "crash"
+message = "panic: out of tokens"

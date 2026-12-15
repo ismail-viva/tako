@@ -1,0 +1,89 @@
+# Vega, tester (first start and every resume): fails the empty-report criterion in iteration 1
+# and passes in iteration 2. Waits for Tako's testing notes.
+[agent]
+idle_prompt = "\n> "
+
+[[step]]
+action = "session_id"
+
+[[step]]
+action = "label"
+name = "read"
+
+[[step]]
+action = "idle"
+
+[[step]]
+action = "wait_input"
+timeout_ms = 150000
+
+[[step]]
+action = "goto"
+to = "first"
+if_input_contains = "is in testing (iteration 1)"
+
+[[step]]
+action = "goto"
+to = "second"
+if_input_contains = "is in testing (iteration 2)"
+
+[[step]]
+action = "goto"
+to = "read"
+
+[[step]]
+action = "label"
+name = "first"
+
+[[step]]
+action = "run"
+argv = ["$TAKO", "work", "start", "w3"]
+expect_code = 0
+
+[[step]]
+action = "run"
+argv = ["$TAKO", "work", "done", "w3", "Ran the tests; the empty report fails"]
+expect_code = 0
+
+[[step]]
+action = "run"
+argv = [
+    "$TAKO", "check", "fail", "--kind", "test", "The empty report has no header row",
+    "--criteria-file", "$DIR/criteria-fail.json", "--details-file", "$DIR/fail-details.md",
+]
+expect_code = 0
+
+[[step]]
+action = "goto"
+to = "read"
+
+[[step]]
+action = "label"
+name = "second"
+
+[[step]]
+action = "run"
+argv = ["$TAKO", "work", "start", "w6"]
+expect_code = 0
+
+[[step]]
+action = "run"
+argv = ["$TAKO", "work", "done", "w6", "Ran the tests again; all pass"]
+expect_code = 0
+
+[[step]]
+action = "run"
+argv = [
+    "$TAKO", "check", "pass", "--kind", "test", "Every acceptance criterion passes",
+    "--criteria-file", "$DIR/criteria-pass.json",
+]
+expect_code = 0
+
+[[step]]
+action = "run"
+argv = ["$TAKO", "done", "Tests pass."]
+expect_code = 0
+
+[[step]]
+action = "exit"
+code = 0

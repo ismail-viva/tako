@@ -111,6 +111,19 @@ impl Served {
         let key = self.queued(title, 1, 100);
         self.queue_with(repo, false, DEVELOPER);
         self.wait_status(&key, TaskStatus::InProgress).await;
+        // The sessions open just after the task moves; wait for kai's, which hears the notes.
+        let deadline = Instant::now() + scaled(WAIT) * 4;
+        while self
+            .qa_rows(
+                "SELECT s.id FROM agent_session s JOIN task t ON t.id = s.task_id
+                 WHERE t.key = ?1 AND s.assignment_id IS NOT NULL",
+                &key,
+            )
+            .is_empty()
+        {
+            assert!(Instant::now() < deadline, "no session for {key}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
         key
     }
 }
