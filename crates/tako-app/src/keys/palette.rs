@@ -43,12 +43,13 @@ pub(crate) struct PaletteState {
     pub(crate) selected: usize,
 }
 
-/// Every row, in order: commands, then tasks, sessions and agents.
+/// Every row, in order: commands (global ones and those of the screen's `context`), then
+/// tasks, sessions and agents.
 #[must_use]
-pub(crate) fn items(map: &Keymap, finder: &Finder) -> Vec<Item> {
+pub(crate) fn items(map: &Keymap, finder: &Finder, context: Option<&str>) -> Vec<Item> {
     let mut out: Vec<Item> = COMMANDS
         .iter()
-        .filter(|c| c.context == "global")
+        .filter(|c| c.context == "global" || Some(c.context) == context)
         .map(|c| Item {
             group: c.group,
             label: c.title.to_owned(),
@@ -126,10 +127,12 @@ mod tests {
     #[test]
     fn every_registered_command_has_a_palette_entry() {
         let map = Keymap::builtin("vim");
-        let all = items(&map, &Finder::default());
+        let all = items(&map, &Finder::default(), None);
         for c in COMMANDS {
+            let screen = items(&map, &Finder::default(), Some(c.context));
             assert!(
-                all.iter()
+                screen
+                    .iter()
                     .any(|i| i.run == Run::Command(c) && i.label == c.title),
                 "{} has no palette entry",
                 c.id()
@@ -158,7 +161,7 @@ mod tests {
                 hint: "Lead".into(),
             }],
         };
-        let all = items(&Keymap::builtin("vim"), &finder);
+        let all = items(&Keymap::builtin("vim"), &finder, None);
         let first = |q: &str| filter(all.clone(), q).first().map(|i| i.label.clone());
         assert_eq!(first("tasks").as_deref(), Some("Tasks"));
         assert_eq!(first("csv").as_deref(), Some("SHOP-42 Add CSV export"));

@@ -73,6 +73,14 @@ actions!(
         Paste,
         /// Edit › Select All.
         SelectAll,
+        /// The next row in a list (j).
+        ListNext,
+        /// The previous row in a list (k).
+        ListPrev,
+        /// Opens the selected task (Enter).
+        OpenTask,
+        /// Shows only active tasks, or every task again (A).
+        ToggleActiveOnly,
     ]
 );
 

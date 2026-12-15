@@ -4,6 +4,7 @@
 //! command back.
 
 mod agent;
+mod dashboard;
 mod project;
 mod setting;
 mod template;
@@ -82,7 +83,8 @@ pub(crate) fn dispatch(
             run(|c, p| template::duplicate(c, parse::<m::TemplateDuplicate>(p)?))
         }
         m::TemplateReset::NAME => run(|c, p| template::reset(c, parse::<m::TemplateReset>(p)?)),
-        m::DashboardCounts::NAME => run(|c, _| Ok((json!(counts(c)?), vec![]))),
+        m::DashboardCounts::NAME => run(|c, _| Ok((json!(dashboard::counts(c)?), vec![]))),
+        m::DashboardSummary::NAME => run(|c, _| Ok((json!(dashboard::summary(c)?), vec![]))),
         m::ConfigExport::NAME => run(|c, _| Ok((json!(tako_config::toml_io::export(c)?), vec![]))),
         m::ConfigImport::NAME => run(|c, p| config_import(c, parse::<m::ConfigImport>(p)?)),
         _ => Err(anyhow!("no setup method {method}")),
@@ -125,31 +127,6 @@ fn config_import(c: &Connection, p: m::ConfigImportParams) -> Result<(Value, Vec
         data: Some(json!({"diff": diff})),
     };
     Ok((json!({"diff": diff, "written": written}), vec![entry]))
-}
-
-/// The dashboard's counts.
-fn counts(c: &Connection) -> Result<m::Counts> {
-    let one = |sql: &str| -> Result<u64> {
-        let n: i64 = c.query_row(sql, [], |r| r.get(0))?;
-        Ok(u64::try_from(n).unwrap_or(0))
-    };
-    let mut tasks = std::collections::BTreeMap::new();
-    let mut stmt = c.prepare("SELECT status, count(*) FROM task GROUP BY status")?;
-    let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
-    for row in rows {
-        let (status, n) = row?;
-        tasks.insert(status, u64::try_from(n).unwrap_or(0));
-    }
-    Ok(m::Counts {
-        projects: one("SELECT count(*) FROM project WHERE archived_at IS NULL")?,
-        agents: one("SELECT count(*) FROM agent WHERE status <> 'retired'")?,
-        tasks,
-        live_sessions: one("SELECT count(*) FROM agent_session WHERE closed_at IS NULL")?,
-        pending_approvals: one("SELECT count(*) FROM approval WHERE status = 'pending'")?,
-        seq: c.query_row("SELECT ifnull(max(seq), 0) FROM activity_log", [], |r| {
-            r.get(0)
-        })?,
-    })
 }
 
 /// Every row of a setup table as JSON.

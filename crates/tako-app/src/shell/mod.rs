@@ -2,8 +2,8 @@
 //! the project switcher, a title bar with breadcrumbs, an optional side panel, the native menu
 //! bar and the keys that move between them (⌘1 to ⌘8, ⌘, for Settings, ⌘B and ⌥⌘B).
 //!
-//! Each destination shows a placeholder until its screen is built (phase 7); the Dashboard
-//! shows the live counts.
+//! Each destination shows a placeholder until its screen is built (phase 7); the Dashboard is
+//! built (7.1).
 
 pub(crate) mod actions;
 pub(crate) mod nav;
@@ -24,7 +24,8 @@ use tako_client::paths::Paths;
 use self::actions::{
     About, CloseWindow, CycleSidePanel, CycleSidebar, Dismiss, FocusNext, FocusPrev, GoActivity,
     GoAgents, GoDashboard, GoNeedsYou, GoProjects, GoSessions, GoSettings, GoTasks, GoUsage,
-    Minimize, OpenLeader, OpenPalette, StartDaemon, SwitchProject, Zoom,
+    ListNext, ListPrev, Minimize, OpenLeader, OpenPalette, OpenTask, StartDaemon, SwitchProject,
+    ToggleActiveOnly, Zoom,
 };
 use self::nav::Destination;
 use self::state::PanelMode;
@@ -167,7 +168,10 @@ impl TakoApp {
             );
         let mut root = div()
             .id("tako-app")
-            .key_context("TakoApp")
+            .key_context(match to.key_context() {
+                Some("dashboard") => "TakoApp dashboard",
+                _ => "TakoApp",
+            })
             .track_focus(&self.focus)
             .relative()
             .flex()
@@ -220,6 +224,12 @@ impl TakoApp {
             .on_action(cx.listener(|app, _: &About, _, cx| {
                 app.toast(format!("Tako {}", env!("CARGO_PKG_VERSION")), cx);
             }))
+            .on_action(cx.listener(|app, _: &ListNext, _, cx| app.dashboard_move(1, cx)))
+            .on_action(cx.listener(|app, _: &ListPrev, _, cx| app.dashboard_move(-1, cx)))
+            .on_action(cx.listener(|app, _: &OpenTask, _, cx| app.dashboard_open(cx)))
+            .on_action(cx.listener(|app, _: &ToggleActiveOnly, _, cx| {
+                app.dashboard_toggle_active(cx);
+            }))
             .on_action(|_: &Minimize, window, _| window.minimize_window())
             .on_action(|_: &Zoom, window, _| window.zoom_window())
             .on_action(|_: &CloseWindow, window, _| window.remove_window());
@@ -258,7 +268,11 @@ impl TakoApp {
             .bg(hsla(t.c.win))
             .border_l_1()
             .border_color(hsla(t.c.line))
-            .when(full, |d| {
+            .when(to == Destination::Dashboard, |d| {
+                d.when(full, |d| d.items_start().w(px(330.0)))
+                    .child(self.dashboard_panel(full))
+            })
+            .when(full && to != Destination::Dashboard, |d| {
                 d.items_start()
                     .child(
                         div()
@@ -274,7 +288,9 @@ impl TakoApp {
                             .child("Filled in with the screen."),
                     )
             })
-            .when(!full, |d| d.child(Icon::new(to.icon(), t.c.fg2)))
+            .when(!full && to != Destination::Dashboard, |d| {
+                d.child(Icon::new(to.icon(), t.c.fg2))
+            })
     }
 
     fn switcher(&self, cx: &mut Context<Self>) -> impl IntoElement {

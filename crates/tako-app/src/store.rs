@@ -5,7 +5,7 @@
 
 use crate::keys::bindings::Binding;
 use serde_json::Value;
-use tako_proto::setup::Counts;
+use tako_proto::setup::{Counts, Summary};
 
 use crate::theme::Choice;
 
@@ -67,6 +67,8 @@ pub(crate) enum Update {
     },
     /// Fresh counts, read after an event that changes them.
     Counts(Counts),
+    /// The dashboard's lists, read after any event.
+    Summary(Summary),
     /// A try failed or the live connection dropped.
     Disconnected {
         /// Why.
@@ -141,6 +143,8 @@ pub(crate) struct Store {
     pub(crate) finder: Finder,
     /// The keybinding rows and leader key from takod, once read.
     pub(crate) keys: Option<(Vec<Binding>, String)>,
+    /// The dashboard's lists, once read.
+    pub(crate) summary: Option<Summary>,
 }
 
 impl Default for Store {
@@ -153,6 +157,7 @@ impl Default for Store {
             projects: Vec::new(),
             finder: Finder::default(),
             keys: None,
+            summary: None,
         }
     }
 }
@@ -188,6 +193,12 @@ impl Store {
                 // data; the seq guards against an older read landing after a newer one.
                 if self.counts.as_ref().is_none_or(|c| c.seq <= counts.seq) {
                     self.counts = Some(counts);
+                }
+            }
+            Update::Summary(summary) => {
+                // As for counts: an older read never replaces a newer one.
+                if self.summary.as_ref().is_none_or(|c| c.seq <= summary.seq) {
+                    self.summary = Some(summary);
                 }
             }
             Update::Disconnected { error } => {

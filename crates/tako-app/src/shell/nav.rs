@@ -131,6 +131,15 @@ impl Destination {
         }
     }
 
+    /// The keybinding context of the screen's own keys, once the screen is built.
+    #[must_use]
+    pub(crate) fn key_context(self) -> Option<&'static str> {
+        match self {
+            Self::Dashboard => Some("dashboard"),
+            _ => None,
+        }
+    }
+
     /// Whether the screen has a side panel (⌥⌘B), as in the design.
     #[must_use]
     pub(crate) fn has_side_panel(self) -> bool {

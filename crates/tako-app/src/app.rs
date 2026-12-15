@@ -11,18 +11,15 @@ use futures::channel::mpsc::UnboundedReceiver;
 use std::sync::Arc;
 
 use gpui::{
-    App, AppContext as _, Bounds, Context, FontWeight, IntoElement, ParentElement as _, Pixels,
-    Render, SharedString, Styled as _, Task, TitlebarOptions, Window, WindowBounds, WindowOptions,
-    div, point, prelude::*, px, size,
+    App, AppContext as _, Bounds, Context, IntoElement, ParentElement as _, Pixels, Render,
+    SharedString, Styled as _, Task, TitlebarOptions, Window, WindowBounds, WindowOptions, div,
+    point, prelude::*, px, size,
 };
 use serde::{Deserialize, Serialize};
 use tako_client::launch::Launcher;
 use tako_client::paths::Paths;
-use tako_proto::setup::Counts;
 
-use crate::components::badge::{StatusBadge, status_label};
 use crate::components::button::{Button, ButtonKind};
-use crate::components::card::Card;
 use crate::components::feedback::{Banner, StateView};
 use crate::components::hsla;
 use crate::connection::{self, Control};
@@ -230,6 +227,10 @@ pub(crate) struct TakoApp {
     pub(crate) palette: Option<PaletteState>,
     /// The keys pressed since the leader, while the which-key panel is open.
     pub(crate) leader: Option<Vec<String>>,
+    /// The Dashboard's selected task row.
+    pub(crate) dash_sel: usize,
+    /// The Dashboard shows only active tasks (A).
+    pub(crate) active_only: bool,
     _keys: gpui::Subscription,
 }
 
@@ -329,6 +330,8 @@ impl TakoApp {
             keymap,
             palette: None,
             leader: None,
+            dash_sel: 0,
+            active_only: false,
             _keys: keys,
         }
     }
@@ -414,12 +417,12 @@ impl Render for TakoApp {
                 "Create a project with `tako project create`, then add a task.",
             )
             .into_any_element(),
-            Screen::Counts(counts) => div()
+            Screen::Counts(_) => div()
                 .flex()
                 .flex_col()
                 .size_full()
                 .child(status_line(&t, &self.store.link))
-                .child(counts_view(&t, counts))
+                .child(div().flex_1().min_h_0().child(self.dashboard_view(cx)))
                 .into_any_element(),
         };
         let banner = self.store.banner().map(|text| {
@@ -457,69 +460,11 @@ fn status_line(t: &Theme, link: &Link) -> impl IntoElement {
         .child(text)
 }
 
-fn counts_view(t: &Arc<Theme>, c: &Counts) -> impl IntoElement {
-    let stat = |label: &str, value: u64| {
-        div().min_w(px(150.0)).child(
-            Card::new(t).child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.0))
-                    .child(
-                        div()
-                            .text_size(px(t.sizes.small))
-                            .text_color(hsla(t.c.fg3))
-                            .child(label.to_owned()),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(24.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(value.to_string()),
-                    ),
-            ),
-        )
-    };
-    let by_status = c.tasks.iter().map(|(status, n)| {
-        StatusBadge::new(t, status.clone()).label(format!("{} {n}", status_label(status)))
-    });
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(16.0))
-        .p(px(24.0))
-        .child(
-            div()
-                .text_size(px(18.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child("Dashboard"),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .gap(px(12.0))
-                .child(stat("Needs you", c.pending_approvals))
-                .child(stat("Tasks", c.total_tasks()))
-                .child(stat("Live sessions", c.live_sessions))
-                .child(stat("Projects", c.projects))
-                .child(stat("Agents", c.agents)),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .gap(px(8.0))
-                .children(by_status),
-        )
-}
-
 #[cfg(test)]
 mod tests {
     use futures::channel::mpsc::unbounded;
     use gpui::TestAppContext;
+    use tako_proto::setup::Counts;
 
     use super::*;
 

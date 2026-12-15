@@ -170,7 +170,11 @@ impl TakoApp {
             .as_ref()
             .map(|p| p.query.as_str())
             .unwrap_or("");
-        let mut rows = palette::filter(palette::items(&self.keymap, &self.store.finder), query);
+        let context = self.shell.destination.key_context();
+        let mut rows = palette::filter(
+            palette::items(&self.keymap, &self.store.finder, context),
+            query,
+        );
         rows.truncate(PALETTE_ROWS);
         rows
     }

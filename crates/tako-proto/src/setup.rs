@@ -188,6 +188,138 @@ impl Counts {
     }
 }
 
+/// [`DashboardSummary`]'s answer: what the dashboard lists, read in one transaction so every
+/// number agrees with the others.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Summary {
+    /// The newest activity entry's seq when read; 0 when there is none.
+    pub seq: i64,
+    /// takod's clock when read, Unix milliseconds (ages are counted from it).
+    pub now: i64,
+    /// Every task that isn't cancelled or archived, plus done tasks finished in the last 7 days.
+    pub tasks: Vec<SummaryTask>,
+    /// Approvals waiting for you, newest first.
+    pub approvals: Vec<SummaryApproval>,
+    /// Sessions not closed, newest first.
+    pub sessions: Vec<SummarySession>,
+    /// The newest activity entries, newest first (at most [`SUMMARY_ACTIVITY`]).
+    pub activity: Vec<SummaryActivity>,
+    /// Each project that isn't archived: its task slots.
+    pub slots: Vec<SummarySlots>,
+}
+
+/// How many activity entries [`Summary::activity`] holds at most.
+pub const SUMMARY_ACTIVITY: usize = 12;
+
+/// A task on the dashboard.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SummaryTask {
+    /// Its id.
+    pub id: String,
+    /// Its project.
+    pub project_id: String,
+    /// `SHOP-42`.
+    pub key: String,
+    /// Title.
+    pub title: String,
+    /// Status.
+    pub status: String,
+    /// 0 (highest) to 4.
+    pub priority: u32,
+    /// QA iteration.
+    pub iteration: u32,
+    /// Its workspaces' short codes.
+    pub workspaces: Vec<String>,
+    /// The names of the agents assigned now (lead first).
+    pub agents: Vec<String>,
+    /// Work items done, and in all (cancelled left out).
+    pub items_done: u32,
+    /// Work items in all.
+    pub items_total: u32,
+    /// Approvals on it waiting for you.
+    pub pending: u32,
+    /// When it was queued, Unix ms.
+    pub queued_at: Option<i64>,
+    /// When it finished, Unix ms.
+    pub completed_at: Option<i64>,
+    /// Last change, Unix ms.
+    pub updated_at: i64,
+}
+
+/// An approval waiting for you.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SummaryApproval {
+    /// Its id.
+    pub id: String,
+    /// Its project.
+    pub project_id: String,
+    /// `clarification`, `plan`, `work`, `merge`, `permission`, `blocker`, `failure` or
+    /// `delivered`.
+    pub approval_type: String,
+    /// What it asks.
+    pub title: String,
+    /// The task's key, when it is about one.
+    pub task_key: Option<String>,
+    /// The asking agent's name, when an agent asked.
+    pub from: Option<String>,
+    /// When it was asked, Unix ms.
+    pub created_at: i64,
+}
+
+/// A session that isn't closed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SummarySession {
+    /// Its id.
+    pub id: String,
+    /// Its project.
+    pub project_id: String,
+    /// `nova@SHOP-42.be`.
+    pub handle: String,
+    /// Status.
+    pub status: String,
+    /// The agent's name.
+    pub agent: String,
+    /// The task's title, when it works on one.
+    pub task_title: Option<String>,
+    /// Last change, Unix ms.
+    pub updated_at: i64,
+}
+
+/// An activity entry, with names looked up.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SummaryActivity {
+    /// Its seq.
+    pub seq: i64,
+    /// Its project, when it has one.
+    pub project_id: Option<String>,
+    /// `user`, `agent`, `daemon` or `cli`.
+    pub actor_type: String,
+    /// The agent's name when an agent acted.
+    pub actor: Option<String>,
+    /// e.g. `task.status_changed`.
+    pub action: String,
+    /// e.g. `task`.
+    pub entity_type: String,
+    /// The task's key when the entry is about a task, or a session, approval or work item of
+    /// one.
+    pub task_key: Option<String>,
+    /// JSON text: before and after values.
+    pub data_json: Option<String>,
+    /// Unix ms.
+    pub created_at: i64,
+}
+
+/// A project's task slots.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SummarySlots {
+    /// The project.
+    pub project_id: String,
+    /// Tasks running (planned to merging, and blocked), as the queue counts them.
+    pub used: u32,
+    /// `automation.max_parallel_tasks`.
+    pub max: u32,
+}
+
 macro_rules! methods {
     ($( $(#[$doc:meta])* $ty:ident = $name:literal ($params:ty) -> $result:ty; )*) => {
         $(
@@ -249,6 +381,8 @@ methods! {
     TaskCreate = "task.create" (TaskCreateParams) -> Value;
     /// The dashboard's counts, read in one transaction.
     DashboardCounts = "dashboard.counts" (()) -> Counts;
+    /// The dashboard's lists: tasks, approvals, sessions, recent activity and slots.
+    DashboardSummary = "dashboard.summary" (()) -> Summary;
     /// Stops the daemon; the answer may be lost as it shuts down.
     DaemonStop = "daemon.stop" (()) -> bool;
 }

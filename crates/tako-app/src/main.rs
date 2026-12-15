@@ -11,6 +11,7 @@ mod app;
 )]
 mod components;
 mod connection;
+mod dashboard;
 mod gallery;
 mod keys;
 mod shell;

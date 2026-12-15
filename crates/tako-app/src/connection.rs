@@ -19,7 +19,7 @@ use tako_client::paths::Paths;
 use tako_client::{Client, ClientError};
 use tako_proto::methods::{ActivityFilter, Subscribe, SubscribeParams, topics};
 use tako_proto::setup::{
-    Counts, DashboardCounts, ListParams, SettingGet, SettingGetParams, SetupList,
+    Counts, DashboardCounts, DashboardSummary, ListParams, SettingGet, SettingGetParams, SetupList,
 };
 
 use crate::components::badge::status_label;
@@ -167,7 +167,8 @@ async fn session(
     if tx.unbounded_send(connected).is_err() {
         return (true, "the window closed".into());
     }
-    if !send_look(&mut client, tx).await
+    if !send_summary(&mut client, tx).await
+        || !send_look(&mut client, tx).await
         || !send_projects(&mut client, tx).await
         || !send_finder(&mut client, tx).await
         || !send_keys(&mut client, tx).await
@@ -189,6 +190,10 @@ async fn session(
             return (true, "the window closed".into());
         }
         if changes(&event.data, affects_keys) && !send_keys(&mut client, tx).await {
+            return (true, "the window closed".into());
+        }
+        // Every entry shows in the dashboard's activity list, so any event re-reads it.
+        if !send_summary(&mut client, tx).await {
             return (true, "the window closed".into());
         }
         if !needs_recount(&event.data) {
@@ -449,6 +454,18 @@ fn changes_look(data: &Value) -> bool {
         )
 }
 
+/// Reads the dashboard's lists and sends them; false once the window has gone. A failed read
+/// keeps what the app has.
+async fn send_summary(client: &mut Client, tx: &UnboundedSender<Update>) -> bool {
+    match client.call::<DashboardSummary>(&()).await {
+        Ok(s) => tx.unbounded_send(Update::Summary(s)).is_ok(),
+        Err(e) => {
+            tracing::warn!(%e, "can't read the dashboard");
+            true
+        }
+    }
+}
+
 async fn read_counts(client: &mut Client) -> Result<Counts, ClientError> {
     client.call::<DashboardCounts>(&()).await
 }
@@ -635,6 +652,7 @@ mod tests {
         assert_eq!(first.total_tasks(), 0);
         let mut saw_projects = false;
         let mut saw_task = false;
+        let mut saw_summary = false;
         loop {
             match next(&mut rx, 20) {
                 Update::Look(look) => {
@@ -666,7 +684,15 @@ mod tests {
                     assert!(f.tasks[0].label.starts_with("SHOP-1 "), "{:?}", f.tasks);
                     saw_task = true;
                 }
-                Update::Counts(c) if c.total_tasks() >= 1 && saw_task => {
+                Update::Summary(sm) if sm.tasks.len() == 1 => {
+                    // The dashboard's numbers come from the same rows as the counts.
+                    assert_eq!(sm.tasks[0].key, "SHOP-1");
+                    assert_eq!(sm.slots.len(), 1);
+                    assert_eq!(sm.slots[0].max, 2, "the default max_parallel_tasks");
+                    assert!(!sm.activity.is_empty());
+                    saw_summary = true;
+                }
+                Update::Counts(c) if c.total_tasks() >= 1 && saw_task && saw_summary => {
                     assert_eq!(c.projects, 1);
                     break;
                 }
@@ -676,6 +702,7 @@ mod tests {
         }
         assert!(saw_projects, "the new project reached the switcher");
         assert!(saw_task, "the new task reached the palette");
+        assert!(saw_summary, "the new task reached the dashboard");
 
         let old_pid = std::fs::read_to_string(paths.pid()).unwrap();
         stop(&paths);

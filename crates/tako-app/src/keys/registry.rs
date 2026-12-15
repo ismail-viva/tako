@@ -7,8 +7,9 @@ use serde_json::Value;
 
 use crate::shell::actions::{
     About, CloseWindow, CycleSidePanel, CycleSidebar, GoActivity, GoAgents, GoDashboard,
-    GoNeedsYou, GoProjects, GoSessions, GoSettings, GoTasks, GoUsage, Hide, HideOthers, Minimize,
-    OpenLeader, OpenPalette, Quit, ShowAll, StartDaemon, SwitchProject, Zoom,
+    GoNeedsYou, GoProjects, GoSessions, GoSettings, GoTasks, GoUsage, Hide, HideOthers, ListNext,
+    ListPrev, Minimize, OpenLeader, OpenPalette, OpenTask, Quit, ShowAll, StartDaemon,
+    SwitchProject, ToggleActiveOnly, Zoom,
 };
 use crate::shell::nav::Destination;
 
@@ -23,7 +24,7 @@ pub(crate) struct Command {
     pub(crate) title: &'static str,
     /// The palette group.
     pub(crate) group: &'static str,
-    /// Where it applies: a keybinding context (`global` for now).
+    /// Where it applies: a keybinding context (`global`, or a screen's, like `dashboard`).
     pub(crate) context: &'static str,
     /// The sidebar icon it borrows, if any.
     pub(crate) destination: Option<Destination>,
@@ -86,6 +87,23 @@ const fn cmd(
         title,
         group,
         context: "global",
+        destination: None,
+        action,
+    }
+}
+
+const fn on(
+    context: &'static str,
+    command: &'static str,
+    title: &'static str,
+    action: fn() -> Box<dyn Action>,
+) -> Command {
+    Command {
+        command,
+        arg: None,
+        title,
+        group: "This screen",
+        context,
         destination: None,
         action,
     }
@@ -162,6 +180,19 @@ pub(crate) const COMMANDS: &[Command] = &[
     }),
     cmd("app.show_all", "Show all apps", "App", || Box::new(ShowAll)),
     cmd("app.quit", "Quit Tako", "App", || Box::new(Quit)),
+    on("dashboard", "list.next", "Next task", || Box::new(ListNext)),
+    on("dashboard", "list.prev", "Previous task", || {
+        Box::new(ListPrev)
+    }),
+    on("dashboard", "task.open", "Open the selected task", || {
+        Box::new(OpenTask)
+    }),
+    on(
+        "dashboard",
+        "filter.active_only",
+        "Show only active tasks, or all",
+        || Box::new(ToggleActiveOnly),
+    ),
 ];
 
 /// The registry entry a keybinding row names, if the app has that command yet.
@@ -203,6 +234,10 @@ mod tests {
         );
         assert!(find("nav.go", None).is_none());
         assert!(find("task.new", None).is_none(), "not built yet");
+        assert_eq!(
+            find("list.next", None).map(|c| c.context),
+            Some("dashboard")
+        );
         assert_eq!(
             by_id("sidebar.cycle").map(|c| c.title),
             Some("Sidebar: full, icons or hidden")
