@@ -53,6 +53,7 @@ pub(crate) mod tests {
     mod identity;
     mod intake;
     mod messaging;
+    mod qa;
     mod queue;
     mod recovery;
     mod transcripts;

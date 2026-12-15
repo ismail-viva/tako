@@ -281,7 +281,7 @@ fn halt(c: &Connection, id: SessionId, why: &str) -> Result<(bool, Vec<Change>)>
     Ok((true, lifecycle::transition(c, id, &step, now())?.1))
 }
 
-fn short(c: &Connection, item: WorkItemId) -> Result<String> {
+pub(crate) fn short(c: &Connection, item: WorkItemId) -> Result<String> {
     let n: i64 = c.query_row(
         "SELECT rowid FROM work_item WHERE id = ?1",
         [item.to_string()],
