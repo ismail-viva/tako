@@ -35,7 +35,7 @@ Source of truth: docs/PLAN.md (this build plan), docs/data-model.md (data model 
 
 ## Commands
 
-- `cargo xtask ci`  full gate: fmt, clippy -D warnings, nextest, doc tests, cargo deny (e2e joins from step 5.6)
+- `cargo xtask ci`  full gate: fmt, clippy -D warnings, nextest, the e2e scenarios, doc tests, cargo deny
 - `cargo nextest run -p <crate>`  one crate's tests
 - `cargo xtask e2e <scenario>`  one end-to-end scenario (from step 0.3)
 - `cargo xtask bench`  performance budgets (later)

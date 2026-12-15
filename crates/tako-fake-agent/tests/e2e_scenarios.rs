@@ -19,6 +19,13 @@ struct Scenario {
     agent: Vec<AgentRun>,
 }
 
+/// Only a scenario's `kind`: `daemon` scenarios run in tako-daemon's
+/// `e2e_daemon_scenarios`, everything else here.
+#[derive(Debug, Deserialize)]
+struct Kind {
+    kind: Option<String>,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AgentRun {
@@ -77,6 +84,10 @@ fn run_scenario(path: &Path) -> Result<(), String> {
     let name = path.file_stem().unwrap_or_default().to_string_lossy();
     let fail = |msg: String| format!("scenario {name}: {msg}");
     let text = std::fs::read_to_string(path).map_err(|err| fail(err.to_string()))?;
+    let kind: Kind = toml::from_str(&text).map_err(|err| fail(err.to_string()))?;
+    if kind.kind.as_deref() == Some("daemon") {
+        return Ok(());
+    }
     let scenario: Scenario = toml::from_str(&text).map_err(|err| fail(err.to_string()))?;
     if scenario.description.trim().is_empty() || scenario.agent.is_empty() {
         return Err(fail(

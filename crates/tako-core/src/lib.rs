@@ -2,12 +2,14 @@
 //!
 //! This crate is the one source of truth for ids ([`ids`]), time ([`time`]), every status and
 //! kind value in the data model ([`status`]), session handles and task keys ([`handle`]) and the
-//! state machines that every status change goes through ([`machine`]).
+//! state machines that every status change goes through ([`machine`]) and the assignment ranking
+//! ([`ranking`]).
 //! It never reads the clock, the disk or the network; callers pass those in.
 
 pub mod handle;
 pub mod ids;
 pub mod machine;
+pub mod ranking;
 pub mod status;
 pub mod time;
 

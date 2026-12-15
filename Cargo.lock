@@ -5438,6 +5438,7 @@ dependencies = [
  "tako-testkit",
  "tempfile",
  "tokio",
+ "toml 0.9.12+spec-1.1.0",
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
@@ -5472,6 +5473,8 @@ dependencies = [
 name = "tako-git"
 version = "0.0.0"
 dependencies = [
+ "tako-core",
+ "tempfile",
  "thiserror 2.0.21",
 ]
 

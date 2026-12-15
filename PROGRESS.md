@@ -2,93 +2,19 @@
 
 Plan: docs/PLAN.md  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
 
-Overall: 20 of 57 steps (35%) · Phase 3: Sessions and terminals, 4 of 6 done
+Overall: 33 of 57 steps (57%) · Phase 5: Orchestrator, 6 of 6 done · Phase 6: App foundation, 0 of 4
 
 ## Current
 
-Step: 3.5 Resume and recovery [PTY]
+Step: 6.1 App skeleton and daemon connection [UI stack]
 Status: not started
 Branch: main (Ismail: push everything to main)
-Resume note: 3.4 done. Each session actor owns a session::transcript::Tail that copies the CLI's transcript into transcript_entry (notify plus a 2 s poll; gemini by message count; pty_only cut on idle) and publishes Event::Transcript on the "transcript" topic. transcript.query and transcript.usage are user-only RPC; `tako log` uses them. The daemon still doesn't open or resume sessions by itself (3.5 and 5.2).
 
-Next action: run step 3.5 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Prompt:
+Resume note: 5.6 done. tests/e2e/csv_export.toml (kind = "daemon") runs in crates/tako-daemon/tests/e2e.rs (test e2e_daemon_scenarios): real takod and tako CLI, five fake agents in tests/e2e/agents (label/goto/wait_file/write_file steps added to tako-fake-agent), waits are read-only SQL polls, approval over RPC. `cargo xtask ci` has an e2e step (nextest e2e profile); the tests step skips e2e_*. Fixed on the way: the planning session's handle is code@KEY.plan (the intake session keeps code@KEY and stays live as completed, so planning hit the unique live-handle index), and delivery merges each own-mode agent branch into the task branch before merging the task branch (tako_git::merge::merge_own was never wired, so own-mode work never landed). qa tests wait for the session after the task starts (macOS race).
 
-> Tako step 3.5 Resume and recovery. Read CLAUDE.md, PROGRESS.md and step 3.5 in the plan, plus only the agent_session lifecycle (statuses, stop_reason, resume_token), daemon_instance (clean_shutdown), approval (stale) and resume.* settings parts of the data model, and docs/adapters.md (Resume). Gate: `cargo xtask ci` passes. Build crates/tako-daemon/src/session/recovery.rs: on shutdown save snapshots and mark live sessions interrupted (stop_reason shutdown) with clean_shutdown; at the next start after a crash mark them interrupted (stop_reason crash); auto-resume only sessions that were working, resume.max_parallel at a time, through Registry::resume (resume_cmd with the token in the same worktree and env); pending permission approvals become stale; attaching to a stopped or completed session resumes it; no token means launch_cmd plus a recap paste (description, pinned notes, last status, unread messages); a missing worktree opens watch only and offers a new session. Much of the shutdown and crash marking exists from 3.2 (session::lifecycle::interrupt_live); build on it. E2e scenarios with the fake agent: clean restart, kill -9, simulated reboot, no token, worktree deleted. Run `cargo xtask ci` once, push to main once, check the main CI run once, update PROGRESS.md, report in about 10 lines with the session's context %. Work quickly at medium effort; read only what the step needs.
+Next action: run step 6.1 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Prompt:
 
-## Phase 0: Foundations
-- [x] 0.1 Repo, workspace and CI — 6df60cf — 2026-12-13
-- [x] 0.2 Stack spike [UI][PTY] — 8ff381f — 2026-12-13
-- [x] 0.3 Test harness and fake agent — ef00a4d — 2026-12-13
-
-### Phase 1: Core model
-- [x] 1.1 Core types — e22baa8 — 2026-12-13
-- [x] 1.2 State machines — 4cfd86c — 2026-12-13
-- [x] 1.3 DB foundation and config tables
-- [x] 1.4 Work tables — 2026-12-13
-- [x] 1.5 Session, messaging and log tables — 2026-12-13
-- [x] 1.6 Seeds and built-ins — 2026-12-13
-- [x] 1.7 Settings and template schema — 2026-12-13
-
-### Phase 2: Daemon
-- [x] 2.1 Daemon process and lifecycle — 2026-12-13
-- [x] 2.2 Local JSON-RPC transport (security) — 2026-12-13
-- [x] 2.3 Commands, outbox and event bus — 2026-12-13
-- [x] 2.4 Reactors and timers — 2026-12-13
-- [x] 2.5 Setup commands — 2026-12-13
-- [x] 2.6 User CLI foundation — 2026-12-13
-
-### Phase 3: Sessions and terminals
-- [x] 3.1 PTY host and terminal grid [PTY] — 2026-12-14
-- [x] 3.2 Session actors and lifecycle [PTY] — 2026-12-14
-- [x] 3.3 CLI adapters (security) — 2026-12-14
-- [x] 3.4 Transcript ingestion
-- [ ] 3.5 Resume and recovery [PTY]
-- [ ] 3.6 Git branches and worktrees
-
-### Phase 4: Agent CLI and messaging
-- [ ] 4.1 Agent identity and permissions (security)
-- [ ] 4.2 Messaging and delivery
-- [ ] 4.3 Planning and work commands
-- [ ] 4.4 File claims and change notes
-- [ ] 4.5 Checks, approvals and notifier
-
-### Phase 5: Orchestrator
-- [ ] 5.1 Intake reactor
-- [ ] 5.2 Queue and assignment reactor
-- [ ] 5.3 Execution health reactor
-- [ ] 5.4 QA reactor
-- [ ] 5.5 Delivery reactor (security)
-- [ ] 5.6 Headless end to end: CSV export
-
-### Phase 6: App foundation [UI]
-- [ ] 6.1 App skeleton and daemon connection
-- [ ] 6.2 Theme and component kit
-- [ ] 6.3 Navigation shell
-- [ ] 6.4 Keyboard system, palette and leader
-
-### Phase 7: Screens [UI]
-- [ ] 7.1 Dashboard
-- [ ] 7.2 New task overlay
-- [ ] 7.3 Tasks board and list
-- [ ] 7.4 Task detail
-- [ ] 7.5 Needs you
-- [ ] 7.6 Terminal pane [PTY]
-- [ ] 7.7 Sessions
-- [ ] 7.8 Watch mode
-- [ ] 7.9 Activity
-- [ ] 7.10 Projects and workspaces
-- [ ] 7.11 Agents
-- [ ] 7.12 Settings I
-- [ ] 7.13 Settings II
-- [ ] 7.14 Usage
-
-### Phase 8: Hardening and release
-- [ ] 8.1 Native platform integration [UI]
-- [ ] 8.2 Accessibility and usability pass [UI]
-- [ ] 8.3 Performance pass
-- [ ] 8.4 Security pass (security)
-- [ ] 8.5 Packaging and release [UI]
-- [ ] 8.6 Release candidate verification
+> Tako step 6.1 App skeleton and daemon connection [UI stack]. Read CLAUDE.md, PROGRESS.md and step 6.1 in the plan (with the phase 6 note on design artboards), and open the artboards it names in the Tako Mac app design before you start. Build crates/tako-app/src/{main,app,store,connection}.rs: the tako-app binary; a window with saved size and position; start takod if it isn't running; a tako-client subscription to the event bus; a typed store the views read from; reconnect with a banner when the daemon restarts; empty, loading and error states as reusable views. Done when the app opens in under 500 ms, shows live counts that change when the CLI creates a task, and recovers when the daemon is killed; compare with the artboards side by side. Tests: store reducer tests and a UI test for reconnect. Gate: `cargo xtask ci` (cargo-nextest and cargo-deny installed; GPUI on Linux needs libxkbcommon-dev and libxkbcommon-x11-dev), push to main once, then wait until that commit's main CI run finishes green on Linux, Windows and macOS before reporting. Update PROGRESS.md, report in about 10 lines. Work quickly at medium effort; read only what the step needs.
 
 ## Log
 
@@ -97,6 +23,58 @@ Next action: run step 3.5 when Ismail says so. Sessions follow Ismail's rule (CL
 Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
+
+### 5.6 Headless end to end: the CSV export story - 2026-12-15 - see the step report for the commit - tag not pushed (see Open questions)
+Verified: full `cargo xtask ci` locally (393 tests plus the e2e step); `cargo xtask e2e csv_export` passed five runs in a row on Linux in 8.5 to 10.1 s (limit 180 s): intake, plan, Nova's endpoint, Orion's crash and resume, a clean daemon restart mid-build, Vega's failed test, the fix in iteration 2, test and review passed, Nova's summary, your approval over RPC, both repos merged and verified, the task done, no live sessions or open assignments, the files on main. docs/cli-walkthrough.md walks the same story by CLI.
+Notes: CI before this step: the 5.3 and 5.4 runs were red only because no hosted macOS runner picked up their macOS job (capacity); a re-run of the 5.4 run then failed qa::a_failing_check_makes_a_fix_item_and_the_second_iteration_passes on macOS (a test race: sessions open just after the task moves, fixed here), and re-runs of old main runs get cancelled by the newer run in the same concurrency group, so the newest main run is the proof. The 5.2 Windows failures were fixed within 5.2 (18cc219, 97a42f9).
+
+### 5.5 Delivery reactor - 2026-12-15 - see the step report for the commit - tag not pushed (see Open questions)
+Verified: full `cargo xtask ci` locally; /security-review: no findings (no new dependency). tako-git tests/deliver.rs: a candidate lands only when asked (main checkout follows), a branch not checked out moves by ref and refuses when moved meanwhile, a conflict changes nothing. delivery::tests: argv splitting without a shell, output tail. session/tests/delivery.rs with fake agents and a real repo: approve (lead asked once, summary -> awaiting_approval, approve -> merged into main, final_verification passed, merged/merge_commit/completed_at set, no live session or open assignment, no notice); request changes (iteration 2, fix item with your note, nothing merged); reject (cancelled, sessions closed); auto_merge (done without you, pending delivered approval); verify failure (blocked, main unchanged, failure approval, failed final_verification, candidate worktree gone).
+Notes: verification runs on the merge result before the default branch moves (the doc says merge then verify; this keeps a failed verify from touching main). verify.command is argv only, so `a && b` or pipes need a script. The timeout kills the direct child only, not its children. Your approval isn't tied to a commit: the task branch is merged by name at merge time, so commits added after the summary would land (after verify); store the reviewed tip on the work approval later (security review, below the bar). Any pending work approval on the task counts as the summary, not only the lead's. Answering a failure approval doesn't unblock the task yet (same as the QA blocker). The 5.4 macOS CI run was still queued at the start of 5.5.
+
+### 5.4 QA reactor - 2026-12-15 - see the step report for the commit - tag not pushed (see Open questions)
+Verified: full `cargo xtask ci` locally (fmt, clippy, 380 tests, doc tests, deny; cargo-nextest and cargo-deny installed in this session with Ismail's yes; no new dependency). qa::tests: in_progress waits for blocking items, testing needs each required testing check and fails on a failed run, review failures wait for review, in_review waits for delivery. session/tests/qa.rs with fake agents and a real repo: a failing test recorded before the work is done is ignored, the task reaches testing then in_review on a passed test; a failed test gives kai a fix item with the feedback and source_check_run_id, a note, iteration 2, and iteration 2 passes into review; with max_qa_iterations 2 a failed review in iteration 2 blocks the task with its reason and a pending blocker approval, and no new fix item.
+Notes: stage start is the newest task.status_changed entry to the current status, compared with check_run.created_at by the millisecond. Re-check items go to whoever held test or review items (or recorded the failed run); without testers nobody is prompted except live tester/reviewer sessions on stage entry. A failed lint/build run fails testing even when not required. Answering the QA blocker doesn't move the task yet (blocked -> in_progress on unblock is in the table, not wired). The 5.3 macOS CI run was still queued at the start of 5.4.
+
+### 5.3 Execution health reactor - 2026-12-15 - see the step report for the commit - tag not pushed (see Open questions)
+Verified: locally fmt --check, clippy -D warnings (workspace but tako-app and stack-spike) and cargo test, all green (cargo-nextest and cargo-deny aren't installed in this container and tako-app needs libxkbcommon, so the full `cargo xtask ci` gate runs in main CI; no new dependency). health::tests: the ladder on a fake clock (before and at stall_minutes, output keeps it alive, resume, retry, reassign, progress resets, failed sessions act at once, waiting_approval/stopped/completed/interrupted untouched, max_retries 0). session/tests/health.rs with fake agents and a real repo, max_retries 1: a crashing kai is resumed, retried, then its work, lead and item go to lee, kai's session closes; removing lee closes its session and frees the item. A stalled kai on a fake clock: nothing at 19 min, resume at 21, retry at 45 (item back to todo, attempt 2, same session started fresh), reassign to lee at 70; a dependency finishing sends lee one queued note; a completed session with nothing left closes its assignment as finished.
+Notes: retries are counted per session (health.retried entries) and also raise the held item's attempt; a session with no item in progress is retried without an attempt change. Output alone never resets the ladder (a crash loop that prints still climbs). With no other agent with room, reassign waits and says so once per stall (health.reassign_waiting). A reassigned planning session's planner is skipped until the plan starts over; with no other planner the task waits in planned (warning only). Blocked items stay with a removed agent's assignment. An agent that runs `tako done` with items still open keeps its assignment open and isn't restarted. Lead add/remove is read from assignment rows (any `tako task assign/unassign`), not limited to the lead.
+
+### 5.2 Queue and assignment reactor - 2026-12-15 - see the step report for the commit - tag not pushed (see Open questions)
+Verified: locally fmt, clippy -D warnings (workspace but tako-app and stack-spike) and cargo test (all green; cargo-nextest and cargo-deny aren't installed in this container, so the full gate runs in main CI; no new dependency). tako-core: table-driven ranking tests and a proptest that repeated picks never take an agent past max_concurrent_sessions. session/tests/queue.rs with fake agents and a real repo: three queued tasks, two slots: priority 1 starts before priority 2, older queued_at before newer, the third stays todo; the planner adds the workspace and a work item through the CLI and finishes; kai (rust) is ranked over the more senior lee (go), made lead and given the item; branch, own worktree `wt/shop-N/be-kai` and session `kai@SHOP-N.be` start, task in_progress. Plan approval on: Tako opens the plan approval listing who does what, the task stays planned with no sessions until you approve, then starts.
+Notes: capabilities are matched against the words of the workspace's name, code and description and the task's title, goal, scope and item titles (the data model has no "required capabilities" field); a role default is tried whatever its standing role. The planning prompt is built in code (assign::plan_prompt): a `plan` prompt_template kind would need an enum value and a migration change. auto_assign off, or nobody with room: the task waits in planned with one task.waiting_for_assignment entry; there is no user command to assign yet (app, phase 7). A failed planning session leaves the task planned (5.3). Plan changes_requested starts a new planning session, but its prompt doesn't include your note. If a session fails to open after the task moved to in_progress, it is only logged (5.3). A cancelled or stale clarification still leaves the task in clarifying (not in 5.2's scope).
+
+### 5.1 Intake reactor - 2026-12-15 - see the step report for the commit - tag not pushed (see Open questions)
+Verified: full `cargo xtask ci` locally (364 tests; no new dependency). session/tests/intake.rs with a scripted planner (fake agent running the real CLI, one-line intake template): a clear goal gets an intake session `nova@SHOP-2` that receives the intake prompt, sets title, priority and criteria (priority 9 refused), runs `tako done`, and the task reaches todo with queued_at (auto_queue on); an unclear goal goes to clarifying, your answer reaches the same planner, the task returns to backlog without a second intake session and ends in todo without queued_at (auto_queue off); a task with no task.created entry is left alone; task.create refuses an empty goal, priority 5 and an unknown project. CLI help snapshots for `tako task`, `task new`, `task update`.
+Notes: if the planner finishes while its question is open, your answer brings the task back and a new intake starts, but its prompt doesn't carry the earlier answer. A cancelled or stale clarification leaves the task in clarifying (the table has no edge). No active planner: the task waits in backlog with only a log warning. The intake template ignores the template.intake setting (picks the project's, else the default) and has no work mode instructions. Seeded intake template now names `tako task update`, `tako approval clarify` and `tako done`.
+
+### 4.5 Checks, approvals and notifier - 2026-12-14 - see the step report for the commit - tag not pushed (see Open questions)
+Verified: full `cargo xtask ci` locally (fmt, clippy, 361 tests, doc tests, deny; no new dependency; needed libxkbcommon-dev and libxkbcommon-x11-dev in this container for the stack spike). session/tests/approvals.rs with the fake agent: allowing a permission lets it continue and denying one sends the deny keys; a clarification with options, answered with a note, reaches the planner's screen and saves a feedback note; a plan submission completes the session and is approved; a blocker answer is delivered; check pass is recorded with criteria at iteration 1, final_verification and non-JSON criteria are refused; a work submission gets request_changes with its note. Approval table test in tako-core; notifier filter tests.
+Notes: permission keys for CLIs other than claude ("y"/"n"), and claude's deny key "3", are not checked against real CLIs. Answers to a session that already completed (plan, work) are not delivered; phase 5 restarts the work. Answer messages come `from tako`. The older stale and answered-in-terminal paths still set approval status directly. No user CLI for approvals yet (app and RPC only). `tako check` has no work item link. The notifier only marks what should notify; showing the OS notification is the app's job (phase 6).
+
+### 4.4 File claims and change notes - 2026-12-14 - see the step report for the commit - tag not pushed (see Open questions)
+Verified: locally fmt, clippy -D warnings (workspace but tako-app and stack-spike) and cargo test (full gate in main CI; no new dependency). session/tests/claims.rs: two fake agents in one shared_aware worktree: kai clashes with nova's claim and sees her handle, time left and note; ../ and absolute globs exit 1; kai's lapsed claim doesn't block nova; nova releases (a second release exits 1) and kai's claim goes through; nova's commit of claimed files sends kai one queued note that kai reads at its idle prompt as `[tako m1 from nova@SHOP-1.be]`; an unclaimed commit goes from Tako to both; claims in an own worktree are refused. Unit tests for glob checks, matching, overlap, note text and the claims list.
+Notes: overlap between two wildcard globs compares the parts before the first wildcard, so it can refuse a pair no real file shares (never misses one). Commit notes start at each worktree's HEAD when first seen, so commits made while the daemon is down send none. The committer is guessed from claims (git can't tell sessions apart in one worktree). Messages with no sender to a workspace show `from tako`; a user's own message to a workspace (phase 7) will need another marker. No `claim.*` expiry sweep: lapsed rows stay unreleased until `tako release` or `tako done`.
+
+### 4.3 Planning and work commands - 2026-12-14 - see the step report for the commit - tag not pushed (see Open questions)
+Verified: locally fmt, clippy -D warnings (workspace but tako-app and stack-spike) and cargo test (full gate in main CI; cargo-nextest and cargo-deny aren't installed here, no new dependency). session/tests/work.rs: a planner fake agent fills SHOP-1 (scope from a file), adds two real repo workspaces (base commit = repo head), assigns a lead and a developer, adds w1, w2 after w1 and a review w3 after both; denials: duplicate workspace, a second lead, another task, a note without a task (exit 5), assign without may_assign, starting another's or a blocked item, a developer shaping the task. Developers list, start, finish and fail items, post a decision note and a status, and `tako done` completes the session. Unit tests for short ids, status lines and the work list format.
+Notes: task update doesn't queue the task (intake reactor, 5.1). Unassign closes the assignment but leaves the agent's live session and its todo items (phase 5). `tako done` completes the session, not the assignment (5.3). `tako status` is an activity entry only (the 3.5 recap can read it later). A workspace is added only when its default branch resolves in git.
+
+### 4.2 Messaging and delivery - 2026-12-14 - see the step report for the commit - tag not pushed (see Open questions)
+Verified: locally fmt, clippy -D warnings (workspace but tako-app and stack-spike) and cargo test (full gate in main CI). session/tests/messaging.rs: two fake agents through the real CLI; messages to a stopped agent wait, then arrive as one batch in order (urgent in place) at its first idle after resume; ask --wait times out with exit 3; unknown handle exits 2; @user without may_message_user exits 1; reply, ack and inbox; an urgent @task message interrupts a busy agent; unread urgent copies escalate to your Inbox once. Unit tests for lanes, the delivery table and clear hand-over.
+Notes: the header follows the plan (`[tako m81 urgent from vega@SHOP-42.fe]`), not the seeded message_header template, which isn't wired in yet. Without bracketed paste a multi-line body arrives as several lines. The user's own send and Inbox are for the app (phase 7). Copies to closed or failed sessions stay queued (Expire is in the table, unused).
+
+### 4.1 Agent identity and permissions - 2026-12-14 - see the step report for the commit - tag not pushed (see Open questions)
+Verified: locally fmt, clippy -D warnings (workspace but tako-app and stack-spike) and cargo test (full gate in main CI); security review of the diff found nothing to fix. Tests: a fake agent inside a real session runs `tako whoami` and `tako who` (sees its handle, task and teammates) and is refused `tako project list`; a forged token exits 4 for whoami, who and setup; who with no task exits 5; the user can't call agent mode; an agent's activity.since is forced to its project; each permission flag is denied unless true.
+Notes: denial is the new NotPermitted error (exit 1; the data model lists no permission exit code). Exit 2 (unknown handle) is defined but first used by 4.2 send. Agents still see full activity rows within their own project (2.6 follow-up narrowed to the project). allowed_tools is not enforced by the daemon.
+
+### 3.6 Git branches and worktrees - 2026-12-14 - see the step report for the commit - tag not pushed (see Open questions)
+Verified: locally fmt, clippy -D warnings (workspace but tako-app) and cargo test for tako-git and tako-daemon (full gate in main CI). crates/tako-git/tests/flow.rs: a task across two temp repos with own, shared and shared_aware checkouts, commit detection, merges with and without a shared worktree, a conflict reported with its file and the task branch left as it was, cleanup that keeps an unmerged own branch and a dirty worktree, then removes the rest; a taken folder and a bad branch name are refused.
+Notes: git runs with argv, GIT_DIR-style variables removed, GIT_TERMINAL_PROMPT=0 and LC_ALL=C; `--` or --end-of-options before user values. Names in paths are slugged (no separators or ..). A merge commit uses Tako as author only when the repo has no user.email. Cleanup never forces: dirty worktrees and own branches with unmerged commits are listed, and the task branch stays. Commit order between parallel side branches isn't fixed (topo order).
+
+### 3.5 Resume and recovery - 2026-12-14 - see the step report for the commit - tag not pushed (see Open questions)
+Verified: `cargo xtask ci` locally. Tests in crates/tako-daemon/src/session/tests/recovery.rs, each with the fake agent behind a built-in adapter and a fresh registry on the same database as the next daemon: clean restart (only the interrupted session resumes, with its token; stopped and completed wait; attach resumes the stopped one), kill -9 (stop reason crash, the pending permission approval goes stale, max_parallel 1 still resumes both), simulated reboot (daemon_instance without clean_shutdown seen as a crash at start), no token (launch_cmd plus the recap with pinned notes and unread messages, typed once idle), worktree deleted (watch only, attach answers watch_only with the saved screen); resume.* settings read.
+Notes: session::recovery (Policy from resume.on_start/max_parallel/recap; recover; interrupted_ids; resume; resume_interrupted; event_for). launch::recap renders the recap template (project's before global) with session.unread_messages (unread deliveries, "sender: body"). takod runs recover before the registry exists and resume_interrupted after "ready" (aborted at stop). AttachResult has watch_only (serde default false). A missing worktree leaves the session as it is and records session.worktree_missing with offer new_session. The seeded recap template has no task description or last `tako status` variable yet (no such template variable; `tako status` arrives in phase 4). Attach resumes into a fresh screen; the saved snapshot is what a stored attach shows. The scenarios are in-process, not tests/e2e TOML (daemon scenarios join there in 5.6).
 
 ### 3.4 Transcript ingestion - 2026-12-14 - see the step report for the commit - tag not pushed (see Open questions)
 Verified: locally fmt, clippy -D warnings and cargo test for every crate but tako-app and stack-spike (full gate in main CI). Budget: `cargo xtask bench` fills 1,000,000 entries (1,000 sessions, 10 live at a time) and the slowest of 10 runs per search is 0.13 ms (rare word), 0.51 ms (common word, newest 100), 3.2 ms (phrase), 31.7 ms (prefix), 0.38 ms (two words), 1.3 ms (one session, kind and word), budget 50 ms. Tests: crates/tako-adapters/tests/transcripts.rs (insta snapshots of the claude, codex, gemini and pty fixtures, kinds, claude tokens once per message, split reads equal one read, half-written lines wait, bounded summaries and bodies, locator placeholders and refusals, file pick), proptests on any bytes; fuzz targets transcript_claude, transcript_codex, transcript_gemini and transcript_pty (15 s each in CI); crates/tako-daemon/src/session/tests/transcripts.rs (a fake claude session's transcript copied as it grows with offset and path kept, query by kind, path, search, after, limit, task and agent, bad search refused, usage; pty_only cut on each idle; gemini stored message by message and resumed from the row); `tako log --help` snapshot.
@@ -225,6 +203,9 @@ Notes: 13 empty crates plus xtask; binaries are takod (tako-daemon), tako (tako-
 - License: crates are `publish = false` with no license field; deny.toml ignores private crates. Choose a license before 8.5.
 
 ## Follow-ups and known issues
+
+- Own-mode agent branches are merged into the task branch only at delivery (5.6). Testers and reviewers in own mode test their own branch, made from the task branch when their session started, so they don't see teammates' commits before testing; merge own branches into the task branch when the task enters testing and refresh checkers' worktrees (phase 7 or earlier, decide with Ismail).
+- The intake session stays live (completed) after intake; planning uses code@KEY.plan. Closing finished intake and planning sessions is left to archive.
 
 - Transcript locators and formats are checked only against reproduced fixtures (tests/fixtures/transcripts/); compare each with a real file when the CLI is installed. A pty_only cutter and a parser's tool-name memory start empty after a daemon restart, so one repeated cut or a tool_result without its tool name is possible.
 - Transcript search with sessions named walks the rowids those sessions span; a long-lived session interleaved with many others is slower (about 65 ms in the worst spread tested, 1,000 sessions round-robin). transcript.retention_days pruning is not built yet (phase 8).

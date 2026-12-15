@@ -1,0 +1,17 @@
+---
+source: crates/tako-cli/tests/cli.rs
+expression: "String::from_utf8(out.stdout).unwrap()"
+---
+The check passed
+
+Usage: tako check pass [OPTIONS] --kind <KIND> <SUMMARY>...
+
+Arguments:
+  <SUMMARY>...  One line
+
+Options:
+      --json                  Print results as JSON
+      --kind <KIND>           test, review, build or lint
+      --criteria-file <FILE>  A JSON array: each acceptance criterion with whether it is met and a note
+      --details-file <FILE>   Markdown with failures, findings or logs
+  -h, --help                  Print help

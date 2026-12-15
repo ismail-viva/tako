@@ -1,0 +1,16 @@
+---
+source: crates/tako-cli/tests/cli.rs
+expression: "String::from_utf8(out.stdout).unwrap()"
+---
+Agent mode: send a message (to a handle, @code, @task, @workspace:be, @lead or @user)
+
+Usage: tako send [OPTIONS] <TO> <TEXT>...
+
+Arguments:
+  <TO>       A handle (vega@SHOP-42.fe), @code, @task, @workspace:be, @lead or @user
+  <TEXT>...  The message; `-` reads it from stdin
+
+Options:
+      --json    Print results as JSON
+      --urgent  Interrupt the recipient now instead of waiting for its idle prompt
+  -h, --help    Print help

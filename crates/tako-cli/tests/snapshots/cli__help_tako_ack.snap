@@ -1,0 +1,14 @@
+---
+source: crates/tako-cli/tests/cli.rs
+expression: "String::from_utf8(out.stdout).unwrap()"
+---
+Agent mode: mark messages read
+
+Usage: tako ack [OPTIONS] <MESSAGES>...
+
+Arguments:
+  <MESSAGES>...  Messages to mark read, like m81
+
+Options:
+      --json  Print results as JSON
+  -h, --help  Print help

@@ -523,7 +523,7 @@ fn an_agent_caller_cannot_change_setup() {
         let denied =
             timeout(c.call::<ProjectCreate>(&fields(json!({"name": "X", "key_prefix": "XX"}))))
                 .await;
-        assert_eq!(refused(denied), ErrorCode::InvalidRequest);
+        assert_eq!(refused(denied), ErrorCode::NotPermitted);
         let denied = timeout(c.call::<SettingSet>(&SettingSetParams {
             key: "automation.max_parallel_tasks".into(),
             scope: "global".into(),
@@ -531,13 +531,13 @@ fn an_agent_caller_cannot_change_setup() {
             value: json!(2),
         }))
         .await;
-        assert_eq!(refused(denied), ErrorCode::InvalidRequest);
+        assert_eq!(refused(denied), ErrorCode::NotPermitted);
         // Reads are the user's too, and the connection still works after refusals.
         let denied = timeout(c.call::<SetupList>(&ListParams {
             table: "project".into(),
         }))
         .await;
-        assert_eq!(refused(denied), ErrorCode::InvalidRequest);
+        assert_eq!(refused(denied), ErrorCode::NotPermitted);
         let conn = tako_db::open(&d.home().join("tako.db")).unwrap();
         let n: i64 = conn
             .query_row("SELECT count(*) FROM project", [], |r| r.get(0))

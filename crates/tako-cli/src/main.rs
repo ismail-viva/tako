@@ -1,8 +1,11 @@
-//! tako, the Tako command line. This step builds the user side: set Tako up from a terminal
-//! (projects, workspaces, agents, config, work modes, the daemon). Every command takes `--json`;
+//! tako, the Tako command line. The user side sets Tako up from a terminal (projects,
+//! workspaces, agents, config, work modes, the daemon); agent mode (`TAKO_TOKEN` set) runs
+//! inside an agent's session (`whoami`, `who`, `send`, `ask`, `inbox`, `ack`, `reply`, `task`,
+//! `work`, `assign`, `unassign`, `note`, `status`, `done`). Every command takes `--json`;
 //! exit codes follow the data model (2 unknown handle, 3 timeout, 4 bad token, 5 not assigned)
 //! plus 1 for any other error.
 
+mod agent;
 mod user;
 
 use std::process::ExitCode;
@@ -43,6 +46,48 @@ enum Command {
     Daemon(user::daemon::Daemon),
     /// A task's transcript: what its agents said and did.
     Log(user::log::Log),
+    /// Agent mode: who this session is (handle, task, workspace, worktree mode, role).
+    Whoami(agent::Whoami),
+    /// Agent mode: the agents on this session's task, their workspaces and status.
+    Who(agent::Who),
+    /// Agent mode: send a message (to a handle, @code, @task, @workspace:be, @lead or @user).
+    Send(agent::talk::SendArgs),
+    /// Agent mode: send a question, and with --wait print the first reply (exit 3 on timeout).
+    Ask(agent::talk::AskArgs),
+    /// Agent mode: your unread messages, or one in full.
+    Inbox(agent::talk::InboxArgs),
+    /// Agent mode: mark messages read.
+    Ack(agent::talk::AckArgs),
+    /// Agent mode: answer a message (it goes to its sender and is marked read).
+    Reply(agent::talk::ReplyArgs),
+    /// Agent mode: shape a task (planner or lead): update it, add workspaces.
+    #[command(subcommand)]
+    Task(agent::plan::TaskCmd),
+    /// Agent mode: the task's work items (add, list, start, done, fail).
+    #[command(subcommand)]
+    Work(agent::work::WorkCmd),
+    /// Agent mode: assign an agent to the task in a workspace (needs may_assign).
+    Assign(agent::plan::AssignArgs),
+    /// Agent mode: end an agent's assignment, with a reason (needs may_assign).
+    Unassign(agent::plan::UnassignArgs),
+    /// Agent mode: add a note, decision or feedback to your task.
+    Note(agent::plan::NoteArgs),
+    /// Agent mode: a one-line progress note shown in the app.
+    Status(agent::plan::TextArgs),
+    /// Agent mode: your part is finished; your session is completed.
+    Done(agent::plan::TextArgs),
+    /// Agent mode: claim paths before editing them in a shared_aware worktree.
+    Claim(agent::claim::ClaimArgs),
+    /// Agent mode: the open claims in your worktree.
+    Claims(agent::claim::ClaimsArgs),
+    /// Agent mode: release your claim on a glob, or all of them.
+    Release(agent::claim::ReleaseArgs),
+    /// Agent mode: record a check result (pass or fail) on your task.
+    #[command(subcommand)]
+    Check(agent::check::CheckCmd),
+    /// Agent mode: ask for a decision (clarify, plan, work, blocker).
+    #[command(subcommand)]
+    Approval(agent::check::ApprovalCmd),
 }
 
 fn main() -> ExitCode {
@@ -54,7 +99,30 @@ fn main() -> ExitCode {
             return ExitCode::from(u8::from(e.use_stderr()));
         }
     };
-    match user::run(cli.command, cli.json) {
+    let result = match cli.command {
+        Command::Whoami(c) => agent::run(agent::AgentCommand::Whoami(c), cli.json),
+        Command::Who(c) => agent::run(agent::AgentCommand::Who(c), cli.json),
+        Command::Send(c) => agent::run(agent::AgentCommand::Send(c), cli.json),
+        Command::Ask(c) => agent::run(agent::AgentCommand::Ask(c), cli.json),
+        Command::Inbox(c) => agent::run(agent::AgentCommand::Inbox(c), cli.json),
+        Command::Ack(c) => agent::run(agent::AgentCommand::Ack(c), cli.json),
+        Command::Reply(c) => agent::run(agent::AgentCommand::Reply(c), cli.json),
+        Command::Task(agent::plan::TaskCmd::New(a)) => user::task_new(&a, cli.json),
+        Command::Task(c) => agent::run(agent::AgentCommand::Task(c), cli.json),
+        Command::Work(c) => agent::run(agent::AgentCommand::Work(c), cli.json),
+        Command::Assign(c) => agent::run(agent::AgentCommand::Assign(c), cli.json),
+        Command::Unassign(c) => agent::run(agent::AgentCommand::Unassign(c), cli.json),
+        Command::Note(c) => agent::run(agent::AgentCommand::Note(c), cli.json),
+        Command::Status(c) => agent::run(agent::AgentCommand::Status(c), cli.json),
+        Command::Done(c) => agent::run(agent::AgentCommand::Done(c), cli.json),
+        Command::Claim(c) => agent::run(agent::AgentCommand::Claim(c), cli.json),
+        Command::Claims(c) => agent::run(agent::AgentCommand::Claims(c), cli.json),
+        Command::Release(c) => agent::run(agent::AgentCommand::Release(c), cli.json),
+        Command::Check(c) => agent::run(agent::AgentCommand::Check(c), cli.json),
+        Command::Approval(c) => agent::run(agent::AgentCommand::Approval(c), cli.json),
+        other => user::run(other, cli.json),
+    };
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("tako: {e:#}");

@@ -36,7 +36,45 @@ pub(crate) fn run(command: Command, json: bool) -> Result<()> {
             Command::Mode(c) => config::mode(c, json).await,
             Command::Daemon(c) => daemon::daemon(c, json).await,
             Command::Log(c) => log::log(c, json).await,
+            Command::Whoami(_)
+            | Command::Who(_)
+            | Command::Send(_)
+            | Command::Ask(_)
+            | Command::Inbox(_)
+            | Command::Ack(_)
+            | Command::Reply(_)
+            | Command::Task(_)
+            | Command::Work(_)
+            | Command::Assign(_)
+            | Command::Unassign(_)
+            | Command::Note(_)
+            | Command::Status(_)
+            | Command::Done(_)
+            | Command::Claim(_)
+            | Command::Claims(_)
+            | Command::Release(_)
+            | Command::Check(_)
+            | Command::Approval(_) => bail!("this is an agent-mode command"),
         }
+    })
+}
+
+/// `tako task new "goal"`: a backlog task the planner picks up.
+pub(crate) fn task_new(a: &crate::agent::plan::NewArgs, json: bool) -> Result<()> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_io()
+        .enable_time()
+        .build()?;
+    runtime.block_on(async {
+        let mut c = connect().await?;
+        let params = tako_proto::setup::TaskCreateParams {
+            project: a.project.clone(),
+            goal: a.goal.clone(),
+            priority: a.priority,
+        };
+        let out = c.call::<tako_proto::setup::TaskCreate>(&params).await?;
+        print("task", &out, json);
+        Ok(())
     })
 }
 
@@ -61,7 +99,15 @@ async fn try_connect(paths: &Paths) -> Result<(Client, HelloResult)> {
             .map(|t| t.trim().to_owned()),
         agent,
     };
-    Client::connect(&paths.socket, &hello)
+    // Inside a session the daemon gives its address as TAKO_SOCKET.
+    let socket = hello
+        .agent
+        .is_some()
+        .then(|| std::env::var("TAKO_SOCKET").ok())
+        .flatten()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| paths.socket.clone());
+    Client::connect(&socket, &hello)
         .await
         .map_err(anyhow::Error::from)
 }
@@ -84,21 +130,24 @@ pub(crate) async fn connect() -> Result<Client> {
     start(&paths).await
 }
 
-fn agent_proof(
+/// Agent mode when `TAKO_TOKEN` is set. The token alone proves the session (after a clear,
+/// `TAKO_SESSION_ID` names the closed tab), so the session id is only passed along.
+pub(crate) fn agent_proof(
     session_id: Option<std::ffi::OsString>,
     token: Option<std::ffi::OsString>,
 ) -> Result<Option<AgentProof>> {
-    match (session_id, token) {
+    match (session_id, token.filter(|t| !t.is_empty())) {
         (None, None) => Ok(None),
-        (Some(session_id), Some(token)) => Ok(Some(AgentProof {
+        (session_id, Some(token)) => Ok(Some(AgentProof {
             session_id: session_id
-                .into_string()
-                .map_err(|_| anyhow::anyhow!("TAKO_SESSION_ID isn't valid text"))?,
+                .map(std::ffi::OsString::into_string)
+                .transpose()
+                .map_err(|_| anyhow::anyhow!("TAKO_SESSION_ID isn't valid text"))?
+                .unwrap_or_default(),
             token: token
                 .into_string()
                 .map_err(|_| anyhow::anyhow!("TAKO_TOKEN isn't valid text"))?,
         })),
-        (None, Some(_)) => anyhow::bail!("TAKO_TOKEN is set without TAKO_SESSION_ID"),
         (Some(_), None) => anyhow::bail!("TAKO_SESSION_ID is set without TAKO_TOKEN"),
     }
 }
@@ -238,6 +287,7 @@ fn line(table: &str, row: &Value) -> String {
         "agent" => &["code_name", "name", "role", "status"],
         "work_mode" => &["code", "name"],
         "setting" => &["scope", "key", "value_json"],
+        "task" => &["key", "status", "title"],
         _ => &["id"],
     };
     columns
@@ -261,7 +311,7 @@ mod tests {
     use super::agent_proof;
 
     #[test]
-    fn agent_identity_is_absent_or_a_complete_pair() {
+    fn agent_mode_needs_the_token_only() {
         assert!(agent_proof(None, None).unwrap().is_none());
         let proof = agent_proof(Some("session".into()), Some("secret".into()))
             .unwrap()
@@ -269,6 +319,13 @@ mod tests {
         assert_eq!(proof.session_id, "session");
         assert_eq!(proof.token, "secret");
         assert!(agent_proof(Some("session".into()), None).is_err());
-        assert!(agent_proof(None, Some("secret".into())).is_err());
+        assert!(agent_proof(Some("session".into()), Some("".into())).is_err());
+        assert_eq!(
+            agent_proof(None, Some("secret".into()))
+                .unwrap()
+                .unwrap()
+                .token,
+            "secret"
+        );
     }
 }
