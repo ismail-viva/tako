@@ -321,7 +321,7 @@ async fn two_queued_tasks_start_in_order_and_a_third_waits_for_a_slot() {
         assert_eq!(handle, &format!("kai@{key}.be"));
         assert!(Path::new(path).is_dir(), "worktree {path}");
         assert!(
-            path.ends_with(&format!("{}/be-kai", key.to_lowercase())),
+            Path::new(path).ends_with(Path::new(&key.to_lowercase()).join("be-kai")),
             "{path}"
         );
         assert!(branch.ends_with("-kai"), "own-mode branch {branch}");
