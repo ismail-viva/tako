@@ -118,26 +118,33 @@ pub(crate) fn admit(conn: &Connection) -> Result<(Vec<TaskId>, Vec<Change>)> {
     Ok((planned, changes))
 }
 
-/// One pass: admit due tasks, then move every planned task on.
+/// One pass: admit due tasks, look after the health of running work, then move every planned
+/// task on.
 fn tick(registry: &Arc<Registry>, layout: &Layout) {
     match command::run(registry.db(), registry.events(), &DAEMON, admit) {
         Ok(planned) if !planned.is_empty() => info!(tasks = planned.len(), "planning started"),
         Ok(_) => {}
         Err(e) => warn!("queue: admitting tasks failed: {e:#}"),
     }
+    super::health::pass(registry, layout, crate::lifecycle::now());
     super::assign::advance(registry, layout);
 }
 
-/// Whether `action` may let a queued or planned task move.
+/// Whether `action` may let a queued or planned task move, or change running work.
 fn wakes(action: &str) -> bool {
     action.starts_with("task.")
         || action.starts_with("approval.")
         || action == "session.status_changed"
+        || action == "work_item.status_changed"
 }
 
-/// Runs the queue now and whenever a task, approval or session status changes.
+/// Runs the queue now, whenever a task, approval, session or work item status changes, and
+/// every [`super::health::TICK`] (stalls show up only with time).
 pub(crate) async fn run(registry: Arc<Registry>, events: Bus, layout: Layout) {
     let mut rx = events.subscribe();
+    let mut every = tokio::time::interval(super::health::TICK);
+    every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    every.tick().await;
     let mut due = true;
     loop {
         if due {
@@ -146,11 +153,14 @@ pub(crate) async fn run(registry: Arc<Registry>, events: Bus, layout: Layout) {
                 warn!("queue: {e}");
             }
         }
-        due = match rx.recv().await {
-            Ok(Event::Activity(e)) => wakes(&e.action),
-            Ok(_) => false,
-            Err(RecvError::Lagged(_)) => true,
-            Err(RecvError::Closed) => break,
+        due = tokio::select! {
+            got = rx.recv() => match got {
+                Ok(Event::Activity(e)) => wakes(&e.action),
+                Ok(_) => false,
+                Err(RecvError::Lagged(_)) => true,
+                Err(RecvError::Closed) => break,
+            },
+            _ = every.tick() => true,
         };
     }
 }

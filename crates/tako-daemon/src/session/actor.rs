@@ -314,13 +314,6 @@ impl Registry {
     /// # Errors
     ///
     /// When the session has no process, its adapter has no interrupt keys, or the write fails.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "execution health (5.3) interrupts stalled sessions"
-        )
-    )]
     pub(crate) fn interrupt(&self, id: SessionId) -> Result<()> {
         let h = self.require(id)?;
         let keys = h

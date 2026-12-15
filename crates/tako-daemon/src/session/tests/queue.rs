@@ -41,10 +41,18 @@ expect_code = 0
 action = "wait_input"
 "#;
 
-const DEVELOPER: &str = r#"
+pub(super) const DEVELOPER: &str = r#"
 [[step]]
 action = "print"
 text = "DEV READY"
+[[step]]
+action = "idle"
+[[step]]
+action = "wait_input"
+[[step]]
+action = "idle"
+[[step]]
+action = "wait_input"
 [[step]]
 action = "idle"
 [[step]]
@@ -69,6 +77,11 @@ impl Served {
     /// go) develop on a copy of it running [`DEVELOPER`]; workspace `be` is a real repo. Starts
     /// the queue with worktrees under the test folder.
     fn queue(&self, repo: &TempRepo, plan_approval: bool) {
+        self.queue_with(repo, plan_approval, DEVELOPER);
+    }
+
+    /// As [`Served::queue`], with kai running `kai_steps` on an adapter of its own.
+    pub(super) fn queue_with(&self, repo: &TempRepo, plan_approval: bool, kai_steps: &str) {
         let kai = second_agent(self, "kai");
         let lee = second_agent(self, "lee");
         {
@@ -95,6 +108,12 @@ impl Served {
             dev.launch_cmd = fake_cmd(self, "developer", DEVELOPER);
             let dev_id = CliAdapterId::from_parts(now(), random_u128());
             repo::insert(&conn, dev_id, &dev).unwrap();
+            let mut own = dev.clone();
+            own.code = "fakekai".into();
+            own.name = "Fake kai".into();
+            own.launch_cmd = fake_cmd(self, "kai", kai_steps);
+            let kai_adapter = CliAdapterId::from_parts(now(), random_u128());
+            repo::insert(&conn, kai_adapter, &own).unwrap();
             conn.execute(
                 "UPDATE agent SET role = 'planner',
                    cli_adapter_id = (SELECT id FROM cli_adapter WHERE code = 'opencode')
@@ -102,11 +121,14 @@ impl Served {
                 [self.live.f.agent.to_string()],
             )
             .unwrap();
-            for (agent, rank, caps) in [(kai, 2, r#"["rust"]"#), (lee, 1, r#"["go"]"#)] {
+            for (agent, rank, caps, adapter) in [
+                (kai, 2, r#"["rust"]"#, kai_adapter),
+                (lee, 1, r#"["go"]"#, dev_id),
+            ] {
                 conn.execute(
                     "UPDATE agent SET role = 'developer', rank = ?2, capabilities_json = ?3,
                        cli_adapter_id = ?4 WHERE id = ?1",
-                    rusqlite::params![agent.to_string(), rank, caps, dev_id.to_string()],
+                    rusqlite::params![agent.to_string(), rank, caps, adapter.to_string()],
                 )
                 .unwrap();
             }
@@ -143,7 +165,7 @@ impl Served {
 
     /// A queued task (todo, `queued_at`) with this priority and queue time, in the standard work
     /// mode (no plan approval of its own).
-    fn queued(&self, title: &str, priority: u32, queued_at: i64) -> String {
+    pub(super) fn queued(&self, title: &str, priority: u32, queued_at: i64) -> String {
         let conn = command::lock(&self.live.db);
         let base = repo::get::<Task>(&conn, self.live.f.task)
             .unwrap()
@@ -175,7 +197,7 @@ impl Served {
         row.data.key.to_string()
     }
 
-    fn status_of(&self, key: &str) -> TaskStatus {
+    pub(super) fn status_of(&self, key: &str) -> TaskStatus {
         let conn = command::lock(&self.live.db);
         conn.query_row("SELECT status FROM task WHERE key = ?1", [key], |r| {
             r.get::<_, String>(0)
@@ -185,7 +207,7 @@ impl Served {
         .unwrap()
     }
 
-    async fn wait_status(&self, key: &str, want: TaskStatus) {
+    pub(super) async fn wait_status(&self, key: &str, want: TaskStatus) {
         let deadline = Instant::now() + scaled(WAIT) * 4;
         loop {
             let got = self.status_of(key);
@@ -202,7 +224,7 @@ impl Served {
     }
 
     /// Sessions and recent activity, for a failure message.
-    fn dump(&self) -> String {
+    pub(super) fn dump(&self) -> String {
         let conn = command::lock(&self.live.db);
         let sessions: Vec<(String, String)> = conn
             .prepare("SELECT handle, status FROM agent_session ORDER BY rowid")
@@ -235,7 +257,7 @@ impl Served {
     }
 
     /// Sessions on the task workspaces of `key`: handle, worktree path and branch.
-    fn work_sessions(&self, key: &str) -> Vec<(String, String, String)> {
+    pub(super) fn work_sessions(&self, key: &str) -> Vec<(String, String, String)> {
         let conn = command::lock(&self.live.db);
         let mut stmt = conn
             .prepare(

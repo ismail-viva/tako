@@ -66,12 +66,12 @@ fn live_sql() -> String {
         .join(", ")
 }
 
-/// A planned task.
+/// A planned (or started) task.
 #[derive(Debug, Clone)]
-struct Planned {
-    id: TaskId,
-    project: ProjectId,
-    key: String,
+pub(crate) struct Planned {
+    pub(crate) id: TaskId,
+    pub(crate) project: ProjectId,
+    pub(crate) key: String,
 }
 
 impl Planned {
@@ -211,7 +211,11 @@ fn planning_sessions(
 
 fn stage(conn: &Connection, t: &Planned) -> Result<(Stage, i64)> {
     let since = cutoff(conn, t.id)?;
-    let sessions = planning_sessions(conn, t.id, since)?;
+    // Sessions closed by execution health (5.3) count as gone.
+    let sessions: Vec<_> = planning_sessions(conn, t.id, since)?
+        .into_iter()
+        .filter(|(_, s)| *s != SessionStatus::Closed)
+        .collect();
     let stage = if sessions.iter().any(|(_, s)| LIVE.contains(s)) {
         Stage::Wait
     } else if sessions.iter().any(|(_, s)| *s == SessionStatus::Completed) {
@@ -252,7 +256,7 @@ fn step(registry: &Arc<Registry>, layout: &Layout, t: &Planned) -> Result<()> {
 
 /// The agents' load: live sessions, plus open assignments of planned tasks that have no live
 /// session yet (each will start one).
-fn load(conn: &Connection) -> Result<HashMap<AgentId, u32>> {
+pub(crate) fn load(conn: &Connection) -> Result<HashMap<AgentId, u32>> {
     let live = live_sql();
     let mut stmt = conn.prepare(&format!(
         "SELECT agent_id, count(*) FROM (
@@ -273,7 +277,7 @@ fn load(conn: &Connection) -> Result<HashMap<AgentId, u32>> {
 }
 
 /// Every agent as a ranking candidate for `role` in `project` (and `workspace`, when given).
-fn candidates(
+pub(crate) fn candidates(
     conn: &Connection,
     project: ProjectId,
     workspace: Option<&str>,
@@ -323,7 +327,18 @@ fn candidates(
 /// A planning session for `t`, by the best planner with room.
 fn planning_session(conn: &Connection, t: &Planned) -> Result<Option<NewSession>> {
     let load = load(conn)?;
-    let cands = candidates(conn, t.project, None, ProjectRole::Planner, &load)?;
+    // A planner whose planning session for this task was closed by execution health is not
+    // tried again until the plan starts over.
+    let since = cutoff(conn, t.id)?;
+    let gone: BTreeSet<AgentId> = planning_sessions(conn, t.id, since)?
+        .into_iter()
+        .filter(|(_, s)| *s == SessionStatus::Closed)
+        .map(|(a, _)| a)
+        .collect();
+    let cands: Vec<Candidate> = candidates(conn, t.project, None, ProjectRole::Planner, &load)?
+        .into_iter()
+        .filter(|c| !gone.contains(&c.agent))
+        .collect();
     let Some(best) = ranking::rank(&cands, Some(AgentRole::Planner), &BTreeSet::new())
         .into_iter()
         .next()
@@ -471,7 +486,7 @@ fn open_assignments(conn: &Connection, tw: &str) -> Result<Vec<Open>> {
 }
 
 /// Opens (or reopens) the assignment of `agent` in `tw`.
-fn assign(
+pub(crate) fn assign(
     conn: &Connection,
     tw: TaskWorkspaceId,
     agent: AgentId,
@@ -518,7 +533,7 @@ fn code_name(conn: &Connection, agent: AgentId) -> Result<String> {
 }
 
 /// The assignment role that does work items of `kind`.
-const fn role_for(kind: WorkItemKind) -> AssignmentRole {
+pub(crate) const fn role_for(kind: WorkItemKind) -> AssignmentRole {
     match kind {
         WorkItemKind::Test => AssignmentRole::Tester,
         WorkItemKind::Review => AssignmentRole::Reviewer,
@@ -750,13 +765,9 @@ struct Launch {
     branch: String,
 }
 
-/// Creates the branch and worktrees, moves the task to `in_progress` and starts a session for
-/// each open assignment that has none.
-#[expect(
-    clippy::too_many_lines,
-    reason = "git outside the lock, then one transaction"
-)]
-fn start(registry: &Arc<Registry>, layout: &Layout, t: &Planned) -> Result<()> {
+/// The checkouts for every open assignment of `t` that has no session yet: rows are read, then
+/// the task branch and worktrees are made outside the database lock.
+fn launches(registry: &Arc<Registry>, layout: &Layout, t: &Planned) -> Result<Vec<Launch>> {
     struct Row {
         assignment: AssignmentId,
         agent: AgentId,
@@ -769,8 +780,7 @@ fn start(registry: &Arc<Registry>, layout: &Layout, t: &Planned) -> Result<()> {
     }
     let rows: Vec<Row> = {
         let conn = command::lock(registry.db());
-        let live = live_sql();
-        let mut stmt = conn.prepare(&format!(
+        let mut stmt = conn.prepare(
             "SELECT twa.id, twa.agent_id, a.code_name, twa.worktree_mode, tw.id, w.path,
                     w.short_code
              FROM task_workspace_agent twa
@@ -778,9 +788,9 @@ fn start(registry: &Arc<Registry>, layout: &Layout, t: &Planned) -> Result<()> {
              JOIN workspace w ON w.id = tw.workspace_id JOIN agent a ON a.id = twa.agent_id
              WHERE tw.task_id = ?1 AND twa.unassigned_at IS NULL
                AND NOT EXISTS (SELECT 1 FROM agent_session s
-                               WHERE s.assignment_id = twa.id AND s.status IN ({live}))
-             ORDER BY tw.rowid, twa.is_lead DESC, twa.rowid"
-        ))?;
+                               WHERE s.assignment_id = twa.id AND s.closed_at IS NULL)
+             ORDER BY tw.rowid, twa.is_lead DESC, twa.rowid",
+        )?;
         let raw = stmt
             .query_map([t.id.to_string()], |r| {
                 Ok((
@@ -839,6 +849,13 @@ fn start(registry: &Arc<Registry>, layout: &Layout, t: &Planned) -> Result<()> {
             branch: checkout.branch,
         });
     }
+    Ok(launches)
+}
+
+/// Creates the branch and worktrees, moves the task to `in_progress` and starts a session for
+/// each open assignment that has none.
+fn start(registry: &Arc<Registry>, layout: &Layout, t: &Planned) -> Result<()> {
+    let launches = launches(registry, layout, t)?;
     let started = command::run(registry.db(), registry.events(), &DAEMON, |c| {
         let mut task = repo::get::<Task>(c, t.id)?.ok_or_else(|| anyhow!("no task {}", t.key))?;
         if task.data.status != TaskStatus::Planned {
@@ -863,6 +880,27 @@ fn start(registry: &Arc<Registry>, layout: &Layout, t: &Planned) -> Result<()> {
         return Ok(());
     }
     info!(task = %t.key, sessions = launches.len(), "task started");
+    open(registry, t, launches);
+    Ok(())
+}
+
+/// Opens a session for every open assignment of the started task `t` that has none (an agent
+/// the lead added, or one that took over reassigned work). Returns how many were opened.
+///
+/// # Errors
+///
+/// When a row can't be read or the branch or a worktree can't be made.
+pub(crate) fn staff(registry: &Arc<Registry>, layout: &Layout, t: &Planned) -> Result<usize> {
+    let launches = launches(registry, layout, t)?;
+    let n = launches.len();
+    if n > 0 {
+        info!(task = %t.key, sessions = n, "sessions added");
+    }
+    open(registry, t, launches);
+    Ok(n)
+}
+
+fn open(registry: &Arc<Registry>, t: &Planned, launches: Vec<Launch>) {
     for l in launches {
         let new = NewSession {
             assignment_id: Some(l.assignment),
@@ -882,7 +920,6 @@ fn start(registry: &Arc<Registry>, layout: &Layout, t: &Planned) -> Result<()> {
             warn!(handle = %l.handle, "starting the session failed: {e:#}");
         }
     }
-    Ok(())
 }
 
 /// The planning prompt for `task`, given to its planner when the task gets a slot.
