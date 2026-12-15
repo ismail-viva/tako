@@ -31,7 +31,7 @@ getrandom = "0.4"
 # Test-only property testing; no fork or timeout features, so no extra processes.
 proptest = { version = "1", default-features = false, features = ["std"] }
 # sha-256 of agent tokens, compared in constant time (tako-proto, takod).
-sha2 = "0.10"
+sha2 = "0.11"
 subtle = "2"
 # SQLite (tako-db). Bundled, so every OS gets the same SQLite with JSON and FTS5.
 rusqlite = { version = "0.44", features = ["bundled"] }
