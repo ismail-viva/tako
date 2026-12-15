@@ -1,0 +1,548 @@
+//! Step 5.6: the runner for daemon scenarios in `tests/e2e/*.toml` (`kind = "daemon"`).
+//!
+//! Each scenario gets its own folder with `TAKO_HOME`, temp git repos and its fake agent
+//! scripts, starts a real takod, and runs its steps in order: the `tako` CLI as the user,
+//! waits on SQL queries against `tako.db`, gates the agents wait for, a clean daemon restart,
+//! approvals answered over RPC (as the app will) and git checks. The whole scenario must finish
+//! within its `time_limit_secs`. `cargo xtask e2e <name>` sets `TAKO_E2E_SCENARIO` to run one;
+//! otherwise every daemon scenario runs. Scenarios of other kinds run in tako-fake-agent's
+//! `e2e_scenarios`.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, missing_docs)]
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::io::{BufRead as _, BufReader};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use rusqlite::types::ValueRef;
+use rusqlite::{Connection, OpenFlags};
+use serde::Deserialize;
+use tako_client::Client;
+use tako_proto::PROTOCOL_VERSION;
+use tako_proto::approval::{Decide, DecideParams};
+use tako_proto::methods::HelloParams;
+use tako_testkit::{TempRepo, scaled, temp_dir, workspace_bin, write_file};
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Scenario {
+    description: String,
+    kind: String,
+    #[serde(default = "default_limit")]
+    time_limit_secs: u64,
+    #[serde(default)]
+    repo: Vec<RepoSpec>,
+    /// Written into the scenario folder, placeholders filled in.
+    #[serde(default)]
+    files: BTreeMap<String, String>,
+    #[serde(rename = "step")]
+    steps: Vec<Step>,
+}
+
+fn default_limit() -> u64 {
+    180
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RepoSpec {
+    name: String,
+    /// Files committed on `main` after the first commit.
+    #[serde(default)]
+    files: BTreeMap<String, String>,
+}
+
+/// One step; exactly one of `tako`, `wait`, `gate`, `restart`, `decide` and `git` is set.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Step {
+    /// `tako` CLI arguments, run as the user; must succeed.
+    tako: Option<Vec<String>>,
+    /// An SQL query polled until its rows print as `equals`.
+    wait: Option<String>,
+    equals: Option<String>,
+    /// Seconds to wait (default 60, scaled on slow machines).
+    timeout_secs: Option<u64>,
+    /// Creates `$GATES/<name>`.
+    gate: Option<String>,
+    /// Stops takod cleanly and starts it again.
+    #[serde(default)]
+    restart: bool,
+    /// An SQL query that finds one approval id, answered with `decision`.
+    decide: Option<String>,
+    decision: Option<String>,
+    note: Option<String>,
+    /// git in one of the scenario's repos.
+    git: Option<GitStep>,
+    /// Text the `tako` or `git` step's stdout must contain.
+    expect_stdout: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GitStep {
+    repo: String,
+    args: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Kind {
+    kind: Option<String>,
+}
+
+fn scenario_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/e2e")
+}
+
+/// The daemon scenarios to run.
+fn scenarios() -> Vec<PathBuf> {
+    let candidates: Vec<PathBuf> = match std::env::var_os("TAKO_E2E_SCENARIO") {
+        Some(one) => vec![PathBuf::from(one)],
+        None => {
+            let mut found: Vec<PathBuf> = std::fs::read_dir(scenario_dir())
+                .map(|entries| {
+                    entries
+                        .filter_map(|e| e.ok().map(|e| e.path()))
+                        .filter(|p| p.extension().is_some_and(|x| x == "toml"))
+                        .collect()
+                })
+                .unwrap_or_default();
+            found.sort();
+            found
+        }
+    };
+    candidates
+        .into_iter()
+        .filter(|path| {
+            let text = std::fs::read_to_string(path).unwrap_or_default();
+            toml::from_str::<Kind>(&text)
+                .ok()
+                .and_then(|k| k.kind)
+                .as_deref()
+                == Some("daemon")
+        })
+        .collect()
+}
+
+#[test]
+fn e2e_daemon_scenarios() {
+    let failures: Vec<String> = scenarios()
+        .iter()
+        .filter_map(|path| run_scenario(path).err())
+        .collect();
+    assert!(failures.is_empty(), "\n{}", failures.join("\n\n"));
+}
+
+/// A running takod in one `TAKO_HOME`.
+struct Daemon {
+    child: Child,
+    socket: String,
+}
+
+impl Daemon {
+    fn start(home: &Path, log: &Path) -> Result<Self, String> {
+        let stderr = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log)
+            .map_err(|e| format!("opening {}: {e}", log.display()))?;
+        let mut child = Command::new(env!("CARGO_BIN_EXE_takod"))
+            .arg("--exit-on-stdin-close")
+            .env("TAKO_HOME", home)
+            .env_remove("TAKO_TOKEN")
+            .env_remove("TAKO_SOCKET")
+            .env_remove("TAKO_SESSION_ID")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(stderr)
+            .spawn()
+            .map_err(|e| format!("starting takod: {e}"))?;
+        let stdout = child.stdout.take().ok_or("takod has no stdout")?;
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut line = String::new();
+            let _n = BufReader::new(stdout).read_line(&mut line);
+            let _sent = tx.send(line);
+        });
+        let ready = rx
+            .recv_timeout(scaled(Duration::from_secs(60)))
+            .map_err(|_| "takod never said ready".to_owned())?;
+        let socket = ready
+            .trim_end()
+            .split_once(" socket=")
+            .ok_or_else(|| format!("unexpected ready line {ready:?}"))?
+            .1
+            .to_owned();
+        Ok(Self { child, socket })
+    }
+
+    /// Closes stdin (a clean stop) and waits for takod to exit.
+    fn stop(&mut self) -> Result<(), String> {
+        drop(self.child.stdin.take());
+        let deadline = Instant::now() + scaled(Duration::from_secs(60));
+        loop {
+            match self.child.try_wait() {
+                Ok(Some(status)) if status.success() => return Ok(()),
+                Ok(Some(status)) => return Err(format!("takod stopped with {status}")),
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                Ok(None) => {
+                    let _ = self.child.kill();
+                    return Err("takod did not stop within 60 s".into());
+                }
+                Err(e) => return Err(format!("waiting for takod: {e}")),
+            }
+        }
+    }
+}
+
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        if self.child.try_wait().ok().flatten().is_none() {
+            let _ = self.stop();
+        }
+    }
+}
+
+/// Everything one scenario run needs.
+struct Run {
+    dir: PathBuf,
+    home: PathBuf,
+    gates: PathBuf,
+    tako: PathBuf,
+    repos: BTreeMap<String, TempRepo>,
+    vars: Vec<(String, String)>,
+    daemon: Option<Daemon>,
+}
+
+impl Run {
+    /// Fills in the placeholders; `toml` escapes backslashes for TOML strings.
+    fn expand(&self, text: &str, toml: bool) -> String {
+        let mut out = text.to_owned();
+        for (name, value) in &self.vars {
+            let value = if toml {
+                value.replace('\\', "\\\\")
+            } else {
+                value.clone()
+            };
+            out = out.replace(name.as_str(), &value);
+        }
+        out
+    }
+
+    fn start(&mut self) -> Result<(), String> {
+        self.daemon = Some(Daemon::start(&self.home, &self.dir.join("takod.stderr"))?);
+        Ok(())
+    }
+
+    fn socket(&self) -> Result<String, String> {
+        Ok(self
+            .daemon
+            .as_ref()
+            .ok_or("takod isn't running")?
+            .socket
+            .clone())
+    }
+
+    /// The rows of `sql` on tako.db: columns joined by spaces, rows by newlines.
+    fn query(&self, sql: &str) -> Result<String, String> {
+        let conn = Connection::open_with_flags(
+            self.home.join("tako.db"),
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .map_err(|e| e.to_string())?;
+        conn.busy_timeout(Duration::from_secs(5))
+            .map_err(|e| e.to_string())?;
+        let mut stmt = conn.prepare(sql).map_err(|e| format!("{sql}: {e}"))?;
+        let columns = stmt.column_count();
+        let mut rows = stmt.query([]).map_err(|e| e.to_string())?;
+        let mut lines = Vec::new();
+        while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+            let mut cells = Vec::new();
+            for i in 0..columns {
+                cells.push(match row.get_ref(i).map_err(|e| e.to_string())? {
+                    ValueRef::Null => "null".to_owned(),
+                    ValueRef::Integer(n) => n.to_string(),
+                    ValueRef::Real(f) => f.to_string(),
+                    ValueRef::Text(t) | ValueRef::Blob(t) => String::from_utf8_lossy(t).into(),
+                });
+            }
+            lines.push(cells.join(" "));
+        }
+        Ok(lines.join("\n"))
+    }
+
+    fn tako(&self, args: &[String]) -> Result<String, String> {
+        let args: Vec<String> = args.iter().map(|a| self.expand(a, false)).collect();
+        let out = Command::new(&self.tako)
+            .args(&args)
+            .env("TAKO_HOME", &self.home)
+            .env("TAKO_DAEMON", env!("CARGO_BIN_EXE_takod"))
+            .env_remove("TAKO_TOKEN")
+            .env_remove("TAKO_SOCKET")
+            .env_remove("TAKO_SESSION_ID")
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("running tako: {e}"))?;
+        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+        if !out.status.success() {
+            return Err(format!(
+                "tako {} exited with {}:\n{stdout}{}",
+                args.join(" "),
+                out.status,
+                String::from_utf8_lossy(&out.stderr)
+            ));
+        }
+        Ok(stdout)
+    }
+
+    fn decide(&self, id: &str, decision: &str, note: Option<&str>) -> Result<(), String> {
+        let token = std::fs::read_to_string(self.home.join("user.token"))
+            .map_err(|e| format!("reading user.token: {e}"))?;
+        let socket = self.socket()?;
+        let params = DecideParams {
+            approval: id.to_owned(),
+            decision: decision.to_owned(),
+            answer: None,
+            note: note.map(str::to_owned),
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| e.to_string())?;
+        runtime.block_on(async {
+            let hello = HelloParams {
+                protocol_version: PROTOCOL_VERSION,
+                client: "e2e".into(),
+                agent: None,
+                user_token: Some(token.trim().to_owned()),
+            };
+            let (mut client, _) = Client::connect(&socket, &hello)
+                .await
+                .map_err(|e| format!("connecting: {e}"))?;
+            client
+                .call::<Decide>(&params)
+                .await
+                .map(drop)
+                .map_err(|e| format!("approval.decide: {e}"))
+        })
+    }
+
+    fn step(&mut self, step: &Step) -> Result<(), String> {
+        if let Some(args) = &step.tako {
+            let out = self.tako(args)?;
+            return expect_stdout(&out, step.expect_stdout.as_deref());
+        }
+        if let Some(sql) = &step.wait {
+            let want = step.equals.as_deref().ok_or("wait needs equals")?;
+            let limit = scaled(Duration::from_secs(step.timeout_secs.unwrap_or(60)));
+            let deadline = Instant::now() + limit;
+            loop {
+                let got = self.query(sql);
+                if got.as_deref() == Ok(want) {
+                    return Ok(());
+                }
+                if Instant::now() >= deadline {
+                    return Err(format!(
+                        "waited {}s for\n  {sql}\nto print\n  {want:?}\nbut it printed\n  {got:?}",
+                        limit.as_secs()
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+        if let Some(name) = &step.gate {
+            return write_file(&self.gates.join(name), "open").map_err(|e| e.to_string());
+        }
+        if step.restart {
+            if let Some(mut daemon) = self.daemon.take() {
+                daemon.stop()?;
+            }
+            return self.start();
+        }
+        if let Some(sql) = &step.decide {
+            let id = self.query(sql)?;
+            if id.is_empty() || id.contains('\n') {
+                return Err(format!("{sql} should find one approval, found {id:?}"));
+            }
+            let decision = step.decision.as_deref().ok_or("decide needs decision")?;
+            return self.decide(&id, decision, step.note.as_deref());
+        }
+        if let Some(git) = &step.git {
+            let repo = self
+                .repos
+                .get(&git.repo)
+                .ok_or_else(|| format!("no repo {}", git.repo))?;
+            let out = repo.git(&git.args).map_err(|e| e.to_string())?;
+            return expect_stdout(&out, step.expect_stdout.as_deref());
+        }
+        Err("a step needs one of tako, wait, gate, restart, decide or git".into())
+    }
+
+    /// The state worth seeing when a step fails.
+    fn dump(&self) -> String {
+        let mut out = String::new();
+        for (title, sql) in [
+            (
+                "tasks",
+                "SELECT key, status, iteration, blocked_reason FROM task",
+            ),
+            (
+                "work items",
+                "SELECT title, kind, status FROM work_item ORDER BY rowid",
+            ),
+            (
+                "sessions",
+                "SELECT handle, status, stop_reason, closed_at IS NOT NULL FROM agent_session \
+                 ORDER BY rowid",
+            ),
+            (
+                "checks",
+                "SELECT kind, status, iteration, summary FROM check_run ORDER BY rowid",
+            ),
+            (
+                "verification output",
+                "SELECT details FROM check_run WHERE kind = 'final_verification'",
+            ),
+            (
+                "approvals",
+                "SELECT type, status, title FROM approval ORDER BY rowid",
+            ),
+            (
+                "last activity",
+                "SELECT action, entity_type FROM (SELECT rowid, action, entity_type \
+                 FROM activity_log ORDER BY rowid DESC LIMIT 40) ORDER BY rowid",
+            ),
+        ] {
+            let rows = self.query(sql).unwrap_or_else(|e| format!("({e})"));
+            let _ = write!(out, "\n-- {title}\n{rows}");
+        }
+        for (name, repo) in &self.repos {
+            let log = std::process::Command::new("git")
+                .arg("-C")
+                .arg(repo.path())
+                .args(["log", "--all", "--oneline", "--decorate", "--name-status"])
+                .output()
+                .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+                .unwrap_or_default();
+            let _ = write!(out, "\n-- repo {name}\n{log}");
+        }
+        let stderr = std::fs::read_to_string(self.dir.join("takod.stderr")).unwrap_or_default();
+        if !stderr.trim().is_empty() {
+            let _ = write!(out, "\n-- takod stderr\n{stderr}");
+        }
+        out
+    }
+}
+
+fn expect_stdout(out: &str, want: Option<&str>) -> Result<(), String> {
+    match want {
+        Some(want) if !out.contains(want) => Err(format!("expected {want:?} in:\n{out}")),
+        _ => Ok(()),
+    }
+}
+
+fn run_scenario(path: &Path) -> Result<(), String> {
+    let name = path
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    let fail = |msg: String| format!("scenario {name}: {msg}");
+    let text = std::fs::read_to_string(path).map_err(|e| fail(e.to_string()))?;
+    let scenario: Scenario = toml::from_str(&text).map_err(|e| fail(e.to_string()))?;
+    assert_eq!(scenario.kind, "daemon");
+    let started = Instant::now();
+    println!("e2e {name}: {}", scenario.description);
+
+    let root = temp_dir().map_err(|e| fail(e.to_string()))?;
+    let dir = root.path().to_owned();
+    let (home, gates, agents) = (dir.join("home"), dir.join("gates"), dir.join("agents"));
+    for d in [&home, &gates, &agents] {
+        std::fs::create_dir_all(d).map_err(|e| fail(e.to_string()))?;
+    }
+    let mut run = Run {
+        dir: dir.clone(),
+        home,
+        gates: gates.clone(),
+        tako: workspace_bin("tako", "tako-cli").map_err(|e| fail(e.to_string()))?,
+        repos: BTreeMap::new(),
+        vars: Vec::new(),
+        daemon: None,
+    };
+    let fake =
+        workspace_bin("tako-fake-agent", "tako-fake-agent").map_err(|e| fail(e.to_string()))?;
+    for spec in &scenario.repo {
+        let repo = TempRepo::new().map_err(|e| fail(e.to_string()))?;
+        for (file, body) in &spec.files {
+            repo.write_file(file, body)
+                .map_err(|e| fail(e.to_string()))?;
+        }
+        if !spec.files.is_empty() {
+            repo.commit_all("project files")
+                .map_err(|e| fail(e.to_string()))?;
+        }
+        run.vars.push((
+            format!("$REPO_{}", spec.name),
+            repo.path().display().to_string(),
+        ));
+        run.repos.insert(spec.name.clone(), repo);
+    }
+    // Longer names first, so `$AGENTS` isn't read as `$A...`.
+    run.vars.extend([
+        ("$AGENTS".to_owned(), agents.display().to_string()),
+        ("$GATES".to_owned(), gates.display().to_string()),
+        ("$TAKO".to_owned(), run.tako.display().to_string()),
+        ("$FAKE".to_owned(), fake.display().to_string()),
+        ("$DIR".to_owned(), dir.display().to_string()),
+    ]);
+    // The agent scripts, filled in.
+    let scripts = scenario_dir().join("agents");
+    if let Ok(entries) = std::fs::read_dir(&scripts) {
+        for entry in entries.filter_map(Result::ok) {
+            let from = entry.path();
+            let body = std::fs::read_to_string(&from).map_err(|e| fail(e.to_string()))?;
+            write_file(&agents.join(entry.file_name()), run.expand(&body, true))
+                .map_err(|e| fail(e.to_string()))?;
+        }
+    }
+    for (file, body) in &scenario.files {
+        let toml = Path::new(file).extension().is_some_and(|x| x == "toml");
+        write_file(&dir.join(file), run.expand(body, toml)).map_err(|e| fail(e.to_string()))?;
+    }
+
+    run.start().map_err(fail)?;
+    let limit = Duration::from_secs(scenario.time_limit_secs);
+    for (i, step) in scenario.steps.iter().enumerate() {
+        let at = Instant::now();
+        if let Err(e) = run.step(step) {
+            return Err(fail(format!("step {} failed: {e}\n{}", i + 1, run.dump())));
+        }
+        println!(
+            "e2e {name}: step {} ok in {:.1}s",
+            i + 1,
+            at.elapsed().as_secs_f64()
+        );
+        if started.elapsed() > scaled(limit) {
+            return Err(fail(format!(
+                "over the {}s limit after step {}\n{}",
+                limit.as_secs(),
+                i + 1,
+                run.dump()
+            )));
+        }
+    }
+    if let Some(mut daemon) = run.daemon.take() {
+        daemon.stop().map_err(&fail)?;
+    }
+    println!(
+        "e2e {name}: passed in {:.1}s",
+        started.elapsed().as_secs_f64()
+    );
+    Ok(())
+}

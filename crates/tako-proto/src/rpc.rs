@@ -150,6 +150,9 @@ pub enum ErrorCode {
     BadToken = -32004,
     /// The agent isn't assigned to what it asked about.
     NotAssigned = -32005,
+    /// The caller may not do this: an agent without the permission flag, or a method that is
+    /// the user's.
+    NotPermitted = -32006,
     /// Client and daemon speak different protocol versions.
     VersionMismatch = -32010,
 }
@@ -166,6 +169,7 @@ impl ErrorCode {
         Self::AskTimeout,
         Self::BadToken,
         Self::NotAssigned,
+        Self::NotPermitted,
         Self::VersionMismatch,
     ];
 
@@ -179,7 +183,7 @@ impl ErrorCode {
             Self::AskTimeout => 3,
             Self::BadToken | Self::ParseError | Self::InvalidRequest | Self::VersionMismatch => 4,
             Self::NotAssigned => 5,
-            Self::MethodNotFound | Self::InvalidParams | Self::Internal => 1,
+            Self::MethodNotFound | Self::InvalidParams | Self::Internal | Self::NotPermitted => 1,
         }
     }
 }
@@ -220,6 +224,7 @@ mod tests {
         assert_eq!(exit(ErrorCode::BadToken), 4);
         assert_eq!(exit(ErrorCode::ParseError), 4);
         assert_eq!(exit(ErrorCode::NotAssigned), 5);
+        assert_eq!(exit(ErrorCode::NotPermitted), 1);
         assert_eq!(
             ErrorObject {
                 code: 7,

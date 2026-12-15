@@ -145,6 +145,32 @@ pub(crate) enum Step {
         /// The exit code.
         code: i32,
     },
+    /// A place `goto` can jump to; does nothing itself.
+    Label {
+        /// The label's name, unique in the script.
+        name: String,
+    },
+    /// Jump to a label, always or only when the last input line contains some text.
+    Goto {
+        /// The label to jump to.
+        to: String,
+        /// Jump only when the last line read by `wait_input` contains this.
+        if_input_contains: Option<String>,
+    },
+    /// Wait until a file exists (a gate a test opens).
+    WaitFile {
+        /// The file; placeholders are expanded.
+        path: String,
+        /// Give up waiting after this long (exit code 5); default 60 s.
+        timeout_ms: Option<u64>,
+    },
+    /// Write a file, creating its folders (an agent editing code).
+    WriteFile {
+        /// The file, relative to the working directory; placeholders are expanded.
+        path: String,
+        /// The contents; placeholders are expanded.
+        text: String,
+    },
 }
 
 /// What a denied permission prompt does.
@@ -204,6 +230,21 @@ impl Script {
             .any(|step| matches!(step, Step::Transcript { .. }))
     }
 
+    /// The names of the script's labels, in order.
+    fn labels(&self) -> impl Iterator<Item = &String> {
+        self.steps.iter().filter_map(|step| match step {
+            Step::Label { name } => Some(name),
+            _ => None,
+        })
+    }
+
+    /// The index of the step with this label.
+    pub(crate) fn label(&self, name: &str) -> Option<usize> {
+        self.steps
+            .iter()
+            .position(|step| matches!(step, Step::Label { name: n } if n == name))
+    }
+
     fn validate(&self) -> Result<(), ScriptError> {
         if self.agent.allow_answers.is_empty() {
             return Err(ScriptError(
@@ -213,6 +254,12 @@ impl Script {
         for (index, step) in self.steps.iter().enumerate() {
             let at = |msg: &str| ScriptError(format!("step {}: {msg}", index + 1));
             match step {
+                Step::Goto { to, .. } if !self.labels().any(|l| l == to) => {
+                    return Err(at(&format!("goto names no label {to:?}")));
+                }
+                Step::Label { name } if self.labels().filter(|l| *l == name).count() > 1 => {
+                    return Err(at(&format!("label {name:?} is used twice")));
+                }
                 Step::Permission { tool, .. } if tool.trim().is_empty() => {
                     return Err(at("permission needs a tool"));
                 }
@@ -476,5 +523,22 @@ mod tests {
             error("[agent]\nallow_answers = []\n"),
             "agent.allow_answers must list at least one answer"
         );
+    }
+
+    #[test]
+    fn goto_needs_a_known_label_and_labels_are_unique() {
+        assert!(error("[[step]]\naction = \"goto\"\nto = \"nowhere\"\n").contains("no label"),);
+        assert!(
+            error(
+                "[[step]]\naction = \"label\"\nname = \"a\"\n\
+                 [[step]]\naction = \"label\"\nname = \"a\"\n"
+            )
+            .contains("used twice")
+        );
+        let script = parse(
+            "[[step]]\naction = \"label\"\nname = \"a\"\n\
+             [[step]]\naction = \"goto\"\nto = \"a\"\nif_input_contains = \"x\"\n",
+        );
+        assert_eq!(script.label("a"), Some(0));
     }
 }

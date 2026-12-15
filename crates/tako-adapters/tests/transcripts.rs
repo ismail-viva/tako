@@ -214,6 +214,18 @@ fn locators_fill_placeholders_and_refuse_escapes() {
             "abc-1.jsonl".into()
         ])
     );
+    // A Windows drive root stays the base.
+    let drive = locate::pattern("C:/Users/me/x/{resume_token}.jsonl", place(Some("abc-1")));
+    assert_eq!(
+        drive.ok(),
+        Some(vec![
+            "C:/".into(),
+            "Users".into(),
+            "me".into(),
+            "x".into(),
+            "abc-1.jsonl".into()
+        ])
+    );
     let unknown = locate::pattern(
         "~/.claude/projects/{cwd_slug}/{resume_token}.jsonl",
         place(None),

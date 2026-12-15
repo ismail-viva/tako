@@ -14,6 +14,25 @@ Commands:
   mode       Work mode templates
   daemon     The takod daemon
   log        A task's transcript: what its agents said and did
+  whoami     Agent mode: who this session is (handle, task, workspace, worktree mode, role)
+  who        Agent mode: the agents on this session's task, their workspaces and status
+  send       Agent mode: send a message (to a handle, @code, @task, @workspace:be, @lead or @user)
+  ask        Agent mode: send a question, and with --wait print the first reply (exit 3 on timeout)
+  inbox      Agent mode: your unread messages, or one in full
+  ack        Agent mode: mark messages read
+  reply      Agent mode: answer a message (it goes to its sender and is marked read)
+  task       Agent mode: shape a task (planner or lead): update it, add workspaces
+  work       Agent mode: the task's work items (add, list, start, done, fail)
+  assign     Agent mode: assign an agent to the task in a workspace (needs may_assign)
+  unassign   Agent mode: end an agent's assignment, with a reason (needs may_assign)
+  note       Agent mode: add a note, decision or feedback to your task
+  status     Agent mode: a one-line progress note shown in the app
+  done       Agent mode: your part is finished; your session is completed
+  claim      Agent mode: claim paths before editing them in a shared_aware worktree
+  claims     Agent mode: the open claims in your worktree
+  release    Agent mode: release your claim on a glob, or all of them
+  check      Agent mode: record a check result (pass or fail) on your task
+  approval   Agent mode: ask for a decision (clarify, plan, work, blocker)
   help       Print this message or the help of the given subcommand(s)
 
 Options:

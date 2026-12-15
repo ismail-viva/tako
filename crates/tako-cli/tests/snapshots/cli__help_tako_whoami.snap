@@ -1,0 +1,11 @@
+---
+source: crates/tako-cli/tests/cli.rs
+expression: "String::from_utf8(out.stdout).unwrap()"
+---
+Agent mode: who this session is (handle, task, workspace, worktree mode, role)
+
+Usage: tako whoami [OPTIONS]
+
+Options:
+      --json  Print results as JSON
+  -h, --help  Print help

@@ -1,0 +1,51 @@
+# Orion when resumed (after its crash, and again after the daemon restart): waits for the
+# scenario's `build` gate, then builds the button (w2), which Nova's endpoint unblocked.
+[agent]
+idle_prompt = "\n> "
+
+[[step]]
+action = "session_id"
+
+[[step]]
+action = "idle"
+
+[[step]]
+action = "wait_file"
+path = "$GATES/build"
+timeout_ms = 120000
+
+[[step]]
+action = "run"
+argv = ["$TAKO", "work", "start", "w2"]
+expect_code = 0
+
+[[step]]
+action = "write_file"
+path = "web/reports/export-button.tsx"
+text = """
+export const ExportButton = () => <a href="/reports.csv">Export CSV</a>;
+"""
+
+[[step]]
+action = "run"
+argv = ["git", "add", "-A"]
+expect_code = 0
+
+[[step]]
+action = "run"
+argv = ["git", "commit", "-q", "-m", "feat(reports): export button"]
+expect_code = 0
+
+[[step]]
+action = "run"
+argv = ["$TAKO", "work", "done", "w2", "Export CSV button on the reports page"]
+expect_code = 0
+
+[[step]]
+action = "run"
+argv = ["$TAKO", "done", "The button is in."]
+expect_code = 0
+
+[[step]]
+action = "exit"
+code = 0

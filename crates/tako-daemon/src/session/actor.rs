@@ -27,6 +27,7 @@ use tako_adapters::render::var;
 use tako_adapters::{Adapter, Detection, Which};
 use tako_core::UnixMs;
 use tako_core::ids::{ApprovalId, SessionId};
+use tako_core::machine::delivery::DeliveryEvent;
 use tako_core::machine::session::SessionEvent;
 use tako_core::status::{
     ApprovalStatus, ApprovalType, EntityType, ResumeStrategy, SessionStatus, StatusChangeActor,
@@ -43,6 +44,7 @@ use super::transcript::Tail;
 use crate::bus::Bus;
 use crate::command::{self, Actor, Change};
 use crate::lifecycle::{now, random_u128};
+use crate::messaging::{deliver, lanes};
 
 /// How often a live session's screen is saved when it changed.
 pub(crate) const SNAPSHOT_EVERY: Duration = Duration::from_secs(30);
@@ -133,6 +135,16 @@ impl Registry {
         self
     }
 
+    /// The database the registry writes through.
+    pub(crate) fn db(&self) -> &Mutex<Connection> {
+        &self.db
+    }
+
+    /// The event bus the registry publishes on.
+    pub(crate) fn events(&self) -> &Bus {
+        &self.events
+    }
+
     fn handle(&self, id: SessionId) -> Option<Handle> {
         locked(&self.actors).get(&id).cloned()
     }
@@ -173,6 +185,10 @@ impl Registry {
     /// # Errors
     ///
     /// When the row can't be written or the program can't start (the session is then failed).
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "tests start sessions with their own launch")
+    )]
     pub(crate) fn start(
         self: &Arc<Self>,
         mut new: NewSession,
@@ -190,7 +206,7 @@ impl Registry {
     }
 
     /// Starts a session with no process again (`attach` from stopped, completed or failed;
-    /// `daemon_start` from interrupted) with a fresh token. Step 3.5 adds the CLI's resume.
+    /// `daemon_start` from interrupted) with a fresh token.
     ///
     /// # Errors
     ///
@@ -263,7 +279,7 @@ impl Registry {
     }
 
     /// Starts a session with no process again through its adapter: `resume_cmd` with its
-    /// resume token when the strategy allows, `launch_cmd` otherwise (step 3.5 adds the recap).
+    /// resume token when the strategy allows, `launch_cmd` otherwise ([`super::recovery::resume`] adds the recap and the worktree check).
     ///
     /// # Errors
     ///
@@ -383,6 +399,7 @@ impl Registry {
             seen: Seen::default(),
             looked_at: 0,
             captured: None,
+            started: now(),
         };
         let task = tokio::spawn(actor.run());
         let mut tasks = locked(&self.tasks);
@@ -408,6 +425,17 @@ impl Registry {
             return self.answered_in_terminal(id);
         }
         self.wake(id, StatusChangeActor::User, "input")
+    }
+
+    /// Types `keys` into a live session as they are, with no status change: the caller has
+    /// already moved the session (an approval decided over RPC).
+    ///
+    /// # Errors
+    ///
+    /// When the session has no process or the write fails.
+    pub(crate) fn type_keys(&self, id: SessionId, keys: &str) -> Result<()> {
+        self.require(id)?.pty.write_input(keys.as_bytes())?;
+        Ok(())
     }
 
     /// You answered a permission prompt by typing into the session: it runs again, and its
@@ -536,6 +564,7 @@ impl Registry {
             };
             let (row, created) = lifecycle::create(c, &new, now())?;
             changes.extend(created);
+            deliver::follow_clear(c, id, row.id)?;
             lifecycle::touch(c, row.id, |n| n.pid = s.pid)?;
             let launched = Step::new(
                 SessionEvent::Launched,
@@ -745,6 +774,8 @@ struct SessionActor {
     looked_at: u64,
     /// The CLI's session id as last stored.
     captured: Option<String>,
+    /// When this process started: urgent messages sent before it wait for its idle prompt.
+    started: UnixMs,
 }
 
 impl SessionActor {
@@ -867,10 +898,10 @@ impl SessionActor {
         Ok(())
     }
 
-    /// Delivers the next queued line once the session is idle.
+    /// Delivers the next queued line once the session is idle, then its messages by lane.
     fn deliver(&self) -> Result<()> {
         if locked(&self.queue).is_empty() || self.registry.status(self.id)? != SessionStatus::Idle {
-            return Ok(());
+            return self.deliver_messages();
         }
         let Some(line) = locked(&self.queue).pop_front() else {
             return Ok(());
@@ -879,6 +910,50 @@ impl SessionActor {
         self.pty.write_input(b"\r")?;
         self.registry
             .wake(self.id, StatusChangeActor::Daemon, "queued message")
+    }
+
+    /// Types this session's pending messages that their lane allows now ([`lanes::pick`]):
+    /// urgent ones at once (interrupting a busy agent), the rest in one batch at a quiet idle
+    /// prompt. Each copy moves queued, pasting, delivered in the database.
+    fn deliver_messages(&self) -> Result<()> {
+        let status = self.registry.status(self.id)?;
+        if !matches!(status, SessionStatus::Running | SessionStatus::Idle) {
+            return Ok(());
+        }
+        let pending = deliver::pending(&command::lock(&self.registry.db), self.id)?;
+        let Some(batch) = lanes::pick(
+            &pending,
+            status == SessionStatus::Idle,
+            self.pty.quiet_for(),
+            self.started,
+        ) else {
+            return Ok(());
+        };
+        let ids: Vec<_> = batch.items.iter().map(|p| p.id).collect();
+        let (db, events) = (&self.registry.db, &self.registry.events);
+        command::run(db, events, &DAEMON, |c| {
+            Ok(((), deliver::mark(c, &ids, DeliveryEvent::Paste, None)?))
+        })?;
+        let typed = (|| {
+            if batch.interrupt
+                && let Some(keys) = self.adapter.as_ref().map(|a| a.interrupt.as_slice())
+                && !keys.is_empty()
+            {
+                self.pty.write_input(keys)?;
+            }
+            self.pty.paste(&lanes::text(&batch.items))?;
+            self.pty.write_input(b"\r")
+        })();
+        let (event, error) = match &typed {
+            Ok(()) => (DeliveryEvent::Pasted, None),
+            Err(e) => (DeliveryEvent::Fail, Some(e.to_string())),
+        };
+        command::run(db, events, &DAEMON, |c| {
+            Ok(((), deliver::mark(c, &ids, event, error.as_deref())?))
+        })?;
+        typed?;
+        self.registry
+            .wake(self.id, StatusChangeActor::Daemon, "message delivered")
     }
 
     /// The program ended on its own: saves its screen and, if the session was still live, moves

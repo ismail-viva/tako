@@ -294,9 +294,16 @@ fn agents_need_a_matching_token_for_an_open_session() {
             bad_exit(timeout(Client::connect(&d.socket, &agent(open, &wrong))).await),
             BAD
         );
+        // The token proves the session; a stale session id (a closed tab after a clear) is
+        // only a hint, so the token still finds the open session.
+        let (_, after_clear) = timeout(Client::connect(&d.socket, &agent(closed, &good)))
+            .await
+            .unwrap();
         assert_eq!(
-            bad_exit(timeout(Client::connect(&d.socket, &agent(closed, &good))).await),
-            BAD
+            after_clear.caller,
+            Caller::Agent {
+                session_id: open.to_string()
+            }
         );
         // A user hello needs this run's user token.
         assert_eq!(
@@ -341,6 +348,7 @@ fn agents_need_a_matching_token_for_an_open_session() {
         let quiet = tokio::time::timeout(Duration::from_secs(1), c.next_event()).await;
         assert!(quiet.is_err(), "a closed session still got {quiet:?}");
         assert!(timeout(c.call::<Ping>(&())).await.is_err());
+        // With its session closed, the token proves nothing, whatever session id comes with it.
         let unknown = SessionId::from_parts(UnixMs::from_millis(1), 9);
         assert_eq!(
             bad_exit(timeout(Client::connect(&d.socket, &agent(unknown, &good))).await),
@@ -506,7 +514,9 @@ fn session_methods_are_the_users_and_need_a_process() {
     let (home, open, _closed) = home_with_sessions(&good);
     let d = Daemon::start_in(home);
     rt().block_on(async {
-        let (mut c, _) = timeout(Client::connect(&d.socket, &d.user())).await.unwrap();
+        let (mut c, _) = timeout(Client::connect(&d.socket, &d.user()))
+            .await
+            .unwrap();
         let attached: AttachResult = timeout(c.call::<SessionAttach>(&SessionParams {
             session: open.to_string(),
         }))
@@ -520,7 +530,9 @@ fn session_methods_are_the_users_and_need_a_process() {
             paste: false,
         }))
         .await;
-        assert!(matches!(typed, Err(ClientError::Rpc(e)) if e.kind() == Some(ErrorCode::InvalidParams)));
+        assert!(
+            matches!(typed, Err(ClientError::Rpc(e)) if e.kind() == Some(ErrorCode::InvalidParams))
+        );
 
         let (mut a, _) = timeout(Client::connect(&d.socket, &agent(open, &good)))
             .await
@@ -529,6 +541,87 @@ fn session_methods_are_the_users_and_need_a_process() {
             session: open.to_string(),
         }))
         .await;
-        assert!(matches!(refused, Err(ClientError::Rpc(e)) if e.kind() == Some(ErrorCode::InvalidRequest)));
+        assert!(
+            matches!(refused, Err(ClientError::Rpc(e)) if e.kind() == Some(ErrorCode::NotPermitted))
+        );
+    });
+}
+
+#[test]
+fn agent_mode_is_the_agents_and_scoped_to_its_session() {
+    use tako_proto::agent::{Who, WhoParams, Whoami};
+    let good = token::encode(&[7; token::TOKEN_BYTES]);
+    let (home, open, _closed) = home_with_sessions(&good);
+    let d = Daemon::start_in(home);
+    rt().block_on(async {
+        let (mut a, _) = timeout(Client::connect(&d.socket, &agent(open, &good)))
+            .await
+            .unwrap();
+        let me = timeout(a.call::<Whoami>(&())).await.unwrap();
+        assert_eq!(me.handle, "nova@SHOP.1");
+        assert_eq!(me.session_id, open.to_string());
+        assert_eq!((me.task, me.lead), (None, false));
+        assert!(me.permissions.is_empty());
+        // A session with no task is assigned to nothing (exit code 5).
+        let who = timeout(a.call::<Who>(&WhoParams { all: true })).await;
+        assert!(
+            matches!(&who, Err(ClientError::Rpc(e)) if e.kind() == Some(ErrorCode::NotAssigned))
+        );
+        assert_eq!(who.unwrap_err().exit_code(), 5);
+
+        // The user has no agent identity.
+        let (mut u, _) = timeout(Client::connect(&d.socket, &d.user()))
+            .await
+            .unwrap();
+        let refused = timeout(u.call::<Whoami>(&())).await;
+        assert!(
+            matches!(refused, Err(ClientError::Rpc(e)) if e.kind() == Some(ErrorCode::NotPermitted))
+        );
+
+        // An agent reads only its own project's activity, whatever filter it sends.
+        let other = timeout(
+            u.call::<tako_proto::setup::ProjectCreate>(&tako_proto::setup::CreateParams {
+                fields: serde_json::from_value(
+                    serde_json::json!({"name": "P", "key_prefix": "PP"}),
+                )
+                .unwrap(),
+            }),
+        )
+        .await
+        .unwrap();
+        let other_id = other["id"].as_str().unwrap().to_owned();
+        let seen = timeout(u.call::<ActivitySince>(&ActivitySinceParams {
+            after: 0,
+            limit: None,
+            filter: ActivityFilter {
+                project_id: Some(other_id.clone()),
+                ..ActivityFilter::default()
+            },
+        }))
+        .await
+        .unwrap();
+        assert!(!seen.entries.is_empty(), "the user sees the new project");
+        let hidden = timeout(a.call::<ActivitySince>(&ActivitySinceParams {
+            after: 0,
+            limit: None,
+            filter: ActivityFilter {
+                project_id: Some(other_id.clone()),
+                ..ActivityFilter::default()
+            },
+        }))
+        .await
+        .unwrap();
+        assert!(
+            hidden
+                .entries
+                .iter()
+                .all(|e| e.project_id.as_deref() != Some(other_id.as_str())),
+            "an agent read another project's activity"
+        );
+        // Reader lag is the user's.
+        let lag = timeout(a.call::<ActivityReaders>(&())).await;
+        assert!(
+            matches!(lag, Err(ClientError::Rpc(e)) if e.kind() == Some(ErrorCode::NotPermitted))
+        );
     });
 }
