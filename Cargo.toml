@@ -59,7 +59,7 @@ regex = { version = "1", default-features = false, features = ["std", "unicode",
 # ReadDirectoryChangesW, with a slow poll as the fallback.
 notify = "8"
 # zstd for blob columns (tako-db: transcript bodies, terminal snapshots). No default features: no legacy formats or dictionary builder.
-zstd = { version = "0.13", default-features = false }
+zstd = { version = "0.14", default-features = false }
 
 # Workspace crates used as dependencies by other workspace crates.
 tako-adapters = { path = "crates/tako-adapters" }
