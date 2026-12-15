@@ -351,6 +351,7 @@ fn task_update(
     p: &TaskUpdateParams,
 ) -> Result<(Value, Vec<Change>)> {
     let fields: Vec<(&str, &String)> = [
+        ("title", &p.title),
         ("goal", &p.goal),
         ("scope", &p.scope),
         ("acceptance_criteria", &p.criteria),
@@ -360,14 +361,25 @@ fn task_update(
     .into_iter()
     .filter_map(|(k, v)| v.as_ref().map(|v| (k, v)))
     .collect();
-    if fields.is_empty() {
-        return Err(bad("nothing to update: give a goal, scope, criteria, DoD or risks").into());
+    if fields.is_empty() && p.priority.is_none() {
+        return Err(bad(
+            "nothing to update: give a title, goal, priority, scope, criteria, DoD or risks",
+        )
+        .into());
+    }
+    if p.title.as_deref().is_some_and(|t| t.trim().is_empty()) {
+        return Err(bad("the title can't be empty").into());
+    }
+    if p.priority.is_some_and(|n| n > 4) {
+        return Err(bad("priority runs from 0 (highest) to 4").into());
     }
     let t = shaped_task(c, me, p.task.as_deref())?;
     let mut task = repo::get::<Task>(c, t.id)?.ok_or_else(|| anyhow!("no task {}", t.key))?;
     for (field, value) in &fields {
-        let value = Some(value.trim_end().to_owned());
+        let text = value.trim_end().to_owned();
+        let value = Some(text.clone());
         match *field {
+            "title" => task.data.title = text.trim().to_owned(),
             "goal" => task.data.goal = value,
             "scope" => task.data.scope = value,
             "acceptance_criteria" => task.data.acceptance_criteria = value,
@@ -375,8 +387,14 @@ fn task_update(
             _ => task.data.risks = value,
         }
     }
+    if let Some(n) = p.priority {
+        task.data.priority = u32::from(n);
+    }
     repo::update(c, t.id, &task.data)?;
-    let names: Vec<&str> = fields.iter().map(|(k, _)| *k).collect();
+    let mut names: Vec<&str> = fields.iter().map(|(k, _)| *k).collect();
+    if p.priority.is_some() {
+        names.push("priority");
+    }
     let change = t.change("task.updated", json!({ "fields": names }));
     Ok((
         changed(format!("{}: {}", t.key, names.join(", ")))?,

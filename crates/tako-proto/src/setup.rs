@@ -148,6 +148,20 @@ pub struct ConfigImportResult {
     pub written: usize,
 }
 
+/// [`TaskCreate`]'s parameters: a goal you type.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskCreateParams {
+    /// The project's key prefix or id; may be left out when there is one active project.
+    #[serde(default)]
+    pub project: Option<String>,
+    /// The goal, in your words. Its first line is the task's title until the planner sets one.
+    pub goal: String,
+    /// 0 (highest) to 4; 2 when left out.
+    #[serde(default)]
+    pub priority: Option<u8>,
+}
+
 macro_rules! methods {
     ($( $(#[$doc:meta])* $ty:ident = $name:literal ($params:ty) -> $result:ty; )*) => {
         $(
@@ -205,6 +219,8 @@ methods! {
     ConfigExport = "config.export" (()) -> String;
     /// Checks a TOML config file and applies it in one transaction.
     ConfigImport = "config.import" (ConfigImportParams) -> ConfigImportResult;
+    /// Creates a backlog task from a goal; the intake reactor hands it to the planner.
+    TaskCreate = "task.create" (TaskCreateParams) -> Value;
     /// Stops the daemon; the answer may be lost as it shuts down.
     DaemonStop = "daemon.stop" (()) -> bool;
 }

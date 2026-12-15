@@ -19,13 +19,6 @@
 )]
 pub(crate) mod actor;
 pub(crate) mod attach;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the assignment reactor (5.2) opens sessions; until then only tests do"
-    )
-)]
 pub(crate) mod launch;
 #[cfg_attr(
     not(test),
@@ -71,6 +64,7 @@ pub(crate) mod tests {
     mod approvals;
     mod claims;
     mod identity;
+    mod intake;
     mod messaging;
     mod recovery;
     mod transcripts;

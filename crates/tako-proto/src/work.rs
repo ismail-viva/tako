@@ -86,9 +86,15 @@ pub struct TaskUpdateParams {
     /// The task's key; the caller's task when left out.
     #[serde(default)]
     pub task: Option<String>,
+    /// The title.
+    #[serde(default)]
+    pub title: Option<String>,
     /// The goal.
     #[serde(default)]
     pub goal: Option<String>,
+    /// 0 (highest) to 4.
+    #[serde(default)]
+    pub priority: Option<u8>,
     /// The scope.
     #[serde(default)]
     pub scope: Option<String>,

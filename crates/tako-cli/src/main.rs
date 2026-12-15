@@ -107,6 +107,7 @@ fn main() -> ExitCode {
         Command::Inbox(c) => agent::run(agent::AgentCommand::Inbox(c), cli.json),
         Command::Ack(c) => agent::run(agent::AgentCommand::Ack(c), cli.json),
         Command::Reply(c) => agent::run(agent::AgentCommand::Reply(c), cli.json),
+        Command::Task(agent::plan::TaskCmd::New(a)) => user::task_new(&a, cli.json),
         Command::Task(c) => agent::run(agent::AgentCommand::Task(c), cli.json),
         Command::Work(c) => agent::run(agent::AgentCommand::Work(c), cli.json),
         Command::Assign(c) => agent::run(agent::AgentCommand::Assign(c), cli.json),

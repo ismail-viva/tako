@@ -22,6 +22,7 @@ mod commands;
 mod lifecycle;
 mod messaging;
 mod notifier;
+mod orchestrator;
 mod reactor;
 mod rpc;
 mod session;
@@ -158,6 +159,7 @@ fn run(exit_on_stdin_close: bool) -> Result<()> {
         let reactors = tokio::spawn(reactor::drive(
             reactor::Runner::new(vec![
                 Box::new(notifier::Notifier),
+                Box::new(orchestrator::intake::Intake),
                 Box::new(messaging::deliver::Escalate {
                     after: messaging::deliver::ESCALATE_AFTER,
                 }),
@@ -185,6 +187,10 @@ fn run(exit_on_stdin_close: bool) -> Result<()> {
             )?;
             out.flush()?;
         }
+        let intake = tokio::spawn(orchestrator::intake::run(
+            Arc::clone(&sessions),
+            shared.events.clone(),
+        ));
         let notes = tokio::spawn(claims::watch(
             shared.db.clone(),
             shared.events.clone(),
@@ -215,6 +221,7 @@ fn run(exit_on_stdin_close: bool) -> Result<()> {
         server.abort();
         reactors.abort();
         notes.abort();
+        intake.abort();
         if let Some(resuming) = resuming {
             resuming.abort();
             let _stopped = resuming.await;

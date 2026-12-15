@@ -16,7 +16,10 @@ use super::talk::body;
 /// `tako task ...`.
 #[derive(Debug, Subcommand)]
 pub(crate) enum TaskCmd {
-    /// Set the task's goal, scope, acceptance criteria, definition of done and risks.
+    /// You: a new task from a goal; the planner takes it from there.
+    New(NewArgs),
+    /// Set the task's title, goal, priority, scope, acceptance criteria, definition of done and
+    /// risks.
     Update(Box<UpdateArgs>),
     /// The workspaces the task touches.
     #[command(subcommand)]
@@ -30,11 +33,30 @@ pub(crate) enum TaskWorkspaceCmd {
     Add(WorkspaceAddArgs),
 }
 
+/// `tako task new "goal" [--project SHOP] [--priority 2]`.
+#[derive(Debug, Args)]
+pub(crate) struct NewArgs {
+    /// What you want done, in your own words.
+    pub(crate) goal: String,
+    /// The project's key prefix; needed when there is more than one.
+    #[arg(long)]
+    pub(crate) project: Option<String>,
+    /// 0 (highest) to 4.
+    #[arg(long, value_parser = clap::value_parser!(u8).range(0..=4))]
+    pub(crate) priority: Option<u8>,
+}
+
 /// `tako task update [KEY] ...`; each field takes text or a file.
 #[derive(Debug, Args)]
 pub(crate) struct UpdateArgs {
     /// The task's key; your own task when left out.
     pub(crate) task: Option<String>,
+    /// The title.
+    #[arg(long)]
+    pub(crate) title: Option<String>,
+    /// 0 (highest) to 4.
+    #[arg(long, value_parser = clap::value_parser!(u8).range(0..=4))]
+    pub(crate) priority: Option<u8>,
     /// The goal.
     #[arg(long, conflicts_with = "goal_file")]
     pub(crate) goal: Option<String>,
@@ -158,9 +180,12 @@ pub(crate) fn print(changed: &Changed, json: bool) -> Result<()> {
 
 pub(crate) async fn task(client: &mut Client, cmd: &TaskCmd, json: bool) -> Result<()> {
     let changed = match cmd {
+        TaskCmd::New(_) => anyhow::bail!("`tako task new` is yours, not an agent's"),
         TaskCmd::Update(a) => {
             let params = TaskUpdateParams {
                 task: a.task.clone(),
+                title: a.title.clone(),
+                priority: a.priority,
                 goal: field(a.goal.as_ref(), a.goal_file.as_ref())?,
                 scope: field(a.scope.as_ref(), a.scope_file.as_ref())?,
                 criteria: field(a.criteria.as_ref(), a.criteria_file.as_ref())?,

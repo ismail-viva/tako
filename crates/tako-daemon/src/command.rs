@@ -107,10 +107,6 @@ pub(crate) fn run<T>(
 }
 
 /// Moves a task through its state machine. Run it inside [`run`].
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the first task commands arrive in step 4.3")
-)]
 ///
 /// # Errors
 ///

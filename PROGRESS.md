@@ -2,19 +2,19 @@
 
 Plan: docs/PLAN.md  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
 
-Overall: 27 of 57 steps (47%) · Phase 4: Agent CLI and messaging, 5 of 5 done
+Overall: 28 of 57 steps (49%) · Phase 5: Orchestrator, 1 of 6 done
 
 ## Current
 
-Step: 5.1 Intake reactor
+Step: 5.2 Queue and assignment reactor
 Status: not started
 Branch: main (Ismail: push everything to main)
 
-Resume note: 4.5 done, phase 4 finished. tako-core machine/approval.rs: the approval table (pending to approved, changes_requested, rejected, answered, acknowledged, cancelled, stale) and `approval::allows(type, event)` for which decisions each type takes. crates/tako-daemon/src/checks.rs: `agent.check` records a check_run on the session's task at the task's iteration (final_verification is Tako's own; criteria must be a JSON array), event check_run.passed or check_run.failed. crates/tako-daemon/src/approvals.rs: `agent.approval` (clarify with options, plan, work, blocker; one pending per type per session; plan and work submit the session and release its claims) and user RPC `approval.list` and `approval.decide` (answer needs text, request_changes needs a note; the note becomes a feedback task_note; a permission decision types the adapter's allow or deny keys, from tako_adapters::permission_reply, and moves the session back to running; other answers go back to a live session as a message from tako). crates/tako-daemon/src/notifier.rs: on approval.created, stamps notified_at and writes approval.notified only for types in automation.notify_on (clarification, blocker and failure by kind, everything else as approval). CLI: crates/tako-cli/src/agent/check.rs (`tako check pass|fail`, `tako approval clarify|plan|work|blocker`). Tests: crates/tako-daemon/src/session/tests/approvals.rs, notifier unit tests. Task status changes on decisions and failed checks belong to the phase 5 reactors, which react to approval.decided and check_run.failed.
+Resume note: 5.1 done, phase 5 started. crates/tako-daemon/src/orchestrator/intake.rs: `task.create` (a setup-gated user RPC in tako_proto::setup; `tako task new "goal" [--project] [--priority]`) makes a backlog task (title = first line of the goal, work mode from task.default_work_mode, branch from tako_git::branch::task_branch) and records task.created. `intake::run` (started in main) starts an intake session for each due task: a planner's session on the task with no assignment or task workspace (planner = project planner role default, else the active planner by rank; cwd = the project's first active workspace, shared mode; handle `code@KEY`). A task is due while backlog, with no live intake session, and entered backlog after the last activity of its intake sessions, read from activity_log seqs, so restarts and races don't double-start. session/launch.rs renders the `intake` template (not `launch`) for such sessions. The `Intake` reactor: clarification approval created on a backlog task → clarifying; answered → backlog; intake session completed on a backlog task → todo, with queued_at when automation.auto_queue is on. `tako task update` gained --title and --priority. Tests: crates/tako-daemon/src/session/tests/intake.rs.
 
-Next action: run step 5.1 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Prompt:
+Next action: run step 5.2 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Prompt:
 
-> Tako step 5.1 Intake reactor. Read CLAUDE.md, PROGRESS.md and step 5.1 in the plan, plus only the task, task status and approval parts of the data model and the auto_queue setting. Gate: `cargo xtask ci` passes. Build `tako task new "goal"` and the RPC that create a backlog task; the intake reactor starts a project-level planner session with the intake prompt; the planner fills fields with `tako task update`; a clarification approval moves the task to clarifying, otherwise todo with queued_at when auto_queue is on (crates/tako-daemon/src/orchestrator/intake.rs). Done when both paths work with a scripted planner. Tests: e2e for clear and unclear goals; auto_queue on and off. Run `cargo xtask ci` once, push to main once, check the main CI run once, update PROGRESS.md, report in about 10 lines. Work quickly at medium effort; read only what the step needs.
+> Tako step 5.2 Queue and assignment reactor. Read CLAUDE.md, PROGRESS.md and step 5.2 in the plan, plus only the task, task_workspace, task_workspace_agent, project_role_default and agent parts of the data model and the max_parallel_tasks, auto_assign and plan_approval settings. Gate: `cargo xtask ci` passes. Build: slot check against max_parallel_tasks; dependencies done; order by priority then queued_at; the planner splits work items; the assignment ranking as a pure function (role defaults first, then role and capabilities, skip agents at max_concurrent_sessions, rank by capability match, workload and rank); lead choice; branch and worktrees (3.6); sessions start; plan approval from the policy or the work mode; auto_assign off waits for you (crates/tako-daemon/src/orchestrator/{queue,assign}.rs, crates/tako-core/src/ranking.rs). Done when two queued tasks start in the right order and a third waits for a slot. Tests: table-driven ranking tests; property test that no agent exceeds max_concurrent_sessions; e2e with plan approval on and off. Run `cargo xtask ci` once, push to main once, check the main CI run once, update PROGRESS.md, report in about 10 lines. Work quickly at medium effort; read only what the step needs.
 
 ## Phase 0: Foundations
 - [x] 0.1 Repo, workspace and CI — 6df60cf — 2026-12-13
@@ -54,7 +54,7 @@ Next action: run step 5.1 when Ismail says so. Sessions follow Ismail's rule (CL
 - [x] 4.5 Checks, approvals and notifier — 2026-12-14
 
 ### Phase 5: Orchestrator
-- [ ] 5.1 Intake reactor
+- [x] 5.1 Intake reactor — 2026-12-15
 - [ ] 5.2 Queue and assignment reactor
 - [ ] 5.3 Execution health reactor
 - [ ] 5.4 QA reactor
@@ -98,6 +98,10 @@ Next action: run step 5.1 when Ismail says so. Sessions follow Ismail's rule (CL
 Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
+
+### 5.1 Intake reactor - 2026-12-15 - see the step report for the commit - tag not pushed (see Open questions)
+Verified: full `cargo xtask ci` locally (364 tests; no new dependency). session/tests/intake.rs with a scripted planner (fake agent running the real CLI, one-line intake template): a clear goal gets an intake session `nova@SHOP-2` that receives the intake prompt, sets title, priority and criteria (priority 9 refused), runs `tako done`, and the task reaches todo with queued_at (auto_queue on); an unclear goal goes to clarifying, your answer reaches the same planner, the task returns to backlog without a second intake session and ends in todo without queued_at (auto_queue off); a task with no task.created entry is left alone; task.create refuses an empty goal, priority 5 and an unknown project. CLI help snapshots for `tako task`, `task new`, `task update`.
+Notes: if the planner finishes while its question is open, your answer brings the task back and a new intake starts, but its prompt doesn't carry the earlier answer. A cancelled or stale clarification leaves the task in clarifying (the table has no edge). No active planner: the task waits in backlog with only a log warning. The intake template ignores the template.intake setting (picks the project's, else the default) and has no work mode instructions. Seeded intake template now names `tako task update`, `tako approval clarify` and `tako done`.
 
 ### 4.5 Checks, approvals and notifier - 2026-12-14 - see the step report for the commit - tag not pushed (see Open questions)
 Verified: full `cargo xtask ci` locally (fmt, clippy, 361 tests, doc tests, deny; no new dependency; needed libxkbcommon-dev and libxkbcommon-x11-dev in this container for the stack spike). session/tests/approvals.rs with the fake agent: allowing a permission lets it continue and denying one sends the deny keys; a clarification with options, answered with a note, reaches the planner's screen and saves a feedback note; a plan submission completes the session and is approved; a blocker answer is delivered; check pass is recorded with criteria at iteration 1, final_verification and non-JSON criteria are refused; a work submission gets request_changes with its note. Approval table test in tako-core; notifier filter tests.

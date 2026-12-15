@@ -69,6 +69,9 @@ pub(crate) fn dispatch(
             run(|c, p| project::remove_role(c, parse::<m::RoleDefaultRemove>(p)?))
         }
         m::WorkspaceAdd::NAME => workspace::add(shared, params),
+        m::TaskCreate::NAME => {
+            run(|c, p| crate::orchestrator::intake::create(c, parse::<m::TaskCreate>(p)?))
+        }
         m::AgentCreate::NAME => run(|c, p| agent::create(c, parse::<m::AgentCreate>(p)?)),
         m::AgentUpdate::NAME => run(|c, p| agent::update(c, parse::<m::AgentUpdate>(p)?)),
         m::AgentRetire::NAME => run(|c, p| agent::retire(c, parse::<m::AgentRetire>(p)?)),

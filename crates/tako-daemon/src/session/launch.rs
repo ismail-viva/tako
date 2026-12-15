@@ -11,6 +11,7 @@ use rusqlite::{Connection, OptionalExtension as _, params};
 use tako_adapters::render::{self, AgentArgs, Env};
 use tako_adapters::{Adapter, Which};
 use tako_core::ids::SessionId;
+use tako_core::status::AgentRole;
 use tako_db::repo::agent::Agent;
 use tako_db::repo::cli_adapter::CliAdapter;
 use tako_db::repo::project::Project;
@@ -91,10 +92,19 @@ pub(crate) fn prepare(
             .map(|m| m.data.code.clone())
             .unwrap_or_default(),
     };
+    // A planner's session on a task with no assignment or workspace is intake (step 5.1).
+    let kind = if session.assignment_id.is_none()
+        && session.task_workspace_id.is_none()
+        && agent.role == AgentRole::Planner
+    {
+        "intake"
+    } else {
+        "launch"
+    };
     let instructions = match (&task, &mode, resuming || command.which == Which::Resume) {
         (Some(task), Some(mode), false) => Some(render_template(
             conn,
-            "launch",
+            kind,
             session,
             &agent,
             task,

@@ -59,6 +59,25 @@ pub(crate) fn run(command: Command, json: bool) -> Result<()> {
     })
 }
 
+/// `tako task new "goal"`: a backlog task the planner picks up.
+pub(crate) fn task_new(a: &crate::agent::plan::NewArgs, json: bool) -> Result<()> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_io()
+        .enable_time()
+        .build()?;
+    runtime.block_on(async {
+        let mut c = connect().await?;
+        let params = tako_proto::setup::TaskCreateParams {
+            project: a.project.clone(),
+            goal: a.goal.clone(),
+            priority: a.priority,
+        };
+        let out = c.call::<tako_proto::setup::TaskCreate>(&params).await?;
+        print("task", &out, json);
+        Ok(())
+    })
+}
+
 fn paths() -> Result<Paths> {
     Paths::detect().context("finding Tako's directories")
 }
@@ -268,6 +287,7 @@ fn line(table: &str, row: &Value) -> String {
         "agent" => &["code_name", "name", "role", "status"],
         "work_mode" => &["code", "name"],
         "setting" => &["scope", "key", "value_json"],
+        "task" => &["key", "status", "title"],
         _ => &["id"],
     };
     columns
