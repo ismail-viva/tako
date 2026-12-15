@@ -12,6 +12,7 @@ mod app;
 mod components;
 mod connection;
 mod gallery;
+mod shell;
 mod store;
 #[allow(
     dead_code,

@@ -26,6 +26,8 @@ use crate::components::card::Card;
 use crate::components::feedback::{Banner, StateView};
 use crate::components::hsla;
 use crate::connection::{self, Control};
+use crate::shell::nav::Destination;
+use crate::shell::state::ShellState;
 use crate::store::{Link, Screen, Store, Update};
 use crate::theme::{ActiveTheme, Appearance, Theme, Themes};
 
@@ -145,13 +147,16 @@ pub(crate) fn run(started: Instant, first_frame: bool) {
                 return;
             }
         };
+        crate::shell::actions::install(cx);
+        let shell_file = crate::shell::state_file(&paths);
         let state_file = state_file(&paths);
         let bounds = opening_bounds(WindowState::load(&state_file), cx);
         let options = WindowOptions {
             window_bounds: Some(bounds),
             titlebar: Some(TitlebarOptions {
                 title: Some("Tako".into()),
-                ..Default::default()
+                appears_transparent: true,
+                traffic_light_position: Some(point(px(18.0), px(18.0))),
             }),
             app_id: Some("tako".into()),
             ..Default::default()
@@ -160,6 +165,8 @@ pub(crate) fn run(started: Instant, first_frame: bool) {
             cx.new(|cx| {
                 let mut app = TakoApp::new(updates, Some(state_file), window, cx);
                 app.control = Some(control);
+                app.shell = ShellState::load(&shell_file);
+                app.shell_file = Some(shell_file);
                 if first_frame {
                     app.report_first_frame = Some(started);
                 }
@@ -202,6 +209,17 @@ pub(crate) struct TakoApp {
     save: Option<Task<()>>,
     /// Bounds not yet written (a quit inside [`SAVE_DELAY`] writes them).
     unsaved: Option<WindowState>,
+    /// Where the user is: destination, sidebar and side panel modes, project.
+    pub(crate) shell: ShellState,
+    /// Where [`Self::shell`] is saved (absent in tests).
+    pub(crate) shell_file: Option<PathBuf>,
+    /// The project switcher is open.
+    pub(crate) switcher_open: bool,
+    /// The toast on show.
+    pub(crate) toast: Option<SharedString>,
+    pub(crate) toast_timer: Option<Task<()>>,
+    /// The root's focus, so the shell's keys work before anything else has focus.
+    pub(crate) focus: gpui::FocusHandle,
 }
 
 impl TakoApp {
@@ -253,6 +271,8 @@ impl TakoApp {
             Appearance::of_window(window.appearance()),
         );
         cx.set_global(ActiveTheme(Arc::clone(&theme)));
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
         Self {
             store: Store::default(),
             state_file,
@@ -266,6 +286,12 @@ impl TakoApp {
             _quit: quit,
             save: None,
             unsaved: None,
+            shell: ShellState::default(),
+            shell_file: None,
+            switcher_open: false,
+            toast: None,
+            toast_timer: None,
+            focus,
         }
     }
 
@@ -329,6 +355,7 @@ impl Render for TakoApp {
             });
         }
         let t = Arc::clone(&self.theme);
+        let to = self.shell.destination;
         let main = match self.store.screen() {
             Screen::Loading => StateView::loading(&t, "Connecting to takod…").into_any_element(),
             Screen::Error(error) => {
@@ -342,34 +369,30 @@ impl Render for TakoApp {
             )
             .action(self.start_button(cx))
             .into_any_element(),
+            _ if to != Destination::Dashboard => self.placeholder(to),
             Screen::Empty => StateView::empty(
                 &t,
                 "Nothing here yet",
                 "Create a project with `tako project create`, then add a task.",
             )
             .into_any_element(),
-            Screen::Counts(counts) => counts_view(&t, counts).into_any_element(),
+            Screen::Counts(counts) => div()
+                .flex()
+                .flex_col()
+                .size_full()
+                .child(status_line(&t, &self.store.link))
+                .child(counts_view(&t, counts))
+                .into_any_element(),
         };
         let banner = self.store.banner().map(|text| {
             let banner = Banner::new(&t, text);
             if self.store.link == Link::Stopped {
-                banner.action(self.start_button(cx))
+                banner.action(self.start_button(cx)).into_any_element()
             } else {
-                banner
+                banner.into_any_element()
             }
         });
-        div()
-            .id("tako-app")
-            .flex()
-            .flex_col()
-            .size_full()
-            .font(t.fonts.ui.clone())
-            .text_size(px(t.sizes.ui))
-            .bg(hsla(t.c.content))
-            .text_color(hsla(t.c.fg))
-            .children(banner)
-            .child(status_line(&t, &self.store.link))
-            .child(div().flex_1().min_h_0().child(main))
+        self.frame(banner, main, window, cx)
     }
 }
 

@@ -39,6 +39,19 @@ pub(crate) struct Look {
     pub(crate) choice: Choice,
 }
 
+/// A project, as the switcher shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ProjectInfo {
+    /// Its id.
+    pub(crate) id: String,
+    /// Display name.
+    pub(crate) name: String,
+    /// Task key prefix (`SHOP`).
+    pub(crate) key: String,
+    /// How many workspaces it has.
+    pub(crate) workspaces: usize,
+}
+
 /// What the connection reports.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Update {
@@ -62,6 +75,8 @@ pub(crate) enum Update {
     Stopped,
     /// Fresh theme rows and theme settings.
     Look(Look),
+    /// The projects that aren't archived, in takod's order.
+    Projects(Vec<ProjectInfo>),
 }
 
 /// The main area's state: what a screen shows instead of, or with, its content.
@@ -90,6 +105,8 @@ pub(crate) struct Store {
     pub(crate) reconnects: u32,
     /// Theme rows and settings from takod, once read.
     pub(crate) look: Option<Look>,
+    /// The projects, once read.
+    pub(crate) projects: Vec<ProjectInfo>,
 }
 
 impl Default for Store {
@@ -99,6 +116,7 @@ impl Default for Store {
             counts: None,
             reconnects: 0,
             look: None,
+            projects: Vec::new(),
         }
     }
 }
@@ -145,6 +163,7 @@ impl Store {
             }
             Update::Stopped => self.link = Link::Stopped,
             Update::Look(look) => self.look = Some(look),
+            Update::Projects(projects) => self.projects = projects,
         }
         *self != before
     }
@@ -174,6 +193,12 @@ impl Store {
             _ => None,
         }
     }
+}
+
+/// Whether an activity entry about `entity_type` can change the project list.
+#[must_use]
+pub(crate) fn affects_projects(entity_type: &str) -> bool {
+    matches!(entity_type, "project" | "workspace")
 }
 
 /// Whether an activity entry about `entity_type` can change [`Counts`], so the connection reads

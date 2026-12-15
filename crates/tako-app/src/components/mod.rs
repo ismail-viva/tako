@@ -9,6 +9,7 @@ pub(crate) mod badge;
 pub(crate) mod button;
 pub(crate) mod card;
 pub(crate) mod feedback;
+pub(crate) mod icon;
 pub(crate) mod input;
 pub(crate) mod list_row;
 pub(crate) mod menu;

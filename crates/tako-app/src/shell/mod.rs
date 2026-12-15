@@ -1,0 +1,453 @@
+//! The navigation shell: the frame every screen lives in. A sidebar with the destinations and
+//! the project switcher, a title bar with breadcrumbs, an optional side panel, the native menu
+//! bar and the keys that move between them (⌘1 to ⌘8, ⌘, for Settings, ⌘B and ⌥⌘B).
+//!
+//! Each destination shows a placeholder until its screen is built (phase 7); the Dashboard
+//! shows the live counts.
+
+pub(crate) mod actions;
+pub(crate) mod nav;
+pub(crate) mod sidebar;
+pub(crate) mod state;
+pub(crate) mod titlebar;
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    Styled as _, Window, div, px,
+};
+use tako_client::paths::Paths;
+
+use self::actions::{
+    About, CloseWindow, CycleSidePanel, CycleSidebar, Dismiss, GoActivity, GoAgents, GoDashboard,
+    GoNeedsYou, GoProjects, GoSessions, GoSettings, GoTasks, GoUsage, Minimize, SwitchProject,
+    Zoom,
+};
+use self::nav::Destination;
+use self::state::PanelMode;
+use crate::app::TakoApp;
+use crate::components::feedback::StateView;
+use crate::components::hsla;
+use crate::components::icon::Icon;
+use crate::components::menu::{Menu, MenuItem};
+use crate::components::toast::{Toast, ToastKind};
+use crate::store::ProjectInfo;
+
+/// How long a toast stays.
+const TOAST_FOR: Duration = Duration::from_millis(2500);
+
+/// Where the shell state lives: beside the window state.
+#[must_use]
+pub(crate) fn state_file(paths: &Paths) -> PathBuf {
+    paths.data_dir.join("app").join("shell.json")
+}
+
+impl TakoApp {
+    /// The project on show: the saved one, else the first.
+    #[must_use]
+    pub(crate) fn current_project(&self) -> Option<&ProjectInfo> {
+        let projects = &self.store.projects;
+        self.shell
+            .project
+            .as_deref()
+            .and_then(|id| projects.iter().find(|p| p.id == id))
+            .or_else(|| projects.first())
+    }
+
+    /// Goes to `to`.
+    pub(crate) fn go(&mut self, to: Destination, cx: &mut Context<Self>) {
+        self.switcher_open = false;
+        if self.shell.go(to) {
+            self.save_shell();
+        }
+        cx.notify();
+    }
+
+    /// ⌘B.
+    pub(crate) fn cycle_sidebar(&mut self, cx: &mut Context<Self>) {
+        let mode = self.shell.cycle_sidebar();
+        if mode == PanelMode::Hidden {
+            self.switcher_open = false;
+        }
+        self.save_shell();
+        self.toast(format!("Sidebar: {}", mode.label()), cx);
+    }
+
+    /// ⌥⌘B.
+    pub(crate) fn cycle_side_panel(&mut self, cx: &mut Context<Self>) {
+        match self.shell.cycle_side_panel() {
+            Some(mode) => {
+                self.save_shell();
+                self.toast(format!("Side panel: {}", mode.label()), cx);
+            }
+            None => self.toast("This screen has no side panel".into(), cx),
+        }
+    }
+
+    /// Picks the project at `index` in the switcher.
+    pub(crate) fn pick_project(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.switcher_open = false;
+        if let Some(p) = self.store.projects.get(index) {
+            self.shell.project = Some(p.id.clone());
+            self.save_shell();
+        }
+        cx.notify();
+    }
+
+    /// Shows `text` briefly at the bottom of the window.
+    pub(crate) fn toast(&mut self, text: String, cx: &mut Context<Self>) {
+        self.toast = Some(text.into());
+        self.toast_timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(TOAST_FOR).await;
+            let _gone = this.update(cx, |app, cx| {
+                app.toast = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn save_shell(&self) {
+        if let Some(path) = &self.shell_file
+            && let Err(e) = self.shell.save(path)
+        {
+            tracing::warn!(%e, "can't save the shell state");
+        }
+    }
+
+    /// The main area for destinations other than the Dashboard.
+    pub(crate) fn placeholder(&self, to: Destination) -> AnyElement {
+        let t = &self.theme;
+        let detail = match to {
+            Destination::NeedsYou => {
+                let n = self
+                    .store
+                    .counts
+                    .as_ref()
+                    .map_or(0, |c| c.pending_approvals);
+                format!("{n} waiting for you. This screen is built in a later step.")
+            }
+            _ => "This screen is built in a later step.".into(),
+        };
+        StateView::empty(t, to.label(), detail).into_any_element()
+    }
+
+    /// The whole window: sidebar, title bar, banner, `main`, side panel and toasts, with the
+    /// shell's actions.
+    pub(crate) fn frame(
+        &mut self,
+        banner: Option<AnyElement>,
+        main: AnyElement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let t = std::sync::Arc::clone(&self.theme);
+        let to = self.shell.destination;
+        let side_panel = (to.has_side_panel() && self.shell.side_panel != PanelMode::Hidden)
+            .then(|| self.side_panel(to).into_any_element());
+        let column = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .bg(hsla(t.c.content))
+            .child(self.titlebar(window, cx))
+            .children(banner)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_row()
+                    .child(div().flex_1().min_w_0().child(main))
+                    .children(side_panel),
+            );
+        let mut root = div()
+            .id("tako-app")
+            .key_context("TakoApp")
+            .track_focus(&self.focus)
+            .relative()
+            .flex()
+            .flex_row()
+            .size_full()
+            .font(t.fonts.ui.clone())
+            .text_size(px(t.sizes.ui))
+            .bg(hsla(t.c.content))
+            .text_color(hsla(t.c.fg))
+            .on_action(
+                cx.listener(|app, _: &GoDashboard, _, cx| app.go(Destination::Dashboard, cx)),
+            )
+            .on_action(cx.listener(|app, _: &GoNeedsYou, _, cx| app.go(Destination::NeedsYou, cx)))
+            .on_action(cx.listener(|app, _: &GoTasks, _, cx| app.go(Destination::Tasks, cx)))
+            .on_action(cx.listener(|app, _: &GoSessions, _, cx| app.go(Destination::Sessions, cx)))
+            .on_action(cx.listener(|app, _: &GoActivity, _, cx| app.go(Destination::Activity, cx)))
+            .on_action(cx.listener(|app, _: &GoUsage, _, cx| app.go(Destination::Usage, cx)))
+            .on_action(cx.listener(|app, _: &GoProjects, _, cx| app.go(Destination::Projects, cx)))
+            .on_action(cx.listener(|app, _: &GoAgents, _, cx| app.go(Destination::Agents, cx)))
+            .on_action(cx.listener(|app, _: &GoSettings, _, cx| app.go(Destination::Settings, cx)))
+            .on_action(cx.listener(|app, _: &CycleSidebar, _, cx| app.cycle_sidebar(cx)))
+            .on_action(cx.listener(|app, _: &CycleSidePanel, _, cx| app.cycle_side_panel(cx)))
+            .on_action(cx.listener(|app, _: &SwitchProject, _, cx| {
+                if app.shell.sidebar == PanelMode::Hidden {
+                    app.shell.sidebar = PanelMode::Full;
+                    app.save_shell();
+                }
+                app.switcher_open = true;
+                cx.notify();
+            }))
+            .on_action(cx.listener(|app, _: &Dismiss, _, cx| {
+                if app.switcher_open {
+                    app.switcher_open = false;
+                    cx.notify();
+                }
+            }))
+            .on_action(cx.listener(|app, _: &About, _, cx| {
+                app.toast(format!("Tako {}", env!("CARGO_PKG_VERSION")), cx);
+            }))
+            .on_action(|_: &Minimize, window, _| window.minimize_window())
+            .on_action(|_: &Zoom, window, _| window.zoom_window())
+            .on_action(|_: &CloseWindow, window, _| window.remove_window());
+        if self.shell.sidebar != PanelMode::Hidden {
+            root = root.child(self.sidebar(cx));
+        }
+        root = root.child(column);
+        if self.switcher_open {
+            root = root.child(self.switcher(cx));
+        }
+        if let Some(text) = self.toast.clone() {
+            root = root.child(Toast::new(&t, ToastKind::Info, text).floating());
+        }
+        root
+    }
+
+    fn side_panel(&self, to: Destination) -> impl IntoElement {
+        let t = &self.theme;
+        let full = self.shell.side_panel == PanelMode::Full;
+        div()
+            .id("side-panel")
+            .w(px(if full { 280.0 } else { 52.0 }))
+            .flex_none()
+            .h_full()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .p(px(if full { 16.0 } else { 10.0 }))
+            .items_center()
+            .bg(hsla(t.c.win))
+            .border_l_1()
+            .border_color(hsla(t.c.line))
+            .when(full, |d| {
+                d.items_start()
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(hsla(t.c.fg3))
+                            .child(to.side_panel_title()),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(t.sizes.small))
+                            .text_color(hsla(t.c.fg2))
+                            .child("Filled in with the screen."),
+                    )
+            })
+            .when(!full, |d| d.child(Icon::new(to.icon(), t.c.fg2)))
+    }
+
+    fn switcher(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = &self.theme;
+        let current = self.current_project().map(|p| p.id.clone());
+        let items: Vec<MenuItem> = if self.store.projects.is_empty() {
+            vec![MenuItem::action("No projects yet")]
+        } else {
+            self.store
+                .projects
+                .iter()
+                .map(|p| {
+                    let label: SharedString = p.name.clone().into();
+                    if current.as_deref() == Some(p.id.as_str()) {
+                        MenuItem::with_shortcut(label, "✓")
+                    } else {
+                        MenuItem::with_shortcut(label, p.key.clone())
+                    }
+                })
+                .collect()
+        };
+        let menu = Menu::new(t, items).on_pick({
+            let this = cx.entity().downgrade();
+            move |i, _, cx| {
+                let _gone = this.update(cx, |app, cx| app.pick_project(i, cx));
+            }
+        });
+        div()
+            .id("switcher-scrim")
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|app, _, _, cx| {
+                    app.switcher_open = false;
+                    cx.notify();
+                }),
+            )
+            .child(
+                div()
+                    .id("switcher")
+                    .absolute()
+                    .top(px(98.0))
+                    .left(px(10.0))
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(menu),
+            )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use futures::channel::mpsc::unbounded;
+    use gpui::{TestAppContext, VisualTestContext};
+    use tako_proto::setup::Counts;
+
+    use super::actions::{SIDE_PANEL_KEY, SIDEBAR_KEY, bindings, destination_key};
+    use super::state::ShellState;
+    use super::*;
+    use crate::store::Update;
+
+    fn counts(waiting: u64) -> Counts {
+        Counts {
+            projects: 1,
+            agents: 1,
+            tasks: [("backlog".to_owned(), 1)].into_iter().collect(),
+            live_sessions: 0,
+            pending_approvals: waiting,
+            seq: 1,
+        }
+    }
+
+    fn open(
+        cx: &mut TestAppContext,
+        file: Option<PathBuf>,
+    ) -> (
+        gpui::Entity<TakoApp>,
+        &mut VisualTestContext,
+        futures::channel::mpsc::UnboundedSender<Update>,
+    ) {
+        cx.update(|cx| cx.bind_keys(bindings()));
+        let (tx, rx) = unbounded();
+        let (view, cx) = cx.add_window_view(move |window, cx| {
+            let mut app = TakoApp::new(rx, None, window, cx);
+            app.shell_file = file;
+            app
+        });
+        (view, cx, tx)
+    }
+
+    /// Every destination opens by its key, and by the sidebar's action.
+    #[gpui::test]
+    fn every_destination_opens_by_key(cx: &mut TestAppContext) {
+        let (view, cx, _tx) = open(cx, None);
+        for d in Destination::ALL.iter().rev() {
+            cx.simulate_keystrokes(destination_key(*d));
+            view.read_with(cx, |app, _| assert_eq!(app.shell.destination, *d, "{d:?}"));
+        }
+        view.update(cx, |app, cx| app.go(Destination::Agents, cx));
+        view.read_with(cx, |app, _| {
+            assert_eq!(app.shell.destination, Destination::Agents);
+            assert_eq!(
+                app.breadcrumb(),
+                "Global roster · every project uses these agents"
+            );
+        });
+    }
+
+    /// ⌘B cycles full, icons, hidden; ⌥⌘B cycles the side panel only where there is one.
+    #[gpui::test]
+    fn the_sidebar_and_side_panel_keys_cycle(cx: &mut TestAppContext) {
+        let (view, cx, _tx) = open(cx, None);
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            cx.simulate_keystrokes(SIDEBAR_KEY);
+            seen.push(view.read_with(cx, |app, _| app.shell.sidebar));
+        }
+        assert_eq!(seen, [PanelMode::Icons, PanelMode::Hidden, PanelMode::Full]);
+        view.read_with(cx, |app, _| {
+            assert_eq!(app.toast.as_deref(), Some("Sidebar: Full"));
+        });
+
+        cx.simulate_keystrokes(SIDE_PANEL_KEY);
+        view.read_with(cx, |app, _| {
+            assert_eq!(app.shell.side_panel, PanelMode::Icons);
+        });
+        cx.simulate_keystrokes(destination_key(Destination::Tasks));
+        cx.simulate_keystrokes(SIDE_PANEL_KEY);
+        view.read_with(cx, |app, _| {
+            assert_eq!(app.shell.side_panel, PanelMode::Icons, "unchanged");
+            assert_eq!(app.toast.as_deref(), Some("This screen has no side panel"));
+        });
+        cx.executor().advance_clock(TOAST_FOR * 2);
+        cx.run_until_parked();
+        view.read_with(cx, |app, _| assert_eq!(app.toast, None));
+    }
+
+    /// The Needs you count follows takod's counts.
+    #[gpui::test]
+    fn the_needs_you_count_is_live(cx: &mut TestAppContext) {
+        let (view, cx, tx) = open(cx, None);
+        view.read_with(cx, |app, _| assert_eq!(app.needs_you(), 0));
+        for n in [3, 1] {
+            tx.unbounded_send(Update::Connected {
+                daemon_version: "0.1.0".into(),
+                counts: counts(n),
+            })
+            .unwrap();
+            cx.run_until_parked();
+            view.read_with(cx, |app, _| assert_eq!(app.needs_you(), n));
+        }
+    }
+
+    /// The project switcher picks a project; the state is saved and read back.
+    #[gpui::test]
+    fn the_switcher_picks_a_project_and_the_state_is_saved(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app").join("shell.json");
+        let (view, cx, tx) = open(cx, Some(path.clone()));
+        let project = |id: &str, name: &str| ProjectInfo {
+            id: id.into(),
+            name: name.into(),
+            key: name[..3].to_uppercase(),
+            workspaces: 1,
+        };
+        tx.unbounded_send(Update::Projects(vec![
+            project("p1", "Shop"),
+            project("p2", "Blog"),
+        ]))
+        .unwrap();
+        cx.run_until_parked();
+        view.read_with(cx, |app, _| {
+            assert_eq!(app.current_project().map(|p| p.name.as_str()), Some("Shop"));
+        });
+
+        cx.dispatch_action(super::actions::SwitchProject);
+        view.read_with(cx, |app, _| assert!(app.switcher_open));
+        cx.simulate_keystrokes("escape");
+        view.read_with(cx, |app, _| assert!(!app.switcher_open));
+
+        view.update(cx, |app, cx| app.pick_project(1, cx));
+        cx.simulate_keystrokes(SIDEBAR_KEY);
+        cx.simulate_keystrokes(destination_key(Destination::Usage));
+        view.read_with(cx, |app, _| {
+            assert_eq!(app.current_project().map(|p| p.name.as_str()), Some("Blog"));
+            assert_eq!(app.breadcrumb(), Destination::Usage.subtitle(Some("Blog")));
+        });
+        let saved = ShellState::load(&path);
+        assert_eq!(saved.destination, Destination::Usage);
+        assert_eq!(saved.sidebar, PanelMode::Icons);
+        assert_eq!(saved.project.as_deref(), Some("p2"));
+    }
+}

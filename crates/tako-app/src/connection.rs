@@ -22,7 +22,7 @@ use tako_proto::setup::{
     Counts, DashboardCounts, ListParams, SettingGet, SettingGetParams, SetupList,
 };
 
-use crate::store::{Look, Update, affects_counts};
+use crate::store::{Look, ProjectInfo, Update, affects_counts, affects_projects};
 use crate::theme::Choice;
 
 /// The name the app gives in its hello.
@@ -162,7 +162,7 @@ async fn session(
     if tx.unbounded_send(connected).is_err() {
         return (true, "the window closed".into());
     }
-    if !send_look(&mut client, tx).await {
+    if !send_look(&mut client, tx).await || !send_projects(&mut client, tx).await {
         return (true, "the window closed".into());
     }
     loop {
@@ -171,6 +171,9 @@ async fn session(
             Err(e) => return (true, e.to_string()),
         };
         if changes_look(&event.data) && !send_look(&mut client, tx).await {
+            return (true, "the window closed".into());
+        }
+        if changes_projects(&event.data) && !send_projects(&mut client, tx).await {
             return (true, "the window closed".into());
         }
         if !needs_recount(&event.data) {
@@ -231,6 +234,63 @@ async fn setting(client: &mut Client, key: &str) -> Result<Value, ClientError> {
         .value)
 }
 
+/// Reads the projects and sends them; false once the window has gone. A failed read keeps the
+/// list the app has.
+async fn send_projects(client: &mut Client, tx: &UnboundedSender<Update>) -> bool {
+    match read_projects(client).await {
+        Ok(p) => tx.unbounded_send(Update::Projects(p)).is_ok(),
+        Err(e) => {
+            tracing::warn!(%e, "can't read the projects");
+            true
+        }
+    }
+}
+
+async fn read_projects(client: &mut Client) -> Result<Vec<ProjectInfo>, ClientError> {
+    let list = |table: &str| ListParams {
+        table: table.into(),
+    };
+    let projects = client.call::<SetupList>(&list("project")).await?;
+    let workspaces = client.call::<SetupList>(&list("workspace")).await?;
+    Ok(project_infos(&projects, &workspaces))
+}
+
+/// The switcher's rows: projects not archived, each with its workspace count.
+fn project_infos(projects: &[Value], workspaces: &[Value]) -> Vec<ProjectInfo> {
+    let text = |v: &Value, k: &str| {
+        v.get(k)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    projects
+        .iter()
+        .filter(|p| p.get("archived_at").is_none_or(Value::is_null))
+        .map(|p| {
+            let id = text(p, "id");
+            let count = workspaces
+                .iter()
+                .filter(|w| w.get("project_id").and_then(Value::as_str) == Some(id.as_str()))
+                .count();
+            ProjectInfo {
+                name: text(p, "name"),
+                key: text(p, "key_prefix"),
+                workspaces: count,
+                id,
+            }
+        })
+        .collect()
+}
+
+/// Whether an activity event can change the project list.
+fn changes_projects(data: &Value) -> bool {
+    data.get("lagged").is_some()
+        || data
+            .get("entity_type")
+            .and_then(Value::as_str)
+            .is_some_and(affects_projects)
+}
+
 /// Whether an activity event can change the theme: a setting or a theme row changed.
 fn changes_look(data: &Value) -> bool {
     data.get("lagged").is_some()
@@ -276,6 +336,30 @@ mod tests {
         assert!(!needs_recount(&json!({})));
         assert!(changes_look(&json!({"entity_type": "setting"})));
         assert!(!changes_look(&json!({"entity_type": "task"})));
+        assert!(changes_projects(&json!({"entity_type": "workspace"})));
+        assert!(!changes_projects(&json!({"entity_type": "task"})));
+    }
+
+    #[test]
+    fn archived_projects_are_left_out_and_workspaces_counted() {
+        let projects = [
+            json!({"id": "p1", "name": "Shop", "key_prefix": "SHOP", "archived_at": null}),
+            json!({"id": "p2", "name": "Old", "key_prefix": "OLD", "archived_at": 5}),
+        ];
+        let ws = [
+            json!({"project_id": "p1"}),
+            json!({"project_id": "p1"}),
+            json!({"project_id": "p2"}),
+        ];
+        assert_eq!(
+            project_infos(&projects, &ws),
+            vec![ProjectInfo {
+                id: "p1".into(),
+                name: "Shop".into(),
+                key: "SHOP".into(),
+                workspaces: 2
+            }]
+        );
     }
 
     /// takod, built by cargo (a no-op when it's fresh); cargo names the binary, wherever the
@@ -400,6 +484,7 @@ mod tests {
 
         let first = until_connected(&mut rx);
         assert_eq!(first.total_tasks(), 0);
+        let mut saw_projects = false;
         loop {
             if let Update::Look(look) = next(&mut rx, 20) {
                 assert!(look.themes.len() >= 19, "the seeded themes");
@@ -412,14 +497,20 @@ mod tests {
         create_task(&paths, &project);
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
-            if let Update::Counts(c) = next(&mut rx, 20)
-                && c.total_tasks() >= 1
-            {
-                assert_eq!(c.projects, 1);
-                break;
+            match next(&mut rx, 20) {
+                Update::Projects(p) if p.len() == 1 => {
+                    assert_eq!(p[0].name, "Shop");
+                    saw_projects = true;
+                }
+                Update::Counts(c) if c.total_tasks() >= 1 => {
+                    assert_eq!(c.projects, 1);
+                    break;
+                }
+                _ => {}
             }
             assert!(Instant::now() < deadline, "task never counted");
         }
+        assert!(saw_projects, "the new project reached the switcher");
 
         let old_pid = std::fs::read_to_string(paths.pid()).unwrap();
         stop(&paths);
