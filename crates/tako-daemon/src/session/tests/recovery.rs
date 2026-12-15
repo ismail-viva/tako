@@ -401,7 +401,13 @@ async fn a_deleted_worktree_stays_watch_only() {
     let worktree = l.worktree("gone");
     let id = l.open_idle("nova@SHOP-1", &worktree).await;
     l.registry.shutdown().await.unwrap();
-    std::fs::remove_dir_all(&worktree).unwrap();
+    // Windows keeps the folder locked until the stopped agent's process is gone.
+    let mut tries = 0;
+    while let Err(e) = std::fs::remove_dir_all(&worktree) {
+        tries += 1;
+        assert!(tries < 50, "remove worktree: {e}");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
 
     let next = l.next_daemon();
     let summary = recovery::resume_interrupted(Arc::clone(&next), Policy::default()).await;
