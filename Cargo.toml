@@ -19,7 +19,7 @@ insta = "1"
 clap = { version = "4", features = ["derive"] }
 futures = "0.3"
 # Per-user directories (takod): data, runtime, state and log dirs per OS.
-dirs = "6"
+dirs = "7"
 # Hex text for TAKO_TOKEN and its sha-256 (tako-proto).
 hex = "0.4"
 # Local sockets: Unix domain sockets and Windows named pipes, with tokio (tako-client, takod).
