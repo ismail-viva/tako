@@ -19,7 +19,7 @@ insta = "1"
 clap = { version = "4", features = ["derive"] }
 futures = "0.3"
 # Per-user directories (takod): data, runtime, state and log dirs per OS.
-dirs = "6"
+dirs = "7"
 # Hex text for TAKO_TOKEN and its sha-256 (tako-proto).
 hex = "0.4"
 # Local sockets: Unix domain sockets and Windows named pipes, with tokio (tako-client, takod).
@@ -31,7 +31,7 @@ getrandom = "0.4"
 # Test-only property testing; no fork or timeout features, so no extra processes.
 proptest = { version = "1", default-features = false, features = ["std"] }
 # sha-256 of agent tokens, compared in constant time (tako-proto, takod).
-sha2 = "0.10"
+sha2 = "0.11"
 subtle = "2"
 # SQLite (tako-db). Bundled, so every OS gets the same SQLite with JSON and FTS5.
 rusqlite = { version = "0.44", features = ["bundled"] }
@@ -39,7 +39,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
 thiserror = "2"
-toml = "0.9"
+toml = "1.2"
 # Async runtime for takod: a current-thread runtime with timers and signal handling only.
 tokio = { version = "1", default-features = false, features = ["rt", "macros", "signal", "time", "sync", "io-util"] }
 # Logs: tracing everywhere; takod writes them with tracing-subscriber and rotates files daily with tracing-appender.
@@ -59,7 +59,7 @@ regex = { version = "1", default-features = false, features = ["std", "unicode",
 # ReadDirectoryChangesW, with a slow poll as the fallback.
 notify = "8"
 # zstd for blob columns (tako-db: transcript bodies, terminal snapshots). No default features: no legacy formats or dictionary builder.
-zstd = { version = "0.13", default-features = false }
+zstd = { version = "0.14", default-features = false }
 
 # Workspace crates used as dependencies by other workspace crates.
 tako-adapters = { path = "crates/tako-adapters" }
