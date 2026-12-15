@@ -15,7 +15,7 @@ use super::*;
 use crate::orchestrator::qa;
 
 impl Served {
-    fn qa_setting(&self, key: &str, value: &str) {
+    pub(super) fn qa_setting(&self, key: &str, value: &str) {
         command::lock(&self.live.db)
             .execute(
                 "INSERT INTO setting (id, scope, scope_id, key, value_json)
@@ -30,7 +30,7 @@ impl Served {
             .unwrap();
     }
 
-    fn qa_rows(&self, sql: &str, key: &str) -> Vec<String> {
+    pub(super) fn qa_rows(&self, sql: &str, key: &str) -> Vec<String> {
         let conn = command::lock(&self.live.db);
         let mut stmt = conn.prepare(sql).unwrap();
         stmt.query_map([key], |r| r.get(0))
@@ -51,7 +51,7 @@ impl Served {
     }
 
     /// Marks every open implement or fix item of `key` done.
-    fn finish_work(&self, key: &str) {
+    pub(super) fn finish_work(&self, key: &str) {
         command::lock(&self.live.db)
             .execute(
                 "UPDATE work_item SET status = 'done' WHERE kind IN ('implement', 'fix')
@@ -62,7 +62,7 @@ impl Served {
     }
 
     /// Records a check run on `key` in its current iteration, as a tester would.
-    fn record(&self, key: &str, kind: CheckKind, passed: bool) -> CheckRunId {
+    pub(super) fn record(&self, key: &str, kind: CheckKind, passed: bool) -> CheckRunId {
         let conn = command::lock(&self.live.db);
         let id: String = conn
             .query_row("SELECT id FROM task WHERE key = ?1", [key], |r| r.get(0))
@@ -107,7 +107,7 @@ impl Served {
     }
 
     /// A queued task in the standard mode, started with kai on its one implement item.
-    async fn started(&self, repo: &TempRepo, title: &str) -> String {
+    pub(super) async fn started(&self, repo: &TempRepo, title: &str) -> String {
         let key = self.queued(title, 1, 100);
         self.queue_with(repo, false, DEVELOPER);
         self.wait_status(&key, TaskStatus::InProgress).await;

@@ -49,6 +49,7 @@ pub(crate) mod tests {
     mod adapters;
     mod approvals;
     mod claims;
+    mod delivery;
     mod health;
     mod identity;
     mod intake;

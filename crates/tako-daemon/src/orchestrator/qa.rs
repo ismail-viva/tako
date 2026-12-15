@@ -130,7 +130,7 @@ fn kinds<T: std::str::FromStr>(json: &str) -> Vec<T> {
 }
 
 /// The work mode's item order and the required checks for `task`.
-fn mode(c: &Connection, task: &Task) -> Result<(Vec<WorkItemKind>, Vec<CheckKind>)> {
+pub(crate) fn mode(c: &Connection, task: &Task) -> Result<(Vec<WorkItemKind>, Vec<CheckKind>)> {
     let m = repo::get::<WorkMode>(c, task.work_mode_id)?
         .ok_or_else(|| anyhow!("no work mode {}", task.work_mode_id))?
         .data;
@@ -148,7 +148,7 @@ fn mode(c: &Connection, task: &Task) -> Result<(Vec<WorkItemKind>, Vec<CheckKind
 }
 
 /// When the task last entered `status` (0 when never recorded).
-fn since(c: &Connection, task: TaskId, status: TaskStatus) -> Result<i64> {
+pub(crate) fn since(c: &Connection, task: TaskId, status: TaskStatus) -> Result<i64> {
     Ok(c.query_row(
         "SELECT ifnull(max(created_at), 0) FROM activity_log
          WHERE entity_type = 'task' AND entity_id = ?1 AND action = 'task.status_changed'
@@ -272,7 +272,7 @@ fn sessions_with_role(
     rows.into_iter().map(|(s, h)| Ok((s.parse()?, h))).collect()
 }
 
-fn note(
+pub(crate) fn note(
     c: &Connection,
     project: ProjectId,
     task: TaskId,
@@ -353,7 +353,7 @@ fn holders(c: &Connection, task: TaskId, kinds: &[WorkItemKind]) -> Result<Vec<H
         .collect()
 }
 
-fn truncate(s: &str, max: usize) -> String {
+pub(crate) fn truncate(s: &str, max: usize) -> String {
     let s = s.trim();
     if s.chars().count() <= max {
         return s.to_owned();
@@ -427,7 +427,7 @@ fn add_item(
 }
 
 /// Reopens a closed assignment.
-fn reopen(c: &Connection, a: AssignmentId) -> Result<()> {
+pub(crate) fn reopen(c: &Connection, a: AssignmentId) -> Result<()> {
     let mut row = repo::get::<Assignment>(c, a)?.ok_or_else(|| anyhow!("no assignment {a}"))?;
     if row.data.unassigned_at.is_some() {
         row.data.unassigned_at = None;
@@ -507,9 +507,66 @@ fn fail(
         return Ok((Vec::new(), changes));
     }
 
+    let task_id = task.id;
+    let why = Rework {
+        source: Some(run_id),
+        checker: run.session_id,
+        review: run.kind == CheckKind::Review,
+        summary: run.summary.clone(),
+        fix_title: format!("Fix: {}", truncate(&run.summary, 80)),
+        fix_why: format!("The {} check failed in iteration {n}. {feedback}", run.kind),
+        note_why: format!("the {} check on {key} failed in iteration {n}", run.kind),
+        feedback,
+    };
+    let (restart, mut changes) = rework(c, task, why, TaskEvent::CheckFailed)?;
+    changes.push(Change {
+        project_id: Some(project),
+        entity_type: EntityType::Task,
+        entity_id: task_id.to_string(),
+        action: "task.qa_failed",
+        data: Some(json!({
+            "check": run_id.to_string(), "kind": run.kind.to_string(), "iteration": n,
+            "next": n + 1,
+        })),
+    });
+    info!(task = %key, iteration = n + 1, "qa: check failed, fix items made");
+    Ok((restart, changes))
+}
+
+/// Why a task goes back to `in_progress` for another iteration.
+pub(crate) struct Rework {
+    /// The failed check run, if one.
+    pub(crate) source: Option<CheckRunId>,
+    /// The session that ran the check, if one.
+    pub(crate) checker: Option<SessionId>,
+    /// The failure came from review (re-review items go to reviewers, not testers).
+    pub(crate) review: bool,
+    /// One line for notes.
+    pub(crate) summary: String,
+    /// The feedback in full.
+    pub(crate) feedback: String,
+    /// Title of the fix items.
+    pub(crate) fix_title: String,
+    /// The fix items' description.
+    pub(crate) fix_why: String,
+    /// The start of each session's note, after "Tako: ".
+    pub(crate) note_why: String,
+}
+
+/// Fix items for the implementers, re-check items for testers and reviewers waiting on them,
+/// one note per session, the iteration up and the task moved by `event` (to `in_progress`).
+/// Returns completed sessions to start again.
+pub(crate) fn rework(
+    c: &Connection,
+    mut task: Record<Task>,
+    why: Rework,
+    event: TaskEvent,
+) -> Result<(Vec<SessionId>, Vec<Change>)> {
+    let (n, project) = (task.data.iteration, task.data.project_id);
+    let feedback = &why.feedback;
     let mut changes = Vec::new();
     // The checker's workspace and assignment, when it ran in a session of this task.
-    let checker: Option<(TaskWorkspaceId, Option<AssignmentId>)> = match run.session_id {
+    let checker: Option<(TaskWorkspaceId, Option<AssignmentId>)> = match why.checker {
         Some(s) => c
             .query_row(
                 "SELECT task_workspace_id, assignment_id FROM agent_session
@@ -532,7 +589,7 @@ fn fail(
     let mut reviewers = holders(c, task.id, &[WorkItemKind::Review])?;
     if let Some((tw, Some(a))) = checker {
         let t = Holder { assignment: a, tw };
-        let list = if run.kind == CheckKind::Review {
+        let list = if why.review {
             &mut reviewers
         } else {
             &mut testers
@@ -553,9 +610,9 @@ fn fail(
             *f,
             Spec {
                 kind: WorkItemKind::Fix,
-                title: format!("Fix: {}", truncate(&run.summary, 80)),
-                description: format!("The {} check failed in iteration {n}. {feedback}", run.kind),
-                source: Some(run_id),
+                title: why.fix_title.clone(),
+                description: why.fix_why.clone(),
+                source: why.source,
             },
             &[],
         )?;
@@ -624,10 +681,10 @@ fn fail(
         if let Some((s, handle, status)) = session {
             let s: SessionId = s.parse()?;
             let body = format!(
-                "Tako: the {} check on {key} failed in iteration {n}: {}. New for you: {}. \
+                "Tako: {}: {}. New for you: {}. \
                  Start each with `tako work start` when it is unblocked.",
-                run.kind,
-                truncate(&run.summary, 200),
+                why.note_why,
+                truncate(&why.summary, 200),
                 lines.join(", ")
             );
             changes.extend(note(c, project, task.id, (s, handle), &body)?);
@@ -640,20 +697,8 @@ fn fail(
     task.data.iteration = next;
     task.data.blocked_reason = None;
     repo::update(c, task.id, &task.data)?;
-    let (_, more) =
-        command::transition_task(c, task.id, TaskEvent::CheckFailed, &Guards::default())?;
+    let (_, more) = command::transition_task(c, task.id, event, &Guards::default())?;
     changes.extend(more);
-    changes.push(Change {
-        project_id: Some(project),
-        entity_type: EntityType::Task,
-        entity_id: task.id.to_string(),
-        action: "task.qa_failed",
-        data: Some(json!({
-            "check": run_id.to_string(), "kind": run.kind.to_string(), "iteration": n,
-            "next": next, "fixes": fixes.len(),
-        })),
-    });
-    info!(task = %key, iteration = next, fixes = fixes.len(), "qa: check failed, fix items made");
     Ok((restart, changes))
 }
 

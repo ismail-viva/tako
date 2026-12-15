@@ -118,8 +118,8 @@ pub(crate) fn admit(conn: &Connection) -> Result<(Vec<TaskId>, Vec<Change>)> {
     Ok((planned, changes))
 }
 
-/// One pass: admit due tasks, look after the health of running work, move tasks through QA,
-/// then move every planned task on.
+/// One pass: admit due tasks, look after the health of running work, move tasks through QA and
+/// delivery, then move every planned task on.
 fn tick(registry: &Arc<Registry>, layout: &Layout) {
     match command::run(registry.db(), registry.events(), &DAEMON, admit) {
         Ok(planned) if !planned.is_empty() => info!(tasks = planned.len(), "planning started"),
@@ -128,6 +128,7 @@ fn tick(registry: &Arc<Registry>, layout: &Layout) {
     }
     super::health::pass(registry, layout, crate::lifecycle::now());
     super::qa::pass(registry);
+    super::delivery::pass(registry, layout);
     super::assign::advance(registry, layout);
 }
 

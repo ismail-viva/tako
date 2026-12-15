@@ -579,7 +579,7 @@ fn reassign(registry: &Arc<Registry>, w: &Watched) -> Result<()> {
 }
 
 /// Closes a session for good (its claims go too). Returns whether a process should be killed.
-fn close(c: &Connection, id: SessionId, why: &str) -> Result<(bool, Vec<Change>)> {
+pub(crate) fn close(c: &Connection, id: SessionId, why: &str) -> Result<(bool, Vec<Change>)> {
     let (kill, mut changes) = halt(c, id, why)?;
     let step = Step::new(SessionEvent::Unassign, StatusChangeActor::Daemon, why);
     changes.extend(lifecycle::transition(c, id, &step, now())?.1);

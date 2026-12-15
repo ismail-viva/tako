@@ -2,6 +2,7 @@
 //! health, and QA; merge follows.
 
 pub(crate) mod assign;
+pub(crate) mod delivery;
 pub(crate) mod health;
 pub(crate) mod intake;
 pub(crate) mod qa;
