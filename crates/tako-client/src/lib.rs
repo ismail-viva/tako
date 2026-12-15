@@ -4,6 +4,7 @@
 //! `\\.\pipe\tako-<user>`) and says hello; then [`Client::call`] runs typed methods from
 //! [`tako_proto::methods`], and [`Client::next_event`] reads subscription events.
 
+pub mod launch;
 pub mod paths;
 
 use std::collections::VecDeque;

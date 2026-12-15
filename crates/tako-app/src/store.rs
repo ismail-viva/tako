@@ -1,0 +1,254 @@
+//! The app's typed store: everything the views read, changed only by [`Store::apply`].
+//!
+//! The connection ([`crate::connection`]) turns the daemon's answers and events into
+//! [`Update`]s; the reducer is pure, so its rules are tested without a window or a daemon.
+
+use tako_proto::setup::Counts;
+
+/// The link to takod, as the views show it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Link {
+    /// Connecting (or starting takod) for the first time.
+    Connecting,
+    /// Connected and subscribed.
+    Live {
+        /// takod's version from its hello.
+        daemon_version: String,
+    },
+    /// The connection dropped (or never came up) and is being retried.
+    Reconnecting {
+        /// Tries since it was last live.
+        attempt: u32,
+        /// Why the last try failed.
+        error: String,
+    },
+}
+
+/// What the connection reports.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Update {
+    /// A try to connect (and start takod if needed) began.
+    Connecting,
+    /// Connected and subscribed; `counts` were read after subscribing, so no event is missed.
+    Connected {
+        /// takod's version.
+        daemon_version: String,
+        /// The counts at connect time.
+        counts: Counts,
+    },
+    /// Fresh counts, read after an event that changes them.
+    Counts(Counts),
+    /// A try failed or the live connection dropped.
+    Disconnected {
+        /// Why.
+        error: String,
+    },
+}
+
+/// The main area's state: what a screen shows instead of, or with, its content.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Screen<'a> {
+    /// Nothing loaded yet.
+    Loading,
+    /// Nothing loaded and the daemon can't be reached.
+    Error(&'a str),
+    /// Loaded, and there is nothing yet (no projects and no tasks).
+    Empty,
+    /// Loaded counts (possibly stale while reconnecting: see [`Store::banner`]).
+    Counts(&'a Counts),
+}
+
+/// The app's state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Store {
+    /// The link to takod.
+    pub(crate) link: Link,
+    /// The last counts read; kept while reconnecting so the window doesn't go blank.
+    pub(crate) counts: Option<Counts>,
+    /// How many times the connection came back after dropping.
+    pub(crate) reconnects: u32,
+}
+
+impl Default for Store {
+    fn default() -> Self {
+        Self {
+            link: Link::Connecting,
+            counts: None,
+            reconnects: 0,
+        }
+    }
+}
+
+impl Store {
+    /// Applies one update; answers whether anything the views read changed.
+    pub(crate) fn apply(&mut self, update: Update) -> bool {
+        let before = self.clone();
+        match update {
+            Update::Connecting => {
+                // A retry keeps showing Reconnecting (with its attempt count); only the first
+                // try shows Connecting.
+                if self.counts.is_none() && !matches!(self.link, Link::Reconnecting { .. }) {
+                    self.link = Link::Connecting;
+                }
+            }
+            Update::Connected {
+                daemon_version,
+                counts,
+            } => {
+                if matches!(self.link, Link::Reconnecting { .. }) && self.counts.is_some() {
+                    self.reconnects += 1;
+                }
+                self.link = Link::Live { daemon_version };
+                self.counts = Some(counts);
+            }
+            Update::Counts(counts) => {
+                // A late answer from a connection that has since dropped is still the newest
+                // data; the seq guards against an older read landing after a newer one.
+                if self.counts.as_ref().is_none_or(|c| c.seq <= counts.seq) {
+                    self.counts = Some(counts);
+                }
+            }
+            Update::Disconnected { error } => {
+                let attempt = match &self.link {
+                    Link::Reconnecting { attempt, .. } => attempt.saturating_add(1),
+                    _ => 1,
+                };
+                self.link = Link::Reconnecting { attempt, error };
+            }
+        }
+        *self != before
+    }
+
+    /// What the main area shows.
+    #[must_use]
+    pub(crate) fn screen(&self) -> Screen<'_> {
+        match (&self.counts, &self.link) {
+            (Some(c), _) if c.projects == 0 && c.total_tasks() == 0 => Screen::Empty,
+            (Some(c), _) => Screen::Counts(c),
+            (None, Link::Reconnecting { error, .. }) => Screen::Error(error),
+            (None, _) => Screen::Loading,
+        }
+    }
+
+    /// The banner over loaded content while the daemon is away.
+    #[must_use]
+    pub(crate) fn banner(&self) -> Option<String> {
+        match (&self.link, &self.counts) {
+            (Link::Reconnecting { attempt, .. }, Some(_)) => Some(format!(
+                "Lost the connection to takod. Reconnecting (try {attempt})…"
+            )),
+            _ => None,
+        }
+    }
+}
+
+/// Whether an activity entry about `entity_type` can change [`Counts`], so the connection reads
+/// them again.
+#[must_use]
+pub(crate) fn affects_counts(entity_type: &str) -> bool {
+    matches!(
+        entity_type,
+        "project" | "agent" | "task" | "session" | "approval"
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn counts(projects: u64, tasks: &[(&str, u64)], seq: i64) -> Counts {
+        Counts {
+            projects,
+            agents: 2,
+            tasks: tasks.iter().map(|(s, n)| ((*s).to_owned(), *n)).collect(),
+            live_sessions: 0,
+            pending_approvals: 0,
+            seq,
+        }
+    }
+
+    fn connected(c: Counts) -> Update {
+        Update::Connected {
+            daemon_version: "0.1.0".into(),
+            counts: c,
+        }
+    }
+
+    #[test]
+    fn starts_loading_and_shows_counts_once_connected() {
+        let mut store = Store::default();
+        assert_eq!(store.screen(), Screen::Loading);
+        assert!(!store.apply(Update::Connecting));
+        let c = counts(1, &[("backlog", 1)], 3);
+        assert!(store.apply(connected(c.clone())));
+        assert_eq!(store.screen(), Screen::Counts(&c));
+        assert_eq!(store.banner(), None);
+        assert!(matches!(store.link, Link::Live { .. }));
+    }
+
+    #[test]
+    fn nothing_yet_is_the_empty_state() {
+        let mut store = Store::default();
+        store.apply(connected(counts(0, &[], 0)));
+        assert_eq!(store.screen(), Screen::Empty);
+    }
+
+    #[test]
+    fn first_connect_failing_is_the_error_state_and_counts_retries() {
+        let mut store = Store::default();
+        store.apply(Update::Disconnected {
+            error: "no takod".into(),
+        });
+        assert_eq!(store.screen(), Screen::Error("no takod"));
+        store.apply(Update::Connecting);
+        store.apply(Update::Disconnected {
+            error: "still none".into(),
+        });
+        assert_eq!(
+            store.link,
+            Link::Reconnecting {
+                attempt: 2,
+                error: "still none".into()
+            }
+        );
+        assert_eq!(store.banner(), None, "no banner over the error view");
+    }
+
+    #[test]
+    fn drop_keeps_stale_counts_under_a_banner_then_recovers() {
+        let mut store = Store::default();
+        store.apply(connected(counts(1, &[("backlog", 1)], 3)));
+        store.apply(Update::Disconnected {
+            error: "takod closed the connection".into(),
+        });
+        assert!(store.banner().is_some_and(|b| b.contains("try 1")));
+        assert!(matches!(store.screen(), Screen::Counts(_)));
+        store.apply(Update::Connecting);
+        assert!(matches!(store.link, Link::Reconnecting { .. }));
+        let fresh = counts(1, &[("backlog", 2)], 9);
+        store.apply(connected(fresh.clone()));
+        assert_eq!(store.banner(), None);
+        assert_eq!(store.screen(), Screen::Counts(&fresh));
+        assert_eq!(store.reconnects, 1);
+    }
+
+    #[test]
+    fn older_counts_never_replace_newer_ones() {
+        let mut store = Store::default();
+        let newer = counts(1, &[("backlog", 2)], 10);
+        store.apply(connected(newer.clone()));
+        assert!(!store.apply(Update::Counts(counts(1, &[("backlog", 1)], 7))));
+        assert_eq!(store.counts, Some(newer));
+        assert!(store.apply(Update::Counts(counts(1, &[("backlog", 3)], 11))));
+    }
+
+    #[test]
+    fn only_counted_entities_trigger_a_refresh() {
+        for e in ["project", "agent", "task", "session", "approval"] {
+            assert!(affects_counts(e), "{e}");
+        }
+        for e in ["message", "setting", "work_item", "file_claim"] {
+            assert!(!affects_counts(e), "{e}");
+        }
+    }
+}

@@ -162,6 +162,31 @@ pub struct TaskCreateParams {
     pub priority: Option<u8>,
 }
 
+/// [`DashboardCounts`]'s answer: the live numbers the app's dashboard shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Counts {
+    /// Projects that aren't archived.
+    pub projects: u64,
+    /// Agents that aren't retired.
+    pub agents: u64,
+    /// Tasks by status (only statuses with at least one task).
+    pub tasks: std::collections::BTreeMap<String, u64>,
+    /// Sessions not closed.
+    pub live_sessions: u64,
+    /// Approvals waiting for you.
+    pub pending_approvals: u64,
+    /// The newest activity entry's seq when counted; 0 when there is none.
+    pub seq: i64,
+}
+
+impl Counts {
+    /// Every task, whatever its status.
+    #[must_use]
+    pub fn total_tasks(&self) -> u64 {
+        self.tasks.values().sum()
+    }
+}
+
 macro_rules! methods {
     ($( $(#[$doc:meta])* $ty:ident = $name:literal ($params:ty) -> $result:ty; )*) => {
         $(
@@ -221,6 +246,8 @@ methods! {
     ConfigImport = "config.import" (ConfigImportParams) -> ConfigImportResult;
     /// Creates a backlog task from a goal; the intake reactor hands it to the planner.
     TaskCreate = "task.create" (TaskCreateParams) -> Value;
+    /// The dashboard's counts, read in one transaction.
+    DashboardCounts = "dashboard.counts" (()) -> Counts;
     /// Stops the daemon; the answer may be lost as it shuts down.
     DaemonStop = "daemon.stop" (()) -> bool;
 }

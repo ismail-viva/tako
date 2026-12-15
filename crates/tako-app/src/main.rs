@@ -1,6 +1,14 @@
-//! Tako desktop app, built with GPUI.
+//! Tako desktop app, built with GPUI: one window over takod, which it starts if it isn't
+//! running.
 //!
-//! Empty until step 6.1 of the build plan (docs/PLAN.md).
+//! `tako-app --first-frame` prints the time to the first frame and quits (the cold-start
+//! check); `--version` prints the version.
+
+mod app;
+mod connection;
+mod store;
+
+use std::time::Instant;
 
 /// Name and version of this binary, for `--version` style output.
 fn banner() -> String {
@@ -8,7 +16,22 @@ fn banner() -> String {
 }
 
 fn main() {
-    println!("{} (not built yet: step 6.1)", banner());
+    let started = Instant::now();
+    let mut first_frame = false;
+    for arg in std::env::args().skip(1) {
+        match arg.as_str() {
+            "--version" | "-V" => {
+                println!("{}", banner());
+                return;
+            }
+            "--first-frame" => first_frame = true,
+            other => {
+                eprintln!("tako-app: unknown argument {other:?}");
+                std::process::exit(2);
+            }
+        }
+    }
+    app::run(started, first_frame);
 }
 
 #[cfg(test)]

@@ -6,10 +6,6 @@ pub(crate) mod daemon;
 pub(crate) mod log;
 pub(crate) mod setup;
 
-use std::path::PathBuf;
-use std::process::{Command as Process, Stdio};
-use std::time::{Duration, Instant};
-
 use anyhow::{Context as _, Result, anyhow, bail};
 use serde_json::Value;
 use tako_client::Client;
@@ -18,9 +14,6 @@ use tako_proto::methods::{AgentProof, HelloParams, HelloResult};
 use tako_proto::setup::{ListParams, SetupList};
 
 use crate::Command;
-
-/// How long a starting daemon gets to answer.
-const START_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(crate) fn run(command: Command, json: bool) -> Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -152,85 +145,14 @@ pub(crate) fn agent_proof(
     }
 }
 
-/// takod: `TAKO_DAEMON`, else the one beside this binary, else `takod` on the PATH.
-fn takod() -> PathBuf {
-    if let Some(path) = std::env::var_os("TAKO_DAEMON") {
-        return path.into();
-    }
-    let name = format!("takod{}", std::env::consts::EXE_SUFFIX);
-    std::env::current_exe()
-        .ok()
-        .and_then(|exe| Some(exe.parent()?.join(&name)))
-        .filter(|p| p.exists())
-        .unwrap_or_else(|| name.into())
-}
-
-/// Starts takod in the background and waits until it answers. A daemon still shutting down
-/// holds the lock (exit 3), so that start is retried.
+/// Starts takod in the background and waits until it answers.
 async fn start(paths: &Paths) -> Result<Client> {
-    let deadline = Instant::now() + START_TIMEOUT;
-    let mut child = spawn()?;
-    loop {
-        if let Ok((client, _)) = try_connect(paths).await {
-            return Ok(client);
-        }
-        if let Some(status) = child.try_wait()? {
-            if status.code() != Some(3) {
-                bail!("takod exited with {status}; see `tako daemon logs`");
-            }
-            child = spawn()?;
-        }
-        if Instant::now() > deadline {
-            bail!("takod didn't answer at {} in time", paths.socket);
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-}
-
-fn spawn() -> Result<std::process::Child> {
-    #[cfg(windows)]
-    keep_std_handles_to_self();
-    let exe = takod();
-    let mut cmd = Process::new(&exe);
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    // Its own process group, so a Ctrl-C meant for the terminal doesn't reach it.
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
-    #[cfg(windows)]
-    {
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        std::os::windows::process::CommandExt::creation_flags(
-            &mut cmd,
-            DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP,
-        );
-    }
-    cmd.spawn()
-        .with_context(|| format!("starting {}", exe.display()))
-}
-
-/// Windows children inherit every inheritable handle, so takod would hold this process's stdout
-/// pipe open and whoever reads it (`tako ... | more`, a test) would wait for takod to exit.
-#[cfg(windows)]
-#[allow(
-    unsafe_code,
-    reason = "std has no safe way to clear a handle's inherit flag"
-)]
-fn keep_std_handles_to_self() {
-    use std::os::windows::io::AsRawHandle as _;
-    use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
-    let handles = [
-        std::io::stdin().as_raw_handle(),
-        std::io::stdout().as_raw_handle(),
-        std::io::stderr().as_raw_handle(),
-    ];
-    for handle in handles {
-        // SAFETY: only clears a flag on this process's own standard handle; on a null or
-        // invalid handle the call fails and nothing changes.
-        let _ok = unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) };
-    }
+    let client = concat!("tako-cli ", env!("CARGO_PKG_VERSION"));
+    tako_client::launch::Launcher::default()
+        .start(paths, || tako_client::launch::user_hello(paths, client))
+        .await
+        .map(|(client, _)| client)
+        .map_err(anyhow::Error::from)
 }
 
 /// Every row of a setup table.
