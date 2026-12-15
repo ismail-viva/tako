@@ -1,7 +1,7 @@
 # End-to-end scenarios
 
-Each `*.toml` file in this folder is one scenario; `scripts/` holds the
-fake agent scripts they use. Run one with `cargo xtask e2e <name>` (the file
+Each `*.toml` file in this folder is one scenario; `scripts/` and `agents/`
+hold the fake agent scripts they use. Run one with `cargo xtask e2e <name>` (the file
 name without `.toml`), all of them with `cargo xtask e2e all`, and list them
 with `cargo xtask e2e --list`. The runner uses the nextest `e2e` profile in
 `.config/nextest.toml`; scenarios also run in the normal test suite.
@@ -9,8 +9,9 @@ with `cargo xtask e2e --list`. The runner uses the nextest `e2e` profile in
 Step 0.3 has the skeleton: a scenario starts fake agents (`[[agent]]`) as
 child processes and checks their output, transcript lines and exit. The
 executor is `crates/tako-fake-agent/tests/e2e_scenarios.rs`. From step 5.6
-scenarios also start the daemon and drive the `tako` CLI, and the suite joins
-`cargo xtask ci`.
+scenarios with `kind = "daemon"` start a real `takod`, drive the `tako` CLI and
+check the database; their runner is `crates/tako-daemon/tests/e2e.rs`, and the
+suite is the `e2e` step of `cargo xtask ci`.
 
 ```toml
 description = "What the scenario shows"
@@ -25,3 +26,35 @@ expect_stderr = []                    # each must appear in stderr
 expect_transcript_lines = 2           # claude_jsonl lines across all sessions
 timeout_secs = 30                     # default 30
 ```
+
+## Daemon scenarios
+
+`csv_export.toml` is the example: the data model's CSV export story, with five
+scripted agents in `agents/`. A daemon scenario has `kind = "daemon"`,
+`time_limit_secs` (default 180), `[[repo]]` temp git repos with their first
+files, `[files]` written into the run's folder, and `[[step]]`s run in order:
+
+```toml
+[[step]]
+tako = ["task", "new", "--project", "SHOP", "Add CSV export"]  # the CLI, as you
+[[step]]
+wait = "SELECT status FROM task WHERE key = 'SHOP-1'"  # polled, read-only
+equals = "in_progress"                                   # columns by space, rows by \n
+timeout_secs = 60                                        # default 60
+[[step]]
+gate = "build"          # creates $GATES/build, which a `wait_file` step waits for
+[[step]]
+restart = true          # stops takod cleanly and starts it again
+[[step]]
+decide = "SELECT id FROM approval WHERE status = 'pending'"  # approval.decide over RPC
+decision = "approve"
+[[step]]
+git = { repo = "be", args = ["show", "main:src/x.rs"] }
+expect_stdout = "..."
+```
+
+Placeholders: `$TAKO`, `$FAKE`, `$DIR`, `$AGENTS`, `$GATES` and
+`$REPO_<name>`. When a step fails the runner prints the tasks, work items,
+sessions, checks, approvals, recent activity, each repo's history and takod's
+log. Fake agent scripts can branch with `label` and `goto`
+(`if_input_contains`), and use `wait_file` and `write_file`.

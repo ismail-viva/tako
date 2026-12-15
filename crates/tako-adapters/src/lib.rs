@@ -16,6 +16,19 @@ pub use detect::{Detection, Detector};
 pub use render::{AgentArgs, Env, Values};
 pub use resume::Which;
 
+/// The keys that answer a permission prompt of the CLI `code`, allowing or denying it, as
+/// you would type them (step 4.5). Claude's prompt is a numbered menu (1 is yes, 3 is no); the
+/// others take y or n. Only claude's menu was checked against the real CLI's screen.
+#[must_use]
+pub fn permission_reply(code: &str, allow: bool) -> &'static str {
+    match (code, allow) {
+        ("claude", true) => "1\r",
+        ("claude", false) => "3\r",
+        (_, true) => "y\r",
+        (_, false) => "n\r",
+    }
+}
+
 /// Why an adapter can't be used.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]

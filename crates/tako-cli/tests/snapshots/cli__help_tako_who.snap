@@ -1,0 +1,12 @@
+---
+source: crates/tako-cli/tests/cli.rs
+expression: "String::from_utf8(out.stdout).unwrap()"
+---
+Agent mode: the agents on this session's task, their workspaces and status
+
+Usage: tako who [OPTIONS]
+
+Options:
+      --all   Include agents whose assignment on the task has ended
+      --json  Print results as JSON
+  -h, --help  Print help

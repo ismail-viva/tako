@@ -7,6 +7,7 @@ mod agent;
 mod project;
 mod setting;
 mod template;
+pub(crate) mod work;
 pub(crate) mod workspace;
 
 use anyhow::{Context as _, Result, anyhow, bail};
@@ -38,11 +39,12 @@ pub(crate) fn dispatch(
     if !m::ALL.contains(&method) {
         return None;
     }
-    // The Setup stage is yours (data model, Workflow 1); agents get permissions in step 4.1.
+    // The Setup stage is yours (data model, Workflow 1). The connection's gate refuses agents
+    // first; this stays as a second check.
     if !matches!(caller, Caller::User) {
         return Some(Err(ErrorObject::new(
-            ErrorCode::InvalidRequest,
-            "setup commands are for the user",
+            ErrorCode::NotPermitted,
+            "not permitted: setup commands are the user's",
         )));
     }
     if method == m::DaemonStop::NAME {
@@ -67,6 +69,9 @@ pub(crate) fn dispatch(
             run(|c, p| project::remove_role(c, parse::<m::RoleDefaultRemove>(p)?))
         }
         m::WorkspaceAdd::NAME => workspace::add(shared, params),
+        m::TaskCreate::NAME => {
+            run(|c, p| crate::orchestrator::intake::create(c, parse::<m::TaskCreate>(p)?))
+        }
         m::AgentCreate::NAME => run(|c, p| agent::create(c, parse::<m::AgentCreate>(p)?)),
         m::AgentUpdate::NAME => run(|c, p| agent::update(c, parse::<m::AgentUpdate>(p)?)),
         m::AgentRetire::NAME => run(|c, p| agent::retire(c, parse::<m::AgentRetire>(p)?)),

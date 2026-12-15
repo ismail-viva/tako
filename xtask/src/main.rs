@@ -60,7 +60,20 @@ const CI_STEPS: &[Step] = &[
     },
     Step {
         name: "tests",
-        args: &["nextest", "run", "--workspace", "--locked"],
+        // The `e2e_*` scenarios run in their own step below.
+        args: &[
+            "nextest",
+            "run",
+            "--workspace",
+            "--locked",
+            "-E",
+            "not test(/(^|::)e2e_/)",
+        ],
+        needs: Some(NEXTEST),
+    },
+    Step {
+        name: "e2e",
+        args: e2e::NEXTEST_ARGS,
         needs: Some(NEXTEST),
     },
     Step {
@@ -222,7 +235,10 @@ mod tests {
     #[test]
     fn ci_runs_every_gate_step_in_order() {
         let names: Vec<&str> = CI_STEPS.iter().map(|step| step.name).collect();
-        assert_eq!(names, ["fmt", "clippy", "tests", "doc tests", "deny"]);
+        assert_eq!(
+            names,
+            ["fmt", "clippy", "tests", "e2e", "doc tests", "deny"]
+        );
     }
 
     #[test]
