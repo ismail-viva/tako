@@ -49,7 +49,7 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 # Windows only: the named pipe's security descriptor is built from SDDL text.
 widestring = "1"
 # Windows only: keep tako's standard handles out of the daemon it starts (tako-cli).
-windows-sys = { version = "0.61", features = ["Win32_Foundation"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation"] }
 # ULID ids (tako-core). No default features: tako-core is pure, so no clock or rand; the daemon supplies both.
 ulid = { version = "3", default-features = false }
 # Adapter patterns (tako-adapters): idle, permission, clear and resume regexes. Linear-time
