@@ -11,7 +11,7 @@ use rusqlite::{Connection, OptionalExtension as _, params};
 use tako_adapters::render::{self, AgentArgs, Env};
 use tako_adapters::{Adapter, Which};
 use tako_core::ids::SessionId;
-use tako_core::status::AgentRole;
+use tako_core::status::{AgentRole, TaskStatus};
 use tako_db::repo::agent::Agent;
 use tako_db::repo::cli_adapter::CliAdapter;
 use tako_db::repo::project::Project;
@@ -92,19 +92,27 @@ pub(crate) fn prepare(
             .map(|m| m.data.code.clone())
             .unwrap_or_default(),
     };
-    // A planner's session on a task with no assignment or workspace is intake (step 5.1).
-    let kind = if session.assignment_id.is_none()
+    // A planner's session on a task with no assignment or workspace is intake (step 5.1)
+    // while the task is in backlog or clarifying, and planning (step 5.2) after that.
+    let project_level = session.assignment_id.is_none()
         && session.task_workspace_id.is_none()
-        && agent.role == AgentRole::Planner
-    {
-        "intake"
-    } else {
-        "launch"
-    };
-    let instructions = match (&task, &mode, resuming || command.which == Which::Resume) {
-        (Some(task), Some(mode), false) => Some(render_template(
+        && agent.role == AgentRole::Planner;
+    let fresh = !(resuming || command.which == Which::Resume);
+    let instructions = match (&task, &mode, fresh) {
+        (Some(task), Some(_), true)
+            if project_level
+                && !matches!(
+                    task.data.status,
+                    TaskStatus::Backlog | TaskStatus::Clarifying
+                ) =>
+        {
+            Some(crate::orchestrator::assign::plan_prompt(
+                conn, task, &agent,
+            )?)
+        }
+        (Some(task), Some(mode), true) => Some(render_template(
             conn,
-            kind,
+            if project_level { "intake" } else { "launch" },
             session,
             &agent,
             task,

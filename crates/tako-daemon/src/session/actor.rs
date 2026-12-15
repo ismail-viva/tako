@@ -185,6 +185,10 @@ impl Registry {
     /// # Errors
     ///
     /// When the row can't be written or the program can't start (the session is then failed).
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "tests start sessions with their own launch")
+    )]
     pub(crate) fn start(
         self: &Arc<Self>,
         mut new: NewSession,
@@ -310,6 +314,13 @@ impl Registry {
     /// # Errors
     ///
     /// When the session has no process, its adapter has no interrupt keys, or the write fails.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "execution health (5.3) interrupts stalled sessions"
+        )
+    )]
     pub(crate) fn interrupt(&self, id: SessionId) -> Result<()> {
         let h = self.require(id)?;
         let keys = h

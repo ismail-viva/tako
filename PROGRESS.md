@@ -2,94 +2,19 @@
 
 Plan: docs/PLAN.md  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
 
-Overall: 28 of 57 steps (49%) · Phase 5: Orchestrator, 1 of 6 done
+Overall: 29 of 57 steps (51%) · Phase 5: Orchestrator, 2 of 6 done
 
 ## Current
 
-Step: 5.2 Queue and assignment reactor
+Step: 5.3 Execution health reactor
 Status: not started
 Branch: main (Ismail: push everything to main)
 
-Resume note: 5.1 done, phase 5 started. crates/tako-daemon/src/orchestrator/intake.rs: `task.create` (a setup-gated user RPC in tako_proto::setup; `tako task new "goal" [--project] [--priority]`) makes a backlog task (title = first line of the goal, work mode from task.default_work_mode, branch from tako_git::branch::task_branch) and records task.created. `intake::run` (started in main) starts an intake session for each due task: a planner's session on the task with no assignment or task workspace (planner = project planner role default, else the active planner by rank; cwd = the project's first active workspace, shared mode; handle `code@KEY`). A task is due while backlog, with no live intake session, and entered backlog after the last activity of its intake sessions, read from activity_log seqs, so restarts and races don't double-start. session/launch.rs renders the `intake` template (not `launch`) for such sessions. The `Intake` reactor: clarification approval created on a backlog task → clarifying; answered → backlog; intake session completed on a backlog task → todo, with queued_at when automation.auto_queue is on. `tako task update` gained --title and --priority. Tests: crates/tako-daemon/src/session/tests/intake.rs.
+Resume note: 5.2 done. crates/tako-core/src/ranking.rs: `rank` (role defaults first by sort, then agents of the role; inactive and full agents skipped; then capability matches against the work's words, live sessions, rank, input order) and `senior` (lead fallback). crates/tako-daemon/src/orchestrator/queue.rs: `run` (started in main with worktrees under ~/.tako/wt, or $TAKO_HOME/wt) ticks on task.*, approval.* and session.status_changed; `admit` moves due tasks (todo with queued_at, dependencies done) to planned in queue order up to automation.max_parallel_tasks per project (planned through merging, plus blocked, hold a slot). orchestrator/assign.rs moves each planned task on: a planning session (a planner's project-level session started after the task entered planned; launch.rs gives it `plan_prompt`), then on its completion auto-assign (developer per task workspace, tester/reviewer when it has test/review items, lead = lead role default else most senior, unassigned items to the matching role; load counts live sessions plus open assignments of planned tasks), then plan approval (work mode, else automation.plan_approval; Tako opens it unless the planner did; approved starts, changes_requested plans again, rejected cancels), then start: task branch, worktrees (tako_git::worktree::prepare), in_progress with started_at, task workspaces active, one session per open assignment (`code@KEY.ws`). Tests: tako-core ranking table + proptest; session/tests/queue.rs.
 
-Next action: run step 5.2 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Prompt:
+Next action: run step 5.3 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Prompt:
 
-> Tako step 5.2 Queue and assignment reactor. Read CLAUDE.md, PROGRESS.md and step 5.2 in the plan, plus only the task, task_workspace, task_workspace_agent, project_role_default and agent parts of the data model and the max_parallel_tasks, auto_assign and plan_approval settings. Gate: `cargo xtask ci` passes. Build: slot check against max_parallel_tasks; dependencies done; order by priority then queued_at; the planner splits work items; the assignment ranking as a pure function (role defaults first, then role and capabilities, skip agents at max_concurrent_sessions, rank by capability match, workload and rank); lead choice; branch and worktrees (3.6); sessions start; plan approval from the policy or the work mode; auto_assign off waits for you (crates/tako-daemon/src/orchestrator/{queue,assign}.rs, crates/tako-core/src/ranking.rs). Done when two queued tasks start in the right order and a third waits for a slot. Tests: table-driven ranking tests; property test that no agent exceeds max_concurrent_sessions; e2e with plan approval on and off. Run `cargo xtask ci` once, push to main once, check the main CI run once, update PROGRESS.md, report in about 10 lines. Work quickly at medium effort; read only what the step needs.
-
-## Phase 0: Foundations
-- [x] 0.1 Repo, workspace and CI — 6df60cf — 2026-12-13
-- [x] 0.2 Stack spike [UI][PTY] — 8ff381f — 2026-12-13
-- [x] 0.3 Test harness and fake agent — ef00a4d — 2026-12-13
-
-### Phase 1: Core model
-- [x] 1.1 Core types — e22baa8 — 2026-12-13
-- [x] 1.2 State machines — 4cfd86c — 2026-12-13
-- [x] 1.3 DB foundation and config tables
-- [x] 1.4 Work tables — 2026-12-13
-- [x] 1.5 Session, messaging and log tables — 2026-12-13
-- [x] 1.6 Seeds and built-ins — 2026-12-13
-- [x] 1.7 Settings and template schema — 2026-12-13
-
-### Phase 2: Daemon
-- [x] 2.1 Daemon process and lifecycle — 2026-12-13
-- [x] 2.2 Local JSON-RPC transport (security) — 2026-12-13
-- [x] 2.3 Commands, outbox and event bus — 2026-12-13
-- [x] 2.4 Reactors and timers — 2026-12-13
-- [x] 2.5 Setup commands — 2026-12-13
-- [x] 2.6 User CLI foundation — 2026-12-13
-
-### Phase 3: Sessions and terminals
-- [x] 3.1 PTY host and terminal grid [PTY] — 2026-12-14
-- [x] 3.2 Session actors and lifecycle [PTY] — 2026-12-14
-- [x] 3.3 CLI adapters (security) — 2026-12-14
-- [x] 3.4 Transcript ingestion
-- [x] 3.5 Resume and recovery [PTY] — 2026-12-14
-- [x] 3.6 Git branches and worktrees — 2026-12-14
-
-### Phase 4: Agent CLI and messaging
-- [x] 4.1 Agent identity and permissions (security) — 2026-12-14
-- [x] 4.2 Messaging and delivery — 2026-12-14
-- [x] 4.3 Planning and work commands — 2026-12-14
-- [x] 4.4 File claims and change notes — 2026-12-14
-- [x] 4.5 Checks, approvals and notifier — 2026-12-14
-
-### Phase 5: Orchestrator
-- [x] 5.1 Intake reactor — 2026-12-15
-- [ ] 5.2 Queue and assignment reactor
-- [ ] 5.3 Execution health reactor
-- [ ] 5.4 QA reactor
-- [ ] 5.5 Delivery reactor (security)
-- [ ] 5.6 Headless end to end: CSV export
-
-### Phase 6: App foundation [UI]
-- [ ] 6.1 App skeleton and daemon connection
-- [ ] 6.2 Theme and component kit
-- [ ] 6.3 Navigation shell
-- [ ] 6.4 Keyboard system, palette and leader
-
-### Phase 7: Screens [UI]
-- [ ] 7.1 Dashboard
-- [ ] 7.2 New task overlay
-- [ ] 7.3 Tasks board and list
-- [ ] 7.4 Task detail
-- [ ] 7.5 Needs you
-- [ ] 7.6 Terminal pane [PTY]
-- [ ] 7.7 Sessions
-- [ ] 7.8 Watch mode
-- [ ] 7.9 Activity
-- [ ] 7.10 Projects and workspaces
-- [ ] 7.11 Agents
-- [ ] 7.12 Settings I
-- [ ] 7.13 Settings II
-- [ ] 7.14 Usage
-
-### Phase 8: Hardening and release
-- [ ] 8.1 Native platform integration [UI]
-- [ ] 8.2 Accessibility and usability pass [UI]
-- [ ] 8.3 Performance pass
-- [ ] 8.4 Security pass (security)
-- [ ] 8.5 Packaging and release [UI]
-- [ ] 8.6 Release candidate verification
+> Tako step 5.3 Execution health reactor. Read CLAUDE.md, PROGRESS.md and step 5.3 in the plan, plus only the agent_session, session_status_change, task_workspace_agent and work_item parts of the data model and the stall_minutes and max_retries settings. Gate: `cargo xtask ci` passes. Build: progress signals (output, commits, work item changes, `tako status`); stalled after stall_minutes means resume, then retry (attempt + 1), then reassign after max_retries (use tako_core::ranking and orchestrator/assign.rs's candidates/load); failed sessions take the same path, including a planning session that failed (assign.rs waits on it today); finishing a work item unblocks dependents and sends a queued note; the lead adds or removes agents; finished assignments close (`tako done` today completes only the session) (crates/tako-daemon/src/orchestrator/health.rs). Done when a stalled and a crashing fake agent both recover or get reassigned as specified. Tests: fake-clock tests for each path; e2e crash and resume. Run `cargo xtask ci` once, push to main once, check the main CI run once, update PROGRESS.md, report in about 10 lines. Work quickly at medium effort; read only what the step needs.
 
 ## Log
 
@@ -98,6 +23,10 @@ Next action: run step 5.2 when Ismail says so. Sessions follow Ismail's rule (CL
 Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
+
+### 5.2 Queue and assignment reactor - 2026-12-15 - see the step report for the commit - tag not pushed (see Open questions)
+Verified: locally fmt, clippy -D warnings (workspace but tako-app and stack-spike) and cargo test (all green; cargo-nextest and cargo-deny aren't installed in this container, so the full gate runs in main CI; no new dependency). tako-core: table-driven ranking tests and a proptest that repeated picks never take an agent past max_concurrent_sessions. session/tests/queue.rs with fake agents and a real repo: three queued tasks, two slots: priority 1 starts before priority 2, older queued_at before newer, the third stays todo; the planner adds the workspace and a work item through the CLI and finishes; kai (rust) is ranked over the more senior lee (go), made lead and given the item; branch, own worktree `wt/shop-N/be-kai` and session `kai@SHOP-N.be` start, task in_progress. Plan approval on: Tako opens the plan approval listing who does what, the task stays planned with no sessions until you approve, then starts.
+Notes: capabilities are matched against the words of the workspace's name, code and description and the task's title, goal, scope and item titles (the data model has no "required capabilities" field); a role default is tried whatever its standing role. The planning prompt is built in code (assign::plan_prompt): a `plan` prompt_template kind would need an enum value and a migration change. auto_assign off, or nobody with room: the task waits in planned with one task.waiting_for_assignment entry; there is no user command to assign yet (app, phase 7). A failed planning session leaves the task planned (5.3). Plan changes_requested starts a new planning session, but its prompt doesn't include your note. If a session fails to open after the task moved to in_progress, it is only logged (5.3). A cancelled or stale clarification still leaves the task in clarifying (not in 5.2's scope).
 
 ### 5.1 Intake reactor - 2026-12-15 - see the step report for the commit - tag not pushed (see Open questions)
 Verified: full `cargo xtask ci` locally (364 tests; no new dependency). session/tests/intake.rs with a scripted planner (fake agent running the real CLI, one-line intake template): a clear goal gets an intake session `nova@SHOP-2` that receives the intake prompt, sets title, priority and criteria (priority 9 refused), runs `tako done`, and the task reaches todo with queued_at (auto_queue on); an unclear goal goes to clarifying, your answer reaches the same planner, the task returns to backlog without a second intake session and ends in todo without queued_at (auto_queue off); a task with no task.created entry is left alone; task.create refuses an empty goal, priority 5 and an unknown project. CLI help snapshots for `tako task`, `task new`, `task update`.

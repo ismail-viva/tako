@@ -10,23 +10,9 @@
 //! - [`recovery`]: shutdown and crash marking, stale approvals, auto-resume at start and resume
 //!   on attach (step 3.5).
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the assignment reactor (5.2) opens sessions; until then only tests do"
-    )
-)]
 pub(crate) mod actor;
 pub(crate) mod attach;
 pub(crate) mod launch;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the assignment reactor (5.2) opens sessions; until then only tests do"
-    )
-)]
 pub(crate) mod lifecycle;
 pub(crate) mod recovery;
 pub(crate) mod transcript;
@@ -66,6 +52,7 @@ pub(crate) mod tests {
     mod identity;
     mod intake;
     mod messaging;
+    mod queue;
     mod recovery;
     mod transcripts;
     mod work;

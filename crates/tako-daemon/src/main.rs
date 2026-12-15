@@ -191,6 +191,16 @@ fn run(exit_on_stdin_close: bool) -> Result<()> {
             Arc::clone(&sessions),
             shared.events.clone(),
         ));
+        // Worktrees go under ~/.tako/wt (step 3.6); with TAKO_HOME, under it.
+        let worktrees = std::env::var_os("TAKO_HOME")
+            .map(|home| tako_git::worktree::Layout::new(std::path::PathBuf::from(home).join("wt")))
+            .or_else(tako_git::worktree::Layout::under_home)
+            .unwrap_or_else(|| tako_git::worktree::Layout::new(paths.data_dir.join("wt")));
+        let queue = tokio::spawn(orchestrator::queue::run(
+            Arc::clone(&sessions),
+            shared.events.clone(),
+            worktrees,
+        ));
         let notes = tokio::spawn(claims::watch(
             shared.db.clone(),
             shared.events.clone(),
@@ -222,6 +232,7 @@ fn run(exit_on_stdin_close: bool) -> Result<()> {
         reactors.abort();
         notes.abort();
         intake.abort();
+        queue.abort();
         if let Some(resuming) = resuming {
             resuming.abort();
             let _stopped = resuming.await;
