@@ -223,6 +223,29 @@ impl Served {
         }
     }
 
+    /// Waits until `key` has `n` work sessions. A task moves to `in_progress` first and its
+    /// sessions open just after, so a check right after `wait_status` can race them.
+    pub(super) async fn wait_work_sessions(
+        &self,
+        key: &str,
+        n: usize,
+    ) -> Vec<(String, String, String)> {
+        let deadline = Instant::now() + scaled(WAIT) * 4;
+        loop {
+            let got = self.work_sessions(key);
+            if got.len() == n {
+                return got;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{key} has {} work sessions (wanted {n}); {}",
+                got.len(),
+                self.dump()
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
     /// Sessions and recent activity, for a failure message.
     pub(super) fn dump(&self) -> String {
         let conn = command::lock(&self.live.db);
@@ -337,8 +360,7 @@ async fn two_queued_tasks_start_in_order_and_a_third_waits_for_a_slot() {
             ),
             "{key}"
         );
-        let sessions = s.work_sessions(key);
-        assert_eq!(sessions.len(), 1, "{key}: {sessions:?}");
+        let sessions = s.wait_work_sessions(key, 1).await;
         let (handle, path, branch) = &sessions[0];
         assert_eq!(handle, &format!("kai@{key}.be"));
         assert!(Path::new(path).is_dir(), "worktree {path}");
@@ -390,5 +412,5 @@ async fn plan_approval_holds_the_task_until_you_approve() {
     )
     .unwrap();
     s.wait_status(&key, TaskStatus::InProgress).await;
-    assert_eq!(s.work_sessions(&key).len(), 1);
+    s.wait_work_sessions(&key, 1).await;
 }
