@@ -233,6 +233,8 @@ pub(crate) struct TakoApp {
     pub(crate) dash_sel: usize,
     /// The Dashboard shows only active tasks (A).
     pub(crate) active_only: bool,
+    /// The Tasks screen.
+    pub(crate) tasks: crate::tasks::TasksState,
     _keys: gpui::Subscription,
 }
 
@@ -249,6 +251,10 @@ impl TakoApp {
                 let alive = this.update_in(cx, |app, window, cx| {
                     if let Update::TaskCreated(result) = update {
                         app.task_created(result, cx);
+                        return;
+                    }
+                    if let Update::TaskChanged(result) = update {
+                        app.task_changed(result, cx);
                         return;
                     }
                     let look = matches!(update, Update::Look(_));
@@ -339,6 +345,7 @@ impl TakoApp {
             new_task: None,
             dash_sel: 0,
             active_only: false,
+            tasks: crate::tasks::TasksState::new(),
             _keys: keys,
         }
     }
@@ -417,6 +424,7 @@ impl Render for TakoApp {
             )
             .action(self.start_button(cx))
             .into_any_element(),
+            Screen::Counts(_) | Screen::Empty if to == Destination::Tasks => self.tasks_view(cx),
             _ if to != Destination::Dashboard => self.placeholder(to),
             Screen::Empty => StateView::empty(
                 &t,

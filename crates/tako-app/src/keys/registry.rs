@@ -6,10 +6,11 @@ use gpui::Action;
 use serde_json::Value;
 
 use crate::shell::actions::{
-    About, CloseWindow, CycleSidePanel, CycleSidebar, GoActivity, GoAgents, GoDashboard,
-    GoNeedsYou, GoProjects, GoSessions, GoSettings, GoTasks, GoUsage, Hide, HideOthers, ListNext,
-    ListPrev, Minimize, NewTask, OpenLeader, OpenPalette, OpenTask, Quit, ShowAll, StartDaemon,
-    SwitchProject, ToggleActiveOnly, Zoom,
+    About, CloseWindow, ColumnNext, ColumnPrev, CycleSidePanel, CycleSidebar, CycleSort,
+    FilterList, GoActivity, GoAgents, GoDashboard, GoNeedsYou, GoProjects, GoSessions, GoSettings,
+    GoTasks, GoUsage, Hide, HideOthers, ListNext, ListPrev, Minimize, NewTask, OpenLeader,
+    OpenPalette, OpenTask, PriorityDown, PriorityUp, QueueDown, QueueUp, Quit, ShowAll,
+    StartDaemon, SwitchProject, ToggleActiveOnly, ToggleBoardView, Zoom,
 };
 use crate::shell::nav::Destination;
 
@@ -42,9 +43,15 @@ impl Command {
     /// A stable id: the command, with its argument when it has one (`nav.go:tasks`).
     #[must_use]
     pub(crate) fn id(&self) -> String {
-        match self.arg {
+        let id = match self.arg {
             Some((_, v)) => format!("{}:{v}", self.command),
             None => self.command.to_owned(),
+        };
+        // The same command on two screens is two entries (`list.next@task_list`). The
+        // Dashboard's came first and keep their bare ids.
+        match self.context {
+            "global" | "dashboard" => id,
+            c => format!("{id}@{c}"),
         }
     }
 
@@ -194,12 +201,80 @@ pub(crate) const COMMANDS: &[Command] = &[
         "Show only active tasks, or all",
         || Box::new(ToggleActiveOnly),
     ),
+    on("task_list", "list.next", "Next task", || Box::new(ListNext)),
+    on("task_list", "list.prev", "Previous task", || {
+        Box::new(ListPrev)
+    }),
+    on("task_list", "task.open", "Open the selected task", || {
+        Box::new(OpenTask)
+    }),
+    on(
+        "task_list",
+        "filter.active_only",
+        "Show only active tasks, or all",
+        || Box::new(ToggleActiveOnly),
+    ),
+    on("task_list", "board.toggle_view", "Board or list", || {
+        Box::new(ToggleBoardView)
+    }),
+    on("task_list", "list.filter", "Filter tasks", || {
+        Box::new(FilterList)
+    }),
+    on("task_list", "list.sort", "Sort the list", || {
+        Box::new(CycleSort)
+    }),
+    on(
+        "task_list",
+        "board.column_prev",
+        "Column to the left",
+        || Box::new(ColumnPrev),
+    ),
+    on(
+        "task_list",
+        "board.column_next",
+        "Column to the right",
+        || Box::new(ColumnNext),
+    ),
+    on("task_list", "task.queue_up", "Move up the queue", || {
+        Box::new(QueueUp)
+    }),
+    on(
+        "task_list",
+        "task.queue_down",
+        "Move down the queue",
+        || Box::new(QueueDown),
+    ),
+    on(
+        "task_list",
+        "task.priority_up",
+        "Raise the priority",
+        || Box::new(PriorityUp),
+    ),
+    on(
+        "task_list",
+        "task.priority_down",
+        "Lower the priority",
+        || Box::new(PriorityDown),
+    ),
 ];
 
 /// The registry entry a keybinding row names, if the app has that command yet.
 #[must_use]
 pub(crate) fn find(command: &str, args: Option<&Value>) -> Option<&'static Command> {
     COMMANDS.iter().find(|c| c.matches(command, args))
+}
+
+/// The entry for a row in `context`: that screen's own entry first, else any.
+#[must_use]
+pub(crate) fn find_in(
+    command: &str,
+    args: Option<&Value>,
+    context: &str,
+) -> Option<&'static Command> {
+    COMMANDS
+        .iter()
+        .find(|c| c.context == context && c.matches(command, args))
+        .or_else(|| find(command, args))
 }
 
 /// The entry with this id.

@@ -83,6 +83,24 @@ actions!(
         ToggleActiveOnly,
         /// ⌘N: the New task overlay, from anywhere.
         NewTask,
+        /// Tasks: board or list (v).
+        ToggleBoardView,
+        /// Tasks: type a filter (/).
+        FilterList,
+        /// Tasks: the next sort (o).
+        CycleSort,
+        /// Tasks board: the column to the left (h).
+        ColumnPrev,
+        /// Tasks board: the column to the right (l).
+        ColumnNext,
+        /// Tasks: move the selected queued task up the queue (K).
+        QueueUp,
+        /// Tasks: move the selected queued task down the queue (J).
+        QueueDown,
+        /// Tasks: raise the selected task's priority (=).
+        PriorityUp,
+        /// Tasks: lower the selected task's priority (-).
+        PriorityDown,
     ]
 );
 

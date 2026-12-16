@@ -38,7 +38,7 @@ pub(crate) fn counts(c: &Connection) -> Result<m::Counts> {
     })
 }
 
-fn seq(c: &Connection) -> Result<i64> {
+pub(crate) fn seq(c: &Connection) -> Result<i64> {
     Ok(
         c.query_row("SELECT ifnull(max(seq), 0) FROM activity_log", [], |r| {
             r.get(0)
@@ -80,7 +80,27 @@ pub(crate) fn summary_at(c: &Connection, now: i64) -> Result<Summary> {
 }
 
 fn tasks(c: &Connection, now: i64) -> Result<Vec<SummaryTask>> {
-    let mut stmt = c.prepare(
+    task_rows(
+        c,
+        "t.status NOT IN ('done', 'cancelled', 'archived')
+           OR (t.status = 'done' AND t.completed_at >= ?1)",
+        now.saturating_sub(DONE_FOR_MS),
+    )
+}
+
+/// Every task the Tasks screen shows: all but cancelled and archived ones.
+pub(crate) fn board_tasks(c: &Connection) -> Result<Vec<SummaryTask>> {
+    task_rows(
+        c,
+        "t.status NOT IN ('cancelled', 'archived') AND ?1 = ?1",
+        0,
+    )
+}
+
+/// Task rows of projects that aren't archived, matching `filter` (which takes `?1` = `arg`),
+/// in queue order.
+fn task_rows(c: &Connection, filter: &str, arg: i64) -> Result<Vec<SummaryTask>> {
+    let sql = format!(
         "SELECT t.id, t.project_id, t.key, t.title, t.status, t.priority, t.iteration,
            (SELECT group_concat(w.short_code, char(31)) FROM
               (SELECT w.short_code FROM task_workspace tw JOIN workspace w ON w.id = tw.workspace_id
@@ -94,14 +114,14 @@ fn tasks(c: &Connection, now: i64) -> Result<Vec<SummaryTask>> {
            (SELECT count(*) FROM work_item wi WHERE wi.task_id = t.id AND wi.status = 'done'),
            (SELECT count(*) FROM work_item wi WHERE wi.task_id = t.id AND wi.status <> 'cancelled'),
            (SELECT count(*) FROM approval ap WHERE ap.task_id = t.id AND ap.status = 'pending'),
-           t.queued_at, t.completed_at, t.updated_at
+           t.queued_at, t.completed_at, t.updated_at, wm.name, t.created_at
          FROM task t JOIN project p ON p.id = t.project_id
-         WHERE p.archived_at IS NULL
-           AND (t.status NOT IN ('done', 'cancelled', 'archived')
-                OR (t.status = 'done' AND t.completed_at >= ?1))
-         ORDER BY t.priority, ifnull(t.queued_at, t.created_at), t.rowid",
-    )?;
-    let rows = stmt.query_map([now.saturating_sub(DONE_FOR_MS)], |r| {
+           JOIN work_mode wm ON wm.id = t.work_mode_id
+         WHERE p.archived_at IS NULL AND ({filter})
+         ORDER BY t.priority, ifnull(t.queued_at, t.created_at), t.rowid"
+    );
+    let mut stmt = c.prepare(&sql)?;
+    let rows = stmt.query_map([arg], |r| {
         Ok(SummaryTask {
             id: r.get(0)?,
             project_id: r.get(1)?,
@@ -118,6 +138,8 @@ fn tasks(c: &Connection, now: i64) -> Result<Vec<SummaryTask>> {
             queued_at: r.get(12)?,
             completed_at: r.get(13)?,
             updated_at: r.get(14)?,
+            mode: r.get(15)?,
+            created_at: r.get(16)?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)

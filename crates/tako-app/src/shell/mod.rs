@@ -22,10 +22,11 @@ use gpui::{
 use tako_client::paths::Paths;
 
 use self::actions::{
-    About, CloseWindow, CycleSidePanel, CycleSidebar, Dismiss, FocusNext, FocusPrev, GoActivity,
-    GoAgents, GoDashboard, GoNeedsYou, GoProjects, GoSessions, GoSettings, GoTasks, GoUsage,
-    ListNext, ListPrev, Minimize, NewTask, OpenLeader, OpenPalette, OpenTask, StartDaemon,
-    SwitchProject, ToggleActiveOnly, Zoom,
+    About, CloseWindow, ColumnNext, ColumnPrev, CycleSidePanel, CycleSidebar, CycleSort, Dismiss,
+    FilterList, FocusNext, FocusPrev, GoActivity, GoAgents, GoDashboard, GoNeedsYou, GoProjects,
+    GoSessions, GoSettings, GoTasks, GoUsage, ListNext, ListPrev, Minimize, NewTask, OpenLeader,
+    OpenPalette, OpenTask, PriorityDown, PriorityUp, QueueDown, QueueUp, StartDaemon,
+    SwitchProject, ToggleActiveOnly, ToggleBoardView, Zoom,
 };
 use self::nav::Destination;
 use self::state::PanelMode;
@@ -170,6 +171,7 @@ impl TakoApp {
             .id("tako-app")
             .key_context(match to.key_context() {
                 Some("dashboard") => "TakoApp dashboard",
+                Some("task_list") => "TakoApp task_list",
                 _ => "TakoApp",
             })
             .track_focus(&self.focus)
@@ -225,12 +227,43 @@ impl TakoApp {
             .on_action(cx.listener(|app, _: &About, _, cx| {
                 app.toast(format!("Tako {}", env!("CARGO_PKG_VERSION")), cx);
             }))
-            .on_action(cx.listener(|app, _: &ListNext, _, cx| app.dashboard_move(1, cx)))
-            .on_action(cx.listener(|app, _: &ListPrev, _, cx| app.dashboard_move(-1, cx)))
-            .on_action(cx.listener(|app, _: &OpenTask, _, cx| app.dashboard_open(cx)))
-            .on_action(cx.listener(|app, _: &ToggleActiveOnly, _, cx| {
-                app.dashboard_toggle_active(cx);
+            .on_action(cx.listener(|app, _: &ListNext, _, cx| {
+                if app.on_tasks() {
+                    app.tasks_move(1, cx);
+                } else {
+                    app.dashboard_move(1, cx);
+                }
             }))
+            .on_action(cx.listener(|app, _: &ListPrev, _, cx| {
+                if app.on_tasks() {
+                    app.tasks_move(-1, cx);
+                } else {
+                    app.dashboard_move(-1, cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &OpenTask, _, cx| {
+                if app.on_tasks() {
+                    app.tasks_open(cx);
+                } else {
+                    app.dashboard_open(cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &ToggleActiveOnly, _, cx| {
+                if app.on_tasks() {
+                    app.tasks_toggle_active(cx);
+                } else {
+                    app.dashboard_toggle_active(cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &ToggleBoardView, _, cx| app.tasks_toggle_view(cx)))
+            .on_action(cx.listener(|app, _: &FilterList, _, cx| app.tasks_start_filter(cx)))
+            .on_action(cx.listener(|app, _: &CycleSort, _, cx| app.tasks_cycle_sort(cx)))
+            .on_action(cx.listener(|app, _: &ColumnPrev, _, cx| app.tasks_column(-1, cx)))
+            .on_action(cx.listener(|app, _: &ColumnNext, _, cx| app.tasks_column(1, cx)))
+            .on_action(cx.listener(|app, _: &QueueUp, _, cx| app.tasks_queue_step(true, cx)))
+            .on_action(cx.listener(|app, _: &QueueDown, _, cx| app.tasks_queue_step(false, cx)))
+            .on_action(cx.listener(|app, _: &PriorityUp, _, cx| app.tasks_priority(true, cx)))
+            .on_action(cx.listener(|app, _: &PriorityDown, _, cx| app.tasks_priority(false, cx)))
             .on_action(|_: &Minimize, window, _| window.minimize_window())
             .on_action(|_: &Zoom, window, _| window.zoom_window())
             .on_action(|_: &CloseWindow, window, _| window.remove_window());

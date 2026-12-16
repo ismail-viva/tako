@@ -136,6 +136,7 @@ impl Destination {
     pub(crate) fn key_context(self) -> Option<&'static str> {
         match self {
             Self::Dashboard => Some("dashboard"),
+            Self::Tasks => Some("task_list"),
             _ => None,
         }
     }

@@ -56,7 +56,7 @@ fn quoted(statuses: &[TaskStatus]) -> String {
 }
 
 /// The tasks to plan now in `project`: as many as it has free slots, in queue order.
-fn due(conn: &Connection, project: ProjectId) -> Result<Vec<TaskId>> {
+pub(crate) fn due(conn: &Connection, project: ProjectId) -> Result<Vec<TaskId>> {
     let max = setting(conn, project, "automation.max_parallel_tasks")?
         .as_i64()
         .unwrap_or(0);

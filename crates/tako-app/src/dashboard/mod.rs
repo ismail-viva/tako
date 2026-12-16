@@ -328,7 +328,7 @@ fn chip(t: &Theme, text: &str) -> impl IntoElement {
 }
 
 /// An agent's initial in a circle (the full avatars come with the agent rows in 7.10).
-fn initial(t: &Theme, name: &str) -> impl IntoElement {
+pub(crate) fn initial(t: &Theme, name: &str) -> impl IntoElement {
     let letter: String = name
         .chars()
         .next()

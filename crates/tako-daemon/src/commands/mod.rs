@@ -4,6 +4,7 @@
 //! command back.
 
 mod agent;
+mod board;
 mod dashboard;
 mod project;
 mod setting;
@@ -83,6 +84,11 @@ pub(crate) fn dispatch(
         m::TemplateReset::NAME => run(|c, p| template::reset(c, parse::<m::TemplateReset>(p)?)),
         m::DashboardCounts::NAME => run(|c, _| Ok((json!(dashboard::counts(c)?), vec![]))),
         m::DashboardSummary::NAME => run(|c, _| Ok((json!(dashboard::summary(c)?), vec![]))),
+        m::TaskBoard::NAME => run(|c, _| Ok((json!(board::board(c)?), vec![]))),
+        m::TaskSetPriority::NAME => {
+            run(|c, p| board::set_priority(c, &parse::<m::TaskSetPriority>(p)?))
+        }
+        m::TaskQueueMove::NAME => run(|c, p| board::queue_move(c, &parse::<m::TaskQueueMove>(p)?)),
         m::ConfigExport::NAME => run(|c, _| Ok((json!(tako_config::toml_io::export(c)?), vec![]))),
         m::ConfigImport::NAME => run(|c, p| config_import(c, parse::<m::ConfigImport>(p)?)),
         _ => Err(anyhow!("no setup method {method}")),

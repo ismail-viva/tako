@@ -17,6 +17,7 @@ mod keys;
 mod new_task;
 mod shell;
 mod store;
+mod tasks;
 #[allow(
     dead_code,
     reason = "the theme API is for the screens from step 6.3 on"

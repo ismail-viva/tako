@@ -48,7 +48,7 @@ impl Binding {
     /// The registry entry it runs, if the app has that command yet.
     #[must_use]
     pub(crate) fn target(&self) -> Option<&'static Command> {
-        registry::find(&self.command, self.args.as_ref())
+        registry::find_in(&self.command, self.args.as_ref(), &self.context)
     }
 }
 

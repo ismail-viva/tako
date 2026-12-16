@@ -39,7 +39,7 @@ pub(crate) fn apply(map: &Keymap, cx: &mut App) {
 
 /// A key as the leader and the palette read it: the typed character for plain or shifted keys
 /// (`T`, `?`), else GPUI's key name (`space`, `escape`).
-fn plain_key(ks: &Keystroke) -> Option<String> {
+pub(crate) fn plain_key(ks: &Keystroke) -> Option<String> {
     let m = ks.modifiers;
     if m.control || m.platform || m.alt || m.function {
         return None;
@@ -92,6 +92,9 @@ impl TakoApp {
         if self.leader.is_some() {
             self.leader_key(ks, window, cx);
             return true;
+        }
+        if self.tasks.typing && self.on_tasks() {
+            return self.tasks_filter_key(ks, cx);
         }
         let typing = contexts.iter().any(|c| c.contains("TextInput"));
         if !typing

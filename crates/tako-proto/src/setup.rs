@@ -256,6 +256,46 @@ pub struct SummaryTask {
     pub completed_at: Option<i64>,
     /// Last change, Unix ms.
     pub updated_at: i64,
+    /// Its work mode's name (`Standard`).
+    #[serde(default)]
+    pub mode: String,
+    /// When it was made, Unix ms.
+    #[serde(default)]
+    pub created_at: i64,
+}
+
+/// [`TaskBoard`]'s answer: every task the Tasks screen shows, in queue order (priority, then
+/// queue time, then creation).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Board {
+    /// The newest activity entry's seq when read; 0 when there is none.
+    pub seq: i64,
+    /// takod's clock when read, Unix milliseconds.
+    pub now: i64,
+    /// Every task that isn't cancelled or archived, in projects that aren't archived.
+    pub tasks: Vec<SummaryTask>,
+}
+
+/// [`TaskSetPriority`]'s parameters.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskPriorityParams {
+    /// The task's id or key.
+    pub id: String,
+    /// 0 (urgent) to 4.
+    pub priority: u32,
+}
+
+/// [`TaskQueueMove`]'s parameters: put a queued task just before another queued task of the
+/// same project, or last.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskQueueMoveParams {
+    /// The task's id or key.
+    pub id: String,
+    /// The queued task it goes before (id or key); none puts it last.
+    #[serde(default)]
+    pub before: Option<String>,
 }
 
 /// An approval waiting for you.
@@ -395,6 +435,13 @@ methods! {
     DashboardCounts = "dashboard.counts" (()) -> Counts;
     /// The dashboard's lists: tasks, approvals, sessions, recent activity and slots.
     DashboardSummary = "dashboard.summary" (()) -> Summary;
+    /// The Tasks screen's tasks, in queue order.
+    TaskBoard = "task.board" (()) -> Board;
+    /// Changes a task's priority (not a done or cancelled one).
+    TaskSetPriority = "task.set_priority" (TaskPriorityParams) -> Value;
+    /// Moves a queued task in its project's queue; it takes the priority of the task it now
+    /// sits before (or after, when last), and queue times shift so the order holds.
+    TaskQueueMove = "task.queue_move" (TaskQueueMoveParams) -> Value;
     /// Stops the daemon; the answer may be lost as it shuts down.
     DaemonStop = "daemon.stop" (()) -> bool;
 }

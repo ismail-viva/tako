@@ -5,7 +5,7 @@
 
 use crate::keys::bindings::Binding;
 use serde_json::Value;
-use tako_proto::setup::{Counts, Summary};
+use tako_proto::setup::{Board, Counts, Summary};
 
 use crate::theme::Choice;
 
@@ -82,6 +82,8 @@ pub(crate) enum Update {
     Counts(Counts),
     /// The dashboard's lists, read after any event.
     Summary(Summary),
+    /// The Tasks screen's tasks, read after any event.
+    Board(Board),
     /// A try failed or the live connection dropped.
     Disconnected {
         /// Why.
@@ -97,6 +99,8 @@ pub(crate) enum Update {
     Finder(Finder),
     /// The answer to a New task request: the new task's key, or why takod refused it.
     TaskCreated(Result<String, String>),
+    /// The answer to a priority or queue change: what changed, or why takod refused it.
+    TaskChanged(Result<String, String>),
     /// The keybinding rows (built-ins first, then yours) and the leader key.
     Keys {
         /// The rows that aren't disabled.
@@ -160,6 +164,8 @@ pub(crate) struct Store {
     pub(crate) keys: Option<(Vec<Binding>, String)>,
     /// The dashboard's lists, once read.
     pub(crate) summary: Option<Summary>,
+    /// The Tasks screen's tasks.
+    pub(crate) board: Option<Board>,
 }
 
 impl Default for Store {
@@ -173,6 +179,7 @@ impl Default for Store {
             finder: Finder::default(),
             keys: None,
             summary: None,
+            board: None,
         }
     }
 }
@@ -228,8 +235,13 @@ impl Store {
             Update::Projects(projects) => self.projects = projects,
             Update::Finder(finder) => self.finder = finder,
             Update::Keys { rows, leader } => self.keys = Some((rows, leader)),
-            // The window handles it; nothing here reads it.
-            Update::TaskCreated(_) => {}
+            Update::Board(board) => {
+                if self.board.as_ref().is_none_or(|b| b.seq <= board.seq) {
+                    self.board = Some(board);
+                }
+            }
+            // The window handles them; nothing here reads them.
+            Update::TaskCreated(_) | Update::TaskChanged(_) => {}
         }
         *self != before
     }

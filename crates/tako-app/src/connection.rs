@@ -21,7 +21,8 @@ use tako_client::{Client, ClientError};
 use tako_proto::methods::{ActivityFilter, Subscribe, SubscribeParams, topics};
 use tako_proto::setup::{
     Counts, DashboardCounts, DashboardSummary, ListParams, SettingGet, SettingGetParams, SetupList,
-    TaskCreate, TaskCreateParams,
+    TaskBoard, TaskCreate, TaskCreateParams, TaskPriorityParams, TaskQueueMove,
+    TaskQueueMoveParams, TaskSetPriority,
 };
 
 use crate::components::badge::status_label;
@@ -47,6 +48,10 @@ const STOPPED_POLL: Duration = Duration::from_millis(300);
 pub(crate) enum Request {
     /// `task.create`, as `tako task new` sends it; answered with [`Update::TaskCreated`].
     CreateTask(TaskCreateParams),
+    /// `task.set_priority`; answered with [`Update::TaskChanged`].
+    SetPriority(TaskPriorityParams),
+    /// `task.queue_move`; answered with [`Update::TaskChanged`].
+    QueueMove(TaskQueueMoveParams),
 }
 
 /// The window side's handle on the connection thread.
@@ -202,6 +207,7 @@ async fn session(
         return (true, "the window closed".into());
     }
     if !send_summary(&mut client, tx).await
+        || !send_board(&mut client, tx).await
         || !send_look(&mut client, tx).await
         || !send_projects(&mut client, tx).await
         || !send_finder(&mut client, tx).await
@@ -240,7 +246,7 @@ async fn session(
             return (true, "the window closed".into());
         }
         // Every entry shows in the dashboard's activity list, so any event re-reads it.
-        if !send_summary(&mut client, tx).await {
+        if !send_summary(&mut client, tx).await || !send_board(&mut client, tx).await {
             return (true, "the window closed".into());
         }
         if !needs_recount(&event.data) {
@@ -268,6 +274,28 @@ async fn answer(client: &mut Client, request: Request, tx: &UnboundedSender<Upda
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_owned()
+            }))
+        }
+        Request::SetPriority(params) => {
+            let out = client.call::<TaskSetPriority>(&params).await;
+            Update::TaskChanged(out.map_err(|e| e.to_string()).map(|row| {
+                format!(
+                    "{} is now P{}",
+                    row.get("key").and_then(Value::as_str).unwrap_or_default(),
+                    params.priority
+                )
+            }))
+        }
+        Request::QueueMove(params) => {
+            let out = client.call::<TaskQueueMove>(&params).await;
+            Update::TaskChanged(out.map_err(|e| e.to_string()).map(|row| {
+                format!(
+                    "{} moved in the queue (P{})",
+                    row.get("key").and_then(Value::as_str).unwrap_or_default(),
+                    row.get("priority")
+                        .and_then(Value::as_u64)
+                        .unwrap_or_default()
+                )
             }))
         }
     };
@@ -545,6 +573,18 @@ fn changes_look(data: &Value) -> bool {
             data.get("entity_type").and_then(Value::as_str),
             Some("setting" | "theme")
         )
+}
+
+/// Reads the Tasks screen's tasks and sends them; false once the window has gone. A failed read
+/// keeps what the app has.
+async fn send_board(client: &mut Client, tx: &UnboundedSender<Update>) -> bool {
+    match client.call::<TaskBoard>(&()).await {
+        Ok(b) => tx.unbounded_send(Update::Board(b)).is_ok(),
+        Err(e) => {
+            tracing::warn!(%e, "can't read the tasks");
+            true
+        }
+    }
 }
 
 /// Reads the dashboard's lists and sends them; false once the window has gone. A failed read
