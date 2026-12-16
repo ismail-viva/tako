@@ -99,6 +99,15 @@ impl TakoApp {
         if self.needs.typing && self.on_needs() {
             return self.needs_note_key(ks, cx);
         }
+        if self.on_terminal() {
+            if self.terminal_key(ks, cx) {
+                return true;
+            }
+            // Plain text goes on to the input method, never to the leader.
+            if self.term_typing() {
+                return false;
+            }
+        }
         let typing = contexts.iter().any(|c| c.contains("TextInput"));
         if !typing
             && plain_key(ks).is_some_and(|k| k == self.keymap.leader)
@@ -234,6 +243,7 @@ impl TakoApp {
         match row.map(|r| r.run) {
             Some(Run::Command(c)) => window.dispatch_action((c.action)(), cx),
             Some(Run::Go(d)) => self.go(d, cx),
+            Some(Run::Session(id, handle)) => self.open_terminal(id, handle, cx),
             None => {}
         }
         cx.notify();
@@ -538,6 +548,7 @@ mod tests {
             tasks: vec![Found {
                 label: "SHOP-42 Add CSV export".into(),
                 hint: "In progress".into(),
+                ..Found::default()
             }],
             ..Finder::default()
         }))

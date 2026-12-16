@@ -61,6 +61,14 @@ pub(crate) fn call(
             let p: SessionParams = parse(params)?;
             attach(registry, session(&p.session)?, subscription)
         }
+        m::SessionScreen::NAME => {
+            let p: SessionParams = parse(params)?;
+            let screen = registry.screen(session(&p.session)?)?;
+            Ok(Answer::plain(match screen {
+                Some(s) => serde_json::to_value(s)?,
+                None => Value::Null,
+            }))
+        }
         m::SessionInput::NAME => {
             let p: InputParams = parse(params)?;
             registry.input(session(&p.session)?, &p.text, p.paste)?;
@@ -220,10 +228,31 @@ pub(crate) async fn forward(
 ) {
     loop {
         let data = match updates.recv().await {
-            Ok(update) => match serde_json::to_value(&*update) {
-                Ok(v) => v,
-                Err(_) => continue,
-            },
+            Ok(first) => {
+                // Coalesce what is already queued, so a burst of output reaches the client as
+                // one update (the latest version of each line) instead of one per read.
+                let mut merged: Option<Update> = None;
+                let mut lagged = None;
+                loop {
+                    match updates.try_recv() {
+                        Ok(next) => merged.get_or_insert_with(|| (*first).clone()).merge(&next),
+                        Err(broadcast::error::TryRecvError::Lagged(n)) => {
+                            lagged = Some(n);
+                            break;
+                        }
+                        Err(_) => break,
+                    }
+                }
+                let value = match (lagged, &merged) {
+                    (Some(n), _) => Ok(json!({ "lagged": n })),
+                    (None, Some(m)) => serde_json::to_value(m),
+                    (None, None) => serde_json::to_value(&*first),
+                };
+                match value {
+                    Ok(v) => v,
+                    Err(_) => continue,
+                }
+            }
             Err(broadcast::error::RecvError::Lagged(n)) => json!({ "lagged": n }),
             Err(broadcast::error::RecvError::Closed) => break,
         };

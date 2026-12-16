@@ -119,11 +119,15 @@ pub(crate) enum Update {
         /// `keys.leader`, lower case (`space`).
         leader: String,
     },
+    /// A terminal pane's attach, grid stream, scrollback or call result.
+    Term(crate::terminal::TermEvent),
 }
 
 /// One thing the palette can find: a task, a session or an agent.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Found {
+    /// Its id.
+    pub(crate) id: String,
     /// What the row says (`SHOP-42 Add CSV export`).
     pub(crate) label: String,
     /// The dim text beside it (a status or a role).
@@ -272,7 +276,8 @@ impl Store {
             Update::TaskCreated(_)
             | Update::TaskChanged(_)
             | Update::Launched(_)
-            | Update::Decided(_) => {}
+            | Update::Decided(_)
+            | Update::Term(_) => {}
         }
         *self != before
     }

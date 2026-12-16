@@ -5704,6 +5704,8 @@ dependencies = [
  "tako-client",
  "tako-db",
  "tako-proto",
+ "tako-pty",
+ "tako-testkit",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",

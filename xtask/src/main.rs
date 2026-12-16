@@ -89,22 +89,46 @@ const CI_STEPS: &[Step] = &[
 ];
 
 /// The steps of `cargo xtask bench`: ignored budget tests, run in release.
-const BENCH_STEPS: &[Step] = &[Step {
-    name: "transcript search",
-    args: &[
-        "test",
-        "--release",
-        "--locked",
-        "-p",
-        "tako-db",
-        "--test",
-        "transcript_bench",
-        "--",
-        "--ignored",
-        "--nocapture",
-    ],
-    needs: None,
-}];
+const BENCH_STEPS: &[Step] = &[
+    Step {
+        name: "transcript search",
+        args: &[
+            "test",
+            "--release",
+            "--locked",
+            "-p",
+            "tako-db",
+            "--test",
+            "transcript_bench",
+            "--",
+            "--ignored",
+            "--nocapture",
+        ],
+        needs: None,
+    },
+    Step {
+        name: "fake agent (release)",
+        args: &["build", "--release", "--locked", "-p", "tako-fake-agent"],
+        needs: None,
+    },
+    Step {
+        name: "typing latency",
+        args: &[
+            "test",
+            "--release",
+            "--locked",
+            "-p",
+            "tako-app",
+            "--bin",
+            "tako-app",
+            "terminal::bench",
+            "--",
+            "--ignored",
+            "--nocapture",
+        ],
+        needs: None,
+    },
+];
 
 const USAGE: &str = "\
 usage: cargo xtask <task>
@@ -112,7 +136,7 @@ usage: cargo xtask <task>
 tasks:
   ci              run the full gate: fmt, clippy -D warnings, nextest, doc tests, cargo deny
   e2e <scenario>  run one end-to-end scenario from tests/e2e (or `all`, or `--list`)
-  bench           check performance budgets in release (transcript search over 1M entries)
+  bench           check performance budgets in release (transcript search, typing latency)
   help            show this message";
 
 fn main() -> ExitCode {

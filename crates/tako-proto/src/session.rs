@@ -51,6 +51,17 @@ impl Method for SessionAttach {
     type Result = AttachResult;
 }
 
+/// The session's whole screen now, scrollback included, without subscribing (the attach
+/// stream carries visible lines only); null when nothing was ever saved.
+#[derive(Debug, Clone, Copy)]
+pub struct SessionScreen;
+
+impl Method for SessionScreen {
+    const NAME: &'static str = "session.screen";
+    type Params = SessionParams;
+    type Result = Option<Value>;
+}
+
 /// Ends a grid subscription and saves the session's screen; answers whether it was attached.
 #[derive(Debug, Clone, Copy)]
 pub struct SessionDetach;
@@ -141,6 +152,7 @@ impl Method for SessionLaunch {
 /// Every session method.
 pub const ALL: &[&str] = &[
     SessionAttach::NAME,
+    SessionScreen::NAME,
     SessionLaunch::NAME,
     SessionDetach::NAME,
     SessionInput::NAME,

@@ -29,7 +29,9 @@ use self::actions::{
     StartDaemon, SwitchProject, ToggleActiveOnly, ToggleBoardView, Zoom,
 };
 use self::actions::{
-    Approve, Deny, OpenApproval, PickOption1, PickOption2, RequestChanges, WriteNote,
+    Approve, Deny, OpenApproval, PaneDetach, PickOption1, PickOption2, RequestChanges,
+    SessionWatch, TerminalCopy, TerminalInsert, TerminalLeave, TerminalPaste, TerminalSearch,
+    WriteNote,
 };
 use self::nav::Destination;
 use self::state::PanelMode;
@@ -186,6 +188,8 @@ impl TakoApp {
             .id("tako-app")
             .key_context(match to.key_context() {
                 _ if self.on_detail() => "TakoApp task",
+                _ if self.term_typing() => "TakoApp terminal_insert",
+                _ if self.on_terminal() => "TakoApp terminal",
                 Some("dashboard") => "TakoApp dashboard",
                 Some("approval") => "TakoApp approval",
                 Some("task_list") => "TakoApp task_list",
@@ -309,6 +313,41 @@ impl TakoApp {
             .on_action(cx.listener(|app, _: &WriteNote, _, cx| {
                 if app.on_needs() {
                     app.needs_start_note(cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &TerminalInsert, _, cx| {
+                if app.on_terminal() {
+                    app.term_insert(cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &TerminalLeave, _, cx| {
+                if app.on_terminal() {
+                    app.term_leave(cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &SessionWatch, _, cx| {
+                if app.on_terminal() {
+                    app.term_toggle_watch(cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &PaneDetach, _, cx| {
+                if app.on_terminal() {
+                    app.close_terminal(cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &TerminalSearch, _, cx| {
+                if app.on_terminal() {
+                    app.term_search(cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &TerminalCopy, _, cx| {
+                if app.on_terminal() {
+                    app.term_copy(cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &TerminalPaste, _, cx| {
+                if app.on_terminal() {
+                    app.term_paste(cx);
                 }
             }))
             .on_action(cx.listener(|app, _: &OpenApproval, _, cx| {

@@ -9,12 +9,14 @@ use super::bindings::Keymap;
 use super::registry::{COMMANDS, Command};
 
 /// What a row does when picked.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Run {
     /// Runs a registered command.
     Command(&'static Command),
     /// Opens a screen (tasks, sessions and agents open their list until their own views exist).
     Go(Destination),
+    /// Opens a session's terminal pane (by session id and handle).
+    Session(String, String),
 }
 
 /// One palette row.
@@ -70,7 +72,11 @@ pub(crate) fn items(map: &Keymap, finder: &Finder, context: Option<&str>) -> Vec
             hint: f.hint.clone(),
             keys: None,
             icon: d.icon(),
-            run: Run::Go(d),
+            run: if d == Destination::Sessions && !f.id.is_empty() {
+                Run::Session(f.id.clone(), f.label.clone())
+            } else {
+                Run::Go(d)
+            },
         }));
     }
     out
@@ -151,14 +157,17 @@ mod tests {
             tasks: vec![Found {
                 label: "SHOP-42 Add CSV export".into(),
                 hint: "Awaiting approval".into(),
+                ..Found::default()
             }],
             sessions: vec![Found {
                 label: "orion@SHOP-42.fe".into(),
                 hint: "Running".into(),
+                ..Found::default()
             }],
             agents: vec![Found {
                 label: "Nova".into(),
                 hint: "Lead".into(),
+                ..Found::default()
             }],
         };
         let all = items(&Keymap::builtin("vim"), &finder, None);

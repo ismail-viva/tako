@@ -83,6 +83,27 @@ Your decision goes to the agent that asked, and it carries on.
 Here the review was approved with a: Tako merged both repos, ran the verify commands and
 marked SHOP-1 done.
 
+## Sessions
+
+![A session's terminal](screenshots/sessions-terminal.png)
+
+Every agent runs in its own terminal. Pick a session in the palette (Ctrl+K, then its name,
+like atlas@SHOP-1) to open its terminal on the Sessions screen (Ctrl+4). You watch it live,
+and nothing you press reaches the agent until you start typing.
+
+| Key | Does |
+| --- | --- |
+| i | Type into the session (every key goes to the agent) |
+| Ctrl+Space | Stop typing |
+| w | Switch between watching (read-only) and attached |
+| / | Search the terminal, scrollback included (Enter next, Shift+Enter previous) |
+| x | Detach the pane |
+| Ctrl+C, Ctrl+V | Copy the selection, paste into the session (Cmd on a Mac; while typing, Ctrl+C goes to the agent) |
+
+Drag to select and the text is copied when you let go. The mouse wheel scrolls back through
+the output, and Ctrl+click (Cmd+click on a Mac) opens a link. Here the session runs vim, with
+"header" found twice.
+
 ## Command palette
 
 ![Command palette](screenshots/palette.png)

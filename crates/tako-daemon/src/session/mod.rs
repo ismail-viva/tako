@@ -543,5 +543,14 @@ action = "wait_input"
         assert!(again.updates.is_none());
         assert_eq!(again.value["subscription"], serde_json::Value::Null);
         assert!(again.value["screen"].to_string().contains("got first"));
+        let screen = attach::call(
+            &l.registry,
+            "session.screen",
+            Some(json!({ "session": id.to_string() })),
+            SubscriptionId(11),
+        )
+        .unwrap();
+        assert!(screen.updates.is_none());
+        assert!(screen.value.to_string().contains("got first"));
     }
 }

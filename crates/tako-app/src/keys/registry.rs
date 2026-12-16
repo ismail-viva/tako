@@ -13,6 +13,10 @@ use crate::shell::actions::{
     PriorityDown, PriorityUp, QueueDown, QueueUp, Quit, RequestChanges, ShowAll, StartDaemon,
     SwitchProject, ToggleActiveOnly, ToggleBoardView, WriteNote, Zoom,
 };
+use crate::shell::actions::{
+    PaneDetach, SessionWatch, TerminalCopy, TerminalInsert, TerminalLeave, TerminalPaste,
+    TerminalSearch,
+};
 use crate::shell::nav::Destination;
 
 /// One command.
@@ -331,6 +335,36 @@ pub(crate) const COMMANDS: &[Command] = &[
     on("approval", "task.open", "Open the approval's task", || {
         Box::new(OpenTask)
     }),
+    on(
+        "terminal",
+        "terminal.insert",
+        "Type into the session",
+        || Box::new(TerminalInsert),
+    ),
+    on("terminal", "terminal.leave", "Stop typing", || {
+        Box::new(TerminalLeave)
+    }),
+    on(
+        "terminal",
+        "session.watch",
+        "Switch watch and attach",
+        || Box::new(SessionWatch),
+    ),
+    on("terminal", "pane.detach", "Detach the pane", || {
+        Box::new(PaneDetach)
+    }),
+    on("terminal", "terminal.search", "Search the terminal", || {
+        Box::new(TerminalSearch)
+    }),
+    on("terminal", "terminal.copy", "Copy the selection", || {
+        Box::new(TerminalCopy)
+    }),
+    on(
+        "terminal",
+        "terminal.paste",
+        "Paste into the session",
+        || Box::new(TerminalPaste),
+    ),
 ];
 
 /// The registry entry a keybinding row names, if the app has that command yet.

@@ -131,9 +131,86 @@ pub struct Update {
     pub lines: Vec<(u16, Line)>,
 }
 
+impl Update {
+    /// Folds `next` (a later update) into this one, so a client that gets the result sees the
+    /// same screen as one that got both: a full update replaces everything, else each changed
+    /// line keeps its latest version.
+    pub fn merge(&mut self, next: &Self) {
+        if next.full {
+            *self = next.clone();
+            return;
+        }
+        self.full |= next.cols != self.cols || next.rows != self.rows;
+        self.cols = next.cols;
+        self.rows = next.rows;
+        self.cursor = next.cursor;
+        self.merge_lines(&next.lines);
+    }
+
+    fn merge_lines(&mut self, lines: &[(u16, Line)]) {
+        for (row, line) in lines {
+            match self.lines.iter_mut().find(|(r, _)| r == row) {
+                Some(slot) => slot.1 = line.clone(),
+                None => self.lines.push((*row, line.clone())),
+            }
+        }
+        self.lines.sort_by_key(|(row, _)| *row);
+        let rows = self.rows;
+        self.lines.retain(|(row, _)| *row < rows);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn text_line(text: &str) -> Line {
+        Line {
+            spans: vec![Span {
+                text: text.to_owned(),
+                style: Style {
+                    fg: Color::Named(256),
+                    bg: Color::Named(257),
+                    flags: 0,
+                },
+            }],
+        }
+    }
+
+    fn update(full: bool, lines: &[(u16, &str)], col: u16) -> Update {
+        Update {
+            cols: 80,
+            rows: 24,
+            cursor: Cursor {
+                line: 0,
+                col,
+                visible: true,
+            },
+            full,
+            lines: lines.iter().map(|(r, t)| (*r, text_line(t))).collect(),
+        }
+    }
+
+    #[test]
+    fn merged_updates_keep_each_lines_latest_version() {
+        let mut a = update(false, &[(3, "old"), (1, "one")], 1);
+        a.merge(&update(false, &[(3, "new"), (5, "five")], 2));
+        assert!(!a.full);
+        assert_eq!(a.cursor.col, 2);
+        let rows: Vec<(u16, String)> = a.lines.iter().map(|(r, l)| (*r, l.text())).collect();
+        assert_eq!(
+            rows,
+            vec![(1, "one".into()), (3, "new".into()), (5, "five".into())]
+        );
+        // A full update replaces what came before it.
+        a.merge(&update(true, &[(0, "all")], 4));
+        assert!(a.full);
+        assert_eq!(a.lines.len(), 1);
+        // A later partial one keeps the result full.
+        a.merge(&update(false, &[(2, "two")], 5));
+        assert!(a.full);
+        assert_eq!(a.lines.len(), 2);
+    }
 
     #[test]
     fn a_screen_round_trips_through_zstd() {

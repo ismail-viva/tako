@@ -647,6 +647,20 @@ impl Registry {
         })
     }
 
+    /// A session's screen with its scrollback: live, or as last saved.
+    ///
+    /// # Errors
+    ///
+    /// An unknown session, or a saved screen that can't be read.
+    pub(crate) fn screen(&self, id: SessionId) -> Result<Option<tako_pty::Screen>> {
+        let status = self.status(id)?;
+        if let Some(h) = self.handle(id).filter(|_| lifecycle::is_live(status)) {
+            return Ok(Some(h.pty.screen()));
+        }
+        let conn = command::lock(&self.db);
+        lifecycle::load_snapshot(&conn, id)
+    }
+
     /// Saves a live session's screen (on detach, shutdown, exit and periodically).
     ///
     /// # Errors

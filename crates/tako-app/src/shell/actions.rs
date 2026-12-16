@@ -119,6 +119,20 @@ actions!(
         WriteNote,
         /// Task detail: the task's approval in Needs you (r).
         OpenApproval,
+        /// Terminal: type into the session (i).
+        TerminalInsert,
+        /// Terminal: stop typing (ctrl-space).
+        TerminalLeave,
+        /// Terminal: detach the pane (x).
+        PaneDetach,
+        /// Terminal: switch watch and attach (w).
+        SessionWatch,
+        /// Terminal: search the terminal (/).
+        TerminalSearch,
+        /// Terminal: copy the selection.
+        TerminalCopy,
+        /// Terminal: paste into the session.
+        TerminalPaste,
     ]
 );
 

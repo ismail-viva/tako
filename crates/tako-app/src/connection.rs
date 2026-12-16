@@ -23,7 +23,10 @@ use tako_proto::approval::{
 };
 use tako_proto::detail::{LaunchResult, TaskRef};
 use tako_proto::methods::{ActivityFilter, Subscribe, SubscribeParams, topics};
-use tako_proto::session::SessionLaunch;
+use tako_proto::session::{
+    AttachResult, DetachParams, InputParams, ResizeParams, SessionAttach, SessionDetach,
+    SessionInput, SessionLaunch, SessionParams, SessionResize, SessionScreen,
+};
 use tako_proto::setup::{
     Counts, DashboardCounts, DashboardSummary, ListParams, SettingGet, SettingGetParams, SetupList,
     TaskBoard, TaskCreate, TaskCreateParams, TaskDetail, TaskPriorityParams, TaskQueueMove,
@@ -36,6 +39,7 @@ use crate::store::{
     Finder, Found, Look, Pick, ProjectInfo, Update, affects_counts, affects_finder, affects_keys,
     affects_projects,
 };
+use crate::terminal::{Attached, TermEvent, TermRequest};
 use crate::theme::Choice;
 
 /// The name the app gives in its hello.
@@ -64,6 +68,8 @@ pub(crate) enum Request {
     Launch(String),
     /// `approval.decide`; answered with [`Update::Decided`].
     Decide(DecideParams),
+    /// A terminal pane's session call; answered with [`Update::Term`].
+    Term(TermRequest),
 }
 
 /// The window side's handle on the connection thread.
@@ -257,6 +263,13 @@ async fn session(
                 Err(e) => return (true, e.to_string()),
             },
         };
+        // A pane's grid stream: the pane takes it as it is, with no re-reads.
+        if event.topic == tako_proto::session::topics::GRID {
+            if tx.unbounded_send(Update::Term(grid_event(event))).is_err() {
+                return (true, "the window closed".into());
+            }
+            continue;
+        }
         if changes_look(&event.data) && !send_look(&mut client, tx).await {
             return (true, "the window closed".into());
         }
@@ -337,6 +350,7 @@ async fn answer(client: &mut Client, request: Request, tx: &UnboundedSender<Upda
                     .map(|row| crate::needs::model::decided_text(&row)),
             )
         }
+        Request::Term(request) => Update::Term(term(client, request).await),
         // Handled by the loop, which keeps the watched task.
         Request::OpenDetail(_) => return true,
     };
@@ -541,12 +555,109 @@ fn text(v: &Value, k: &str) -> String {
         .to_owned()
 }
 
+/// A grid notification as the pane reads it.
+fn grid_event(event: tako_proto::methods::EventParams) -> TermEvent {
+    let subscription = event.subscription.0;
+    if event.data.get("lagged").is_some() {
+        return TermEvent::Lagged { subscription };
+    }
+    match serde_json::from_value::<tako_pty::Update>(event.data) {
+        Ok(update) => TermEvent::Grid {
+            subscription,
+            update: Box::new(update),
+        },
+        // An update the pane can't read leaves it behind: attaching again catches it up.
+        Err(_) => TermEvent::Lagged { subscription },
+    }
+}
+
+fn screen_of(value: Option<Value>) -> Option<Box<tako_pty::Screen>> {
+    value
+        .filter(|v| !v.is_null())
+        .and_then(|v| serde_json::from_value(v).ok())
+        .map(Box::new)
+}
+
+/// Runs a pane's session call.
+async fn term(client: &mut Client, request: TermRequest) -> TermEvent {
+    let failed = |e: ClientError| TermEvent::Failed(e.to_string());
+    match request {
+        TermRequest::Attach(session) => {
+            let out = client
+                .call::<SessionAttach>(&SessionParams {
+                    session: session.clone(),
+                })
+                .await;
+            TermEvent::Attached {
+                session,
+                result: out
+                    .map_err(|e| e.to_string())
+                    .map(|r: AttachResult| Attached {
+                        status: r.status,
+                        screen: screen_of(r.screen),
+                        subscription: r.subscription.map(|s| s.0),
+                        watch_only: r.watch_only,
+                    }),
+            }
+        }
+        TermRequest::Screen(session) => {
+            match client
+                .call::<SessionScreen>(&SessionParams {
+                    session: session.clone(),
+                })
+                .await
+            {
+                Ok(v) => TermEvent::Screen {
+                    session,
+                    screen: screen_of(v),
+                },
+                Err(e) => failed(e),
+            }
+        }
+        TermRequest::Detach {
+            session,
+            subscription,
+        } => client
+            .call::<SessionDetach>(&DetachParams {
+                session,
+                subscription: tako_proto::methods::SubscriptionId(subscription),
+            })
+            .await
+            .map_or_else(failed, |_| TermEvent::Done),
+        TermRequest::Input {
+            session,
+            text,
+            paste,
+        } => client
+            .call::<SessionInput>(&InputParams {
+                session,
+                text,
+                paste,
+            })
+            .await
+            .map_or_else(failed, |_| TermEvent::Done),
+        TermRequest::Resize {
+            session,
+            cols,
+            rows,
+        } => client
+            .call::<SessionResize>(&ResizeParams {
+                session,
+                cols,
+                rows,
+            })
+            .await
+            .map_or_else(failed, |_| TermEvent::Done),
+    }
+}
+
 /// The palette's tasks (newest first), sessions not closed, and agents not retired.
 fn finder(tasks: &[Value], sessions: &[Value], agents: &[Value]) -> Finder {
     let tasks = tasks
         .iter()
         .rev()
         .map(|t| Found {
+            id: text(t, "id"),
             label: format!("{} {}", text(t, "key"), text(t, "title")),
             hint: status_label(&text(t, "status")),
         })
@@ -556,6 +667,7 @@ fn finder(tasks: &[Value], sessions: &[Value], agents: &[Value]) -> Finder {
         .rev()
         .filter(|s| text(s, "status") != "closed")
         .map(|s| Found {
+            id: text(s, "id"),
             label: text(s, "handle"),
             hint: status_label(&text(s, "status")),
         })
@@ -564,6 +676,7 @@ fn finder(tasks: &[Value], sessions: &[Value], agents: &[Value]) -> Finder {
         .iter()
         .filter(|a| text(a, "status") != "retired")
         .map(|a| Found {
+            id: text(a, "id"),
             label: text(a, "name"),
             hint: text(a, "title")
                 .chars()

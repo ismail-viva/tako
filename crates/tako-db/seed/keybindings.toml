@@ -20,6 +20,8 @@ common = [
   { context = "global", keys = "cmd-b", command = "sidebar.cycle" },
   { context = "global", keys = "alt-cmd-b", command = "inspector.cycle" },
   { context = "terminal", keys = "ctrl-space", command = "terminal.leave" },
+  { context = "terminal", keys = "cmd-c", command = "terminal.copy" },
+  { context = "terminal", keys = "cmd-v", command = "terminal.paste" },
 ]
 
 [preset]
@@ -84,6 +86,7 @@ vim = [
   { context = "terminal", keys = "=", command = "layout.equalize" },
   { context = "terminal", keys = "x", command = "pane.detach" },
   { context = "terminal", keys = "w", command = "session.watch" },
+  { context = "terminal", keys = "/", command = "terminal.search" },
   { context = "terminal", keys = "<", command = "pane.move", args = { direction = "earlier" } },
   { context = "terminal", keys = ">", command = "pane.move", args = { direction = "later" } },
   { context = "watch", keys = "x", command = "watch.toggle_view" },
@@ -145,6 +148,9 @@ mac = [
   { context = "terminal", keys = "cmd-enter", command = "pane.zoom" },
   { context = "terminal", keys = "cmd-l", command = "layout.cycle" },
   { context = "terminal", keys = "cmd-w", command = "pane.detach" },
+  { context = "terminal", keys = "enter", command = "terminal.insert" },
+  { context = "terminal", keys = "shift-cmd-o", command = "session.watch" },
+  { context = "terminal", keys = "cmd-f", command = "terminal.search" },
   { context = "watch", keys = "cmd-f", command = "watch.search" },
   { context = "watch", keys = "shift-cmd-m", command = "watch.toggle_view" },
   { context = "watch", keys = "ctrl-tab", command = "watch.next_tab" },

@@ -542,6 +542,7 @@ mod tests {
             tasks: vec![Found {
                 label: "SHOP-42 Add CSV export".into(),
                 hint: "Done".into(),
+                ..Found::default()
             }],
             ..Finder::default()
         }))

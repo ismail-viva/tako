@@ -209,6 +209,27 @@ impl Keymap {
             .collect()
     }
 
+    /// Whether the single stroke `ks` runs `command` in `context`.
+    #[must_use]
+    pub(crate) fn is_bound(&self, ks: &gpui::Keystroke, context: &str, command: &str) -> bool {
+        self.bindings
+            .iter()
+            .filter(|b| b.context == context && b.command == command && b.strokes().len() == 1)
+            .any(|b| {
+                let keys = platform_keys(&b.keys);
+                let mut parts: Vec<&str> = keys.split('-').collect();
+                let key = parts.pop().unwrap_or_default();
+                let m = gpui::Modifiers {
+                    control: parts.contains(&"ctrl"),
+                    alt: parts.contains(&"alt"),
+                    shift: parts.contains(&"shift"),
+                    platform: parts.contains(&"cmd"),
+                    function: parts.contains(&"fn"),
+                };
+                key == ks.key && m == ks.modifiers
+            })
+    }
+
     /// The leader bindings in `context` whose command the app has, with the strokes after the
     /// leader.
     pub(crate) fn leader_bindings<'a>(

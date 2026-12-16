@@ -19,6 +19,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 tako-client = { workspace = true }
 tako-proto = { workspace = true }
+tako-pty = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 toml = { workspace = true }
@@ -27,6 +28,7 @@ tracing = { workspace = true }
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 tako-db = { workspace = true }
+tako-testkit = { workspace = true }
 tempfile = { workspace = true }
 
 [lints]

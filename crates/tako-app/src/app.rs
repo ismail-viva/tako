@@ -241,6 +241,8 @@ pub(crate) struct TakoApp {
     pub(crate) needs: crate::needs::NeedsState,
     /// The Needs you count the menu bar shows.
     pub(crate) menu_count: Option<u64>,
+    /// The Sessions screen's terminal pane, while open.
+    pub(crate) terminal: Option<crate::terminal::TermPane>,
     _keys: gpui::Subscription,
 }
 
@@ -270,6 +272,13 @@ impl TakoApp {
                     if let Update::Decided(result) = update {
                         app.decided(result, cx);
                         return;
+                    }
+                    if let Update::Term(event) = update {
+                        app.term_event(event, cx);
+                        return;
+                    }
+                    if matches!(update, Update::Connected { .. }) {
+                        app.term_reconnected();
                     }
                     let look = matches!(update, Update::Look(_));
                     let keys = matches!(update, Update::Keys { .. });
@@ -364,6 +373,7 @@ impl TakoApp {
             detail: None,
             needs: crate::needs::NeedsState::default(),
             menu_count: None,
+            terminal: None,
             _keys: keys,
         }
     }
@@ -446,6 +456,9 @@ impl Render for TakoApp {
             Screen::Counts(_) | Screen::Empty if to == Destination::Tasks => self.tasks_view(cx),
             Screen::Counts(_) | Screen::Empty if to == Destination::NeedsYou => {
                 self.needs_view(cx)
+            }
+            Screen::Counts(_) | Screen::Empty if to == Destination::Sessions => {
+                self.terminal_view(window, cx)
             }
             _ if to != Destination::Dashboard => self.placeholder(to),
             Screen::Empty => StateView::empty(

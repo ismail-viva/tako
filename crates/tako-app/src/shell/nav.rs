@@ -138,6 +138,7 @@ impl Destination {
             Self::Dashboard => Some("dashboard"),
             Self::Tasks => Some("task_list"),
             Self::NeedsYou => Some("approval"),
+            Self::Sessions => Some("terminal"),
             _ => None,
         }
     }

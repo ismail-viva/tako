@@ -8,6 +8,8 @@ has the work tested and reviewed, and asks you before anything is merged.
 
 ![Needs you](docs/screenshots/needs-you.png)
 
+![A session's terminal](docs/screenshots/sessions-terminal.png)
+
 A Rust daemon (`takod`) owns every terminal session and the SQLite database. The GPUI desktop
 app and the `tako` CLI talk to it over JSON-RPC on a local socket.
 
