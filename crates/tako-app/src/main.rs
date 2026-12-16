@@ -12,6 +12,7 @@ mod app;
 mod components;
 mod connection;
 mod dashboard;
+mod detail;
 mod gallery;
 mod keys;
 mod new_task;

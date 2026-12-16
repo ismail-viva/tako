@@ -442,6 +442,8 @@ methods! {
     /// Moves a queued task in its project's queue; it takes the priority of the task it now
     /// sits before (or after, when last), and queue times shift so the order holds.
     TaskQueueMove = "task.queue_move" (TaskQueueMoveParams) -> Value;
+    /// Everything about one task (by id or key), for the task detail screen.
+    TaskDetail = "task.detail" (crate::detail::TaskRef) -> crate::detail::Detail;
     /// Stops the daemon; the answer may be lost as it shuts down.
     DaemonStop = "daemon.stop" (()) -> bool;
 }

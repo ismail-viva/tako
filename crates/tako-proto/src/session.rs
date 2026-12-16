@@ -126,9 +126,22 @@ impl Method for SessionStop {
     type Result = String;
 }
 
+/// Starts a task's agents again: each open session with no program (stopped, completed,
+/// failed or interrupted) resumes; live ones are left running. Agents with no session yet
+/// are named as waiting (their sessions start with the task).
+#[derive(Debug, Clone, Copy)]
+pub struct SessionLaunch;
+
+impl Method for SessionLaunch {
+    const NAME: &'static str = "session.launch";
+    type Params = crate::detail::TaskRef;
+    type Result = crate::detail::LaunchResult;
+}
+
 /// Every session method.
 pub const ALL: &[&str] = &[
     SessionAttach::NAME,
+    SessionLaunch::NAME,
     SessionDetach::NAME,
     SessionInput::NAME,
     SessionResize::NAME,

@@ -24,9 +24,9 @@ use tako_client::paths::Paths;
 use self::actions::{
     About, CloseWindow, ColumnNext, ColumnPrev, CycleSidePanel, CycleSidebar, CycleSort, Dismiss,
     FilterList, FocusNext, FocusPrev, GoActivity, GoAgents, GoDashboard, GoNeedsYou, GoProjects,
-    GoSessions, GoSettings, GoTasks, GoUsage, ListNext, ListPrev, Minimize, NewTask, OpenLeader,
-    OpenPalette, OpenTask, PriorityDown, PriorityUp, QueueDown, QueueUp, StartDaemon,
-    SwitchProject, ToggleActiveOnly, ToggleBoardView, Zoom,
+    GoSessions, GoSettings, GoTasks, GoUsage, LaunchAgents, ListNext, ListPrev, Minimize, NewTask,
+    OpenLeader, OpenPalette, OpenShell, OpenTask, PriorityDown, PriorityUp, QueueDown, QueueUp,
+    StartDaemon, SwitchProject, ToggleActiveOnly, ToggleBoardView, Zoom,
 };
 use self::nav::Destination;
 use self::state::PanelMode;
@@ -170,6 +170,7 @@ impl TakoApp {
         let mut root = div()
             .id("tako-app")
             .key_context(match to.key_context() {
+                _ if self.on_detail() => "TakoApp task",
                 Some("dashboard") => "TakoApp dashboard",
                 Some("task_list") => "TakoApp task_list",
                 _ => "TakoApp",
@@ -222,6 +223,8 @@ impl TakoApp {
                 if app.switcher_open {
                     app.switcher_open = false;
                     cx.notify();
+                } else if app.on_detail() {
+                    app.close_detail(cx);
                 }
             }))
             .on_action(cx.listener(|app, _: &About, _, cx| {
@@ -264,6 +267,8 @@ impl TakoApp {
             .on_action(cx.listener(|app, _: &QueueDown, _, cx| app.tasks_queue_step(false, cx)))
             .on_action(cx.listener(|app, _: &PriorityUp, _, cx| app.tasks_priority(true, cx)))
             .on_action(cx.listener(|app, _: &PriorityDown, _, cx| app.tasks_priority(false, cx)))
+            .on_action(cx.listener(|app, _: &LaunchAgents, _, cx| app.detail_launch(cx)))
+            .on_action(cx.listener(|app, _: &OpenShell, _, cx| app.detail_shell(cx)))
             .on_action(|_: &Minimize, window, _| window.minimize_window())
             .on_action(|_: &Zoom, window, _| window.zoom_window())
             .on_action(|_: &CloseWindow, window, _| window.remove_window());

@@ -5,6 +5,7 @@
 
 use crate::keys::bindings::Binding;
 use serde_json::Value;
+use tako_proto::detail::Detail;
 use tako_proto::setup::{Board, Counts, Summary};
 
 use crate::theme::Choice;
@@ -101,6 +102,11 @@ pub(crate) enum Update {
     TaskCreated(Result<String, String>),
     /// The answer to a priority or queue change: what changed, or why takod refused it.
     TaskChanged(Result<String, String>),
+    /// The watched task's detail, read when opened and after any event, or why takod refused
+    /// it (the task is gone).
+    Detail(Result<Box<Detail>, String>),
+    /// The answer to a launch agents: what it did, or why takod refused it.
+    Launched(Result<String, String>),
     /// The keybinding rows (built-ins first, then yours) and the leader key.
     Keys {
         /// The rows that aren't disabled.
@@ -166,6 +172,8 @@ pub(crate) struct Store {
     pub(crate) summary: Option<Summary>,
     /// The Tasks screen's tasks.
     pub(crate) board: Option<Board>,
+    /// The detail of the task the detail screen shows, once read.
+    pub(crate) detail: Option<Result<Box<Detail>, String>>,
 }
 
 impl Default for Store {
@@ -180,6 +188,7 @@ impl Default for Store {
             keys: None,
             summary: None,
             board: None,
+            detail: None,
         }
     }
 }
@@ -240,8 +249,18 @@ impl Store {
                     self.board = Some(board);
                 }
             }
+            Update::Detail(detail) => {
+                // An older read of the same task never replaces a newer one.
+                let older = match (&self.detail, &detail) {
+                    (Some(Ok(have)), Ok(new)) => have.task.id == new.task.id && have.seq > new.seq,
+                    _ => false,
+                };
+                if !older {
+                    self.detail = Some(detail);
+                }
+            }
             // The window handles them; nothing here reads them.
-            Update::TaskCreated(_) | Update::TaskChanged(_) => {}
+            Update::TaskCreated(_) | Update::TaskChanged(_) | Update::Launched(_) => {}
         }
         *self != before
     }

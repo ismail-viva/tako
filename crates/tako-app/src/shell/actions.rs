@@ -101,6 +101,10 @@ actions!(
         PriorityUp,
         /// Tasks: lower the selected task's priority (-).
         PriorityDown,
+        /// Task detail: resume the task's agents (a).
+        LaunchAgents,
+        /// Task detail: a shell in the task's worktrees (s).
+        OpenShell,
     ]
 );
 

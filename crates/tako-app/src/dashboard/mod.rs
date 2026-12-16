@@ -65,8 +65,7 @@ impl TakoApp {
             return;
         };
         let key = row.key.clone();
-        self.go(Destination::Tasks, cx);
-        self.toast(format!("{key}: task detail comes in a later step"), cx);
+        self.open_detail(key, cx);
     }
 
     /// Shows only active tasks, or all (A).
@@ -595,13 +594,11 @@ mod tests {
         assert_eq!(selected(cx), "SHOP-1");
         cx.simulate_keystrokes("j enter");
         view.read_with(cx, |app, _| {
-            assert_eq!(app.shell.destination, Destination::Tasks);
-            assert_eq!(
-                app.toast.as_deref(),
-                Some("SHOP-3: task detail comes in a later step")
-            );
+            assert_eq!(app.shell.destination, Destination::Dashboard);
+            assert_eq!(app.detail.as_ref().unwrap().task, "SHOP-3");
+            assert!(app.on_detail(), "the detail opens over the Dashboard");
         });
-        // Off the Dashboard, j is not its key.
+        // On the detail, j is not the Dashboard's key.
         cx.simulate_keystrokes("j");
         view.read_with(cx, |app, _| assert_eq!(app.dash_sel, 1));
     }

@@ -135,7 +135,7 @@ impl TakoApp {
     }
 
     /// The selected task, if any.
-    fn tasks_selected(&self, m: &Model) -> Option<Card> {
+    pub(crate) fn tasks_selected(&self, m: &Model) -> Option<Card> {
         match self.tasks.view {
             View::Board => {
                 let col = m.columns.get(self.tasks.col)?;
@@ -252,10 +252,7 @@ impl TakoApp {
         let Some(card) = self.tasks_model().and_then(|m| self.tasks_selected(&m)) else {
             return;
         };
-        self.toast(
-            format!("{}: task detail comes in a later step", card.key),
-            cx,
-        );
+        self.open_detail(card.key, cx);
     }
 
     /// Raises (`up`) or lowers the selected task's priority (= and -).
@@ -1008,7 +1005,7 @@ fn progress(t: &Theme, percent: u32) -> impl IntoElement {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use std::time::{Duration, Instant};
@@ -1023,7 +1020,7 @@ mod tests {
     use crate::store::{ProjectInfo, Update};
 
     /// The app on the Tasks screen with `n` seeded tasks, and the requests it sends.
-    fn open(
+    pub(crate) fn open(
         n: usize,
         cx: &mut TestAppContext,
     ) -> (

@@ -6,6 +6,7 @@
 mod agent;
 mod board;
 mod dashboard;
+mod detail;
 mod project;
 mod setting;
 mod template;
@@ -85,6 +86,12 @@ pub(crate) fn dispatch(
         m::DashboardCounts::NAME => run(|c, _| Ok((json!(dashboard::counts(c)?), vec![]))),
         m::DashboardSummary::NAME => run(|c, _| Ok((json!(dashboard::summary(c)?), vec![]))),
         m::TaskBoard::NAME => run(|c, _| Ok((json!(board::board(c)?), vec![]))),
+        m::TaskDetail::NAME => run(|c, p| {
+            Ok((
+                json!(detail::detail(c, &parse::<m::TaskDetail>(p)?)?),
+                vec![],
+            ))
+        }),
         m::TaskSetPriority::NAME => {
             run(|c, p| board::set_priority(c, &parse::<m::TaskSetPriority>(p)?))
         }

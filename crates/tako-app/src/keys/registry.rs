@@ -8,9 +8,9 @@ use serde_json::Value;
 use crate::shell::actions::{
     About, CloseWindow, ColumnNext, ColumnPrev, CycleSidePanel, CycleSidebar, CycleSort,
     FilterList, GoActivity, GoAgents, GoDashboard, GoNeedsYou, GoProjects, GoSessions, GoSettings,
-    GoTasks, GoUsage, Hide, HideOthers, ListNext, ListPrev, Minimize, NewTask, OpenLeader,
-    OpenPalette, OpenTask, PriorityDown, PriorityUp, QueueDown, QueueUp, Quit, ShowAll,
-    StartDaemon, SwitchProject, ToggleActiveOnly, ToggleBoardView, Zoom,
+    GoTasks, GoUsage, Hide, HideOthers, LaunchAgents, ListNext, ListPrev, Minimize, NewTask,
+    OpenLeader, OpenPalette, OpenShell, OpenTask, PriorityDown, PriorityUp, QueueDown, QueueUp,
+    Quit, ShowAll, StartDaemon, SwitchProject, ToggleActiveOnly, ToggleBoardView, Zoom,
 };
 use crate::shell::nav::Destination;
 
@@ -256,6 +256,12 @@ pub(crate) const COMMANDS: &[Command] = &[
         "Lower the priority",
         || Box::new(PriorityDown),
     ),
+    on("task", "session.attach", "Launch agents", || {
+        Box::new(LaunchAgents)
+    }),
+    on("task", "session.shell", "Open a shell", || {
+        Box::new(OpenShell)
+    }),
 ];
 
 /// The registry entry a keybinding row names, if the app has that command yet.

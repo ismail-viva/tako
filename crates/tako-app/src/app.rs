@@ -235,6 +235,8 @@ pub(crate) struct TakoApp {
     pub(crate) active_only: bool,
     /// The Tasks screen.
     pub(crate) tasks: crate::tasks::TasksState,
+    /// The task detail screen, while open.
+    pub(crate) detail: Option<crate::detail::DetailState>,
     _keys: gpui::Subscription,
 }
 
@@ -255,6 +257,10 @@ impl TakoApp {
                     }
                     if let Update::TaskChanged(result) = update {
                         app.task_changed(result, cx);
+                        return;
+                    }
+                    if let Update::Launched(result) = update {
+                        app.launched(result, cx);
                         return;
                     }
                     let look = matches!(update, Update::Look(_));
@@ -346,6 +352,7 @@ impl TakoApp {
             dash_sel: 0,
             active_only: false,
             tasks: crate::tasks::TasksState::new(),
+            detail: None,
             _keys: keys,
         }
     }
@@ -424,6 +431,7 @@ impl Render for TakoApp {
             )
             .action(self.start_button(cx))
             .into_any_element(),
+            Screen::Counts(_) | Screen::Empty if self.on_detail() => self.detail_view(cx),
             Screen::Counts(_) | Screen::Empty if to == Destination::Tasks => self.tasks_view(cx),
             _ if to != Destination::Dashboard => self.placeholder(to),
             Screen::Empty => StateView::empty(

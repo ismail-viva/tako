@@ -18,10 +18,12 @@ use serde_json::Value;
 use tako_client::launch::Launcher;
 use tako_client::paths::Paths;
 use tako_client::{Client, ClientError};
+use tako_proto::detail::{LaunchResult, TaskRef};
 use tako_proto::methods::{ActivityFilter, Subscribe, SubscribeParams, topics};
+use tako_proto::session::SessionLaunch;
 use tako_proto::setup::{
     Counts, DashboardCounts, DashboardSummary, ListParams, SettingGet, SettingGetParams, SetupList,
-    TaskBoard, TaskCreate, TaskCreateParams, TaskPriorityParams, TaskQueueMove,
+    TaskBoard, TaskCreate, TaskCreateParams, TaskDetail, TaskPriorityParams, TaskQueueMove,
     TaskQueueMoveParams, TaskSetPriority,
 };
 
@@ -52,6 +54,11 @@ pub(crate) enum Request {
     SetPriority(TaskPriorityParams),
     /// `task.queue_move`; answered with [`Update::TaskChanged`].
     QueueMove(TaskQueueMoveParams),
+    /// Watch one task's `task.detail` (sent now and after every event), or stop watching.
+    /// Answered with [`Update::Detail`].
+    OpenDetail(Option<String>),
+    /// `session.launch` for a task; answered with [`Update::Launched`].
+    Launch(String),
 }
 
 /// The window side's handle on the connection thread.
@@ -124,11 +131,13 @@ fn run(
     };
     runtime.block_on(async {
         let mut failures = 0usize;
+        // The task the detail screen shows, kept across reconnects.
+        let mut watched = None;
         loop {
             if tx.unbounded_send(Update::Connecting).is_err() {
                 return;
             }
-            let (was_live, error) = session(paths, launcher, tx, asked).await;
+            let (was_live, error) = session(paths, launcher, tx, asked, &mut watched).await;
             if was_live {
                 failures = 0;
                 // takod writes the marker before it closes its socket, so it is there by now
@@ -180,6 +189,7 @@ async fn session(
     launcher: &Launcher,
     tx: &UnboundedSender<Update>,
     asked: &mut UnboundedReceiver<Request>,
+    watched: &mut Option<String>,
 ) -> (bool, String) {
     let (mut client, hello) = match launcher.connect_or_start(paths, CLIENT).await {
         Ok(ok) => ok,
@@ -212,6 +222,7 @@ async fn session(
         || !send_projects(&mut client, tx).await
         || !send_finder(&mut client, tx).await
         || !send_keys(&mut client, tx).await
+        || !send_detail(&mut client, tx, watched.as_deref()).await
     {
         return (true, "the window closed".into());
     }
@@ -223,6 +234,13 @@ async fn session(
                 let Some(request) = request else {
                     return (true, "the window closed".into());
                 };
+                if let Request::OpenDetail(task) = request {
+                    *watched = task;
+                    if !send_detail(&mut client, tx, watched.as_deref()).await {
+                        return (true, "the window closed".into());
+                    }
+                    continue;
+                }
                 if !answer(&mut client, request, tx).await {
                     return (true, "the window closed".into());
                 }
@@ -246,7 +264,10 @@ async fn session(
             return (true, "the window closed".into());
         }
         // Every entry shows in the dashboard's activity list, so any event re-reads it.
-        if !send_summary(&mut client, tx).await || !send_board(&mut client, tx).await {
+        if !send_summary(&mut client, tx).await
+            || !send_board(&mut client, tx).await
+            || !send_detail(&mut client, tx, watched.as_deref()).await
+        {
             return (true, "the window closed".into());
         }
         if !needs_recount(&event.data) {
@@ -298,8 +319,63 @@ async fn answer(client: &mut Client, request: Request, tx: &UnboundedSender<Upda
                 )
             }))
         }
+        Request::Launch(task) => {
+            let out = client.call::<SessionLaunch>(&TaskRef { task }).await;
+            Update::Launched(out.map_err(|e| e.to_string()).map(|r| launched_text(&r)))
+        }
+        // Handled by the loop, which keeps the watched task.
+        Request::OpenDetail(_) => return true,
     };
     tx.unbounded_send(update).is_ok()
+}
+
+/// What a launch did, as one line for a toast.
+pub(crate) fn launched_text(r: &LaunchResult) -> String {
+    let count = |outcome: &str| r.sessions.iter().filter(|s| s.outcome == outcome).count();
+    let mut parts = Vec::new();
+    for (n, what) in [
+        (count("resumed"), "resumed"),
+        (count("running"), "already running"),
+        (count("watch_only"), "watch only (worktree gone)"),
+    ] {
+        if n > 0 {
+            parts.push(format!("{n} {what}"));
+        }
+    }
+    if !r.waiting.is_empty() {
+        parts.push(format!("{} waiting for the task to start", r.waiting.len()));
+    }
+    if parts.is_empty() {
+        format!("{}: no agents to launch", r.key)
+    } else {
+        format!("{}: {}", r.key, parts.join(", "))
+    }
+}
+
+/// Reads the watched task's detail and sends it; false once the window has gone. With no
+/// watched task it sends nothing. A refusal (the task was deleted) is sent as the error; a lost
+/// connection keeps what the app has.
+async fn send_detail(
+    client: &mut Client,
+    tx: &UnboundedSender<Update>,
+    task: Option<&str>,
+) -> bool {
+    let Some(task) = task else {
+        return true;
+    };
+    match client
+        .call::<TaskDetail>(&TaskRef {
+            task: task.to_owned(),
+        })
+        .await
+    {
+        Ok(d) => tx.unbounded_send(Update::Detail(Ok(Box::new(d)))).is_ok(),
+        Err(ClientError::Rpc(e)) => tx.unbounded_send(Update::Detail(Err(e.message))).is_ok(),
+        Err(e) => {
+            tracing::warn!(%e, "can't read the task");
+            true
+        }
+    }
 }
 
 /// Reads the theme rows and settings and sends them; false once the window has gone. A read
