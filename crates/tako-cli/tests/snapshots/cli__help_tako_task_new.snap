@@ -10,7 +10,11 @@ Arguments:
   <GOAL>  What you want done, in your own words
 
 Options:
-      --json                 Print results as JSON
-      --project <PROJECT>    The project's key prefix; needed when there is more than one
-      --priority <PRIORITY>  0 (highest) to 4
-  -h, --help                 Print help
+      --json                           Print results as JSON
+      --project <PROJECT>              The project's key prefix; needed when there is more than one
+      --priority <PRIORITY>            0 (highest) to 4
+      --mode <MODE>                    The work mode's code (`task.default_work_mode` when left out)
+      --workspace <WORKSPACES>         A workspace the task touches (repeat for more); the planner picks when left out
+      --after <DEPENDS_ON>             A task this one waits for (repeat for more)
+      --plan-approval <PLAN_APPROVAL>  Plan approval for this task: always or never (the work mode and policy decide when left out) [possible values: always, never]
+  -h, --help                           Print help

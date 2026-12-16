@@ -83,6 +83,9 @@ impl TakoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.new_task.is_some() {
+            return self.new_task_key(ks, cx);
+        }
         if self.palette.is_some() {
             return self.palette_key(ks, window, cx);
         }

@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use serde_json::Value;
 use tako_client::launch::Launcher;
@@ -20,12 +21,13 @@ use tako_client::{Client, ClientError};
 use tako_proto::methods::{ActivityFilter, Subscribe, SubscribeParams, topics};
 use tako_proto::setup::{
     Counts, DashboardCounts, DashboardSummary, ListParams, SettingGet, SettingGetParams, SetupList,
+    TaskCreate, TaskCreateParams,
 };
 
 use crate::components::badge::status_label;
 use crate::keys::bindings::Binding;
 use crate::store::{
-    Finder, Found, Look, ProjectInfo, Update, affects_counts, affects_finder, affects_keys,
+    Finder, Found, Look, Pick, ProjectInfo, Update, affects_counts, affects_finder, affects_keys,
     affects_projects,
 };
 use crate::theme::Choice;
@@ -40,16 +42,37 @@ const BACKOFF_MS: &[u64] = &[0, 250, 500, 1000, 2000];
 /// How often a stopped takod is checked for (started from the CLI, or asked for).
 const STOPPED_POLL: Duration = Duration::from_millis(300);
 
+/// What the window asks takod for through the connection thread.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Request {
+    /// `task.create`, as `tako task new` sends it; answered with [`Update::TaskCreated`].
+    CreateTask(TaskCreateParams),
+}
+
 /// The window side's handle on the connection thread.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub(crate) struct Control {
     start: Arc<AtomicBool>,
+    requests: UnboundedSender<Request>,
 }
 
 impl Control {
     /// Asks the thread to start takod after a manual stop.
     pub(crate) fn start(&self) {
         self.start.store(true, Ordering::SeqCst);
+    }
+
+    /// Sends `request` to takod once connected; false when the thread has gone.
+    pub(crate) fn send(&self, request: Request) -> bool {
+        self.requests.unbounded_send(request).is_ok()
+    }
+
+    /// A control with no thread behind it; its requests arrive on the receiver.
+    #[cfg(test)]
+    pub(crate) fn for_test() -> (Self, futures::channel::mpsc::UnboundedReceiver<Request>) {
+        let (requests, rx) = futures::channel::mpsc::unbounded();
+        let start = Arc::new(AtomicBool::new(false));
+        (Self { start, requests }, rx)
     }
 }
 
@@ -63,15 +86,25 @@ pub(crate) fn spawn(
     launcher: Launcher,
 ) -> std::io::Result<(UnboundedReceiver<Update>, Control)> {
     let (tx, rx) = unbounded();
-    let control = Control::default();
+    let (requests, mut asked) = unbounded();
+    let control = Control {
+        start: Arc::default(),
+        requests,
+    };
     let thread_control = control.clone();
     std::thread::Builder::new()
         .name("tako-connection".into())
-        .spawn(move || run(&paths, &launcher, &tx, &thread_control))?;
+        .spawn(move || run(&paths, &launcher, &tx, &thread_control, &mut asked))?;
     Ok((rx, control))
 }
 
-fn run(paths: &Paths, launcher: &Launcher, tx: &UnboundedSender<Update>, control: &Control) {
+fn run(
+    paths: &Paths,
+    launcher: &Launcher,
+    tx: &UnboundedSender<Update>,
+    control: &Control,
+    asked: &mut UnboundedReceiver<Request>,
+) {
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -90,7 +123,7 @@ fn run(paths: &Paths, launcher: &Launcher, tx: &UnboundedSender<Update>, control
             if tx.unbounded_send(Update::Connecting).is_err() {
                 return;
             }
-            let (was_live, error) = session(paths, launcher, tx).await;
+            let (was_live, error) = session(paths, launcher, tx, asked).await;
             if was_live {
                 failures = 0;
                 // takod writes the marker before it closes its socket, so it is there by now
@@ -141,6 +174,7 @@ async fn session(
     paths: &Paths,
     launcher: &Launcher,
     tx: &UnboundedSender<Update>,
+    asked: &mut UnboundedReceiver<Request>,
 ) -> (bool, String) {
     let (mut client, hello) = match launcher.connect_or_start(paths, CLIENT).await {
         Ok(ok) => ok,
@@ -176,9 +210,22 @@ async fn session(
         return (true, "the window closed".into());
     }
     loop {
-        let event = match client.next_event().await {
-            Ok(e) => e,
-            Err(e) => return (true, e.to_string()),
+        // Reading an event is cancel safe: a socket read that loses the race consumes nothing.
+        let event = tokio::select! {
+            biased;
+            request = asked.next() => {
+                let Some(request) = request else {
+                    return (true, "the window closed".into());
+                };
+                if !answer(&mut client, request, tx).await {
+                    return (true, "the window closed".into());
+                }
+                continue;
+            }
+            event = client.next_event() => match event {
+                Ok(e) => e,
+                Err(e) => return (true, e.to_string()),
+            },
         };
         if changes_look(&event.data) && !send_look(&mut client, tx).await {
             return (true, "the window closed".into());
@@ -208,6 +255,23 @@ async fn session(
             Err(e) => return (true, e.to_string()),
         }
     }
+}
+
+/// Sends `request` and its answer back; false once the window has gone. A refusal or a lost
+/// connection is the answer's error.
+async fn answer(client: &mut Client, request: Request, tx: &UnboundedSender<Update>) -> bool {
+    let update = match request {
+        Request::CreateTask(params) => {
+            let out = client.call::<TaskCreate>(&params).await;
+            Update::TaskCreated(out.map_err(|e| e.to_string()).map(|row| {
+                row.get("key")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned()
+            }))
+        }
+    };
+    tx.unbounded_send(update).is_ok()
 }
 
 /// Reads the theme rows and settings and sends them; false once the window has gone. A read
@@ -272,30 +336,59 @@ async fn read_projects(client: &mut Client) -> Result<Vec<ProjectInfo>, ClientEr
     };
     let projects = client.call::<SetupList>(&list("project")).await?;
     let workspaces = client.call::<SetupList>(&list("workspace")).await?;
-    Ok(project_infos(&projects, &workspaces))
+    let modes = client.call::<SetupList>(&list("work_mode")).await?;
+    Ok(project_infos(&projects, &workspaces, &modes))
 }
 
-/// The switcher's rows: projects not archived, each with its workspace count.
-fn project_infos(projects: &[Value], workspaces: &[Value]) -> Vec<ProjectInfo> {
+/// The switcher's rows: projects not archived, each with its workspace count, its active
+/// workspaces and the work modes it can use (its own rows override global ones by code).
+fn project_infos(projects: &[Value], workspaces: &[Value], modes: &[Value]) -> Vec<ProjectInfo> {
     let text = |v: &Value, k: &str| {
         v.get(k)
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned()
     };
+    let live = |v: &Value| v.get("archived_at").is_none_or(Value::is_null);
+    let pick = |v: &Value, code: &str| Pick {
+        code: text(v, code),
+        name: text(v, "name"),
+    };
     projects
         .iter()
-        .filter(|p| p.get("archived_at").is_none_or(Value::is_null))
+        .filter(|p| live(p))
         .map(|p| {
             let id = text(p, "id");
-            let count = workspaces
+            let own = |v: &&Value| v.get("project_id").and_then(Value::as_str) == Some(id.as_str());
+            let count = workspaces.iter().filter(own).count();
+            let workspace_picks = workspaces
                 .iter()
-                .filter(|w| w.get("project_id").and_then(Value::as_str) == Some(id.as_str()))
-                .count();
+                .filter(own)
+                .filter(|w| {
+                    w.get("status")
+                        .and_then(Value::as_str)
+                        .is_none_or(|s| s == "active")
+                })
+                .map(|w| pick(w, "short_code"))
+                .collect();
+            let mine: Vec<Pick> = modes
+                .iter()
+                .filter(|m| live(m) && own(m))
+                .map(|m| pick(m, "code"))
+                .collect();
+            let global = modes
+                .iter()
+                .filter(|m| live(m) && m.get("project_id").is_none_or(Value::is_null))
+                .map(|m| pick(m, "code"))
+                .filter(|g| mine.iter().all(|o| o.code != g.code));
+            let mut all: Vec<Pick> = global.collect();
+            all.extend(mine);
             ProjectInfo {
                 name: text(p, "name"),
                 key: text(p, "key_prefix"),
                 workspaces: count,
+                workspace_picks,
+                modes: all,
                 id,
             }
         })
@@ -507,23 +600,50 @@ mod tests {
     }
 
     #[test]
-    fn archived_projects_are_left_out_and_workspaces_counted() {
+    fn archived_projects_are_left_out_and_workspaces_and_modes_listed() {
         let projects = [
             json!({"id": "p1", "name": "Shop", "key_prefix": "SHOP", "archived_at": null}),
             json!({"id": "p2", "name": "Old", "key_prefix": "OLD", "archived_at": 5}),
         ];
         let ws = [
-            json!({"project_id": "p1"}),
-            json!({"project_id": "p1"}),
+            json!({"project_id": "p1", "short_code": "be", "name": "Backend", "status": "active"}),
+            json!({"project_id": "p1", "short_code": "fe", "name": "Frontend"}),
+            json!({"project_id": "p1", "short_code": "old", "name": "Old", "status": "archived"}),
             json!({"project_id": "p2"}),
         ];
+        let modes = [
+            json!({"project_id": null, "code": "standard", "name": "Standard"}),
+            json!({"project_id": null, "code": "tdd", "name": "TDD"}),
+            json!({"project_id": null, "code": "gone", "name": "Gone", "archived_at": 3}),
+            json!({"project_id": "p1", "code": "standard", "name": "Shop standard"}),
+        ];
         assert_eq!(
-            project_infos(&projects, &ws),
+            project_infos(&projects, &ws, &modes),
             vec![ProjectInfo {
                 id: "p1".into(),
                 name: "Shop".into(),
                 key: "SHOP".into(),
-                workspaces: 2
+                workspaces: 3,
+                workspace_picks: vec![
+                    Pick {
+                        code: "be".into(),
+                        name: "Backend".into()
+                    },
+                    Pick {
+                        code: "fe".into(),
+                        name: "Frontend".into()
+                    }
+                ],
+                modes: vec![
+                    Pick {
+                        code: "tdd".into(),
+                        name: "TDD".into()
+                    },
+                    Pick {
+                        code: "standard".into(),
+                        name: "Shop standard".into()
+                    }
+                ],
             }]
         );
     }
@@ -596,6 +716,7 @@ mod tests {
                     project: Some(project_id.into()),
                     goal: "Export orders as CSV".into(),
                     priority: None,
+                    ..TaskCreateParams::default()
                 })
                 .await
                 .unwrap();

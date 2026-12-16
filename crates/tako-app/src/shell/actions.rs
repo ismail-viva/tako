@@ -81,6 +81,8 @@ actions!(
         OpenTask,
         /// Shows only active tasks, or every task again (A).
         ToggleActiveOnly,
+        /// ⌘N: the New task overlay, from anywhere.
+        NewTask,
     ]
 );
 
@@ -132,6 +134,7 @@ pub(crate) fn menus() -> Vec<Menu> {
             MenuItem::action("Quit Tako", Quit),
         ]),
         Menu::new("File").items([
+            MenuItem::action("New Task…", NewTask),
             MenuItem::action("Switch Project…", SwitchProject),
             MenuItem::separator(),
             MenuItem::action("Close Window", CloseWindow),

@@ -11,7 +11,7 @@
 //!    passes `max_concurrent_sessions`; a lead (the lead role default, else the most senior
 //!    assigned agent); and every unassigned work item an assignment of the matching role. With
 //!    `auto_assign` off, or when nobody fits, the task waits for you (`task.waiting_for_assignment`).
-//! 3. Plan approval (the work mode's `plan_approval`, else `automation.plan_approval`): Tako
+//! 3. Plan approval (the task's `plan_approval`, else its work mode's, else `automation.plan_approval`): Tako
 //!    opens a plan approval unless the planner submitted one. Approved starts the task, changes
 //!    requested plans it again, rejected cancels it.
 //! 4. Start: the task branch and worktrees (step 3.6), `in_progress`, then one session per open
@@ -374,8 +374,12 @@ fn planning_session(conn: &Connection, t: &Planned) -> Result<Option<NewSession>
     }))
 }
 
-/// Whether the task's plan needs your approval: its work mode says, else the policy.
+/// Whether the task's plan needs your approval: the task says, else its work mode, else the
+/// policy.
 fn needs_plan_approval(conn: &Connection, task: &Task) -> Result<bool> {
+    if let Some(on) = task.plan_approval {
+        return Ok(on);
+    }
     let mode = repo::get::<WorkMode>(conn, task.work_mode_id)?
         .ok_or_else(|| anyhow!("no work mode {}", task.work_mode_id))?;
     Ok(match mode.data.plan_approval {

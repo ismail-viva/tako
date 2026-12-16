@@ -239,6 +239,7 @@ fn task_data(project_id: ProjectId, mode: WorkModeId, key: TaskKey) -> Task {
         due_at: None,
         started_at: None,
         completed_at: None,
+        plan_approval: None,
     }
 }
 
@@ -523,8 +524,8 @@ fn activity_entry(seq: i64) -> ActivityLog {
 fn all_29_tables_exist_strict_with_their_triggers() {
     let db = db();
     let c = &db.conn;
-    assert_eq!(migrate::latest_version(), 3);
-    assert_eq!(migrate::current_version(c).unwrap(), 3);
+    assert_eq!(migrate::latest_version(), 4);
+    assert_eq!(migrate::current_version(c).unwrap(), 4);
     let mut stmt = c
         .prepare(
             "SELECT name FROM pragma_table_list \
@@ -1313,7 +1314,12 @@ fn a_version_2_database_upgrades() {
             tx.pragma_update(None, "user_version", m.version).unwrap();
             tx.commit().unwrap();
         }
+        // Today's fixture writes columns later versions added; lend them for the rows.
+        conn.execute_batch("ALTER TABLE task ADD COLUMN plan_approval INTEGER")
+            .unwrap();
         let w = work(&conn);
+        conn.execute_batch("ALTER TABLE task DROP COLUMN plan_approval")
+            .unwrap();
         conn.execute(
             "INSERT INTO task_note (id, task_id, kind, body) VALUES (?1, ?2, 'decision', 'x')",
             [new_id!(TaskNoteId).to_string(), w.task.to_string()],
@@ -1321,7 +1327,7 @@ fn a_version_2_database_upgrades() {
         .unwrap();
     }
     let conn = tako_db::open(&path).unwrap();
-    assert_eq!(migrate::current_version(&conn).unwrap(), 3);
+    assert_eq!(migrate::current_version(&conn).unwrap(), 4);
     let notes = repo::list::<TaskNote>(&conn).unwrap();
     assert_eq!(notes.len(), 1);
     assert_eq!(notes[0].data.session_id, None);

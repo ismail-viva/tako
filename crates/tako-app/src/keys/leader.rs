@@ -104,10 +104,7 @@ mod tests {
             root.iter()
                 .any(|h| h.key == "k" && h.label == "Open the command palette")
         );
-        assert!(
-            !root.iter().any(|h| h.key == "n"),
-            "task.new isn't built yet"
-        );
+        assert!(root.iter().any(|h| h.key == "n" && h.label == "New task"));
 
         assert_eq!(step(&map, "global", &[], "g"), Step::More);
         let g = vec!["g".to_owned()];

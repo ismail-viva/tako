@@ -227,6 +227,8 @@ pub(crate) struct TakoApp {
     pub(crate) palette: Option<PaletteState>,
     /// The keys pressed since the leader, while the which-key panel is open.
     pub(crate) leader: Option<Vec<String>>,
+    /// The New task overlay, while open.
+    pub(crate) new_task: Option<crate::new_task::model::NewTaskForm>,
     /// The Dashboard's selected task row.
     pub(crate) dash_sel: usize,
     /// The Dashboard shows only active tasks (A).
@@ -245,6 +247,10 @@ impl TakoApp {
         let pump = cx.spawn_in(window, async move |this, cx| {
             while let Some(update) = updates.next().await {
                 let alive = this.update_in(cx, |app, window, cx| {
+                    if let Update::TaskCreated(result) = update {
+                        app.task_created(result, cx);
+                        return;
+                    }
                     let look = matches!(update, Update::Look(_));
                     let keys = matches!(update, Update::Keys { .. });
                     if app.store.apply(update) {
@@ -330,6 +336,7 @@ impl TakoApp {
             keymap,
             palette: None,
             leader: None,
+            new_task: None,
             dash_sel: 0,
             active_only: false,
             _keys: keys,

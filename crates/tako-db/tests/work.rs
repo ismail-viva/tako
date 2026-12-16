@@ -245,6 +245,7 @@ fn task_data(project_id: ProjectId, mode: WorkModeId, key: TaskKey) -> Task {
         due_at: None,
         started_at: None,
         completed_at: None,
+        plan_approval: None,
     }
 }
 

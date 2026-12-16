@@ -208,6 +208,7 @@ pub(crate) mod tests {
             due_at: None,
             started_at: None,
             completed_at: None,
+            plan_approval: None,
         })
         .unwrap();
         Fx {

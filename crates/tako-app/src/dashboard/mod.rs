@@ -563,6 +563,7 @@ mod tests {
             name: "Shop".into(),
             key: "SHOP".into(),
             workspaces: 2,
+            ..ProjectInfo::default()
         }]));
         cx.run_until_parked();
         view.read_with(cx, |app, _| assert!(app.dashboard_model().is_none()));

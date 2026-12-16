@@ -8,7 +8,7 @@ use serde_json::Value;
 use crate::shell::actions::{
     About, CloseWindow, CycleSidePanel, CycleSidebar, GoActivity, GoAgents, GoDashboard,
     GoNeedsYou, GoProjects, GoSessions, GoSettings, GoTasks, GoUsage, Hide, HideOthers, ListNext,
-    ListPrev, Minimize, OpenLeader, OpenPalette, OpenTask, Quit, ShowAll, StartDaemon,
+    ListPrev, Minimize, NewTask, OpenLeader, OpenPalette, OpenTask, Quit, ShowAll, StartDaemon,
     SwitchProject, ToggleActiveOnly, Zoom,
 };
 use crate::shell::nav::Destination;
@@ -134,6 +134,7 @@ pub(crate) const COMMANDS: &[Command] = &[
     go("settings", "Settings", Destination::Settings, || {
         Box::new(GoSettings)
     }),
+    cmd("task.new", "New task", "Tasks", || Box::new(NewTask)),
     cmd(
         "palette.open",
         "Open the command palette",
@@ -233,7 +234,7 @@ mod tests {
             Some("nav.go:tasks")
         );
         assert!(find("nav.go", None).is_none());
-        assert!(find("task.new", None).is_none(), "not built yet");
+        assert_eq!(find("task.new", None).map(|c| c.title), Some("New task"));
         assert_eq!(
             find("list.next", None).map(|c| c.context),
             Some("dashboard")

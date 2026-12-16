@@ -2,19 +2,19 @@
 
 Plan: docs/PLAN.md  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
 
-Overall: 38 of 57 steps (67%) · Phase 7: App screens, 1 of 10 done
+Overall: 39 of 57 steps (68%) · Phase 7: App screens, 2 of 10 done
 
 ## Current
 
-Step: 7.2 New task overlay [UI stack]
+Step: 7.3 Tasks board and list [UI stack]
 Status: not started
 Branch: main (Ismail: push everything to main)
 
-Resume note: 7.1 done. tako-app/src/dashboard/: model.rs (pure view model from takod's Summary for the current project: four cards, task groups Needs you / In progress / Queued / Done this week, side panel rows; tested) and mod.rs (the view as TakoApp methods, keys j/k/arrows, Enter, A, click and double-click; side panel full and icons). takod has a read-only `dashboard.summary` RPC (tako-daemon/src/commands/dashboard.rs, one transaction: open tasks plus done in the last 7 days, pending approvals, open sessions, newest 12 activity entries, slots per project); the app re-reads it on every event (connection.rs). Screen key contexts: Destination::key_context() sets the root's context ("TakoApp dashboard"); registry `on(context, ...)` adds screen commands, and the palette shows global commands plus the current screen's. Add each new screen the same way.
+Resume note: 7.2 done. tako-app/src/new_task/: model.rs (the pure form: fields, Tab order, choices, validation into TaskCreateParams; tested) and mod.rs (the overlay as TakoApp methods: open_new_task, new_task_key, submit_new_task, task_created, new_task_view; it takes every key first in keys::intercept while open). `task.new` opens it: Space n in the default vim preset, ⌘N in the mac preset (seeded bindings), File > New Task. The window sends requests to takod through connection::Request on Control (new channel into the connection thread); answers come back as Update::TaskCreated. task.create now takes work_mode, workspaces, depends_on and plan_approval (CLI flags --mode, --workspace, --after, --plan-approval), handled in tako-daemon orchestrator/intake.rs; task.plan_approval is a new nullable column (migration 0004).
 
-Next action: run step 7.2 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Prompt:
+Next action: run step 7.3 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Prompt:
 
-> Tako step 7.2 New task overlay [UI stack]. Read CLAUDE.md, PROGRESS.md and step 7.2 in the plan, and open the New task overlay artboard in the Tako Mac app design (search Main.dc.html for what you need instead of reading it whole). Build the overlay in crates/tako-app with the 6.2 kit (sheet, inputs, segmented, toggle): goal, project, workspaces, work mode, priority, dependencies and the plan approval override; ⌘N from anywhere (register task.new in keys/registry.rs so it reaches the palette and the leader); it submits through the same intake RPC as the CLI. Done when a task made here goes through intake exactly like the CLI. Tests: form validation tests and a UI test. Gate: `cargo xtask ci`, push to main once, then wait until that commit's main CI run finishes green on Linux, Windows and macOS before reporting. Update PROGRESS.md, report in about 10 lines. Work quickly at medium effort; read only what the step needs.
+> Tako step 7.3 Tasks board and list [UI stack]. Read CLAUDE.md, PROGRESS.md and step 7.3 in the plan, and open the Tasks board and Tasks list artboards in the Tako Mac app design (search Main.dc.html for what you need instead of reading it whole). Build both views in crates/tako-app with the 6.2 kit: columns by status, a list with sort and filters (project, priority, agent, mode), drag to reorder the queue and change priority, quick actions by key (register them in keys/registry.rs under the task_list context so they reach the palette and the leader). Read tasks through a takod query (the dashboard.summary pattern) and change queue order and priority through takod commands, never the DB. Done when 500 tasks scroll at 60 fps and a drag reorders the real queue. Tests: filter and sort tests; a performance check with seeded data. Gate: `cargo xtask ci`, push to main once, then wait until that commit's main CI run finishes green on Linux, Windows and macOS before reporting. Update PROGRESS.md, report in about 10 lines. Work quickly at medium effort; read only what the step needs.
 
 ## Log
 
@@ -23,6 +23,10 @@ Next action: run step 7.2 when Ismail says so. Sessions follow Ismail's rule (CL
 Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
+
+### 7.2 New task overlay - 2026-12-16 - see the step report for the commit - tag not pushed (see Open questions)
+Verified: full `cargo xtask ci` locally (461 tests). New tests: takod's task.create takes the mode, workspaces (rows made with their base commit), dependencies and plan approval, and refuses an unknown mode or task key; the plan approval override wins over the work mode and policy; form model tests (goal needed, every field reaches the parameters, bad fields named, switching project clears its picks, task keys); GPUI UI test (Space n opens it, an empty goal is refused, keys fill every field, ⌘⏎ sends exactly the CLI's task.create, a refusal shows and keeps the form, success closes it with a toast, Esc closes); CLI help snapshot and the v2 upgrade test updated for the new column.
+Notes: The app and `tako task new` send the same task.create, so a task made in either goes through intake the same way. The goal and dependency fields take typed keys only (no clipboard, IME or selection, like the palette); dependencies are typed task keys, not an @ picker. Workspaces picked here become task workspaces at once, with the base commit read when the task is made.
 
 ### 7.1 Dashboard - 2026-12-15 - see the step report for the commit - tag not pushed (see Open questions)
 Verified: full `cargo xtask ci` locally (454 tests). New tests: takod's summary lists what the dashboard shows and agrees with dashboard.counts; activity names the actor and task (newest 12); view-model tests for grouping, card numbers and sub-lines per project, side panel rows, activity wording; GPUI UI test (summary drawn, j/k move and stop at the ends, A filters to active, Enter opens, j off the Dashboard does nothing); the real-daemon test now checks takod sends the summary. Checked by eye under Xvfb with seeded tasks (dark theme).
@@ -211,6 +215,7 @@ Notes: 13 empty crates plus xtask; binaries are takod (tako-daemon), tako (tako-
 
 - 2026-12-13 (2.2): deny.toml allows 0BSD (no conditions at all); it arrives with interprocess (doctest-file, recvmsg).
 - 2026-12-13 (2.2): A same-user process can connect as `Caller::User` (same-uid processes can't be told apart over the socket). Privileged methods added later must not rely on `Caller` alone to keep agents out; the token check runs only at hello, so later steps may drop agent connections when their session closes.
+- 2026-12-16 (7.2): The data model has no per-task plan approval, but the plan's 7.2 scope asks for an override. task.plan_approval is a new nullable column (migration 0004): null follows the work mode and automation.plan_approval, 1 always asks, 0 never asks. task.create also takes work_mode, workspaces and depends_on, so the app and the CLI share one intake call.
 
 ## Open questions
 

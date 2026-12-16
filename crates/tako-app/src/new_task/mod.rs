@@ -1,0 +1,611 @@
+//! The New task overlay (⌘N or Space n, from anywhere): the goal, then project, workspaces,
+//! work mode, priority, dependencies and the plan approval override. ⌘⏎ sends it to takod's
+//! `task.create`, the call `tako task new` makes, so the task goes through intake the same way.
+//!
+//! Keys stay in the overlay while it's open: typing fills the goal or the dependency field,
+//! Tab and Shift-Tab move between fields, ← and → (or h and l) change a choice, Space toggles a
+//! workspace, 0 to 4 set the priority, Esc closes.
+
+pub(crate) mod model;
+
+use std::sync::Arc;
+
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
+    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, Keystroke,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+};
+
+use self::model::{Field, NewTaskForm, PlanApproval};
+use crate::app::TakoApp;
+use crate::components::button::{Button, ButtonKind};
+use crate::components::hsla;
+use crate::components::segmented::Segmented;
+use crate::components::sheet::Sheet;
+use crate::connection::Request;
+use crate::shell::actions::key;
+use crate::store::Link;
+use crate::theme::Theme;
+
+impl TakoApp {
+    /// Opens the overlay on the project on show (does nothing while it's open).
+    pub(crate) fn open_new_task(&mut self, cx: &mut Context<Self>) {
+        if self.new_task.is_some() {
+            return;
+        }
+        self.palette = None;
+        self.leader = None;
+        self.switcher_open = false;
+        let current = self.current_project().map(|p| p.id.clone());
+        self.new_task = Some(NewTaskForm::new(
+            self.store.projects.clone(),
+            current.as_deref(),
+        ));
+        cx.notify();
+    }
+
+    /// Closes the overlay unless it's waiting for takod.
+    pub(crate) fn close_new_task(&mut self, cx: &mut Context<Self>) {
+        if self.new_task.as_ref().is_some_and(|f| !f.submitting) {
+            self.new_task = None;
+            cx.notify();
+        }
+    }
+
+    /// The task keys the dependency field accepts: those the app knows of.
+    fn known_task_keys(&self) -> Vec<String> {
+        self.store
+            .finder
+            .tasks
+            .iter()
+            .filter_map(|t| t.label.split_whitespace().next())
+            .map(str::to_uppercase)
+            .collect()
+    }
+
+    /// Validates the form and sends it to takod.
+    pub(crate) fn submit_new_task(&mut self, cx: &mut Context<Self>) {
+        let known = self.known_task_keys();
+        let live = matches!(self.store.link, Link::Live { .. });
+        let Some(form) = self.new_task.as_mut() else {
+            return;
+        };
+        if form.submitting {
+            return;
+        }
+        match form.validate(&known) {
+            Err(e) => {
+                form.focus = e.field;
+                form.error = Some(e);
+            }
+            Ok(params) => {
+                let sent = live
+                    && self
+                        .control
+                        .as_ref()
+                        .is_some_and(|c| c.send(Request::CreateTask(params)));
+                if sent {
+                    form.submitting = true;
+                    form.error = None;
+                } else {
+                    form.error = Some(model::Invalid {
+                        field: form.focus,
+                        message: "takod isn't connected; try again once it is.".into(),
+                    });
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// takod's answer to the form: closes it with a toast, or shows why it was refused.
+    pub(crate) fn task_created(&mut self, result: Result<String, String>, cx: &mut Context<Self>) {
+        let Some(form) = self.new_task.as_mut() else {
+            return;
+        };
+        form.submitting = false;
+        match result {
+            Ok(key) => {
+                self.new_task = None;
+                self.toast(
+                    format!("{key} created · the planner writes its title, scope and criteria"),
+                    cx,
+                );
+            }
+            Err(message) => {
+                form.error = Some(model::Invalid {
+                    field: form.focus,
+                    message,
+                });
+            }
+        }
+        cx.notify();
+    }
+
+    /// A keystroke while the overlay is open; true when it was used (nearly all are, so the
+    /// screen behind doesn't react).
+    pub(crate) fn new_task_key(&mut self, ks: &Keystroke, cx: &mut Context<Self>) -> bool {
+        let m = ks.modifiers;
+        let command = m.platform || m.control;
+        let k = ks.key.as_str();
+        if command && k == "enter" {
+            self.submit_new_task(cx);
+            return true;
+        }
+        if k == "escape" {
+            self.close_new_task(cx);
+            return true;
+        }
+        let Some(form) = self.new_task.as_mut() else {
+            return false;
+        };
+        if command || m.alt {
+            // Quit and close-window go on to their bindings; other shortcuts wait.
+            return matches!(k, "q" | "w");
+        }
+        if form.submitting {
+            return true;
+        }
+        let typed = ks
+            .key_char
+            .as_deref()
+            .filter(|c| !c.is_empty() && !c.chars().any(char::is_control));
+        match (k, form.focus) {
+            ("tab", _) => form.tab(m.shift),
+            ("backspace", _) => form.backspace(),
+            ("enter", Field::Goal) => form.type_text("\n"),
+            ("space" | "enter", Field::Workspaces) => form.toggle_workspace(),
+            ("left" | "h", f) if !f.takes_text() => form.step(-1),
+            ("right" | "l", f) if !f.takes_text() => form.step(1),
+            (_, Field::Priority) if typed.is_some_and(|c| ("0"..="4").contains(&c)) => {
+                form.priority = typed.and_then(|c| c.parse().ok()).unwrap_or(2);
+            }
+            ("space", f) if f.takes_text() => form.type_text(" "),
+            (_, f) if f.takes_text() => {
+                if let Some(c) = typed {
+                    form.type_text(c);
+                }
+            }
+            _ => {}
+        }
+        cx.notify();
+        true
+    }
+
+    /// The overlay, while open.
+    pub(crate) fn new_task_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let form = self.new_task.as_ref()?;
+        let t = &self.theme;
+        let this = cx.entity().downgrade();
+        let edit = move |f: Box<dyn Fn(&mut NewTaskForm)>| {
+            let this = this.clone();
+            move |_: &gpui::ClickEvent, _: &mut gpui::Window, cx: &mut gpui::App| {
+                let _gone = this.update(cx, |app, cx| {
+                    if let Some(form) = app.new_task.as_mut()
+                        && !form.submitting
+                    {
+                        f(form);
+                        cx.notify();
+                    }
+                });
+            }
+        };
+        let project = form.project().map_or("no project", |p| p.name.as_str());
+        let mut grid = div()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .py(px(4.0))
+            .text_size(px(12.5));
+        for field in form.fields() {
+            let control: AnyElement = match field {
+                Field::Goal => continue,
+                Field::Project => chips(
+                    t,
+                    form.projects.iter().enumerate().map(|(i, p)| {
+                        let pick = edit(Box::new(move |f: &mut NewTaskForm| f.pick_project(i)));
+                        (p.name.clone().into(), i == form.project, false, pick)
+                    }),
+                ),
+                Field::Workspaces => {
+                    let auto = std::iter::once({
+                        let pick = edit(Box::new(|f: &mut NewTaskForm| {
+                            f.ws_cursor = 0;
+                            f.toggle_workspace();
+                        }));
+                        (
+                            SharedString::from("Let the planner choose"),
+                            form.workspaces.is_empty(),
+                            form.focus == field && form.ws_cursor == 0,
+                            pick,
+                        )
+                    });
+                    let picks = form.workspace_picks().iter().enumerate().map(|(i, w)| {
+                        let pick = edit(Box::new(move |f: &mut NewTaskForm| {
+                            f.ws_cursor = i + 1;
+                            f.toggle_workspace();
+                        }));
+                        (
+                            format!("{} · {}", w.code, w.name).into(),
+                            form.workspaces.contains(&w.code),
+                            form.focus == field && form.ws_cursor == i + 1,
+                            pick,
+                        )
+                    });
+                    chips(t, auto.chain(picks))
+                }
+                Field::Mode => {
+                    let names: Vec<(Option<String>, String)> =
+                        std::iter::once((None, "Default".to_owned()))
+                            .chain(
+                                form.project()
+                                    .into_iter()
+                                    .flat_map(|p| p.modes.iter())
+                                    .map(|m| (Some(m.code.clone()), m.name.clone())),
+                            )
+                            .collect();
+                    chips(
+                        t,
+                        names.into_iter().map(|(code, name)| {
+                            let on = code == form.mode;
+                            let pick = edit(Box::new(move |f: &mut NewTaskForm| {
+                                f.pick_mode(code.clone());
+                            }));
+                            (name.into(), on, false, pick)
+                        }),
+                    )
+                }
+                Field::Priority => {
+                    let this = cx.entity().downgrade();
+                    Segmented::new(
+                        t,
+                        "new-task-priority",
+                        ["P0", "P1", "P2", "P3", "P4"],
+                        usize::from(form.priority),
+                    )
+                    .on_select(move |i, _, cx| {
+                        let _gone = this.update(cx, |app, cx| {
+                            if let Some(f) = app.new_task.as_mut() {
+                                f.priority = u8::try_from(i).unwrap_or(2);
+                                cx.notify();
+                            }
+                        });
+                    })
+                    .into_any_element()
+                }
+                Field::DependsOn => text_box(
+                    t,
+                    &form.depends_on,
+                    "None · type task keys, like SHOP-12",
+                    form.focus == field,
+                    false,
+                ),
+                Field::PlanApproval => {
+                    let this = cx.entity().downgrade();
+                    let at = PlanApproval::ALL
+                        .iter()
+                        .position(|p| *p == form.plan)
+                        .unwrap_or(0);
+                    Segmented::new(
+                        t,
+                        "new-task-plan",
+                        PlanApproval::ALL.map(PlanApproval::label),
+                        at,
+                    )
+                    .on_select(move |i, _, cx| {
+                        let _gone = this.update(cx, |app, cx| {
+                            if let Some(f) = app.new_task.as_mut() {
+                                f.plan = PlanApproval::ALL[i.min(2)];
+                                cx.notify();
+                            }
+                        });
+                    })
+                    .into_any_element()
+                }
+            };
+            grid = grid.child(row(t, field, form.focus == field, control));
+        }
+        let error = form.error.as_ref().map(|e| {
+            div()
+                .text_size(px(12.0))
+                .text_color(hsla(t.c.red))
+                .child(format!("{}: {}", e.field.label(), e.message))
+        });
+        let this = cx.entity().downgrade();
+        let cancel = {
+            let this = this.clone();
+            move |_: &gpui::ClickEvent, _: &mut gpui::Window, cx: &mut gpui::App| {
+                let _gone = this.update(cx, |app, cx| app.close_new_task(cx));
+            }
+        };
+        let create = move |_: &gpui::ClickEvent, _: &mut gpui::Window, cx: &mut gpui::App| {
+            let _gone = this.update(cx, |app, cx| app.submit_new_task(cx));
+        };
+        let sheet = Sheet::new(t, format!("New task in {project}"))
+            .width(680.0)
+            .on_dismiss(cancel.clone())
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .text_color(hsla(t.c.fg2))
+                    .child("The planner writes the title, scope and criteria"),
+            )
+            .child(text_box(
+                t,
+                &form.goal,
+                "Describe the goal. For example: Add CSV export to the reports page",
+                form.focus == Field::Goal,
+                true,
+            ))
+            .child(grid)
+            .children(error)
+            .footer(
+                div()
+                    .flex_1()
+                    .text_size(px(12.0))
+                    .text_color(hsla(t.c.fg2))
+                    .child("Next: intake → plan → build → QA → you approve"),
+            )
+            .footer(
+                Button::new(t, "new-task-cancel", "Cancel")
+                    .kind(ButtonKind::Secondary)
+                    .shortcut("esc")
+                    .on_click(cancel),
+            )
+            .footer(
+                Button::new(
+                    t,
+                    "new-task-create",
+                    if form.submitting {
+                        "Creating…"
+                    } else {
+                        "Create task"
+                    },
+                )
+                .kind(ButtonKind::Primary)
+                .disabled(form.submitting)
+                .shortcut(key("⌘⏎", "Ctrl+⏎"))
+                .on_click(create),
+            );
+        Some(
+            div()
+                .id("new-task")
+                .absolute()
+                .inset_0()
+                .child(sheet)
+                .into_any_element(),
+        )
+    }
+}
+
+type OnPick = Box<dyn Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static>;
+
+/// A label column and its control; the focused row's label is in the accent colour.
+fn row(t: &Arc<Theme>, field: Field, focused: bool, control: AnyElement) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .child(
+            div()
+                .w(px(110.0))
+                .flex_none()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(hsla(if focused { t.c.accent_fg } else { t.c.fg2 }))
+                .child(field.label()),
+        )
+        .child(div().flex_1().min_w_0().child(control))
+}
+
+/// Chips: (label, chosen, highlighted by the keys, on click).
+fn chips(
+    t: &Arc<Theme>,
+    items: impl Iterator<
+        Item = (
+            SharedString,
+            bool,
+            bool,
+            impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+        ),
+    >,
+) -> AnyElement {
+    let c = &t.c;
+    let mut out = div().flex().flex_row().flex_wrap().gap(px(6.0));
+    for (i, (label, on, cursor, pick)) in items.enumerate() {
+        let pick: OnPick = Box::new(pick);
+        out = out.child(
+            div()
+                .id(i)
+                .px(px(9.0))
+                .py(px(3.0))
+                .rounded(px(t.radii.chip))
+                .border_1()
+                .border_color(hsla(if cursor {
+                    c.accent_ring
+                } else if on {
+                    c.accent
+                } else {
+                    c.line2
+                }))
+                .bg(hsla(if on { c.accent_soft } else { c.content }))
+                .text_color(hsla(if on { c.accent_fg } else { c.fg2 }))
+                .hover(|s| s.text_color(hsla(c.fg)))
+                .cursor_pointer()
+                .on_click(pick)
+                .child(label),
+        );
+    }
+    out.into_any_element()
+}
+
+/// A text box drawn from `text` (the overlay takes the keys itself): a caret while `focused`,
+/// the placeholder while empty, several lines when `multi`.
+fn text_box(
+    t: &Arc<Theme>,
+    text: &str,
+    placeholder: &'static str,
+    focused: bool,
+    multi: bool,
+) -> AnyElement {
+    let c = &t.c;
+    let caret = || div().w(px(1.5)).h(px(15.0)).bg(hsla(c.accent_fg));
+    let mut body = div().flex().flex_col().w_full();
+    if text.is_empty() {
+        body = body.child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .when(focused, |d| d.child(caret()))
+                .child(div().text_color(hsla(c.fg3)).child(placeholder)),
+        );
+    } else {
+        let lines: Vec<&str> = text.split('\n').collect();
+        let last = lines.len() - 1;
+        for (i, line) in lines.into_iter().enumerate() {
+            body = body.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .min_h(px(20.0))
+                    .child(line.to_owned())
+                    .when(focused && i == last, |d| d.child(caret())),
+            );
+        }
+    }
+    div()
+        .w_full()
+        .when(multi, |d| d.min_h(px(96.0)).text_size(px(14.0)))
+        .px(px(12.0))
+        .py(px(if multi { 10.0 } else { 5.0 }))
+        .rounded(px(t.radii.input))
+        .bg(hsla(c.content))
+        .border_1()
+        .border_color(hsla(if focused { c.accent_ring } else { c.line2 }))
+        .child(body)
+        .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use futures::channel::mpsc::unbounded;
+    use gpui::TestAppContext;
+    use tako_proto::setup::TaskCreateParams;
+
+    use super::*;
+    use crate::connection::Control;
+    use crate::keys::bindings::platform_keys;
+    use crate::store::{Finder, Found, Pick, ProjectInfo, Update};
+
+    fn shop() -> ProjectInfo {
+        ProjectInfo {
+            id: "p1".into(),
+            name: "Shop".into(),
+            key: "SHOP".into(),
+            workspaces: 2,
+            workspace_picks: vec![
+                Pick {
+                    code: "be".into(),
+                    name: "Backend".into(),
+                },
+                Pick {
+                    code: "fe".into(),
+                    name: "Frontend".into(),
+                },
+            ],
+            modes: vec![Pick {
+                code: "tdd".into(),
+                name: "Test first".into(),
+            }],
+        }
+    }
+
+    /// Space n (the default preset; ⌘N in the mac one) opens the overlay; the keys fill it in; ⌘⏎ sends `task.create` with
+    /// every field, and takod's answer closes it with a toast. A refusal keeps it open.
+    #[gpui::test]
+    fn the_overlay_sends_the_task_to_intake(cx: &mut TestAppContext) {
+        let (tx, rx) = unbounded();
+        let (control, mut asked) = Control::for_test();
+        let (view, cx) = cx.add_window_view(move |window, cx| {
+            let mut app = TakoApp::new(rx, None, window, cx);
+            app.control = Some(control);
+            app
+        });
+        tx.unbounded_send(Update::Connected {
+            daemon_version: "0.1.0".into(),
+            counts: tako_proto::setup::Counts::default(),
+        })
+        .unwrap();
+        tx.unbounded_send(Update::Projects(vec![shop()])).unwrap();
+        tx.unbounded_send(Update::Finder(Finder {
+            tasks: vec![Found {
+                label: "SHOP-42 Add CSV export".into(),
+                hint: "Done".into(),
+            }],
+            ..Finder::default()
+        }))
+        .unwrap();
+        cx.run_until_parked();
+
+        cx.simulate_keystrokes("space n");
+        view.read_with(cx, |app, _| assert!(app.new_task.is_some()));
+        // An empty goal is refused and named.
+        cx.simulate_keystrokes(&platform_keys("cmd-enter"));
+        view.read_with(cx, |app, _| {
+            let form = app.new_task.as_ref().unwrap();
+            assert_eq!(form.error.as_ref().map(|e| e.field), Some(Field::Goal));
+        });
+        // Goal, then the backend workspace, the tdd mode, P1, a dependency, Always.
+        cx.simulate_keystrokes("E x p o r t space C S V");
+        cx.simulate_keystrokes("tab right space tab right tab 1 tab s h o p - 4 2 tab right");
+        cx.simulate_keystrokes(&platform_keys("cmd-enter"));
+        let sent = asked.try_recv().unwrap();
+        assert_eq!(
+            sent,
+            Request::CreateTask(TaskCreateParams {
+                project: Some("SHOP".into()),
+                goal: "Export CSV".into(),
+                priority: Some(1),
+                work_mode: Some("tdd".into()),
+                workspaces: vec!["be".into()],
+                depends_on: vec!["SHOP-42".into()],
+                plan_approval: Some(true),
+            })
+        );
+        view.read_with(cx, |app, _| {
+            assert!(app.new_task.as_ref().is_some_and(|f| f.submitting));
+        });
+        // Esc waits while takod is asked; a refusal shows and keeps the form.
+        cx.simulate_keystrokes("escape");
+        tx.unbounded_send(Update::TaskCreated(Err("no such mode".into())))
+            .unwrap();
+        cx.run_until_parked();
+        view.read_with(cx, |app, _| {
+            let form = app.new_task.as_ref().unwrap();
+            assert!(!form.submitting);
+            assert_eq!(
+                form.error.as_ref().map(|e| e.message.as_str()),
+                Some("no such mode")
+            );
+        });
+        cx.simulate_keystrokes(&platform_keys("cmd-enter"));
+        assert!(asked.try_recv().is_ok());
+        tx.unbounded_send(Update::TaskCreated(Ok("SHOP-43".into())))
+            .unwrap();
+        cx.run_until_parked();
+        view.read_with(cx, |app, _| {
+            assert!(app.new_task.is_none());
+            assert!(
+                app.toast
+                    .as_deref()
+                    .is_some_and(|t| t.starts_with("SHOP-43 created"))
+            );
+        });
+        // Esc closes an open form without sending.
+        cx.simulate_keystrokes("space n");
+        cx.simulate_keystrokes("escape");
+        view.read_with(cx, |app, _| assert!(app.new_task.is_none()));
+        assert!(asked.try_recv().is_err());
+    }
+}

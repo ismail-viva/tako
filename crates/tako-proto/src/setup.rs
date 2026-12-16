@@ -161,6 +161,18 @@ pub struct TaskCreateParams {
     /// 0 (highest) to 4; 2 when left out.
     #[serde(default)]
     pub priority: Option<u8>,
+    /// The work mode's code; `task.default_work_mode` when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_mode: Option<String>,
+    /// Workspaces (short code or name) the task touches; the planner picks when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workspaces: Vec<String>,
+    /// Keys of tasks this one waits for.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub depends_on: Vec<String>,
+    /// Plan approval for this task: on, off, or the work mode and policy when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_approval: Option<bool>,
 }
 
 /// [`DashboardCounts`]'s answer: the live numbers the app's dashboard shows.

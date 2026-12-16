@@ -65,6 +65,8 @@ table_row! {
         started_at: Option<UnixMs>,
         /// When it was done or cancelled.
         completed_at: Option<UnixMs>,
+        /// Plan approval for this task alone; none leaves it to the work mode, then the policy.
+        plan_approval: Option<bool>,
     }
 }
 

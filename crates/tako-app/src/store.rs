@@ -40,8 +40,17 @@ pub(crate) struct Look {
     pub(crate) choice: Choice,
 }
 
+/// A workspace or work mode the New task overlay offers: its code and display name.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Pick {
+    /// What takod is sent (`be`, `tdd`).
+    pub(crate) code: String,
+    /// What the chip says (`Backend`, `TDD`).
+    pub(crate) name: String,
+}
+
 /// A project, as the switcher shows it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct ProjectInfo {
     /// Its id.
     pub(crate) id: String,
@@ -51,6 +60,10 @@ pub(crate) struct ProjectInfo {
     pub(crate) key: String,
     /// How many workspaces it has.
     pub(crate) workspaces: usize,
+    /// Its active workspaces, in takod's order.
+    pub(crate) workspace_picks: Vec<Pick>,
+    /// The work modes it can use: its own rows, then the global ones it doesn't override.
+    pub(crate) modes: Vec<Pick>,
 }
 
 /// What the connection reports.
@@ -82,6 +95,8 @@ pub(crate) enum Update {
     Projects(Vec<ProjectInfo>),
     /// Tasks, sessions and agents for the command palette.
     Finder(Finder),
+    /// The answer to a New task request: the new task's key, or why takod refused it.
+    TaskCreated(Result<String, String>),
     /// The keybinding rows (built-ins first, then yours) and the leader key.
     Keys {
         /// The rows that aren't disabled.
@@ -213,6 +228,8 @@ impl Store {
             Update::Projects(projects) => self.projects = projects,
             Update::Finder(finder) => self.finder = finder,
             Update::Keys { rows, leader } => self.keys = Some((rows, leader)),
+            // The window handles it; nothing here reads it.
+            Update::TaskCreated(_) => {}
         }
         *self != before
     }
@@ -259,7 +276,7 @@ pub(crate) fn affects_keys(entity_type: &str) -> bool {
 /// Whether an activity entry about `entity_type` can change the project list.
 #[must_use]
 pub(crate) fn affects_projects(entity_type: &str) -> bool {
-    matches!(entity_type, "project" | "workspace")
+    matches!(entity_type, "project" | "workspace" | "work_mode")
 }
 
 /// Whether an activity entry about `entity_type` can change [`Counts`], so the connection reads

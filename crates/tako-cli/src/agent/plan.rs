@@ -33,7 +33,8 @@ pub(crate) enum TaskWorkspaceCmd {
     Add(WorkspaceAddArgs),
 }
 
-/// `tako task new "goal" [--project SHOP] [--priority 2]`.
+/// `tako task new "goal" [--project SHOP] [--priority 2] [--mode M] [--workspace WS]... [--after
+/// KEY]... [--plan-approval always|never]`.
 #[derive(Debug, Args)]
 pub(crate) struct NewArgs {
     /// What you want done, in your own words.
@@ -44,6 +45,19 @@ pub(crate) struct NewArgs {
     /// 0 (highest) to 4.
     #[arg(long, value_parser = clap::value_parser!(u8).range(0..=4))]
     pub(crate) priority: Option<u8>,
+    /// The work mode's code (`task.default_work_mode` when left out).
+    #[arg(long)]
+    pub(crate) mode: Option<String>,
+    /// A workspace the task touches (repeat for more); the planner picks when left out.
+    #[arg(long = "workspace")]
+    pub(crate) workspaces: Vec<String>,
+    /// A task this one waits for (repeat for more).
+    #[arg(long = "after")]
+    pub(crate) depends_on: Vec<String>,
+    /// Plan approval for this task: always or never (the work mode and policy decide when left
+    /// out).
+    #[arg(long, value_parser = ["always", "never"])]
+    pub(crate) plan_approval: Option<String>,
 }
 
 /// `tako task update [KEY] ...`; each field takes text or a file.

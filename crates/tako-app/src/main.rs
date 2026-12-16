@@ -14,6 +14,7 @@ mod connection;
 mod dashboard;
 mod gallery;
 mod keys;
+mod new_task;
 mod shell;
 mod store;
 #[allow(

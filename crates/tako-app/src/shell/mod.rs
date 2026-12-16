@@ -24,8 +24,8 @@ use tako_client::paths::Paths;
 use self::actions::{
     About, CloseWindow, CycleSidePanel, CycleSidebar, Dismiss, FocusNext, FocusPrev, GoActivity,
     GoAgents, GoDashboard, GoNeedsYou, GoProjects, GoSessions, GoSettings, GoTasks, GoUsage,
-    ListNext, ListPrev, Minimize, OpenLeader, OpenPalette, OpenTask, StartDaemon, SwitchProject,
-    ToggleActiveOnly, Zoom,
+    ListNext, ListPrev, Minimize, NewTask, OpenLeader, OpenPalette, OpenTask, StartDaemon,
+    SwitchProject, ToggleActiveOnly, Zoom,
 };
 use self::nav::Destination;
 use self::state::PanelMode;
@@ -205,6 +205,7 @@ impl TakoApp {
                 cx.notify();
             }))
             .on_action(cx.listener(|app, _: &OpenPalette, _, cx| app.toggle_palette(cx)))
+            .on_action(cx.listener(|app, _: &NewTask, _, cx| app.open_new_task(cx)))
             .on_action(cx.listener(|app, _: &OpenLeader, _, cx| app.open_leader(cx)))
             .on_action(cx.listener(|app, _: &StartDaemon, _, cx| {
                 if let Some(control) = &app.control {
@@ -245,6 +246,9 @@ impl TakoApp {
         }
         if let Some(palette) = self.palette_view(cx) {
             root = root.child(palette);
+        }
+        if let Some(sheet) = self.new_task_view(cx) {
+            root = root.child(sheet);
         }
         if let Some(text) = self.toast.clone() {
             root = root.child(Toast::new(&t, ToastKind::Info, text).floating());
@@ -470,6 +474,7 @@ mod tests {
             name: name.into(),
             key: name[..3].to_uppercase(),
             workspaces: 1,
+            ..ProjectInfo::default()
         };
         tx.unbounded_send(Update::Projects(vec![
             project("p1", "Shop"),
