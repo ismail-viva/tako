@@ -169,6 +169,7 @@ mod tests {
                 hint: "Lead".into(),
                 ..Found::default()
             }],
+            ..Finder::default()
         };
         let all = items(&Keymap::builtin("vim"), &finder, None);
         let first = |q: &str| filter(all.clone(), q).first().map(|i| i.label.clone());

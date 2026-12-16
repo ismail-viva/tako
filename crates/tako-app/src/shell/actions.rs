@@ -133,6 +133,34 @@ actions!(
         TerminalCopy,
         /// Terminal: paste into the session.
         TerminalPaste,
+        /// Sessions: open or close the selected session's pane (enter).
+        SessionToggle,
+        /// Sessions: show only the selected session (o).
+        SessionOnly,
+        /// Sessions: the next status filter (f).
+        SessionFilter,
+        /// Sessions: the next layout (L).
+        LayoutCycle,
+        /// Sessions: zoom the focused pane or go back to the split (Z).
+        PaneZoom,
+        /// Sessions: move the focused pane earlier (<).
+        PaneEarlier,
+        /// Sessions: move the focused pane later (>).
+        PaneLater,
+        /// Sessions: focus the pane to the left.
+        PaneLeft,
+        /// Sessions: focus the pane below.
+        PaneDown,
+        /// Sessions: focus the pane above.
+        PaneUp,
+        /// Sessions: focus the pane to the right.
+        PaneRight,
+        /// Sessions: stop the focused pane's session (s).
+        StopSession,
+        /// Sessions: resume the focused pane's session (r).
+        ResumeSession,
+        /// Sessions: restart the focused pane's session (R).
+        RestartSession,
     ]
 );
 

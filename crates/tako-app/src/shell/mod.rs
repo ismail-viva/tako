@@ -255,6 +255,8 @@ impl TakoApp {
                     app.needs_move(1, cx);
                 } else if app.on_tasks() {
                     app.tasks_move(1, cx);
+                } else if app.on_terminal() {
+                    app.sessions_move(1, cx);
                 } else {
                     app.dashboard_move(1, cx);
                 }
@@ -264,6 +266,8 @@ impl TakoApp {
                     app.needs_move(-1, cx);
                 } else if app.on_tasks() {
                     app.tasks_move(-1, cx);
+                } else if app.on_terminal() {
+                    app.sessions_move(-1, cx);
                 } else {
                     app.dashboard_move(-1, cx);
                 }
@@ -356,6 +360,7 @@ impl TakoApp {
             .on_action(|_: &Minimize, window, _| window.minimize_window())
             .on_action(|_: &Zoom, window, _| window.zoom_window())
             .on_action(|_: &CloseWindow, window, _| window.remove_window());
+        root = self.session_actions(root, cx);
         if self.shell.sidebar != PanelMode::Hidden {
             root = root.child(self.sidebar(cx));
         }

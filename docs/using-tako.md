@@ -85,24 +85,38 @@ marked SHOP-1 done.
 
 ## Sessions
 
-![A session's terminal](screenshots/sessions-terminal.png)
+![Four sessions side by side](screenshots/sessions-split.png)
 
-Every agent runs in its own terminal. Pick a session in the palette (Ctrl+K, then its name,
-like atlas@SHOP-1) to open its terminal on the Sessions screen (Ctrl+4). You watch it live,
-and nothing you press reaches the agent until you start typing.
+Every agent runs in its own terminal. The Sessions screen (Ctrl+4) lists the sessions by task
+and agent, with their status, at the top. Open several and they share the screen side by side;
+Tako keeps the panes and their layout when you quit and opens them again next time. You watch
+each one live, and nothing you press reaches an agent until you start typing in its pane.
 
 | Key | Does |
 | --- | --- |
-| i | Type into the session (every key goes to the agent) |
+| j, k | Move through the session list (Up and Down on the Mac preset) |
+| Enter | Open the selected session's pane, or close it (Cmd+O on the Mac preset) |
+| o | Show only the selected session |
+| f | Next status filter: All, Running, Needs you, Stopped |
+| L | Next layout: Auto, Columns, Rows, Main |
+| Z | Zoom the focused pane, or go back to the split |
+| Space w h, j, k, l | Move focus to the pane left, below, above or right (Alt+Cmd+arrows on the Mac preset) |
+| <, > | Move the focused pane earlier or later |
+| s, r, R | Stop, resume or restart the focused session |
+| i | Type into the focused session (every key goes to the agent) |
 | Ctrl+Space | Stop typing |
 | w | Switch between watching (read-only) and attached |
 | / | Search the terminal, scrollback included (Enter next, Shift+Enter previous) |
-| x | Detach the pane |
+| x | Detach the focused pane |
 | Ctrl+C, Ctrl+V | Copy the selection, paste into the session (Cmd on a Mac; while typing, Ctrl+C goes to the agent) |
 
-Drag to select and the text is copied when you let go. The mouse wheel scrolls back through
-the output, and Ctrl+click (Cmd+click on a Mac) opens a link. Here the session runs vim, with
-"header" found twice.
+Click a pane to focus it. Drag to select and the text is copied when you let go. The mouse
+wheel scrolls back through the output, and Ctrl+click (Cmd+click on a Mac) opens a link. You
+can also open a session from the palette (Ctrl+K, then its name, like atlas@SHOP-1).
+
+![A session's terminal](screenshots/sessions-terminal.png)
+
+Here one session runs vim, with "header" found twice.
 
 ## Command palette
 

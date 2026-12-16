@@ -6,7 +6,9 @@
 
 #[cfg(test)]
 mod bench;
+pub(crate) mod layout;
 pub(crate) mod model;
+pub(crate) mod sessions;
 
 use std::cell::Cell;
 use std::ops::Range;
@@ -58,6 +60,10 @@ pub(crate) enum TermRequest {
         /// A paste (bracketed when the program asked).
         paste: bool,
     },
+    /// `session.stop`.
+    Stop(String),
+    /// `session.stop`, then `session.attach` (which starts it again).
+    Restart(String),
     /// `session.resize`.
     Resize {
         /// The session.
@@ -67,6 +73,19 @@ pub(crate) enum TermRequest {
         /// Rows.
         rows: u16,
     },
+}
+
+impl TermRequest {
+    /// The session the call is about.
+    #[must_use]
+    pub(crate) fn session(&self) -> &str {
+        match self {
+            Self::Attach(s) | Self::Screen(s) | Self::Stop(s) | Self::Restart(s) => s,
+            Self::Detach { session, .. }
+            | Self::Input { session, .. }
+            | Self::Resize { session, .. } => session,
+        }
+    }
 }
 
 /// What an attach answered.
@@ -111,10 +130,22 @@ pub(crate) enum TermEvent {
         /// The screen; none when nothing was ever saved.
         screen: Option<Box<Screen>>,
     },
+    /// A stop's answer: the session's status, or why takod refused.
+    Stopped {
+        /// The session.
+        session: String,
+        /// Its status after the stop.
+        result: Result<String, String>,
+    },
     /// A call went through.
     Done,
     /// A call failed.
-    Failed(String),
+    Failed {
+        /// The session.
+        session: String,
+        /// Why.
+        error: String,
+    },
 }
 
 /// Where the grid was last drawn, for the mouse and the input method.
@@ -157,6 +188,9 @@ pub(crate) struct TermPane {
     pub(crate) marked: Option<String>,
     /// Why the last call failed.
     pub(crate) error: Option<String>,
+    /// The pane wants the live stream: it attaches (which would start a session that has no
+    /// program); otherwise it only reads the saved screen.
+    pub(crate) live: bool,
     geom: Rc<Cell<Geom>>,
     sent: Rc<Cell<(u16, u16)>>,
 }
@@ -180,8 +214,19 @@ impl TermPane {
             hit: 0,
             marked: None,
             error: None,
+            live: true,
             geom: Rc::new(Cell::new(Geom::default())),
             sent: Rc::new(Cell::new((0, 0))),
+        }
+    }
+
+    /// The call that fills the pane: attach when live, else the saved screen.
+    #[must_use]
+    pub(crate) fn connect(&self) -> TermRequest {
+        if self.live {
+            TermRequest::Attach(self.session.clone())
+        } else {
+            TermRequest::Screen(self.session.clone())
         }
     }
 
@@ -209,6 +254,7 @@ impl TermPane {
                     Ok(a) => {
                         self.status = a.status;
                         self.subscription = a.subscription;
+                        self.live = a.subscription.is_some();
                         self.watch_only = a.watch_only;
                         if a.watch_only || a.subscription.is_none() {
                             self.watch = true;
@@ -245,8 +291,22 @@ impl TermPane {
                 }
                 true
             }
-            TermEvent::Failed(e) => {
-                self.error = Some(e);
+            TermEvent::Stopped { session, result } if session == self.session => {
+                match result {
+                    Ok(status) => {
+                        self.status = status;
+                        self.subscription = None;
+                        self.live = false;
+                        self.watch = true;
+                        self.insert = false;
+                        self.error = None;
+                    }
+                    Err(e) => self.error = Some(e),
+                }
+                true
+            }
+            TermEvent::Failed { session, error } if session == self.session => {
+                self.error = Some(error);
                 true
             }
             _ => false,
@@ -255,7 +315,7 @@ impl TermPane {
 }
 
 impl TakoApp {
-    fn term_send(&self, request: TermRequest) {
+    pub(crate) fn term_send(&self, request: TermRequest) {
         if let Some(c) = &self.control {
             c.send(Request::Term(request));
         }
@@ -264,49 +324,99 @@ impl TakoApp {
     /// Whether the Sessions screen shows a pane.
     #[must_use]
     pub(crate) fn on_terminal(&self) -> bool {
-        self.shell.destination == Destination::Sessions && self.terminal.is_some()
+        self.shell.destination == Destination::Sessions
     }
 
     /// Whether keys go to the pane's program.
     #[must_use]
     pub(crate) fn term_typing(&self) -> bool {
-        self.on_terminal() && self.terminal.as_ref().is_some_and(TermPane::typing)
+        self.on_terminal() && self.sessions.cur().is_some_and(TermPane::typing)
     }
 
-    /// Opens `session`'s pane on the Sessions screen (detaching the one before), in the mode
-    /// the `sessions.default_mode` setting would pick: attach.
+    /// Opens `session`'s pane on the Sessions screen and focuses it (attach mode), or just
+    /// focuses it when it is open already.
     pub(crate) fn open_terminal(
         &mut self,
         session: String,
         handle: String,
         cx: &mut Context<Self>,
     ) {
-        if self.terminal.as_ref().is_some_and(|p| p.session == session) {
-            self.go(Destination::Sessions, cx);
-            return;
-        }
-        self.close_terminal(cx);
-        self.term_send(TermRequest::Attach(session.clone()));
-        self.terminal = Some(TermPane::new(session, handle, false));
+        self.open_pane(session, handle, false);
         self.go(Destination::Sessions, cx);
     }
 
-    /// Detaches and closes the pane (x).
-    pub(crate) fn close_terminal(&mut self, cx: &mut Context<Self>) {
-        if let Some(p) = self.terminal.take()
-            && let Some(subscription) = p.subscription
-        {
+    /// Opens a pane (attaching) or focuses the open one; saves the layout.
+    pub(crate) fn open_pane(&mut self, session: String, handle: String, watch: bool) {
+        if let Some(i) = self.sessions.find(&session) {
+            self.sessions.focus = i;
+        } else {
+            let status = self
+                .store
+                .finder
+                .rows
+                .iter()
+                .find(|r| r.id == session)
+                .map(|r| r.status.clone());
+            let mut p = TermPane::new(session, handle, watch);
+            // A session with no program is only read until it is resumed (r): attaching would
+            // start it.
+            p.live = status.as_deref().is_none_or(sessions::live);
+            p.status = status.unwrap_or_default();
+            if !p.live {
+                p.watch = true;
+            }
+            self.term_send(p.connect());
+            self.sessions.panes.push(p);
+            self.sessions.focus = self.sessions.panes.len() - 1;
+        }
+        self.sessions.save();
+    }
+
+    /// Detaches and closes pane `i`; saves the layout.
+    pub(crate) fn close_pane(&mut self, i: usize) {
+        if i >= self.sessions.panes.len() {
+            return;
+        }
+        let p = self.sessions.panes.remove(i);
+        if let Some(subscription) = p.subscription {
             self.term_send(TermRequest::Detach {
                 session: p.session,
                 subscription,
             });
         }
+        let s = &mut self.sessions;
+        if s.focus > i || s.focus >= s.panes.len() {
+            s.focus = s.focus.saturating_sub(1);
+        }
+        if s.panes.len() < 2 {
+            s.zoom = false;
+        }
+        s.save();
+    }
+
+    /// Detaches and closes the focused pane (x).
+    pub(crate) fn close_terminal(&mut self, cx: &mut Context<Self>) {
+        self.close_pane(self.sessions.focus);
         cx.notify();
     }
 
-    /// Takes a pane event from the connection.
+    /// Takes a pane event from the connection: to the pane it is about.
     pub(crate) fn term_event(&mut self, event: TermEvent, cx: &mut Context<Self>) {
-        let Some(p) = &mut self.terminal else { return };
+        let target = match &event {
+            TermEvent::Grid { subscription, .. } | TermEvent::Lagged { subscription } => self
+                .sessions
+                .panes
+                .iter()
+                .position(|p| p.subscription == Some(*subscription)),
+            TermEvent::Attached { session, .. }
+            | TermEvent::Screen { session, .. }
+            | TermEvent::Stopped { session, .. }
+            | TermEvent::Failed { session, .. } => self.sessions.find(session),
+            TermEvent::Done => None,
+        };
+        let Some(p) = target.and_then(|i| self.sessions.panes.get_mut(i)) else {
+            return;
+        };
         let mut again = false;
         let changed = p.apply(event, &mut again);
         if again {
@@ -319,18 +429,27 @@ impl TakoApp {
         }
     }
 
-    /// Attaches the pane again after the connection came back (its stream ended with it).
+    /// Attaches every pane again after the connection came back (their streams ended with it).
     pub(crate) fn term_reconnected(&mut self) {
-        if let Some(p) = &mut self.terminal {
-            p.subscription = None;
-            let session = p.session.clone();
-            self.term_send(TermRequest::Attach(session));
+        let calls: Vec<TermRequest> = self
+            .sessions
+            .panes
+            .iter_mut()
+            .map(|p| {
+                p.subscription = None;
+                p.connect()
+            })
+            .collect();
+        for call in calls {
+            self.term_send(call);
         }
     }
 
     /// `i`: types into the session.
     pub(crate) fn term_insert(&mut self, cx: &mut Context<Self>) {
-        let Some(p) = &mut self.terminal else { return };
+        let Some(p) = self.sessions.cur_mut() else {
+            return;
+        };
         if p.watch {
             let text = if p.watch_only {
                 "This session's worktree is gone, so it can only be watched"
@@ -347,7 +466,7 @@ impl TakoApp {
 
     /// ctrl-space: stops typing into the session.
     pub(crate) fn term_leave(&mut self, cx: &mut Context<Self>) {
-        if let Some(p) = &mut self.terminal {
+        if let Some(p) = self.sessions.cur_mut() {
             p.insert = false;
             p.marked = None;
             cx.notify();
@@ -356,7 +475,9 @@ impl TakoApp {
 
     /// `w`: switches between watching and attaching.
     pub(crate) fn term_toggle_watch(&mut self, cx: &mut Context<Self>) {
-        let Some(p) = &mut self.terminal else { return };
+        let Some(p) = self.sessions.cur_mut() else {
+            return;
+        };
         if p.watch_only || p.subscription.is_none() {
             let text = if p.watch_only {
                 "This session's worktree is gone, so it can only be watched"
@@ -380,7 +501,9 @@ impl TakoApp {
 
     /// `/`: opens the search box.
     pub(crate) fn term_search(&mut self, cx: &mut Context<Self>) {
-        let Some(p) = &mut self.terminal else { return };
+        let Some(p) = self.sessions.cur_mut() else {
+            return;
+        };
         p.search = Some(String::new());
         p.hit = 0;
         p.insert = false;
@@ -391,7 +514,7 @@ impl TakoApp {
 
     /// Copies the selection.
     pub(crate) fn term_copy(&mut self, cx: &mut Context<Self>) {
-        let Some(p) = &self.terminal else { return };
+        let Some(p) = self.sessions.cur() else { return };
         let Some(text) = p
             .term
             .as_ref()
@@ -409,7 +532,7 @@ impl TakoApp {
         let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) else {
             return;
         };
-        let Some(p) = &self.terminal else { return };
+        let Some(p) = self.sessions.cur() else { return };
         if p.watch || p.subscription.is_none() {
             self.toast("Read-only pane. Press w for attach mode".into(), cx);
             return;
@@ -419,7 +542,9 @@ impl TakoApp {
 
     /// Sends text to the session and follows the bottom again.
     fn term_type(&mut self, text: &str, paste: bool, cx: &mut Context<Self>) {
-        let Some(p) = &mut self.terminal else { return };
+        let Some(p) = self.sessions.cur_mut() else {
+            return;
+        };
         p.scroll = 0;
         p.selection = None;
         let bracketed = p.term.as_ref().is_some_and(|t| t.bracketed_paste);
@@ -438,7 +563,9 @@ impl TakoApp {
     }
 
     fn term_scroll(&mut self, lines: isize, cx: &mut Context<Self>) {
-        let Some(p) = &mut self.terminal else { return };
+        let Some(p) = self.sessions.cur_mut() else {
+            return;
+        };
         let max = p.term.as_ref().map_or(0, |t| t.scrollback.len());
         let was = p.scroll;
         p.scroll = p.scroll.saturating_add_signed(lines).min(max);
@@ -446,7 +573,7 @@ impl TakoApp {
             // The stream has no scrollback: read it when scrolling starts.
             let session = p.session.clone();
             self.term_send(TermRequest::Screen(session));
-            if let Some(p) = &mut self.terminal {
+            if let Some(p) = self.sessions.cur_mut() {
                 p.scroll = p.scroll.max(1);
             }
         }
@@ -454,7 +581,9 @@ impl TakoApp {
     }
 
     fn term_jump_to_hit(&mut self, step: isize) {
-        let Some(p) = &mut self.terminal else { return };
+        let Some(p) = self.sessions.cur_mut() else {
+            return;
+        };
         let hits = p.hits();
         if hits.is_empty() {
             return;
@@ -470,7 +599,7 @@ impl TakoApp {
     }
 
     fn term_search_key(&mut self, ks: &Keystroke, cx: &mut Context<Self>) -> bool {
-        let Some(p) = &mut self.terminal else {
+        let Some(p) = self.sessions.cur_mut() else {
             return false;
         };
         let Some(q) = &mut p.search else { return false };
@@ -500,19 +629,14 @@ impl TakoApp {
         if !self.on_terminal() {
             return false;
         }
-        if self.terminal.as_ref().is_some_and(|p| p.search.is_some()) {
+        if self.sessions.cur().is_some_and(|p| p.search.is_some()) {
             return self.term_search_key(ks, cx);
         }
         let m = ks.modifiers;
         let key = ks.key.as_str();
         let copy = (m.platform && key == "c") || (m.control && m.shift && key == "c");
         let paste = (m.platform && key == "v") || (m.control && m.shift && key == "v");
-        if copy
-            && self
-                .terminal
-                .as_ref()
-                .is_some_and(|p| p.selection.is_some())
-        {
+        if copy && self.sessions.cur().is_some_and(|p| p.selection.is_some()) {
             self.term_copy(cx);
             return true;
         }
@@ -522,21 +646,16 @@ impl TakoApp {
         }
         if m.shift && !m.control && (key == "pageup" || key == "pagedown") {
             let rows = self
-                .terminal
-                .as_ref()
+                .sessions
+                .cur()
                 .and_then(|p| p.term.as_ref())
                 .map_or(10, |t| isize::try_from(t.rows.max(2)).unwrap_or(24) - 1);
             self.term_scroll(if key == "pageup" { rows } else { -rows }, cx);
             return true;
         }
         if !self.term_typing() {
-            if key == "escape"
-                && self
-                    .terminal
-                    .as_ref()
-                    .is_some_and(|p| p.selection.is_some())
-            {
-                if let Some(p) = &mut self.terminal {
+            if key == "escape" && self.sessions.cur().is_some_and(|p| p.selection.is_some()) {
+                if let Some(p) = self.sessions.cur_mut() {
                     p.selection = None;
                 }
                 cx.notify();
@@ -562,7 +681,7 @@ impl TakoApp {
     }
 
     fn term_pos(&self, at: Point<Pixels>) -> Option<Pos> {
-        let p = self.terminal.as_ref()?;
+        let p = self.sessions.cur()?;
         let g = p.geom.get();
         if g.cell <= 0.0 || g.line <= 0.0 {
             return None;
@@ -580,7 +699,9 @@ impl TakoApp {
         let Some(pos) = self.term_pos(e.position) else {
             return;
         };
-        let Some(p) = &mut self.terminal else { return };
+        let Some(p) = self.sessions.cur_mut() else {
+            return;
+        };
         if e.modifiers.secondary(cx)
             && let Some(url) = p
                 .term
@@ -605,7 +726,7 @@ impl TakoApp {
         let Some(pos) = self.term_pos(e.position) else {
             return;
         };
-        if let Some(s) = self.terminal.as_mut().and_then(|p| p.selection.as_mut())
+        if let Some(s) = self.sessions.cur_mut().and_then(|p| p.selection.as_mut())
             && s.head != pos
         {
             s.head = pos;
@@ -615,14 +736,14 @@ impl TakoApp {
 
     fn term_mouse_up(&mut self, cx: &mut Context<Self>) {
         let selected = self
-            .terminal
-            .as_ref()
+            .sessions
+            .cur()
             .and_then(|p| p.selection)
             .is_some_and(|s| s.anchor != s.head);
         if selected {
             // terminal.copy_on_select is on by default.
             self.term_copy(cx);
-        } else if let Some(p) = &mut self.terminal {
+        } else if let Some(p) = self.sessions.cur_mut() {
             p.selection = None;
             cx.notify();
         }
@@ -630,8 +751,8 @@ impl TakoApp {
 
     fn term_wheel(&mut self, e: &ScrollEvent, cx: &mut Context<Self>) {
         let line = self
-            .terminal
-            .as_ref()
+            .sessions
+            .cur()
             .map_or(16.0, |p| p.geom.get().line.max(1.0));
         let dy = f32::from(e.delta.pixel_delta(px(line)).y);
         let lines = (dy / line).round() as isize;
@@ -648,13 +769,22 @@ impl TakoApp {
     ) -> AnyElement {
         let t = std::sync::Arc::clone(&self.theme);
         let c = &t.c;
-        let Some(p) = &self.terminal else {
-            return crate::components::feedback::StateView::empty(
-                &t,
-                "No session open",
-                "Open a session from ⌘K (type its handle) to see its terminal here.",
-            )
-            .into_any_element();
+        let strip = self.session_strip(cx);
+        let bar = self.layout_bar(cx);
+        let Some(p) = self.sessions.cur() else {
+            return div()
+                .flex()
+                .flex_col()
+                .size_full()
+                .child(strip)
+                .child(div().flex_1().min_h_0().child(
+                    crate::components::feedback::StateView::empty(
+                        &t,
+                        "No pane open",
+                        "Pick a session above and press Enter, or open one from ⌘K.",
+                    ),
+                ))
+                .into_any_element();
         };
         let mode = if p.watch_only {
             "Watch only"
@@ -802,6 +932,16 @@ impl TakoApp {
                 "Watch only: this session's worktree is gone.".to_owned(),
                 c.fg3,
             ))
+        } else if p.status == "closed" {
+            Some(("This session is closed.".to_owned(), c.fg3))
+        } else if !p.live && p.subscription.is_none() {
+            let resume = self
+                .key_hint("session.resume@terminal")
+                .unwrap_or_else(|| "r".into());
+            Some((
+                format!("This session isn't running. Press {resume} to resume it"),
+                c.fg3,
+            ))
         } else if p.watch {
             Some((
                 format!("Read-only pane. Press {watch_key} for attach mode"),
@@ -812,11 +952,13 @@ impl TakoApp {
         } else {
             None
         };
-        let grid = self.terminal_grid(window, cx);
+        let grid = self.panes_view(window, cx);
         div()
             .flex()
             .flex_col()
             .size_full()
+            .child(strip)
+            .child(bar)
             .child(header)
             .children(search)
             .child(div().flex_1().min_h_0().child(grid))
@@ -833,7 +975,12 @@ impl TakoApp {
             .into_any_element()
     }
 
-    fn terminal_grid(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn terminal_grid(
+        &mut self,
+        i: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let t = std::sync::Arc::clone(&self.theme);
         let palette = t.terminal.clone();
         let mono = installed(&t.fonts.mono, window);
@@ -847,8 +994,8 @@ impl TakoApp {
         let entity = cx.entity();
         let focus = self.focus.clone();
         let control = self.control.clone();
-        let focused = self.focus.is_focused(window);
-        let Some(p) = &self.terminal else {
+        let focused = self.focus.is_focused(window) && i == self.sessions.focus;
+        let Some(p) = self.sessions.panes.get(i) else {
             return div().into_any_element();
         };
         let frame = Frame::new(p, &palette);
@@ -856,17 +1003,21 @@ impl TakoApp {
         let sent = Rc::clone(&p.sent);
         let session = p.session.clone();
         let resizes = !p.watch && p.subscription.is_some();
-        let typing = p.typing();
-        let marked = p.marked.clone();
+        let typing = p.typing() && i == self.sessions.focus;
+        let marked = p.marked.clone().filter(|_| typing);
         div()
-            .id("terminal")
+            .id(("terminal", i))
             .size_full()
             .p(px(PAD))
             .bg(hsla(palette.background))
             .cursor_text()
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|app, e: &MouseDownEvent, window, cx| {
+                cx.listener(move |app, e: &MouseDownEvent, window, cx| {
+                    if i != app.sessions.focus {
+                        app.focus_pane(i);
+                        cx.notify();
+                    }
                     app.term_mouse_down(e, window, cx);
                 }),
             )
@@ -875,7 +1026,10 @@ impl TakoApp {
                 MouseButton::Left,
                 cx.listener(|app, _, _, cx| app.term_mouse_up(cx)),
             )
-            .on_scroll(cx.listener(|app, e: &ScrollEvent, _, cx| app.term_wheel(e, cx)))
+            .on_scroll(cx.listener(move |app, e: &ScrollEvent, _, cx| {
+                app.focus_pane(i);
+                app.term_wheel(e, cx);
+            }))
             .child(
                 canvas(
                     move |bounds, _, _| {
@@ -1186,7 +1340,7 @@ impl EntityInputHandler for TakoApp {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<String> {
-        self.terminal.as_ref().and_then(|p| p.marked.clone())
+        self.sessions.cur().and_then(|p| p.marked.clone())
     }
 
     fn selected_text_range(
@@ -1196,8 +1350,8 @@ impl EntityInputHandler for TakoApp {
         _cx: &mut Context<Self>,
     ) -> Option<UTF16Selection> {
         let len = self
-            .terminal
-            .as_ref()
+            .sessions
+            .cur()
             .and_then(|p| p.marked.as_ref())
             .map_or(0, |m| m.encode_utf16().count());
         Some(UTF16Selection {
@@ -1211,14 +1365,14 @@ impl EntityInputHandler for TakoApp {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<Range<usize>> {
-        self.terminal
-            .as_ref()
+        self.sessions
+            .cur()
             .and_then(|p| p.marked.as_ref())
             .map(|m| 0..m.encode_utf16().count())
     }
 
     fn unmark_text(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(p) = &mut self.terminal {
+        if let Some(p) = self.sessions.cur_mut() {
             p.marked = None;
             cx.notify();
         }
@@ -1231,7 +1385,7 @@ impl EntityInputHandler for TakoApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(p) = &mut self.terminal {
+        if let Some(p) = self.sessions.cur_mut() {
             p.marked = None;
         }
         if self.term_typing() && !text.is_empty() {
@@ -1247,7 +1401,7 @@ impl EntityInputHandler for TakoApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(p) = &mut self.terminal {
+        if let Some(p) = self.sessions.cur_mut() {
             p.marked = (!text.is_empty()).then(|| text.to_owned());
             cx.notify();
         }
@@ -1261,7 +1415,7 @@ impl EntityInputHandler for TakoApp {
         _cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
         // The input method's window goes at the cursor.
-        let p = self.terminal.as_ref()?;
+        let p = self.sessions.cur()?;
         let t = p.term.as_ref()?;
         let g = p.geom.get();
         let row = t.scrollback.len() + usize::from(t.cursor.line);
@@ -1344,8 +1498,8 @@ mod tests {
 
     fn visible(view: &Entity<TakoApp>, cx: &mut VisualTestContext) -> Vec<String> {
         view.read_with(cx, |app, _| {
-            app.terminal
-                .as_ref()
+            app.sessions
+                .cur()
                 .and_then(|p| p.term.as_ref())
                 .map(|t| t.lines.iter().map(Line::text).collect())
                 .unwrap_or_default()
@@ -1444,7 +1598,7 @@ mod tests {
         assert_eq!(typed(&mut asked), "ls\r\x1b[A\x03\x1b");
         view.update_in(cx, |app, window, cx| {
             app.replace_and_mark_text_in_range(None, "に", None, window, cx);
-            assert_eq!(app.terminal.as_ref().unwrap().marked.as_deref(), Some("に"));
+            assert_eq!(app.sessions.cur().unwrap().marked.as_deref(), Some("に"));
             app.replace_text_in_range(None, "日本", window, cx);
         });
         assert_eq!(
@@ -1460,7 +1614,7 @@ mod tests {
         draw(cx);
         cx.simulate_keystrokes("i a");
         assert_eq!(typed(&mut asked), "");
-        assert!(view.read_with(cx, |app, _| app.terminal.as_ref().unwrap().watch));
+        assert!(view.read_with(cx, |app, _| app.sessions.cur().unwrap().watch));
         cx.simulate_keystrokes("w");
 
         // Search finds hits in the scrollback too (read fresh with session.screen).
@@ -1473,7 +1627,7 @@ mod tests {
             .collect();
         assert_eq!(sent, [TermRequest::Screen("s1".into())]);
         cx.simulate_keystrokes("o u t");
-        let hits = view.read_with(cx, |app, _| app.terminal.as_ref().unwrap().hits().len());
+        let hits = view.read_with(cx, |app, _| app.sessions.cur().unwrap().hits().len());
         assert_eq!(hits, 1);
         cx.simulate_keystrokes("escape");
         draw(cx);
@@ -1488,7 +1642,169 @@ mod tests {
                 subscription: 7,
             }]
         );
-        assert!(view.read_with(cx, |app, _| app.terminal.is_none()));
+        assert!(view.read_with(cx, |app, _| app.sessions.panes.is_empty()));
+    }
+
+    /// The calls besides resizes.
+    fn calls(asked: &mut UnboundedReceiver<Request>) -> Vec<TermRequest> {
+        term_requests(asked)
+            .into_iter()
+            .filter(|r| !matches!(r, TermRequest::Resize { .. }))
+            .collect()
+    }
+
+    fn row(i: usize) -> crate::store::SessionRow {
+        crate::store::SessionRow {
+            id: format!("s{i}"),
+            handle: format!("agent{i}@SHOP-1"),
+            status: "running".into(),
+            task_key: "SHOP-1".into(),
+            task: "Add CSV export".into(),
+            agent: format!("agent{i}"),
+        }
+    }
+
+    fn attach_live(view: &Entity<TakoApp>, cx: &mut VisualTestContext, i: u64) {
+        view.update(cx, |app, cx| {
+            app.term_event(
+                TermEvent::Attached {
+                    session: format!("s{i}"),
+                    result: Ok(Attached {
+                        status: "running".into(),
+                        screen: Some(Box::new(screen(&[&format!("agent {i} >")], &[]))),
+                        subscription: Some(i),
+                        watch_only: false,
+                    }),
+                },
+                cx,
+            );
+        });
+    }
+
+    /// Four sessions open from the strip, run side by side, move focus, zoom, stop and resume,
+    /// and come back with their layout in a new app.
+    #[gpui::test]
+    fn four_sessions_run_side_by_side_and_survive_a_restart(cx: &mut TestAppContext) {
+        use super::layout::Layout;
+        use crate::shell::nav::Destination;
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = layout::state_file(dir.path());
+        let (view, vcx, mut asked) = crate::tasks::tests::open(1, cx);
+        view.update(vcx, |app, cx| {
+            app.sessions.file = Some(file.clone());
+            app.store.finder.rows = (1..=4).map(row).collect();
+            app.go(Destination::Sessions, cx);
+        });
+        vcx.run_until_parked();
+        vcx.simulate_keystrokes("enter j enter j enter j enter");
+        let attaches: Vec<_> = (1..=4)
+            .map(|i| TermRequest::Attach(format!("s{i}")))
+            .collect();
+        assert_eq!(term_requests(&mut asked), attaches);
+        vcx.simulate_keystrokes("L");
+        assert_eq!(
+            view.read_with(vcx, |app, _| app.sessions.layout),
+            Layout::Columns
+        );
+        for i in 1..=4 {
+            attach_live(&view, vcx, i);
+        }
+        draw(vcx);
+        // Side by side: each pane sends its own, equal, quarter-wide size.
+        let sizes: Vec<(String, u16)> = term_requests(&mut asked)
+            .into_iter()
+            .filter_map(|r| match r {
+                TermRequest::Resize { session, cols, .. } => Some((session, cols)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(sizes.len(), 4, "{sizes:?}");
+        assert!(
+            sizes.iter().all(|(_, c)| *c == sizes[0].1 && *c > 5),
+            "{sizes:?}"
+        );
+        let full = view.read_with(vcx, |app, _| app.sessions.panes.len());
+        assert_eq!(full, 4);
+
+        // The leader moves focus; typing goes to the focused pane only.
+        assert_eq!(view.read_with(vcx, |app, _| app.sessions.focus), 3);
+        vcx.simulate_keystrokes("space w h");
+        assert_eq!(view.read_with(vcx, |app, _| app.sessions.focus), 2);
+        vcx.simulate_keystrokes("i x ctrl-space");
+        draw(vcx);
+        view.update_in(vcx, |app, window, cx| {
+            app.replace_text_in_range(None, "y", window, cx);
+        });
+        // Not typing any more: nothing goes out.
+        assert!(term_requests(&mut asked).iter().all(|r| !matches!(
+            r,
+            TermRequest::Input { session, .. } if session != "s3"
+        )));
+
+        // Zoom fills the screen with the focused pane; Z again goes back.
+        vcx.simulate_keystrokes("Z");
+        assert_eq!(view.read_with(vcx, |app, _| app.sessions.rects().len()), 1);
+        vcx.simulate_keystrokes("Z");
+        assert_eq!(view.read_with(vcx, |app, _| app.sessions.rects().len()), 4);
+
+        // Stop, resume and restart the focused session.
+        vcx.simulate_keystrokes("s");
+        assert_eq!(calls(&mut asked), [TermRequest::Stop("s3".into())]);
+        view.update(vcx, |app, cx| {
+            app.term_event(
+                TermEvent::Stopped {
+                    session: "s3".into(),
+                    result: Ok("stopped".into()),
+                },
+                cx,
+            );
+        });
+        assert!(view.read_with(vcx, |app, _| app.sessions.cur().unwrap().watch));
+        vcx.simulate_keystrokes("r");
+        assert_eq!(calls(&mut asked), [TermRequest::Attach("s3".into())]);
+        attach_live(&view, vcx, 3);
+        assert!(view.read_with(vcx, |app, _| !app.sessions.cur().unwrap().watch));
+        vcx.simulate_keystrokes("R");
+        assert_eq!(calls(&mut asked), [TermRequest::Restart("s3".into())]);
+        attach_live(&view, vcx, 3);
+
+        // > moves the focused pane later.
+        vcx.simulate_keystrokes(">");
+        let order = view.read_with(vcx, |app, _| {
+            app.sessions
+                .panes
+                .iter()
+                .map(|p| p.session.clone())
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(order, ["s1", "s2", "s4", "s3"]);
+
+        // A new app restores the four panes, the layout and the focus, and attaches them.
+        let (tx, rx) = futures::channel::mpsc::unbounded();
+        let (view2, vcx2) =
+            cx.add_window_view(move |window, cx| TakoApp::new(rx, None, window, cx));
+        let (control, mut asked2) = crate::connection::Control::for_test();
+        view2.update(vcx2, |app, _| {
+            app.control = Some(control);
+            app.sessions = super::sessions::Sessions::restore(file.clone());
+        });
+        tx.unbounded_send(crate::store::Update::Connected {
+            daemon_version: "0.1.0".into(),
+            counts: tako_proto::setup::Counts::default(),
+        })
+        .unwrap();
+        vcx2.run_until_parked();
+        let again: Vec<_> = ["s1", "s2", "s4", "s3"]
+            .iter()
+            .map(|s| TermRequest::Attach((*s).into()))
+            .collect();
+        assert_eq!(term_requests(&mut asked2), again);
+        view2.read_with(vcx2, |app, _| {
+            assert_eq!(app.sessions.layout, Layout::Columns);
+            assert_eq!(app.sessions.focus, 3);
+            assert!(!app.sessions.zoom);
+        });
     }
 
     /// A stopped session with nothing live shows its saved screen, watch only.

@@ -118,7 +118,7 @@ impl TakoApp {
             format!("{} has no worktree yet", d.task.key)
         } else {
             format!(
-                "Shells open in the Sessions screen (step 7.7). Worktrees: {}",
+                "Tako can't open a shell here yet. Worktrees: {}",
                 paths.join(", ")
             )
         };

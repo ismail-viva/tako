@@ -25,7 +25,7 @@ use tako_proto::detail::{LaunchResult, TaskRef};
 use tako_proto::methods::{ActivityFilter, Subscribe, SubscribeParams, topics};
 use tako_proto::session::{
     AttachResult, DetachParams, InputParams, ResizeParams, SessionAttach, SessionDetach,
-    SessionInput, SessionLaunch, SessionParams, SessionResize, SessionScreen,
+    SessionInput, SessionLaunch, SessionParams, SessionResize, SessionScreen, SessionStop,
 };
 use tako_proto::setup::{
     Counts, DashboardCounts, DashboardSummary, ListParams, SettingGet, SettingGetParams, SetupList,
@@ -36,8 +36,8 @@ use tako_proto::setup::{
 use crate::components::badge::status_label;
 use crate::keys::bindings::Binding;
 use crate::store::{
-    Finder, Found, Look, Pick, ProjectInfo, Update, affects_counts, affects_finder, affects_keys,
-    affects_projects,
+    Finder, Found, Look, Pick, ProjectInfo, SessionRow, Update, affects_counts, affects_finder,
+    affects_keys, affects_projects,
 };
 use crate::terminal::{Attached, TermEvent, TermRequest};
 use crate::theme::Choice;
@@ -579,25 +579,52 @@ fn screen_of(value: Option<Value>) -> Option<Box<tako_pty::Screen>> {
 }
 
 /// Runs a pane's session call.
+async fn attach(client: &mut Client, session: String) -> TermEvent {
+    let out = client
+        .call::<SessionAttach>(&SessionParams {
+            session: session.clone(),
+        })
+        .await;
+    TermEvent::Attached {
+        session,
+        result: out
+            .map_err(|e| e.to_string())
+            .map(|r: AttachResult| Attached {
+                status: r.status,
+                screen: screen_of(r.screen),
+                subscription: r.subscription.map(|s| s.0),
+                watch_only: r.watch_only,
+            }),
+    }
+}
+
 async fn term(client: &mut Client, request: TermRequest) -> TermEvent {
-    let failed = |e: ClientError| TermEvent::Failed(e.to_string());
+    let session = request.session().to_owned();
+    let failed = |e: ClientError| TermEvent::Failed {
+        session: session.clone(),
+        error: e.to_string(),
+    };
     match request {
-        TermRequest::Attach(session) => {
-            let out = client
-                .call::<SessionAttach>(&SessionParams {
+        // Resume: attaching starts a session that has no program.
+        TermRequest::Attach(session) => attach(client, session).await,
+        TermRequest::Stop(session) => {
+            let result = client
+                .call::<SessionStop>(&SessionParams {
                     session: session.clone(),
                 })
-                .await;
-            TermEvent::Attached {
-                session,
-                result: out
-                    .map_err(|e| e.to_string())
-                    .map(|r: AttachResult| Attached {
-                        status: r.status,
-                        screen: screen_of(r.screen),
-                        subscription: r.subscription.map(|s| s.0),
-                        watch_only: r.watch_only,
-                    }),
+                .await
+                .map_err(|e| e.to_string());
+            TermEvent::Stopped { session, result }
+        }
+        TermRequest::Restart(session) => {
+            match client
+                .call::<SessionStop>(&SessionParams {
+                    session: session.clone(),
+                })
+                .await
+            {
+                Ok(_) => attach(client, session).await,
+                Err(e) => failed(e),
             }
         }
         TermRequest::Screen(session) => {
@@ -653,6 +680,11 @@ async fn term(client: &mut Client, request: TermRequest) -> TermEvent {
 
 /// The palette's tasks (newest first), sessions not closed, and agents not retired.
 fn finder(tasks: &[Value], sessions: &[Value], agents: &[Value]) -> Finder {
+    let (tasks_by_id, agents_by_id) = (tasks, agents);
+    let open: Vec<&Value> = sessions
+        .iter()
+        .filter(|s| text(s, "status") != "closed")
+        .collect();
     let tasks = tasks
         .iter()
         .rev()
@@ -684,10 +716,34 @@ fn finder(tasks: &[Value], sessions: &[Value], agents: &[Value]) -> Finder {
                 .map_or_else(|| status_label(&text(a, "role")), |_| text(a, "title")),
         })
         .collect();
+    let task_of = |id: &str| tasks_by_id.iter().find(|t| text(t, "id") == id);
+    let mut rows: Vec<SessionRow> = open
+        .iter()
+        .map(|s| {
+            let task = task_of(&text(s, "task_id"));
+            let agent = agents_by_id
+                .iter()
+                .find(|a| text(a, "id") == text(s, "agent_id"))
+                .map(|a| text(a, "name"))
+                .unwrap_or_default();
+            SessionRow {
+                id: text(s, "id"),
+                handle: text(s, "handle"),
+                status: text(s, "status"),
+                task_key: task.map(|t| text(t, "key")).unwrap_or_default(),
+                task: task.map(|t| text(t, "title")).unwrap_or_default(),
+                agent,
+            }
+        })
+        .collect();
+    rows.sort_by(|a, b| {
+        (&a.task_key, &a.agent, &a.handle).cmp(&(&b.task_key, &b.agent, &b.handle))
+    });
     Finder {
         tasks,
         sessions,
         agents,
+        rows,
     }
 }
 

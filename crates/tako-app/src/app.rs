@@ -148,6 +148,7 @@ pub(crate) fn run(started: Instant, first_frame: bool) {
         };
         crate::shell::actions::install(cx);
         let shell_file = crate::shell::state_file(&paths);
+        let sessions_file = crate::terminal::layout::state_file(&paths.data_dir);
         let state_file = state_file(&paths);
         let bounds = opening_bounds(WindowState::load(&state_file), cx);
         let options = WindowOptions {
@@ -166,6 +167,7 @@ pub(crate) fn run(started: Instant, first_frame: bool) {
                 app.control = Some(control);
                 app.shell = ShellState::load(&shell_file);
                 app.shell_file = Some(shell_file);
+                app.sessions = crate::terminal::sessions::Sessions::restore(sessions_file);
                 if first_frame {
                     app.report_first_frame = Some(started);
                 }
@@ -241,8 +243,8 @@ pub(crate) struct TakoApp {
     pub(crate) needs: crate::needs::NeedsState,
     /// The Needs you count the menu bar shows.
     pub(crate) menu_count: Option<u64>,
-    /// The Sessions screen's terminal pane, while open.
-    pub(crate) terminal: Option<crate::terminal::TermPane>,
+    /// The Sessions screen: its panes and layout.
+    pub(crate) sessions: crate::terminal::sessions::Sessions,
     _keys: gpui::Subscription,
 }
 
@@ -373,7 +375,7 @@ impl TakoApp {
             detail: None,
             needs: crate::needs::NeedsState::default(),
             menu_count: None,
-            terminal: None,
+            sessions: crate::terminal::sessions::Sessions::default(),
             _keys: keys,
         }
     }

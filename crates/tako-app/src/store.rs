@@ -143,6 +143,25 @@ pub(crate) struct Finder {
     pub(crate) sessions: Vec<Found>,
     /// Agents.
     pub(crate) agents: Vec<Found>,
+    /// The Sessions screen's list: open sessions by task, then agent.
+    pub(crate) rows: Vec<SessionRow>,
+}
+
+/// One session on the Sessions screen's list.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct SessionRow {
+    /// Its id.
+    pub(crate) id: String,
+    /// Its handle (`nova@SHOP-42`).
+    pub(crate) handle: String,
+    /// Its status (`running`).
+    pub(crate) status: String,
+    /// Its task's key (`SHOP-42`).
+    pub(crate) task_key: String,
+    /// Its task's title.
+    pub(crate) task: String,
+    /// Its agent's name.
+    pub(crate) agent: String,
 }
 
 /// The main area's state: what a screen shows instead of, or with, its content.

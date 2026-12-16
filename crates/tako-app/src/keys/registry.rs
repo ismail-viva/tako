@@ -14,7 +14,9 @@ use crate::shell::actions::{
     SwitchProject, ToggleActiveOnly, ToggleBoardView, WriteNote, Zoom,
 };
 use crate::shell::actions::{
-    PaneDetach, SessionWatch, TerminalCopy, TerminalInsert, TerminalLeave, TerminalPaste,
+    LayoutCycle, PaneDetach, PaneDown, PaneEarlier, PaneLater, PaneLeft, PaneRight, PaneUp,
+    PaneZoom, RestartSession, ResumeSession, SessionFilter, SessionOnly, SessionToggle,
+    SessionWatch, StopSession, TerminalCopy, TerminalInsert, TerminalLeave, TerminalPaste,
     TerminalSearch,
 };
 use crate::shell::nav::Destination;
@@ -118,6 +120,24 @@ const fn on(
     Command {
         command,
         arg: None,
+        title,
+        group: "This screen",
+        context,
+        destination: None,
+        action,
+    }
+}
+
+const fn with(
+    context: &'static str,
+    command: &'static str,
+    arg: (&'static str, &'static str),
+    title: &'static str,
+    action: fn() -> Box<dyn Action>,
+) -> Command {
+    Command {
+        command,
+        arg: Some(arg),
         title,
         group: "This screen",
         context,
@@ -365,6 +385,81 @@ pub(crate) const COMMANDS: &[Command] = &[
         "Paste into the session",
         || Box::new(TerminalPaste),
     ),
+    on("terminal", "list.next", "Next session", || {
+        Box::new(ListNext)
+    }),
+    on("terminal", "list.prev", "Previous session", || {
+        Box::new(ListPrev)
+    }),
+    on(
+        "terminal",
+        "session.toggle",
+        "Open or close the pane",
+        || Box::new(SessionToggle),
+    ),
+    on("terminal", "session.only", "Only this session", || {
+        Box::new(SessionOnly)
+    }),
+    on("terminal", "session.filter", "Next status filter", || {
+        Box::new(SessionFilter)
+    }),
+    on("terminal", "layout.cycle", "Next layout", || {
+        Box::new(LayoutCycle)
+    }),
+    on("terminal", "pane.zoom", "Zoom the pane", || {
+        Box::new(PaneZoom)
+    }),
+    with(
+        "terminal",
+        "pane.move",
+        ("direction", "earlier"),
+        "Move the pane earlier",
+        || Box::new(PaneEarlier),
+    ),
+    with(
+        "terminal",
+        "pane.move",
+        ("direction", "later"),
+        "Move the pane later",
+        || Box::new(PaneLater),
+    ),
+    with(
+        "terminal",
+        "pane.focus",
+        ("direction", "left"),
+        "Focus the pane to the left",
+        || Box::new(PaneLeft),
+    ),
+    with(
+        "terminal",
+        "pane.focus",
+        ("direction", "down"),
+        "Focus the pane below",
+        || Box::new(PaneDown),
+    ),
+    with(
+        "terminal",
+        "pane.focus",
+        ("direction", "up"),
+        "Focus the pane above",
+        || Box::new(PaneUp),
+    ),
+    with(
+        "terminal",
+        "pane.focus",
+        ("direction", "right"),
+        "Focus the pane to the right",
+        || Box::new(PaneRight),
+    ),
+    on("terminal", "session.stop", "Stop the session", || {
+        Box::new(StopSession)
+    }),
+    on("terminal", "session.resume", "Resume the session", || {
+        Box::new(ResumeSession)
+    }),
+    on("terminal", "session.restart", "Restart the session", || {
+        Box::new(RestartSession)
+    }),
 ];
 
 /// The registry entry a keybinding row names, if the app has that command yet.

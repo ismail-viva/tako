@@ -204,13 +204,23 @@ impl TakoApp {
         self.open_detail(task, cx);
     }
 
-    /// The asking session: the Sessions screen comes with step 7.7, so its handle for now.
+    /// Opens the asking session's pane on the Sessions screen.
     pub(crate) fn needs_open_session(&mut self, cx: &mut Context<Self>) {
-        let text = match self.needs_selected().and_then(|(_, r)| r.session.clone()) {
-            Some(s) => format!("Sessions open in step 7.7. Asked by {s}"),
-            None => "No session asked this one".into(),
+        let Some(s) = self.needs_selected().and_then(|(_, r)| r.session.clone()) else {
+            self.toast("No session asked this one".into(), cx);
+            return;
         };
-        self.toast(text, cx);
+        let found = self
+            .store
+            .finder
+            .rows
+            .iter()
+            .find(|r| r.handle == s || r.id == s)
+            .map(|r| (r.id.clone(), r.handle.clone()));
+        match found {
+            Some((id, handle)) => self.open_terminal(id, handle, cx),
+            None => self.toast(format!("{s}'s session is closed"), cx),
+        }
     }
 
     /// takod's answer to a decision.
