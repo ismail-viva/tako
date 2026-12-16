@@ -96,6 +96,9 @@ impl TakoApp {
         if self.tasks.typing && self.on_tasks() {
             return self.tasks_filter_key(ks, cx);
         }
+        if self.needs.typing && self.on_needs() {
+            return self.needs_note_key(ks, cx);
+        }
         let typing = contexts.iter().any(|c| c.contains("TextInput"));
         if !typing
             && plain_key(ks).is_some_and(|k| k == self.keymap.leader)
@@ -601,7 +604,7 @@ mod tests {
     #[test]
     fn every_menu_action_is_in_the_registry() {
         let names: Vec<&str> = COMMANDS.iter().map(|c| (c.action)().name()).collect();
-        for menu in menus() {
+        for menu in menus(0) {
             for item in menu.items {
                 if let gpui::MenuItem::Action {
                     action, os_action, ..

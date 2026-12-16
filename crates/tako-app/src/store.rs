@@ -5,6 +5,7 @@
 
 use crate::keys::bindings::Binding;
 use serde_json::Value;
+use tako_proto::approval::ApprovalRow;
 use tako_proto::detail::Detail;
 use tako_proto::setup::{Board, Counts, Summary};
 
@@ -107,6 +108,10 @@ pub(crate) enum Update {
     Detail(Result<Box<Detail>, String>),
     /// The answer to a launch agents: what it did, or why takod refused it.
     Launched(Result<String, String>),
+    /// The pending approvals, read after any event.
+    Approvals(Vec<ApprovalRow>),
+    /// The answer to a decision: what was decided, or why takod refused it.
+    Decided(Result<String, String>),
     /// The keybinding rows (built-ins first, then yours) and the leader key.
     Keys {
         /// The rows that aren't disabled.
@@ -174,6 +179,8 @@ pub(crate) struct Store {
     pub(crate) board: Option<Board>,
     /// The detail of the task the detail screen shows, once read.
     pub(crate) detail: Option<Result<Box<Detail>, String>>,
+    /// The pending approvals (Needs you), once read.
+    pub(crate) approvals: Option<Vec<ApprovalRow>>,
 }
 
 impl Default for Store {
@@ -189,6 +196,7 @@ impl Default for Store {
             summary: None,
             board: None,
             detail: None,
+            approvals: None,
         }
     }
 }
@@ -259,8 +267,12 @@ impl Store {
                     self.detail = Some(detail);
                 }
             }
+            Update::Approvals(rows) => self.approvals = Some(rows),
             // The window handles them; nothing here reads them.
-            Update::TaskCreated(_) | Update::TaskChanged(_) | Update::Launched(_) => {}
+            Update::TaskCreated(_)
+            | Update::TaskChanged(_)
+            | Update::Launched(_)
+            | Update::Decided(_) => {}
         }
         *self != before
     }

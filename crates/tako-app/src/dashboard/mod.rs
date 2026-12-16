@@ -3,7 +3,7 @@
 //! takod's `dashboard.summary`, re-read on every event, so it is always live.
 //!
 //! Keys (the `dashboard` context): j/k or the arrows move, Enter opens, A shows only active
-//! tasks. Approving from here comes with Needs you (7.5).
+//! tasks, a, c and x decide the selected task's oldest approval (see [`crate::needs`]).
 
 pub(crate) mod model;
 
@@ -66,6 +66,13 @@ impl TakoApp {
         };
         let key = row.key.clone();
         self.open_detail(key, cx);
+    }
+
+    /// The selected task's key.
+    pub(crate) fn dashboard_selected_key(&self) -> Option<String> {
+        let m = self.dashboard_model()?;
+        let at = self.dashboard_selected(&m)?;
+        m.rows().nth(at).map(|r| r.key.clone())
     }
 
     /// Shows only active tasks, or all (A).

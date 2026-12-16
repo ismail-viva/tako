@@ -28,6 +28,9 @@ use self::actions::{
     OpenLeader, OpenPalette, OpenShell, OpenTask, PriorityDown, PriorityUp, QueueDown, QueueUp,
     StartDaemon, SwitchProject, ToggleActiveOnly, ToggleBoardView, Zoom,
 };
+use self::actions::{
+    Approve, Deny, OpenApproval, PickOption1, PickOption2, RequestChanges, WriteNote,
+};
 use self::nav::Destination;
 use self::state::PanelMode;
 use crate::app::TakoApp;
@@ -36,6 +39,7 @@ use crate::components::hsla;
 use crate::components::icon::Icon;
 use crate::components::menu::{Menu, MenuItem};
 use crate::components::toast::{Toast, ToastKind};
+use crate::needs::model::Act;
 use crate::store::ProjectInfo;
 
 /// How long a toast stays.
@@ -112,6 +116,15 @@ impl TakoApp {
         cx.notify();
     }
 
+    /// Puts the Needs you count in the menu bar's Go menu when it changed.
+    pub(crate) fn update_menu_count(&mut self, cx: &mut Context<Self>) {
+        let n = self.needs_you();
+        if self.menu_count != Some(n) {
+            self.menu_count = Some(n);
+            cx.set_menus(actions::menus(n));
+        }
+    }
+
     fn save_shell(&self) {
         if let Some(path) = &self.shell_file
             && let Err(e) = self.shell.save(path)
@@ -120,21 +133,23 @@ impl TakoApp {
         }
     }
 
+    /// a, c or x: on Needs you its selected approval, on the Dashboard the selected task's.
+    fn decide_key(&mut self, act: Act, cx: &mut Context<Self>) {
+        if self.on_needs() {
+            self.needs_decide(act, cx);
+        } else if self.shell.destination == Destination::Dashboard && !self.on_detail() {
+            self.dashboard_decide(act, cx);
+        }
+    }
+
     /// The main area for destinations other than the Dashboard.
     pub(crate) fn placeholder(&self, to: Destination) -> AnyElement {
-        let t = &self.theme;
-        let detail = match to {
-            Destination::NeedsYou => {
-                let n = self
-                    .store
-                    .counts
-                    .as_ref()
-                    .map_or(0, |c| c.pending_approvals);
-                format!("{n} waiting for you. This screen is built in a later step.")
-            }
-            _ => "This screen is built in a later step.".into(),
-        };
-        StateView::empty(t, to.label(), detail).into_any_element()
+        StateView::empty(
+            &self.theme,
+            to.label(),
+            "This screen is built in a later step.",
+        )
+        .into_any_element()
     }
 
     /// The whole window: sidebar, title bar, banner, `main`, side panel and toasts, with the
@@ -172,6 +187,7 @@ impl TakoApp {
             .key_context(match to.key_context() {
                 _ if self.on_detail() => "TakoApp task",
                 Some("dashboard") => "TakoApp dashboard",
+                Some("approval") => "TakoApp approval",
                 Some("task_list") => "TakoApp task_list",
                 _ => "TakoApp",
             })
@@ -231,21 +247,27 @@ impl TakoApp {
                 app.toast(format!("Tako {}", env!("CARGO_PKG_VERSION")), cx);
             }))
             .on_action(cx.listener(|app, _: &ListNext, _, cx| {
-                if app.on_tasks() {
+                if app.on_needs() {
+                    app.needs_move(1, cx);
+                } else if app.on_tasks() {
                     app.tasks_move(1, cx);
                 } else {
                     app.dashboard_move(1, cx);
                 }
             }))
             .on_action(cx.listener(|app, _: &ListPrev, _, cx| {
-                if app.on_tasks() {
+                if app.on_needs() {
+                    app.needs_move(-1, cx);
+                } else if app.on_tasks() {
                     app.tasks_move(-1, cx);
                 } else {
                     app.dashboard_move(-1, cx);
                 }
             }))
             .on_action(cx.listener(|app, _: &OpenTask, _, cx| {
-                if app.on_tasks() {
+                if app.on_needs() {
+                    app.needs_open_task(cx);
+                } else if app.on_tasks() {
                     app.tasks_open(cx);
                 } else {
                     app.dashboard_open(cx);
@@ -269,6 +291,29 @@ impl TakoApp {
             .on_action(cx.listener(|app, _: &PriorityDown, _, cx| app.tasks_priority(false, cx)))
             .on_action(cx.listener(|app, _: &LaunchAgents, _, cx| app.detail_launch(cx)))
             .on_action(cx.listener(|app, _: &OpenShell, _, cx| app.detail_shell(cx)))
+            .on_action(cx.listener(|app, _: &Approve, _, cx| app.decide_key(Act::Approve, cx)))
+            .on_action(
+                cx.listener(|app, _: &RequestChanges, _, cx| app.decide_key(Act::Changes, cx)),
+            )
+            .on_action(cx.listener(|app, _: &Deny, _, cx| app.decide_key(Act::Reject, cx)))
+            .on_action(cx.listener(|app, _: &PickOption1, _, cx| {
+                if app.on_needs() {
+                    app.needs_pick(1, cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &PickOption2, _, cx| {
+                if app.on_needs() {
+                    app.needs_pick(2, cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &WriteNote, _, cx| {
+                if app.on_needs() {
+                    app.needs_start_note(cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &OpenApproval, _, cx| {
+                app.needs_open_from_detail(cx);
+            }))
             .on_action(|_: &Minimize, window, _| window.minimize_window())
             .on_action(|_: &Zoom, window, _| window.zoom_window())
             .on_action(|_: &CloseWindow, window, _| window.remove_window());

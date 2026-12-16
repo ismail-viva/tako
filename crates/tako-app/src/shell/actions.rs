@@ -105,6 +105,20 @@ actions!(
         LaunchAgents,
         /// Task detail: a shell in the task's worktrees (s).
         OpenShell,
+        /// Needs you and the Dashboard: approve, allow, answer or acknowledge (a).
+        Approve,
+        /// Needs you and the Dashboard: ask for changes (c).
+        RequestChanges,
+        /// Needs you and the Dashboard: reject or deny (x).
+        Deny,
+        /// Needs you: a question's first option (1).
+        PickOption1,
+        /// Needs you: a question's second option (2).
+        PickOption2,
+        /// Needs you: type the note (n).
+        WriteNote,
+        /// Task detail: the task's approval in Needs you (r).
+        OpenApproval,
     ]
 );
 
@@ -140,9 +154,15 @@ pub(crate) fn base_bindings() -> Vec<KeyBinding> {
     b
 }
 
-/// The native menu bar with the standard items, plus Go and View for the shell.
+/// The native menu bar with the standard items, plus Go and View for the shell. Go's Needs You
+/// item carries the count of what waits for you.
 #[must_use]
-pub(crate) fn menus() -> Vec<Menu> {
+pub(crate) fn menus(needs_you: u64) -> Vec<Menu> {
+    let needs = if needs_you == 0 {
+        "Needs You".to_owned()
+    } else {
+        format!("Needs You ({needs_you})")
+    };
     vec![
         Menu::new("Tako").items([
             MenuItem::action("About Tako", About),
@@ -179,7 +199,7 @@ pub(crate) fn menus() -> Vec<Menu> {
         ]),
         Menu::new("Go").items([
             MenuItem::action("Dashboard", GoDashboard),
-            MenuItem::action("Needs You", GoNeedsYou),
+            MenuItem::action(needs, GoNeedsYou),
             MenuItem::action("Tasks", GoTasks),
             MenuItem::action("Sessions", GoSessions),
             MenuItem::action("Activity", GoActivity),
@@ -200,7 +220,7 @@ pub(crate) fn menus() -> Vec<Menu> {
 
 /// Sets the menu bar and handles the app-wide actions (the window binds the keys).
 pub(crate) fn install(cx: &mut App) {
-    cx.set_menus(menus());
+    cx.set_menus(menus(0));
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.on_action(|_: &Hide, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());

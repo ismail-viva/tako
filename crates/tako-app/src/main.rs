@@ -15,6 +15,7 @@ mod dashboard;
 mod detail;
 mod gallery;
 mod keys;
+mod needs;
 mod new_task;
 mod shell;
 mod store;

@@ -237,6 +237,10 @@ pub(crate) struct TakoApp {
     pub(crate) tasks: crate::tasks::TasksState,
     /// The task detail screen, while open.
     pub(crate) detail: Option<crate::detail::DetailState>,
+    /// The Needs you screen.
+    pub(crate) needs: crate::needs::NeedsState,
+    /// The Needs you count the menu bar shows.
+    pub(crate) menu_count: Option<u64>,
     _keys: gpui::Subscription,
 }
 
@@ -263,6 +267,10 @@ impl TakoApp {
                         app.launched(result, cx);
                         return;
                     }
+                    if let Update::Decided(result) = update {
+                        app.decided(result, cx);
+                        return;
+                    }
                     let look = matches!(update, Update::Look(_));
                     let keys = matches!(update, Update::Keys { .. });
                     if app.store.apply(update) {
@@ -277,6 +285,7 @@ impl TakoApp {
                                 .map_or_else(Themes::builtin, |l| Themes::with_rows(&l.themes));
                             app.restyle(window, cx);
                         }
+                        app.update_menu_count(cx);
                         cx.notify();
                     }
                 });
@@ -353,6 +362,8 @@ impl TakoApp {
             active_only: false,
             tasks: crate::tasks::TasksState::new(),
             detail: None,
+            needs: crate::needs::NeedsState::default(),
+            menu_count: None,
             _keys: keys,
         }
     }
@@ -433,6 +444,9 @@ impl Render for TakoApp {
             .into_any_element(),
             Screen::Counts(_) | Screen::Empty if self.on_detail() => self.detail_view(cx),
             Screen::Counts(_) | Screen::Empty if to == Destination::Tasks => self.tasks_view(cx),
+            Screen::Counts(_) | Screen::Empty if to == Destination::NeedsYou => {
+                self.needs_view(cx)
+            }
             _ if to != Destination::Dashboard => self.placeholder(to),
             Screen::Empty => StateView::empty(
                 &t,

@@ -137,6 +137,7 @@ impl Destination {
         match self {
             Self::Dashboard => Some("dashboard"),
             Self::Tasks => Some("task_list"),
+            Self::NeedsYou => Some("approval"),
             _ => None,
         }
     }

@@ -18,6 +18,9 @@ use serde_json::Value;
 use tako_client::launch::Launcher;
 use tako_client::paths::Paths;
 use tako_client::{Client, ClientError};
+use tako_proto::approval::{
+    Decide, DecideParams, List as ApprovalList, ListParams as ApprovalListParams,
+};
 use tako_proto::detail::{LaunchResult, TaskRef};
 use tako_proto::methods::{ActivityFilter, Subscribe, SubscribeParams, topics};
 use tako_proto::session::SessionLaunch;
@@ -59,6 +62,8 @@ pub(crate) enum Request {
     OpenDetail(Option<String>),
     /// `session.launch` for a task; answered with [`Update::Launched`].
     Launch(String),
+    /// `approval.decide`; answered with [`Update::Decided`].
+    Decide(DecideParams),
 }
 
 /// The window side's handle on the connection thread.
@@ -222,6 +227,7 @@ async fn session(
         || !send_projects(&mut client, tx).await
         || !send_finder(&mut client, tx).await
         || !send_keys(&mut client, tx).await
+        || !send_approvals(&mut client, tx).await
         || !send_detail(&mut client, tx, watched.as_deref()).await
     {
         return (true, "the window closed".into());
@@ -266,6 +272,7 @@ async fn session(
         // Every entry shows in the dashboard's activity list, so any event re-reads it.
         if !send_summary(&mut client, tx).await
             || !send_board(&mut client, tx).await
+            || !send_approvals(&mut client, tx).await
             || !send_detail(&mut client, tx, watched.as_deref()).await
         {
             return (true, "the window closed".into());
@@ -322,6 +329,13 @@ async fn answer(client: &mut Client, request: Request, tx: &UnboundedSender<Upda
         Request::Launch(task) => {
             let out = client.call::<SessionLaunch>(&TaskRef { task }).await;
             Update::Launched(out.map_err(|e| e.to_string()).map(|r| launched_text(&r)))
+        }
+        Request::Decide(params) => {
+            let out = client.call::<Decide>(&params).await;
+            Update::Decided(
+                out.map_err(|e| e.to_string())
+                    .map(|row| crate::needs::model::decided_text(&row)),
+            )
         }
         // Handled by the loop, which keeps the watched task.
         Request::OpenDetail(_) => return true,
@@ -658,6 +672,21 @@ async fn send_board(client: &mut Client, tx: &UnboundedSender<Update>) -> bool {
         Ok(b) => tx.unbounded_send(Update::Board(b)).is_ok(),
         Err(e) => {
             tracing::warn!(%e, "can't read the tasks");
+            true
+        }
+    }
+}
+
+/// Reads the pending approvals (Needs you) and sends them; false once the window has gone. A
+/// failed read keeps what the app has.
+async fn send_approvals(client: &mut Client, tx: &UnboundedSender<Update>) -> bool {
+    match client
+        .call::<ApprovalList>(&ApprovalListParams::default())
+        .await
+    {
+        Ok(rows) => tx.unbounded_send(Update::Approvals(rows)).is_ok(),
+        Err(e) => {
+            tracing::warn!(%e, "can't read the approvals");
             true
         }
     }

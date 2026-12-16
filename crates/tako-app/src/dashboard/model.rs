@@ -216,7 +216,7 @@ pub(crate) fn approval_label(kind: &str) -> &'static str {
 }
 
 /// A pill colour for an approval type.
-fn approval_status(kind: &str) -> &'static str {
+pub(crate) fn approval_status(kind: &str) -> &'static str {
     match kind {
         "blocker" | "failure" => "blocked",
         "plan" => "planned",

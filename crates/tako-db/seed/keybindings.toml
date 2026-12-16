@@ -106,6 +106,8 @@ vim = [
   { context = "approval", keys = "2", command = "approval.pick_option", args = { option = 2 } },
   { context = "approval", keys = "j", command = "list.next" },
   { context = "approval", keys = "k", command = "list.prev" },
+  { context = "approval", keys = "n", command = "approval.note" },
+  { context = "approval", keys = "enter", command = "task.open" },
 ]
 mac = [
   { context = "global", keys = "cmd-n", command = "task.new" },
@@ -153,4 +155,6 @@ mac = [
   { context = "approval", keys = "cmd-z", command = "approval.undo" },
   { context = "approval", keys = "cmd-1", command = "approval.pick_option", args = { option = 1 } },
   { context = "approval", keys = "cmd-2", command = "approval.pick_option", args = { option = 2 } },
+  { context = "approval", keys = "tab", command = "approval.note" },
+  { context = "approval", keys = "enter", command = "task.open" },
 ]

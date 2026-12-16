@@ -6,11 +6,12 @@ use gpui::Action;
 use serde_json::Value;
 
 use crate::shell::actions::{
-    About, CloseWindow, ColumnNext, ColumnPrev, CycleSidePanel, CycleSidebar, CycleSort,
-    FilterList, GoActivity, GoAgents, GoDashboard, GoNeedsYou, GoProjects, GoSessions, GoSettings,
-    GoTasks, GoUsage, Hide, HideOthers, LaunchAgents, ListNext, ListPrev, Minimize, NewTask,
-    OpenLeader, OpenPalette, OpenShell, OpenTask, PriorityDown, PriorityUp, QueueDown, QueueUp,
-    Quit, ShowAll, StartDaemon, SwitchProject, ToggleActiveOnly, ToggleBoardView, Zoom,
+    About, Approve, CloseWindow, ColumnNext, ColumnPrev, CycleSidePanel, CycleSidebar, CycleSort,
+    Deny, FilterList, GoActivity, GoAgents, GoDashboard, GoNeedsYou, GoProjects, GoSessions,
+    GoSettings, GoTasks, GoUsage, Hide, HideOthers, LaunchAgents, ListNext, ListPrev, Minimize,
+    NewTask, OpenApproval, OpenLeader, OpenPalette, OpenShell, OpenTask, PickOption1, PickOption2,
+    PriorityDown, PriorityUp, QueueDown, QueueUp, Quit, RequestChanges, ShowAll, StartDaemon,
+    SwitchProject, ToggleActiveOnly, ToggleBoardView, WriteNote, Zoom,
 };
 use crate::shell::nav::Destination;
 
@@ -59,9 +60,14 @@ impl Command {
     #[must_use]
     pub(crate) fn matches(&self, command: &str, args: Option<&Value>) -> bool {
         self.command == command
-            && self
-                .arg
-                .is_none_or(|(k, v)| args.and_then(|a| a.get(k)).and_then(Value::as_str) == Some(v))
+            && self.arg.is_none_or(|(k, v)| {
+                // Arguments are strings (`screen = "tasks"`) or numbers (`option = 1`).
+                match args.and_then(|a| a.get(k)) {
+                    Some(Value::String(s)) => s == v,
+                    Some(Value::Number(n)) => n.to_string() == v,
+                    _ => false,
+                }
+            })
     }
 }
 
@@ -261,6 +267,69 @@ pub(crate) const COMMANDS: &[Command] = &[
     }),
     on("task", "session.shell", "Open a shell", || {
         Box::new(OpenShell)
+    }),
+    on("task", "approval.open", "Review its approval", || {
+        Box::new(OpenApproval)
+    }),
+    on(
+        "dashboard",
+        "approval.approve",
+        "Approve the selected task",
+        || Box::new(Approve),
+    ),
+    on(
+        "dashboard",
+        "approval.request_changes",
+        "Ask for changes on the selected task",
+        || Box::new(RequestChanges),
+    ),
+    on(
+        "dashboard",
+        "approval.deny",
+        "Reject the selected task's approval",
+        || Box::new(Deny),
+    ),
+    on("approval", "list.next", "Next approval", || {
+        Box::new(ListNext)
+    }),
+    on("approval", "list.prev", "Previous approval", || {
+        Box::new(ListPrev)
+    }),
+    on("approval", "approval.approve", "Approve", || {
+        Box::new(Approve)
+    }),
+    on(
+        "approval",
+        "approval.request_changes",
+        "Ask for changes",
+        || Box::new(RequestChanges),
+    ),
+    on("approval", "approval.deny", "Reject or deny", || {
+        Box::new(Deny)
+    }),
+    Command {
+        command: "approval.pick_option",
+        arg: Some(("option", "1")),
+        title: "Pick option 1",
+        group: "This screen",
+        context: "approval",
+        destination: None,
+        action: || Box::new(PickOption1),
+    },
+    Command {
+        command: "approval.pick_option",
+        arg: Some(("option", "2")),
+        title: "Pick option 2",
+        group: "This screen",
+        context: "approval",
+        destination: None,
+        action: || Box::new(PickOption2),
+    },
+    on("approval", "approval.note", "Write a note", || {
+        Box::new(WriteNote)
+    }),
+    on("approval", "task.open", "Open the approval's task", || {
+        Box::new(OpenTask)
     }),
 ];
 
