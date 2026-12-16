@@ -245,6 +245,8 @@ pub(crate) struct TakoApp {
     pub(crate) menu_count: Option<u64>,
     /// The Sessions screen: its panes and layout.
     pub(crate) sessions: crate::terminal::sessions::Sessions,
+    /// Watch mode, while open.
+    pub(crate) watch: Option<crate::watch::WatchState>,
     _keys: gpui::Subscription,
 }
 
@@ -277,6 +279,10 @@ impl TakoApp {
                     }
                     if let Update::Term(event) = update {
                         app.term_event(event, cx);
+                        return;
+                    }
+                    if let Update::Transcript { params, result } = update {
+                        app.watch_result(&params, result, cx);
                         return;
                     }
                     if matches!(update, Update::Connected { .. }) {
@@ -376,6 +382,7 @@ impl TakoApp {
             needs: crate::needs::NeedsState::default(),
             menu_count: None,
             sessions: crate::terminal::sessions::Sessions::default(),
+            watch: None,
             _keys: keys,
         }
     }
@@ -454,6 +461,7 @@ impl Render for TakoApp {
             )
             .action(self.start_button(cx))
             .into_any_element(),
+            Screen::Counts(_) | Screen::Empty if self.on_watch() => self.watch_view(cx),
             Screen::Counts(_) | Screen::Empty if self.on_detail() => self.detail_view(cx),
             Screen::Counts(_) | Screen::Empty if to == Destination::Tasks => self.tasks_view(cx),
             Screen::Counts(_) | Screen::Empty if to == Destination::NeedsYou => {

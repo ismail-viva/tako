@@ -211,6 +211,18 @@ async fn claude_transcript_is_copied_as_it_grows() {
     assert_eq!(usage.len(), 1);
     assert_eq!((usage[0].entries, usage[0].tokens), (4, 42));
     live.registry.stop(id).unwrap();
+
+    // Watch mode on a finished session: the entries outlive the agent's files and worktree.
+    // (Windows may still hold the file for a moment; the store doesn't need it either way.)
+    let _ = std::fs::remove_dir_all(&dir);
+    let kept = ask(QueryParams {
+        session: Some(id.to_string()),
+        search: Some("\"cook\"*".into()),
+        bodies: true,
+        ..QueryParams::default()
+    });
+    assert_eq!(kept.entries.len(), 1);
+    assert_eq!(kept.entries[0].summary, "Fixed the cookie race.");
 }
 
 #[tokio::test(flavor = "current_thread")]

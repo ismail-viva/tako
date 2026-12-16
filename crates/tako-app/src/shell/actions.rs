@@ -161,6 +161,32 @@ actions!(
         ResumeSession,
         /// Sessions: restart the focused pane's session (R).
         RestartSession,
+        /// Sessions: watch the focused pane's terminal read-only (W).
+        PaneReadOnly,
+        /// Leader g w: Watch mode for the focused or selected session.
+        GoWatch,
+        /// Watch: minimal or everything (m).
+        WatchToggleView,
+        /// Watch: the next session tab (g t).
+        WatchNextTab,
+        /// Watch: show or fold the selected entry's body (z a, enter).
+        WatchFold,
+        /// Watch: follow live entries or pause (F).
+        WatchFollow,
+        /// Watch: type a search (/).
+        WatchSearch,
+        /// Watch: the next kind filter (f).
+        WatchKinds,
+        /// Watch: the next tool filter (t).
+        WatchTool,
+        /// Watch: the next file filter (p).
+        WatchPath,
+        /// Watch: open the selected entry's file (o).
+        WatchOpenFile,
+        /// Watch: copy the selected entry (y).
+        WatchCopy,
+        /// Watch: back to the Sessions panes (w).
+        WatchAttach,
     ]
 );
 

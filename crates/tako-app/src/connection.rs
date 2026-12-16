@@ -32,6 +32,7 @@ use tako_proto::setup::{
     TaskBoard, TaskCreate, TaskCreateParams, TaskDetail, TaskPriorityParams, TaskQueueMove,
     TaskQueueMoveParams, TaskSetPriority,
 };
+use tako_proto::transcript::{QueryParams as TranscriptParams, Stored, TranscriptQuery};
 
 use crate::components::badge::status_label;
 use crate::keys::bindings::Binding;
@@ -70,6 +71,18 @@ pub(crate) enum Request {
     Decide(DecideParams),
     /// A terminal pane's session call; answered with [`Update::Term`].
     Term(TermRequest),
+    /// Watch mode's `transcript.query` (sent now, and again whenever the session stores new
+    /// entries while following), or stop. Answered with [`Update::Transcript`].
+    Watch(Option<WatchQuery>),
+}
+
+/// Watch mode's query, kept across reconnects.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WatchQuery {
+    /// The query.
+    pub(crate) params: TranscriptParams,
+    /// Ask again when the session stores new entries.
+    pub(crate) follow: bool,
 }
 
 /// The window side's handle on the connection thread.
@@ -142,13 +155,15 @@ fn run(
     };
     runtime.block_on(async {
         let mut failures = 0usize;
-        // The task the detail screen shows, kept across reconnects.
+        // The task the detail screen shows and Watch mode's query, kept across reconnects.
         let mut watched = None;
+        let mut transcript = None;
         loop {
             if tx.unbounded_send(Update::Connecting).is_err() {
                 return;
             }
-            let (was_live, error) = session(paths, launcher, tx, asked, &mut watched).await;
+            let (was_live, error) =
+                session(paths, launcher, tx, asked, &mut watched, &mut transcript).await;
             if was_live {
                 failures = 0;
                 // takod writes the marker before it closes its socket, so it is there by now
@@ -201,6 +216,7 @@ async fn session(
     tx: &UnboundedSender<Update>,
     asked: &mut UnboundedReceiver<Request>,
     watched: &mut Option<String>,
+    transcript: &mut Option<WatchQuery>,
 ) -> (bool, String) {
     let (mut client, hello) = match launcher.connect_or_start(paths, CLIENT).await {
         Ok(ok) => ok,
@@ -209,6 +225,15 @@ async fn session(
     let subscribed = client
         .call::<Subscribe>(&SubscribeParams {
             topic: topics::ACTIVITY.into(),
+            filter: ActivityFilter::default(),
+        })
+        .await;
+    if let Err(e) = subscribed {
+        return (false, e.to_string());
+    }
+    let subscribed = client
+        .call::<Subscribe>(&SubscribeParams {
+            topic: topics::TRANSCRIPT.into(),
             filter: ActivityFilter::default(),
         })
         .await;
@@ -235,6 +260,7 @@ async fn session(
         || !send_keys(&mut client, tx).await
         || !send_approvals(&mut client, tx).await
         || !send_detail(&mut client, tx, watched.as_deref()).await
+        || !send_transcript(&mut client, tx, transcript.as_ref()).await
     {
         return (true, "the window closed".into());
     }
@@ -253,6 +279,13 @@ async fn session(
                     }
                     continue;
                 }
+                if let Request::Watch(query) = request {
+                    *transcript = query;
+                    if !send_transcript(&mut client, tx, transcript.as_ref()).await {
+                        return (true, "the window closed".into());
+                    }
+                    continue;
+                }
                 if !answer(&mut client, request, tx).await {
                     return (true, "the window closed".into());
                 }
@@ -266,6 +299,20 @@ async fn session(
         // A pane's grid stream: the pane takes it as it is, with no re-reads.
         if event.topic == tako_proto::session::topics::GRID {
             if tx.unbounded_send(Update::Term(grid_event(event))).is_err() {
+                return (true, "the window closed".into());
+            }
+            continue;
+        }
+        // New transcript entries matter only to Watch mode's session, while it follows.
+        if event.topic == topics::TRANSCRIPT {
+            let stored = serde_json::from_value::<Stored>(event.data).ok();
+            let ours = transcript.as_ref().filter(|q| {
+                q.follow
+                    && stored
+                        .as_ref()
+                        .is_some_and(|s| q.params.session.as_deref() == Some(s.session.as_str()))
+            });
+            if ours.is_some() && !send_transcript(&mut client, tx, ours).await {
                 return (true, "the window closed".into());
             }
             continue;
@@ -351,8 +398,8 @@ async fn answer(client: &mut Client, request: Request, tx: &UnboundedSender<Upda
             )
         }
         Request::Term(request) => Update::Term(term(client, request).await),
-        // Handled by the loop, which keeps the watched task.
-        Request::OpenDetail(_) => return true,
+        // Handled by the loop, which keeps the watched task and query.
+        Request::OpenDetail(_) | Request::Watch(_) => return true,
     };
     tx.unbounded_send(update).is_ok()
 }
@@ -404,6 +451,31 @@ async fn send_detail(
             true
         }
     }
+}
+
+/// Runs Watch mode's query and sends the answer with the query it answers; false once the
+/// window has gone.
+async fn send_transcript(
+    client: &mut Client,
+    tx: &UnboundedSender<Update>,
+    query: Option<&WatchQuery>,
+) -> bool {
+    let Some(query) = query else {
+        return true;
+    };
+    let result = match client.call::<TranscriptQuery>(&query.params).await {
+        Ok(r) => Ok(r),
+        Err(ClientError::Rpc(e)) => Err(e.message),
+        Err(e) => {
+            tracing::warn!(%e, "can't read the transcript");
+            return true;
+        }
+    };
+    tx.unbounded_send(Update::Transcript {
+        params: query.params.clone(),
+        result,
+    })
+    .is_ok()
 }
 
 /// Reads the theme rows and settings and sends them; false once the window has gone. A read

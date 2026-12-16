@@ -204,7 +204,7 @@ impl TakoApp {
             .collect()
     }
 
-    fn selected_row(&self) -> Option<(String, String)> {
+    pub(crate) fn selected_row(&self) -> Option<(String, String)> {
         let rows = self.session_rows();
         let r = rows.get(self.sessions.cursor.min(rows.len().saturating_sub(1)))?;
         Some((r.id.clone(), r.handle.clone()))

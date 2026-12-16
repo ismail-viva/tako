@@ -105,7 +105,8 @@ each one live, and nothing you press reaches an agent until you start typing in 
 | s, r, R | Stop, resume or restart the focused session |
 | i | Type into the focused session (every key goes to the agent) |
 | Ctrl+Space | Stop typing |
-| w | Switch between watching (read-only) and attached |
+| w | Watch mode: the session's transcript (below) |
+| W | Switch the terminal between read-only and attached |
 | / | Search the terminal, scrollback included (Enter next, Shift+Enter previous) |
 | x | Detach the focused pane |
 | Ctrl+C, Ctrl+V | Copy the selection, paste into the session (Cmd on a Mac; while typing, Ctrl+C goes to the agent) |
@@ -117,6 +118,31 @@ can also open a session from the palette (Ctrl+K, then its name, like atlas@SHOP
 ![A session's terminal](screenshots/sessions-terminal.png)
 
 Here one session runs vim, with "header" found twice.
+
+## Watch mode
+
+Watch mode shows what an agent did as a list of entries instead of a terminal: prompts,
+replies, tool calls, file edits, commands and their results, each with the time since the
+session started. Press w on a task (Dashboard, Tasks or Task detail) to watch its agents, or on
+a session in Sessions. A task's sessions are tabs, newest first. It reads Tako's own copy of the
+transcript, so finished sessions stay readable after their worktrees are gone.
+
+| Key | Does |
+| --- | --- |
+| j, k | Move through the entries (k pauses following) |
+| Enter, z a | Show or hide the entry's full text |
+| m | Minimal (prompts, replies, summaries) or every entry |
+| f | Next kind: messages, tool calls, edits, commands, results, then all |
+| t, p | Next tool, next file (each ends back at all) |
+| / | Search the transcript (Enter keeps it, Esc clears it) |
+| F | Follow new entries live, or pause |
+| o | Open the entry's file (or filter by it when the path is relative) |
+| y | Copy the entry |
+| g t | Next session tab |
+| w | Attach to the session's terminal |
+| Esc | Back to where you were |
+
+Watch mode shows the newest 1,000 entries that match; search or filter to reach older ones.
 
 ## Command palette
 

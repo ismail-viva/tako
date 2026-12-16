@@ -111,7 +111,7 @@ mod tests {
         assert_eq!(title(&g), "Leader › Go to");
         let go = hints(&map, "global", &g);
         assert!(go.iter().any(|h| h.key == "t" && h.label == "Tasks"));
-        assert!(!go.iter().any(|h| h.key == "w"), "no Watch screen yet");
+        assert!(go.iter().any(|h| h.key == "w"));
         match step(&map, "global", &g, "t") {
             Step::Run(c) => assert_eq!(c.id(), "nav.go:tasks"),
             other => panic!("{other:?}"),

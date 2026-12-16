@@ -324,7 +324,7 @@ impl TakoApp {
     /// Whether the Sessions screen shows a pane.
     #[must_use]
     pub(crate) fn on_terminal(&self) -> bool {
-        self.shell.destination == Destination::Sessions
+        self.shell.destination == Destination::Sessions && !self.on_watch()
     }
 
     /// Whether keys go to the pane's program.
@@ -815,8 +815,8 @@ impl TakoApp {
             .key_hint("terminal.leave@terminal")
             .unwrap_or_else(|| "⌃Space".into());
         let watch_key = self
-            .key_hint("session.watch@terminal")
-            .unwrap_or_else(|| "w".into());
+            .key_hint("pane.read_only@terminal")
+            .unwrap_or_else(|| "W".into());
         let detach_key = self
             .key_hint("pane.detach@terminal")
             .unwrap_or_else(|| "x".into());
@@ -1610,12 +1610,12 @@ mod tests {
         assert!(!view.read_with(cx, |app, _| app.term_typing()));
 
         // Watching is read-only.
-        cx.simulate_keystrokes("w");
+        cx.simulate_keystrokes("W");
         draw(cx);
         cx.simulate_keystrokes("i a");
         assert_eq!(typed(&mut asked), "");
         assert!(view.read_with(cx, |app, _| app.sessions.cur().unwrap().watch));
-        cx.simulate_keystrokes("w");
+        cx.simulate_keystrokes("W");
 
         // Search finds hits in the scrollback too (read fresh with session.screen).
         cx.simulate_keystrokes("/");

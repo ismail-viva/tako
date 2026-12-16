@@ -26,6 +26,7 @@ mod terminal;
     reason = "the theme API is for the screens from step 6.3 on"
 )]
 mod theme;
+mod watch;
 
 use std::time::Instant;
 

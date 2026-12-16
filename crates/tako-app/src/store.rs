@@ -121,6 +121,13 @@ pub(crate) enum Update {
     },
     /// A terminal pane's attach, grid stream, scrollback or call result.
     Term(crate::terminal::TermEvent),
+    /// Watch mode's entries for the query they answer, or why takod refused it.
+    Transcript {
+        /// The query.
+        params: tako_proto::transcript::QueryParams,
+        /// The entries and sessions.
+        result: Result<tako_proto::transcript::QueryResult, String>,
+    },
 }
 
 /// One thing the palette can find: a task, a session or an agent.
@@ -296,7 +303,8 @@ impl Store {
             | Update::TaskChanged(_)
             | Update::Launched(_)
             | Update::Decided(_)
-            | Update::Term(_) => {}
+            | Update::Term(_)
+            | Update::Transcript { .. } => {}
         }
         *self != before
     }

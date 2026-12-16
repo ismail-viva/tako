@@ -29,9 +29,9 @@ use self::actions::{
     StartDaemon, SwitchProject, ToggleActiveOnly, ToggleBoardView, Zoom,
 };
 use self::actions::{
-    Approve, Deny, OpenApproval, PaneDetach, PickOption1, PickOption2, RequestChanges,
-    SessionWatch, TerminalCopy, TerminalInsert, TerminalLeave, TerminalPaste, TerminalSearch,
-    WriteNote,
+    Approve, Deny, OpenApproval, PaneDetach, PaneReadOnly, PickOption1, PickOption2,
+    RequestChanges, SessionWatch, TerminalCopy, TerminalInsert, TerminalLeave, TerminalPaste,
+    TerminalSearch, WriteNote,
 };
 use self::nav::Destination;
 use self::state::PanelMode;
@@ -187,6 +187,7 @@ impl TakoApp {
         let mut root = div()
             .id("tako-app")
             .key_context(match to.key_context() {
+                _ if self.on_watch() => "TakoApp watch",
                 _ if self.on_detail() => "TakoApp task",
                 _ if self.term_typing() => "TakoApp terminal_insert",
                 _ if self.on_terminal() => "TakoApp terminal",
@@ -243,6 +244,8 @@ impl TakoApp {
                 if app.switcher_open {
                     app.switcher_open = false;
                     cx.notify();
+                } else if app.on_watch() {
+                    app.close_watch(cx);
                 } else if app.on_detail() {
                     app.close_detail(cx);
                 }
@@ -251,7 +254,9 @@ impl TakoApp {
                 app.toast(format!("Tako {}", env!("CARGO_PKG_VERSION")), cx);
             }))
             .on_action(cx.listener(|app, _: &ListNext, _, cx| {
-                if app.on_needs() {
+                if app.on_watch() {
+                    app.watch_move(1, cx);
+                } else if app.on_needs() {
                     app.needs_move(1, cx);
                 } else if app.on_tasks() {
                     app.tasks_move(1, cx);
@@ -262,7 +267,9 @@ impl TakoApp {
                 }
             }))
             .on_action(cx.listener(|app, _: &ListPrev, _, cx| {
-                if app.on_needs() {
+                if app.on_watch() {
+                    app.watch_move(-1, cx);
+                } else if app.on_needs() {
                     app.needs_move(-1, cx);
                 } else if app.on_tasks() {
                     app.tasks_move(-1, cx);
@@ -329,7 +336,8 @@ impl TakoApp {
                     app.term_leave(cx);
                 }
             }))
-            .on_action(cx.listener(|app, _: &SessionWatch, _, cx| {
+            .on_action(cx.listener(|app, _: &SessionWatch, _, cx| app.watch_key(cx)))
+            .on_action(cx.listener(|app, _: &PaneReadOnly, _, cx| {
                 if app.on_terminal() {
                     app.term_toggle_watch(cx);
                 }
@@ -361,6 +369,7 @@ impl TakoApp {
             .on_action(|_: &Zoom, window, _| window.zoom_window())
             .on_action(|_: &CloseWindow, window, _| window.remove_window());
         root = self.session_actions(root, cx);
+        root = self.watch_actions(root, cx);
         if self.shell.sidebar != PanelMode::Hidden {
             root = root.child(self.sidebar(cx));
         }
