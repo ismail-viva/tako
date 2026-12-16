@@ -275,7 +275,9 @@ fn gone_file() -> Vec<Item> {
     for i in &mut e {
         i.session = "s1".into();
         if i.file_path.is_some() {
-            i.file_path = Some("/nonexistent/wt/nova/src/export.rs".into());
+            // Absolute on every OS, and never created.
+            let gone = std::env::temp_dir().join("tako-gone-worktree/src/export.rs");
+            i.file_path = Some(gone.to_string_lossy().into_owned());
         }
     }
     e
