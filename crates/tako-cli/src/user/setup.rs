@@ -138,6 +138,8 @@ pub(crate) async fn workspace(command: Workspace, json: bool) -> Result<()> {
                 description,
                 short_code,
                 color,
+                default_branch: None,
+                verify_command: None,
             };
             c.call::<WorkspaceAdd>(&params).await?
         }

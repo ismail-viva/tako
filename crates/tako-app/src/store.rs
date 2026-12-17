@@ -68,6 +68,21 @@ pub(crate) struct ProjectInfo {
     pub(crate) modes: Vec<Pick>,
 }
 
+/// The setup rows the Projects screen is drawn from, read with the project list.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Setup {
+    /// Every project row, archived ones too.
+    pub(crate) projects: Vec<Value>,
+    /// Every workspace row.
+    pub(crate) workspaces: Vec<Value>,
+    /// Every agent row.
+    pub(crate) agents: Vec<Value>,
+    /// Every project role default row.
+    pub(crate) role_defaults: Vec<Value>,
+    /// Every setting row (`scope`, `scope_id`, `key`, `value_json`).
+    pub(crate) settings: Vec<Value>,
+}
+
 /// What the connection reports.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Update {
@@ -97,6 +112,10 @@ pub(crate) enum Update {
     Look(Look),
     /// The projects that aren't archived, in takod's order.
     Projects(Vec<ProjectInfo>),
+    /// The Projects screen's rows, read with the project list.
+    Setup(Box<Setup>),
+    /// The answer to a Projects screen change: what changed, or why takod refused it.
+    SetupDone(Result<String, String>),
     /// Tasks, sessions and agents for the command palette.
     Finder(Finder),
     /// The answer to a New task request: the new task's key, or why takod refused it.
@@ -206,6 +225,8 @@ pub(crate) struct Store {
     pub(crate) look: Option<Look>,
     /// The projects, once read.
     pub(crate) projects: Vec<ProjectInfo>,
+    /// The Projects screen's rows, once read.
+    pub(crate) setup: Option<Box<Setup>>,
     /// Tasks, sessions and agents for the palette.
     pub(crate) finder: Finder,
     /// The keybinding rows and leader key from takod, once read.
@@ -228,6 +249,7 @@ impl Default for Store {
             reconnects: 0,
             look: None,
             projects: Vec::new(),
+            setup: None,
             finder: Finder::default(),
             keys: None,
             summary: None,
@@ -287,6 +309,7 @@ impl Store {
             Update::Stopped => self.link = Link::Stopped,
             Update::Look(look) => self.look = Some(look),
             Update::Projects(projects) => self.projects = projects,
+            Update::Setup(setup) => self.setup = Some(setup),
             Update::Finder(finder) => self.finder = finder,
             Update::Keys { rows, leader } => self.keys = Some((rows, leader)),
             Update::Board(board) => {
@@ -310,6 +333,7 @@ impl Store {
             | Update::TaskChanged(_)
             | Update::Launched(_)
             | Update::Decided(_)
+            | Update::SetupDone(_)
             | Update::Term(_)
             | Update::Transcript { .. }
             | Update::Feed { .. } => {}
@@ -359,7 +383,10 @@ pub(crate) fn affects_keys(entity_type: &str) -> bool {
 /// Whether an activity entry about `entity_type` can change the project list.
 #[must_use]
 pub(crate) fn affects_projects(entity_type: &str) -> bool {
-    matches!(entity_type, "project" | "workspace" | "work_mode")
+    matches!(
+        entity_type,
+        "project" | "workspace" | "work_mode" | "agent" | "setting"
+    )
 }
 
 /// Whether an activity entry about `entity_type` can change [`Counts`], so the connection reads

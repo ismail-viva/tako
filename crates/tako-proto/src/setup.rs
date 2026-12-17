@@ -12,7 +12,7 @@ use crate::methods::Method;
 pub type Fields = Map<String, Value>;
 
 /// Parameters naming new rows' fields.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CreateParams {
     /// The columns to set.
@@ -20,7 +20,7 @@ pub struct CreateParams {
 }
 
 /// Parameters changing one row.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateParams {
     /// The row.
@@ -64,6 +64,13 @@ pub struct WorkspaceAddParams {
     /// Hex colour; the next free palette colour when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// The branch tasks start from and merge into; must exist in the repo. The repo's own
+    /// default (origin's HEAD, else the checked-out branch) when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_branch: Option<String>,
+    /// The workspace's `verify.command` setting, stored with the row when given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verify_command: Option<String>,
 }
 
 /// [`SettingGet`]'s parameters: the key and where it is read.
@@ -94,7 +101,7 @@ pub struct SettingValue {
 }
 
 /// [`SettingSet`]'s parameters.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SettingSetParams {
     /// The key.

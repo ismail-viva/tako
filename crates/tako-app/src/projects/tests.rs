@@ -1,0 +1,138 @@
+//! The Projects screen against a fake connection.
+
+use futures::channel::mpsc::unbounded;
+use gpui::TestAppContext;
+use serde_json::json;
+use tako_proto::setup::{IdParams, UpdateParams};
+
+use super::model::Field;
+use crate::app::TakoApp;
+use crate::connection::{Control, Request, SetupCall};
+use crate::shell::nav::Destination;
+use crate::store::{Setup, Update};
+
+fn setup(dir: &std::path::Path) -> Setup {
+    Setup {
+        projects: vec![json!({"id": "p1", "name": "Shop", "key_prefix": "SHOP",
+                              "status": "backlog", "description": ""})],
+        workspaces: vec![json!({"id": "w1", "project_id": "p1", "name": "Backend",
+                                "short_code": "be", "path": dir.to_string_lossy(),
+                                "default_branch": "main", "status": "active"})],
+        agents: vec![
+            json!({"id": "a1", "name": "Nova", "code_name": "nova", "role": "developer",
+                   "status": "active"}),
+            json!({"id": "a2", "name": "Atlas", "code_name": "atlas", "role": "planner",
+                   "status": "active"}),
+        ],
+        role_defaults: vec![],
+        settings: vec![],
+    }
+}
+
+/// The screen's keys and forms send takod's setup calls; a refusal stays in the form.
+#[gpui::test]
+fn projects_are_set_up_from_the_keys(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("web");
+    std::fs::create_dir_all(repo.join(".git")).unwrap();
+    let (tx, rx) = unbounded();
+    let (control, mut asked) = Control::for_test();
+    let (view, cx) = cx.add_window_view(move |window, cx| {
+        let mut app = TakoApp::new(rx, None, window, cx);
+        app.control = Some(control);
+        app
+    });
+    tx.unbounded_send(Update::Connected {
+        daemon_version: "0.1.0".into(),
+        counts: tako_proto::setup::Counts::default(),
+    })
+    .unwrap();
+    tx.unbounded_send(Update::Setup(Box::new(setup(dir.path()))))
+        .unwrap();
+    cx.run_until_parked();
+    view.update(cx, |app, cx| app.go(Destination::Projects, cx));
+    cx.run_until_parked();
+
+    // s steps the status; + raises tasks at once.
+    cx.simulate_keystrokes("s");
+    let mut fields = serde_json::Map::new();
+    fields.insert("status".into(), json!("planned"));
+    assert_eq!(
+        asked.try_recv().unwrap(),
+        Request::Setup(SetupCall::UpdateProject(UpdateParams {
+            id: "p1".into(),
+            fields,
+        }))
+    );
+    cx.simulate_keystrokes("+");
+    let Request::Setup(SetupCall::UpdateProject(p)) = asked.try_recv().unwrap() else {
+        panic!("not an update");
+    };
+    assert_eq!(p.fields["max_parallel_tasks"], 3);
+
+    // r picks the planner row; 1 adds its first agent (the planner) as a default.
+    cx.simulate_keystrokes("r 1");
+    let Request::Setup(SetupCall::SetRole(p)) = asked.try_recv().unwrap() else {
+        panic!("not a role default");
+    };
+    assert_eq!(p.fields["role"], "planner");
+    assert_eq!(p.fields["agent_id"], "a2");
+
+    // w opens the workspace form; a bad path is refused before takod is asked.
+    cx.simulate_keystrokes("w n o p e enter");
+    view.read_with(cx, |app, _| {
+        let form = app.projects_ui.form.as_ref().unwrap();
+        assert_eq!(form.error.as_ref().map(|e| e.field), Some(Field::Path));
+    });
+    assert!(asked.try_recv().is_err());
+    view.update(cx, |app, _| {
+        let form = app.projects_ui.form.as_mut().unwrap();
+        form.fields[0].1 = repo.to_string_lossy().into_owned();
+    });
+    cx.simulate_keystrokes("tab tab tab tab c a r g o space t e s t enter");
+    let Request::Setup(SetupCall::AddWorkspace(p)) = asked.try_recv().unwrap() else {
+        panic!("not a workspace add");
+    };
+    assert_eq!(p.name, "web");
+    assert_eq!(p.verify_command.as_deref(), Some("cargo test"));
+    // takod's refusal shows in the form; its answer closes it.
+    tx.unbounded_send(Update::SetupDone(Err("nested repo".into())))
+        .unwrap();
+    cx.run_until_parked();
+    view.read_with(cx, |app, _| {
+        let form = app.projects_ui.form.as_ref().unwrap();
+        assert!(!form.submitting);
+        assert_eq!(
+            form.error.as_ref().map(|e| e.message.as_str()),
+            Some("nested repo")
+        );
+    });
+    cx.simulate_keystrokes("enter");
+    assert!(asked.try_recv().is_ok());
+    tx.unbounded_send(Update::SetupDone(Ok("web added on main".into())))
+        .unwrap();
+    cx.run_until_parked();
+    view.read_with(cx, |app, _| {
+        assert!(app.projects_ui.form.is_none());
+        assert_eq!(app.toast.as_deref(), Some("web added on main"));
+    });
+
+    // a opens the new project form; the key prefix is upper case as typed.
+    cx.simulate_keystrokes("a D o c s tab d o c s enter");
+    let Request::Setup(SetupCall::CreateProject(p)) = asked.try_recv().unwrap() else {
+        panic!("not a create");
+    };
+    assert_eq!(p.fields["key_prefix"], "DOCS");
+    tx.unbounded_send(Update::SetupDone(Ok("Docs created".into())))
+        .unwrap();
+    cx.run_until_parked();
+
+    // x asks first, then archives.
+    cx.simulate_keystrokes("x");
+    assert!(asked.try_recv().is_err());
+    cx.simulate_keystrokes("x");
+    assert_eq!(
+        asked.try_recv().unwrap(),
+        Request::Setup(SetupCall::ArchiveProject(IdParams { id: "p1".into() }))
+    );
+}

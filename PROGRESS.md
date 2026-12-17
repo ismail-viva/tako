@@ -2,19 +2,19 @@
 
 Plan: docs/PLAN.md  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
 
-Overall: 46 of 57 steps (81%) · Phase 7: App screens, 9 of 14 done
+Overall: 47 of 57 steps (82%) · Phase 7: App screens, 10 of 14 done
 
 ## Current
 
-Step: 7.10 Projects and workspaces [UI stack]
+Step: 7.11 Agents [UI stack]
 Status: not started
 Branch: main (Ismail: push everything to main)
 
-Resume note: 7.9 done, then a polish pass (no step number) brought the screens closer to the macOS design; see its log entry. Activity lives in tako-app/src/activity/: model.rs (pure: kind chips, filters turned into takod's new `activity.feed` params, filter cycling, rows with actor, text, entity and what Enter opens, time groups) and mod.rs (ActivityState on TakoApp; the connection keeps one feed query and re-asks after every activity event; keys handled in keys::intercept while Activity shows, since the data model has no `activity` keybinding context). takod's `activity.feed` (commands/activity.rs) filters by project, task (its own entries and those of its sessions, approvals, work items, checks and messages), agent and kind, newest first with paging. The CSV export e2e story now ends with `feed = true`, which checks the feed against activity_log.
+Resume note: 7.10 done. Projects lives in tako-app/src/projects/: model.rs (pure: list and detail from takod's setup rows, workspace cards with their verify command, role rows, the four forms and their checks: key prefix and short code by tako-core's rules, branch names, and the path must be the top of a git repo) and mod.rs (ProjectsState on TakoApp; keys handled in keys::intercept while Projects shows; changes go out as Request::Setup(SetupCall) and come back as Update::SetupDone). The connection now reads agent, project_role_default and setting rows with the project list (Update::Setup) and re-reads on agent and setting events too. takod's workspace.add takes an optional default_branch (must exist in the repo) and verify_command (stored as the workspace's verify.command setting).
 
-Next action: run step 7.10 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Prompt:
+Next action: run step 7.11 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Prompt:
 
-> Tako step 7.10 Projects and workspaces [UI stack]. Read CLAUDE.md, PROGRESS.md and step 7.10 in the plan, and open the Projects artboard in the Tako Mac app design (search Main.dc.html for what you need instead of reading it whole). Build the Projects screen in crates/tako-app: project list and detail; add a project and its workspaces (repo path, default branch, verify command); role defaults per project; archive. Check what takod already serves (project.*, workspace.*) before adding a query. Done when a project set up here works for a task end to end. Tests: form validation; path checks (must be a git repo). Keep the screen polished and macOS-like (follow the design's spacing, type and colours; check it in a real screenshot under Xvfb before pushing). Gate: `cargo xtask ci`, push to main once, then wait until that commit's main CI run finishes green on Linux, Windows and macOS (skip macOS only if its job is queued or paused) before reporting. Update PROGRESS.md and docs/using-tako.md if a screen changes, report in about 10 lines. Work quickly at medium effort; read only what the step needs.
+> Tako step 7.11 Agents [UI stack]. Read CLAUDE.md, PROGRESS.md and step 7.11 in the plan, and open the Agents artboard in the Tako Mac app design (search Main.dc.html for what you need instead of reading it whole). Build the Agents screen in crates/tako-app: agent roster with avatars in role outfits (use the design's placeholders until the artwork lands), role, CLI, capabilities, rank, max sessions, permissions and rules; current work and history; add, edit, disable. Check what takod already serves (agent.*, setup.list) before adding a query, and follow the Projects screen's patterns (projects/model.rs forms, Request::Setup). Done when an agent made here is picked by the assignment reactor. Tests: form tests; permission editor tests. Keep the screen polished and macOS-like (follow the design's spacing, type and colours; check it in a real screenshot under Xvfb before pushing). Gate: `cargo xtask ci`, push to main once, then wait until that commit's main CI run finishes green on Linux, Windows and macOS (skip macOS only if its job is queued or paused) before reporting. Update PROGRESS.md and docs/using-tako.md if a screen changes, report in about 10 lines. Work quickly at medium effort; read only what the step needs.
 
 ## Log
 
@@ -23,6 +23,10 @@ Next action: run step 7.10 when Ismail says so. Sessions follow Ismail's rule (C
 Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
+
+### 7.10 Projects and workspaces - 2026-12-17 - see the step report for the commit - tag not pushed (see Open questions)
+Verified: full `cargo xtask ci` locally. New tests: takod's workspace.add refuses a branch the repo hasn't got, and stores the branch and the verify command (setting.get reads it back at workspace scope); model tests (a new project needs a name and a key prefix, typed upper case; a workspace path must be a full path to a folder with .git, and the name comes from the folder; short codes and branch names are checked; the verify form sets the workspace setting; the detail reads projects, workspaces, agents, role defaults and settings, leaves archived projects and retired agents out, orders role defaults, and a role chip adds or removes); GPUI UI test (s, +, r 1, w with a bad then a good path, a refusal kept in the form, a closing answer, a and x x all send the right takod calls). End to end under Xvfb against a live takod: a project made with a, a real repo added with w (branch main, verify cargo test), then `tako task new --project DOCS --workspace doc` made DOCS-1, and `tako config get verify.command --workspace doc` read "cargo test". Checked by eye in the dark and light themes (docs/screenshots/projects.png).
+Notes: Key prefix shown, never edited (takod keeps it fixed). Role defaults here are project-wide (no per-workspace rows yet). A workspace's colour and worktree choice from the design aren't editable yet (takod picks the colour). Path checks run in the app first, then takod checks again (nested repos are takod's to refuse). Archived projects don't show and can't be restored here.
 
 ### Polish pass (no step) - 2026-12-17 - see the report for the commit
 Verified: full `cargo xtask ci` locally; 117 app tests unchanged and green. Before and after screenshots of every screen under Xvfb with the CSV export story's data, in the dark and light themes; docs/screenshots dashboard, tasks, task-detail, sessions-terminal, activity and palette refreshed.

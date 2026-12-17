@@ -164,6 +164,32 @@ about. It opens on the current project and updates as things happen.
 Clicking a kind or a filter does the same; a double click on a row opens it. The Messages tab
 comes in a later step.
 
+## Projects
+
+Projects is where a project and its git repos are set up. The list on the left shows each
+project with its key, workspace count and status; the right side shows the chosen project: its
+status and how many of its tasks run at once, its workspaces (one git checkout each) and the
+agents it tries first for each role. A project needs at least one workspace before its first
+task, and a banner says so until it has one.
+
+![Projects](screenshots/projects.png)
+
+| Key | Does |
+| --- | --- |
+| j, k | Pick a project |
+| a | Add a project (name, key prefix like SHOP, description) |
+| w | Add a workspace: the repo's path, its name and short code, the branch tasks start from, the verify command and what the planner should know about it |
+| e | Edit the name and description (the key prefix never changes) |
+| s | Next status: backlog, planned, in progress, completed, cancelled |
+| +, - | More or fewer tasks at once |
+| [, ] then v | Pick a workspace card, then edit its verify command |
+| r then 1 to 9 | Pick the lead or a role row, then set the lead or add or remove that agent (agents are tried in the order shown) |
+| x, x | Archive the project (press twice) |
+
+In a form, Tab moves between fields, Enter saves and Esc closes. The path must be the top of a
+git repo (a `~` is your home folder); the branch, when given, must exist in it, else the repo's
+own default is used. Clicking a chip, a card or a button does the same as its key.
+
 ## Command palette
 
 ![Command palette](screenshots/palette.png)

@@ -1,0 +1,910 @@
+//! The Projects screen's pure parts: the list and detail drawn from takod's setup rows, and the
+//! forms (new project, edit project, add workspace, verify command) with their checks.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::{Map, Value, json};
+use tako_core::{KeyPrefix, ShortCode};
+use tako_proto::setup::{
+    CreateParams, IdParams, SettingSetParams, UpdateParams, WorkspaceAddParams,
+};
+
+use crate::connection::SetupCall;
+use crate::store::Setup;
+
+/// Project statuses in the order `s` steps through them, with their labels.
+pub(crate) const STATUSES: [(&str, &str); 5] = [
+    ("backlog", "Backlog"),
+    ("planned", "Planned"),
+    ("in_progress", "In progress"),
+    ("completed", "Completed"),
+    ("cancelled", "Cancelled"),
+];
+
+/// The roles a project picks default agents for (the lead is the project's own column).
+pub(crate) const ROLES: [(&str, &str); 4] = [
+    ("planner", "Planner"),
+    ("developer", "Developer"),
+    ("tester", "Tester"),
+    ("reviewer", "Reviewer"),
+];
+
+/// What `verify.command` is when nothing sets it (tako-config's default).
+pub(crate) const DEFAULT_VERIFY: &str = "make test";
+
+/// What `automation.max_parallel_tasks` is when nothing sets it.
+const DEFAULT_PARALLEL: u32 = 2;
+
+fn text(v: &Value, k: &str) -> String {
+    v.get(k)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned()
+}
+
+fn live(v: &Value) -> bool {
+    v.get("archived_at").is_none_or(Value::is_null)
+}
+
+/// A project in the list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ListRow {
+    /// Its id.
+    pub(crate) id: String,
+    /// Its name.
+    pub(crate) name: String,
+    /// Its key prefix.
+    pub(crate) key: String,
+    /// How many workspaces it has.
+    pub(crate) workspaces: usize,
+    /// Its status label.
+    pub(crate) status: &'static str,
+    /// Its status code.
+    pub(crate) status_code: String,
+}
+
+/// The projects that aren't archived, in takod's order.
+pub(crate) fn list(setup: &Setup) -> Vec<ListRow> {
+    setup
+        .projects
+        .iter()
+        .filter(|p| live(p))
+        .map(|p| {
+            let id = text(p, "id");
+            let status_code = text(p, "status");
+            ListRow {
+                workspaces: setup
+                    .workspaces
+                    .iter()
+                    .filter(|w| text(w, "project_id") == id && text(w, "status") != "archived")
+                    .count(),
+                status: status_label(&status_code),
+                name: text(p, "name"),
+                key: text(p, "key_prefix"),
+                status_code,
+                id,
+            }
+        })
+        .collect()
+}
+
+/// A status code's label.
+pub(crate) fn status_label(code: &str) -> &'static str {
+    STATUSES
+        .iter()
+        .find(|(c, _)| *c == code)
+        .map_or("Backlog", |(_, l)| l)
+}
+
+/// An agent a project can pick.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AgentPick {
+    /// Its id.
+    pub(crate) id: String,
+    /// Display name.
+    pub(crate) name: String,
+    /// Its standing role (`developer`).
+    pub(crate) role: String,
+    /// Its code name (`nova`), as in session handles.
+    pub(crate) code: String,
+}
+
+/// A workspace card.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WorkspaceCard {
+    /// Its id.
+    pub(crate) id: String,
+    /// Display name.
+    pub(crate) name: String,
+    /// Short code (`be`).
+    pub(crate) short_code: String,
+    /// Hex colour.
+    pub(crate) color: String,
+    /// The main checkout.
+    pub(crate) path: String,
+    /// The branch tasks start from.
+    pub(crate) branch: String,
+    /// What must pass before merge.
+    pub(crate) verify: String,
+    /// Whether the workspace sets its own verify command.
+    pub(crate) verify_own: bool,
+    /// What the planner reads.
+    pub(crate) about: String,
+    /// `active`, `missing` or `archived`.
+    pub(crate) status: String,
+}
+
+/// One role's default agents, in the order they are tried.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RoleRow {
+    /// The role's code.
+    pub(crate) role: &'static str,
+    /// Its label.
+    pub(crate) label: &'static str,
+    /// (role default row id, agent id), in `sort` order.
+    pub(crate) chosen: Vec<(String, String)>,
+    /// The agents the row offers: those with this standing role first, then the rest.
+    pub(crate) offered: Vec<AgentPick>,
+}
+
+/// Everything the detail shows of one project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Detail {
+    /// Its id.
+    pub(crate) id: String,
+    /// Display name.
+    pub(crate) name: String,
+    /// Key prefix.
+    pub(crate) key: String,
+    /// What the planner should know.
+    pub(crate) description: String,
+    /// Status code.
+    pub(crate) status: String,
+    /// The lead agent's id.
+    pub(crate) lead: Option<String>,
+    /// Tasks at once.
+    pub(crate) parallel: u32,
+    /// Its workspaces that aren't archived.
+    pub(crate) workspaces: Vec<WorkspaceCard>,
+    /// Active agents, for the lead row.
+    pub(crate) agents: Vec<AgentPick>,
+    /// The role rows.
+    pub(crate) roles: Vec<RoleRow>,
+}
+
+/// A setting's value at a scope, from its row's `value_json`.
+fn setting(setup: &Setup, key: &str, scope: &str, scope_id: Option<&str>) -> Option<Value> {
+    setup
+        .settings
+        .iter()
+        .find(|s| {
+            text(s, "key") == key
+                && text(s, "scope") == scope
+                && s.get("scope_id").and_then(Value::as_str) == scope_id
+        })
+        .and_then(|s| match s.get("value_json") {
+            Some(Value::String(raw)) => serde_json::from_str(raw).ok(),
+            other => other.cloned(),
+        })
+}
+
+/// The detail of project `id`, when it exists and isn't archived.
+pub(crate) fn detail(setup: &Setup, id: &str) -> Option<Detail> {
+    let p = setup
+        .projects
+        .iter()
+        .find(|p| text(p, "id") == id && live(p))?;
+    let agents: Vec<AgentPick> = setup
+        .agents
+        .iter()
+        .filter(|a| text(a, "status") != "retired")
+        .map(|a| AgentPick {
+            id: text(a, "id"),
+            name: text(a, "name"),
+            role: text(a, "role"),
+            code: text(a, "code_name"),
+        })
+        .collect();
+    let parallel = setting(setup, "automation.max_parallel_tasks", "project", Some(id))
+        .or_else(|| setting(setup, "automation.max_parallel_tasks", "global", None))
+        .and_then(|v| v.as_u64())
+        .and_then(|n| u32::try_from(n).ok())
+        .unwrap_or(DEFAULT_PARALLEL);
+    let global_verify = setting(setup, "verify.command", "global", None)
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_else(|| DEFAULT_VERIFY.to_owned());
+    let workspaces = setup
+        .workspaces
+        .iter()
+        .filter(|w| text(w, "project_id") == id && text(w, "status") != "archived")
+        .map(|w| {
+            let wid = text(w, "id");
+            let own = setting(setup, "verify.command", "workspace", Some(&wid))
+                .and_then(|v| v.as_str().map(str::to_owned));
+            WorkspaceCard {
+                name: text(w, "name"),
+                short_code: text(w, "short_code"),
+                color: text(w, "color"),
+                path: text(w, "path"),
+                branch: text(w, "default_branch"),
+                verify_own: own.is_some(),
+                verify: own.unwrap_or_else(|| global_verify.clone()),
+                about: text(w, "description"),
+                status: text(w, "status"),
+                id: wid,
+            }
+        })
+        .collect();
+    let roles = ROLES
+        .iter()
+        .map(|&(role, label)| {
+            let mut rows: Vec<&Value> = setup
+                .role_defaults
+                .iter()
+                .filter(|r| {
+                    text(r, "project_id") == id
+                        && text(r, "role") == role
+                        && r.get("workspace_id").is_none_or(Value::is_null)
+                })
+                .collect();
+            rows.sort_by_key(|r| r.get("sort").and_then(Value::as_i64).unwrap_or_default());
+            let mut offered: Vec<AgentPick> =
+                agents.iter().filter(|a| a.role == role).cloned().collect();
+            offered.extend(agents.iter().filter(|a| a.role != role).cloned());
+            RoleRow {
+                role,
+                label,
+                chosen: rows
+                    .iter()
+                    .map(|r| (text(r, "id"), text(r, "agent_id")))
+                    .collect(),
+                offered,
+            }
+        })
+        .collect();
+    Some(Detail {
+        id: id.to_owned(),
+        name: text(p, "name"),
+        key: text(p, "key_prefix"),
+        description: text(p, "description"),
+        status: text(p, "status"),
+        lead: p
+            .get("lead_agent_id")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        parallel,
+        workspaces,
+        agents,
+        roles,
+    })
+}
+
+/// A role chip's click: adds the agent last in the order, or takes it out.
+pub(crate) fn toggle_role(detail: &Detail, role: usize, agent: &str) -> Option<SetupCall> {
+    let row = detail.roles.get(role)?;
+    if let Some((row_id, _)) = row.chosen.iter().find(|(_, a)| a == agent) {
+        return Some(SetupCall::RemoveRole(IdParams { id: row_id.clone() }));
+    }
+    let mut fields = Map::new();
+    fields.insert("project_id".into(), json!(detail.id));
+    fields.insert("role".into(), json!(row.role));
+    fields.insert("agent_id".into(), json!(agent));
+    fields.insert("sort".into(), json!(row.chosen.len()));
+    Some(SetupCall::SetRole(CreateParams { fields }))
+}
+
+/// A project field change (`status`, `lead_agent_id`, `max_parallel_tasks`).
+pub(crate) fn update(id: &str, key: &str, value: Value) -> SetupCall {
+    let mut fields = Map::new();
+    fields.insert(key.into(), value);
+    SetupCall::UpdateProject(UpdateParams {
+        id: id.to_owned(),
+        fields,
+    })
+}
+
+/// The status after `code`, wrapping.
+pub(crate) fn next_status(code: &str) -> &'static str {
+    let at = STATUSES.iter().position(|(c, _)| *c == code).unwrap_or(0);
+    STATUSES[(at + 1) % STATUSES.len()].0
+}
+
+/// A form field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Field {
+    /// Project name.
+    Name,
+    /// Project key prefix.
+    KeyPrefix,
+    /// Project description.
+    Description,
+    /// The workspace's checkout.
+    Path,
+    /// The workspace's name.
+    WorkspaceName,
+    /// The workspace's short code.
+    ShortCode,
+    /// The branch tasks start from.
+    Branch,
+    /// The verify command.
+    Verify,
+    /// What the planner reads about the workspace.
+    About,
+}
+
+impl Field {
+    /// The label beside it.
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Name | Self::WorkspaceName => "Name",
+            Self::KeyPrefix => "Key prefix",
+            Self::Description => "Description",
+            Self::Path => "Path",
+            Self::ShortCode => "Short code",
+            Self::Branch => "Branch",
+            Self::Verify => "Verify",
+            Self::About => "About",
+        }
+    }
+
+    /// The placeholder while empty.
+    pub(crate) const fn placeholder(self) -> &'static str {
+        match self {
+            Self::Name => "Shop",
+            Self::KeyPrefix => "SHOP",
+            Self::Description => "What the planner should know about this project",
+            Self::Path => "Full path to a git checkout, like ~/code/shop-api",
+            Self::WorkspaceName => "From the folder name, like Backend",
+            Self::ShortCode => "From the name, like be",
+            Self::Branch => "The repo's default branch",
+            Self::Verify => "Command that must pass before merge, like cargo test",
+            Self::About => "The planner reads this to pick workspaces",
+        }
+    }
+
+    /// Whether the field shows in a code font.
+    pub(crate) const fn mono(self) -> bool {
+        matches!(
+            self,
+            Self::KeyPrefix | Self::Path | Self::ShortCode | Self::Branch | Self::Verify
+        )
+    }
+}
+
+/// Which form is open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum FormKind {
+    /// A new project.
+    NewProject,
+    /// A project's name and description.
+    EditProject {
+        /// The project.
+        id: String,
+    },
+    /// A workspace for a project.
+    AddWorkspace {
+        /// The project.
+        project_id: String,
+        /// Its name, for the title.
+        project: String,
+    },
+    /// A workspace's verify command.
+    Verify {
+        /// The workspace.
+        id: String,
+        /// Its short code, for the title.
+        code: String,
+    },
+}
+
+/// A field the form refused, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Invalid {
+    /// The field.
+    pub(crate) field: Field,
+    /// Why.
+    pub(crate) message: String,
+}
+
+/// An open form.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Form {
+    /// Which form.
+    pub(crate) kind: FormKind,
+    /// Its fields and their text.
+    pub(crate) fields: Vec<(Field, String)>,
+    /// The focused field's index.
+    pub(crate) focus: usize,
+    /// Why takod or the checks refused it.
+    pub(crate) error: Option<Invalid>,
+    /// Waiting for takod.
+    pub(crate) submitting: bool,
+}
+
+impl Form {
+    /// A new project form.
+    pub(crate) fn new_project() -> Self {
+        Self::with(
+            FormKind::NewProject,
+            &[Field::Name, Field::KeyPrefix, Field::Description],
+        )
+    }
+
+    /// A form for a project's name and description.
+    pub(crate) fn edit_project(d: &Detail) -> Self {
+        let mut f = Self::with(
+            FormKind::EditProject { id: d.id.clone() },
+            &[Field::Name, Field::Description],
+        );
+        f.fields[0].1.clone_from(&d.name);
+        f.fields[1].1.clone_from(&d.description);
+        f
+    }
+
+    /// An add workspace form for `d`.
+    pub(crate) fn add_workspace(d: &Detail) -> Self {
+        Self::with(
+            FormKind::AddWorkspace {
+                project_id: d.id.clone(),
+                project: d.name.clone(),
+            },
+            &[
+                Field::Path,
+                Field::WorkspaceName,
+                Field::ShortCode,
+                Field::Branch,
+                Field::Verify,
+                Field::About,
+            ],
+        )
+    }
+
+    /// A verify command form for `w`.
+    pub(crate) fn verify(w: &WorkspaceCard) -> Self {
+        let mut f = Self::with(
+            FormKind::Verify {
+                id: w.id.clone(),
+                code: w.short_code.clone(),
+            },
+            &[Field::Verify],
+        );
+        f.fields[0].1.clone_from(&w.verify);
+        f
+    }
+
+    fn with(kind: FormKind, fields: &[Field]) -> Self {
+        Self {
+            kind,
+            fields: fields.iter().map(|f| (*f, String::new())).collect(),
+            focus: 0,
+            error: None,
+            submitting: false,
+        }
+    }
+
+    /// The sheet's title.
+    pub(crate) fn title(&self) -> String {
+        match &self.kind {
+            FormKind::NewProject => "New project".into(),
+            FormKind::EditProject { .. } => "Edit project".into(),
+            FormKind::AddWorkspace { project, .. } => format!("Add a workspace to {project}"),
+            FormKind::Verify { code, .. } => format!("Verify command for {code}"),
+        }
+    }
+
+    /// The focused field.
+    pub(crate) fn focused(&self) -> Field {
+        self.fields.get(self.focus).map_or(Field::Name, |f| f.0)
+    }
+
+    /// A field's text.
+    pub(crate) fn get(&self, field: Field) -> &str {
+        self.fields
+            .iter()
+            .find(|f| f.0 == field)
+            .map_or("", |f| f.1.as_str())
+    }
+
+    /// Moves the focus (Tab, Shift-Tab), wrapping.
+    pub(crate) fn tab(&mut self, back: bool) {
+        let n = self.fields.len();
+        self.focus = if back {
+            (self.focus + n - 1) % n
+        } else {
+            (self.focus + 1) % n
+        };
+    }
+
+    /// Focuses `field`.
+    pub(crate) fn focus_on(&mut self, field: Field) {
+        if let Some(i) = self.fields.iter().position(|f| f.0 == field) {
+            self.focus = i;
+        }
+    }
+
+    /// Types into the focused field; key prefixes are upper case, short codes lower case.
+    pub(crate) fn type_text(&mut self, typed: &str) {
+        let field = self.focused();
+        let typed = match field {
+            Field::KeyPrefix => typed.to_uppercase(),
+            Field::ShortCode => typed.to_lowercase(),
+            _ => typed.to_owned(),
+        };
+        if let Some(f) = self.fields.get_mut(self.focus) {
+            f.1.push_str(&typed);
+        }
+        if self.error.as_ref().is_some_and(|e| e.field == field) {
+            self.error = None;
+        }
+    }
+
+    /// Deletes the last character of the focused field.
+    pub(crate) fn backspace(&mut self) {
+        if let Some(f) = self.fields.get_mut(self.focus) {
+            f.1.pop();
+        }
+    }
+
+    /// Checks the form and builds takod's call.
+    pub(crate) fn validate(&self) -> Result<SetupCall, Invalid> {
+        let get = |f: Field| self.get(f).trim().to_owned();
+        let bad = |field: Field, message: &str| Invalid {
+            field,
+            message: message.to_owned(),
+        };
+        let name = get(Field::Name);
+        let description = get(Field::Description);
+        match &self.kind {
+            FormKind::NewProject => {
+                if name.is_empty() {
+                    return Err(bad(Field::Name, "A project needs a name."));
+                }
+                let key = get(Field::KeyPrefix);
+                if key.parse::<KeyPrefix>().is_err() {
+                    return Err(bad(
+                        Field::KeyPrefix,
+                        "Use a capital letter, then capitals or digits (at most 10), like SHOP.",
+                    ));
+                }
+                let mut fields = Map::new();
+                fields.insert("name".into(), json!(name));
+                fields.insert("key_prefix".into(), json!(key));
+                if !description.is_empty() {
+                    fields.insert("description".into(), json!(description));
+                }
+                Ok(SetupCall::CreateProject(CreateParams { fields }))
+            }
+            FormKind::EditProject { id } => {
+                if name.is_empty() {
+                    return Err(bad(Field::Name, "A project needs a name."));
+                }
+                let mut fields = Map::new();
+                fields.insert("name".into(), json!(name));
+                fields.insert("description".into(), json!(description));
+                Ok(SetupCall::UpdateProject(UpdateParams {
+                    id: id.clone(),
+                    fields,
+                }))
+            }
+            FormKind::AddWorkspace { project_id, .. } => {
+                let path = check_repo(&get(Field::Path)).map_err(|m| bad(Field::Path, &m))?;
+                let code = get(Field::ShortCode);
+                if !code.is_empty() && code.parse::<ShortCode>().is_err() {
+                    return Err(bad(
+                        Field::ShortCode,
+                        "Use a lower-case letter, then letters, digits, - or _ (at most 16), like be.",
+                    ));
+                }
+                let branch = get(Field::Branch);
+                if !branch.is_empty() && !is_branch_name(&branch) {
+                    return Err(bad(Field::Branch, "That isn't a branch name."));
+                }
+                let mut name = get(Field::WorkspaceName);
+                if name.is_empty() {
+                    name = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                }
+                let verify = get(Field::Verify);
+                Ok(SetupCall::AddWorkspace(WorkspaceAddParams {
+                    project_id: project_id.clone(),
+                    path: path.to_string_lossy().into_owned(),
+                    name,
+                    description: get(Field::About),
+                    short_code: (!code.is_empty()).then_some(code),
+                    color: None,
+                    default_branch: (!branch.is_empty()).then_some(branch),
+                    verify_command: (!verify.is_empty()).then_some(verify),
+                }))
+            }
+            FormKind::Verify { id, .. } => {
+                let verify = get(Field::Verify);
+                if verify.is_empty() {
+                    return Err(bad(
+                        Field::Verify,
+                        "Give a command that must pass, like cargo test.",
+                    ));
+                }
+                Ok(SetupCall::SetSetting(SettingSetParams {
+                    key: "verify.command".into(),
+                    scope: "workspace".into(),
+                    scope_id: Some(id.clone()),
+                    value: json!(verify),
+                }))
+            }
+        }
+    }
+}
+
+/// `typed` as a full path (a leading `~` is the home folder) to the top of a git checkout, or
+/// why it isn't one.
+pub(crate) fn check_repo(typed: &str) -> Result<PathBuf, String> {
+    if typed.is_empty() {
+        return Err("Give the path of the repo's main checkout.".into());
+    }
+    let path = expand_home(typed);
+    if !path.is_absolute() {
+        return Err("Use a full path, like ~/code/shop-api.".into());
+    }
+    if !path.is_dir() {
+        return Err(format!("There's no folder at {}.", path.display()));
+    }
+    if !path.join(".git").exists() {
+        return Err(format!(
+            "{} isn't the top of a git repo (it has no .git).",
+            path.display()
+        ));
+    }
+    Ok(path)
+}
+
+fn expand_home(typed: &str) -> PathBuf {
+    let home = || {
+        std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(PathBuf::from)
+    };
+    match typed.strip_prefix('~') {
+        Some("") => home().unwrap_or_else(|| PathBuf::from(typed)),
+        Some(rest) if rest.starts_with('/') || rest.starts_with('\\') => {
+            home().map_or_else(|| PathBuf::from(typed), |h| h.join(&rest[1..]))
+        }
+        _ => Path::new(typed).to_path_buf(),
+    }
+}
+
+/// Whether `b` could be a git branch name (git's own rules, roughly).
+fn is_branch_name(b: &str) -> bool {
+    !b.starts_with('-')
+        && !b.starts_with('/')
+        && !b.ends_with('/')
+        && !b.ends_with(".lock")
+        && !b.contains("..")
+        && !b.contains("@{")
+        && !b
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || "~^:?*[\\".contains(c))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn form(kind: Form, values: &[(Field, &str)]) -> Form {
+        let mut f = kind;
+        for (field, v) in values {
+            f.focus_on(*field);
+            f.type_text(v);
+        }
+        f
+    }
+
+    fn shop() -> Detail {
+        Detail {
+            id: "p1".into(),
+            name: "Shop".into(),
+            key: "SHOP".into(),
+            description: String::new(),
+            status: "backlog".into(),
+            lead: None,
+            parallel: 2,
+            workspaces: vec![],
+            agents: vec![],
+            roles: vec![],
+        }
+    }
+
+    #[test]
+    fn a_new_project_needs_a_name_and_a_key_prefix() {
+        let empty = Form::new_project();
+        assert_eq!(empty.validate().unwrap_err().field, Field::Name);
+        for bad in ["", "1SHOP", "SHOP-1", "TOOLONGPREFIX"] {
+            let f = form(
+                Form::new_project(),
+                &[(Field::Name, "Shop"), (Field::KeyPrefix, bad)],
+            );
+            assert_eq!(f.validate().unwrap_err().field, Field::KeyPrefix, "{bad}");
+        }
+        // Typing a key prefix is upper case.
+        let f = form(
+            Form::new_project(),
+            &[(Field::Name, " Shop "), (Field::KeyPrefix, "shop2")],
+        );
+        let SetupCall::CreateProject(p) = f.validate().unwrap() else {
+            panic!("not a create");
+        };
+        assert_eq!(p.fields["name"], "Shop");
+        assert_eq!(p.fields["key_prefix"], "SHOP2");
+        assert!(!p.fields.contains_key("description"));
+    }
+
+    #[test]
+    fn a_workspace_path_must_be_the_top_of_a_git_repo() {
+        let dir = tempfile::tempdir().unwrap();
+        let add = |path: &str| form(Form::add_workspace(&shop()), &[(Field::Path, path)]);
+        for (path, says) in [
+            ("", "Give the path"),
+            ("relative/path", "full path"),
+            (&*dir.path().join("nope").to_string_lossy(), "no folder"),
+            (
+                &*dir.path().to_string_lossy(),
+                "isn't the top of a git repo",
+            ),
+        ] {
+            let e = add(path).validate().unwrap_err();
+            assert_eq!(e.field, Field::Path);
+            assert!(e.message.contains(says), "{path}: {}", e.message);
+        }
+        let repo = dir.path().join("shop-api");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        let ok = form(
+            Form::add_workspace(&shop()),
+            &[
+                (Field::Path, &repo.to_string_lossy()),
+                (Field::Branch, "main"),
+                (Field::Verify, "cargo test"),
+                (Field::About, "The API"),
+            ],
+        );
+        let SetupCall::AddWorkspace(p) = ok.validate().unwrap() else {
+            panic!("not an add");
+        };
+        assert_eq!(p.project_id, "p1");
+        // The name comes from the folder; short code and colour are takod's.
+        assert_eq!(p.name, "shop-api");
+        assert_eq!(p.short_code, None);
+        assert_eq!(p.default_branch.as_deref(), Some("main"));
+        assert_eq!(p.verify_command.as_deref(), Some("cargo test"));
+        assert_eq!(p.description, "The API");
+    }
+
+    #[test]
+    fn short_codes_and_branches_are_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join(".git")).unwrap();
+        let path = dir.path().to_string_lossy().into_owned();
+        let try_ws = |extra: (Field, &str)| {
+            form(Form::add_workspace(&shop()), &[(Field::Path, &path), extra]).validate()
+        };
+        // Short codes are lower case as typed, so only the shape can be wrong.
+        assert_eq!(
+            try_ws((Field::ShortCode, "1be")).unwrap_err().field,
+            Field::ShortCode
+        );
+        let SetupCall::AddWorkspace(p) = try_ws((Field::ShortCode, "BE")).unwrap() else {
+            panic!("not an add");
+        };
+        assert_eq!(p.short_code.as_deref(), Some("be"));
+        for bad in ["my branch", "-x", "a..b", "x.lock", "a:b"] {
+            assert_eq!(
+                try_ws((Field::Branch, bad)).unwrap_err().field,
+                Field::Branch,
+                "{bad}"
+            );
+        }
+        assert!(try_ws((Field::Branch, "release/1.2")).is_ok());
+    }
+
+    #[test]
+    fn the_verify_form_sets_the_workspace_setting() {
+        let card = WorkspaceCard {
+            id: "w1".into(),
+            name: "Backend".into(),
+            short_code: "be".into(),
+            color: String::new(),
+            path: "/x".into(),
+            branch: "main".into(),
+            verify: "make test".into(),
+            verify_own: false,
+            about: String::new(),
+            status: "active".into(),
+        };
+        let mut f = Form::verify(&card);
+        assert_eq!(f.get(Field::Verify), "make test");
+        for _ in 0..9 {
+            f.backspace();
+        }
+        assert_eq!(f.validate().unwrap_err().field, Field::Verify);
+        f.type_text("cargo test");
+        assert_eq!(
+            f.validate().unwrap(),
+            SetupCall::SetSetting(SettingSetParams {
+                key: "verify.command".into(),
+                scope: "workspace".into(),
+                scope_id: Some("w1".into()),
+                value: json!("cargo test"),
+            })
+        );
+    }
+
+    fn setup() -> Setup {
+        Setup {
+            projects: vec![
+                json!({"id": "p1", "name": "Shop", "key_prefix": "SHOP", "status": "planned",
+                       "lead_agent_id": "a2", "description": "Online shop"}),
+                json!({"id": "p2", "name": "Old", "key_prefix": "OLD", "status": "backlog",
+                       "archived_at": 5}),
+            ],
+            workspaces: vec![
+                json!({"id": "w1", "project_id": "p1", "name": "Backend", "short_code": "be",
+                       "path": "/r/be", "default_branch": "main", "status": "active"}),
+                json!({"id": "w2", "project_id": "p1", "name": "Web", "short_code": "fe",
+                       "path": "/r/fe", "default_branch": "dev", "status": "active"}),
+            ],
+            agents: vec![
+                json!({"id": "a1", "name": "Nova", "role": "developer", "status": "active"}),
+                json!({"id": "a2", "name": "Atlas", "role": "planner", "status": "active"}),
+                json!({"id": "a3", "name": "Gone", "role": "tester", "status": "retired"}),
+            ],
+            role_defaults: vec![
+                json!({"id": "r2", "project_id": "p1", "role": "developer", "agent_id": "a2",
+                       "sort": 1}),
+                json!({"id": "r1", "project_id": "p1", "role": "developer", "agent_id": "a1",
+                       "sort": 0}),
+            ],
+            settings: vec![
+                json!({"scope": "project", "scope_id": "p1",
+                       "key": "automation.max_parallel_tasks", "value_json": "4"}),
+                json!({"scope": "workspace", "scope_id": "w2", "key": "verify.command",
+                       "value_json": "\"npm test\""}),
+            ],
+        }
+    }
+
+    #[test]
+    fn the_detail_reads_the_setup_rows() {
+        let s = setup();
+        let rows = list(&s);
+        assert_eq!(rows.len(), 1, "archived projects are left out");
+        assert_eq!(rows[0].workspaces, 2);
+        assert_eq!(rows[0].status, "Planned");
+        assert!(detail(&s, "p2").is_none());
+        let d = detail(&s, "p1").unwrap();
+        assert_eq!(d.parallel, 4);
+        assert_eq!(d.lead.as_deref(), Some("a2"));
+        assert_eq!(d.agents.len(), 2, "retired agents can't be picked");
+        assert_eq!(d.workspaces[0].verify, DEFAULT_VERIFY);
+        assert!(!d.workspaces[0].verify_own);
+        assert_eq!(d.workspaces[1].verify, "npm test");
+        let dev = &d.roles[1];
+        assert_eq!(dev.role, "developer");
+        assert_eq!(
+            dev.chosen,
+            vec![("r1".into(), "a1".into()), ("r2".into(), "a2".into())]
+        );
+        assert_eq!(dev.offered[0].name, "Nova", "developers are offered first");
+        // A chosen agent's chip removes it; another adds it last.
+        assert_eq!(
+            toggle_role(&d, 1, "a1"),
+            Some(SetupCall::RemoveRole(IdParams { id: "r1".into() }))
+        );
+        let Some(SetupCall::SetRole(p)) = toggle_role(&d, 0, "a1") else {
+            panic!("not a set");
+        };
+        assert_eq!(p.fields["role"], "planner");
+        assert_eq!(p.fields["sort"], 0);
+        assert_eq!(next_status("cancelled"), "backlog");
+        assert_eq!(next_status("planned"), "in_progress");
+    }
+}

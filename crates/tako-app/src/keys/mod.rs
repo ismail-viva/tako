@@ -89,6 +89,9 @@ impl TakoApp {
         if self.palette.is_some() {
             return self.palette_key(ks, window, cx);
         }
+        if self.projects_ui.form.is_some() && self.on_projects() {
+            return self.projects_form_key(ks, cx);
+        }
         if self.leader.is_some() {
             self.leader_key(ks, window, cx);
             return true;
@@ -113,6 +116,9 @@ impl TakoApp {
         }
         let typing = contexts.iter().any(|c| c.contains("TextInput"));
         if !typing && self.on_activity() && self.activity_key(ks, cx) {
+            return true;
+        }
+        if !typing && self.on_projects() && self.projects_key(ks, cx) {
             return true;
         }
         if !typing

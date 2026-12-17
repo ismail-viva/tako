@@ -506,9 +506,49 @@ fn non_git_and_nested_paths_are_refused() {
             );
         }
         assert!(list(&mut c, "workspace").await.is_empty());
-        timeout(c.call::<WorkspaceAdd>(&add(&be))).await.unwrap();
+        // A branch the repo doesn't have is refused too.
+        let no_branch = WorkspaceAddParams {
+            default_branch: Some("no-such-branch".into()),
+            ..add(&be)
+        };
+        assert!(timeout(c.call::<WorkspaceAdd>(&no_branch)).await.is_err());
+        let w = timeout(c.call::<WorkspaceAdd>(&add(&be))).await.unwrap();
         // Still usable after refusals.
         assert_eq!(list(&mut c, "workspace").await.len(), 1);
+
+        // A named branch that exists, and a verify command stored as the workspace's setting.
+        let fe = repos.path().join("fe");
+        git_init(&fe);
+        // A branch exists once it has a commit.
+        assert!(
+            Command::new("git")
+                .args(["-c", "user.name=T", "-c", "user.email=t@example.com", "-C"])
+                .arg(&fe)
+                .args(["commit", "-q", "--allow-empty", "-m", "first"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        let branch = w["default_branch"].as_str().unwrap().to_owned();
+        let w2 = timeout(c.call::<WorkspaceAdd>(&WorkspaceAddParams {
+            default_branch: Some(branch.clone()),
+            verify_command: Some("cargo test".into()),
+            ..add(&fe)
+        }))
+        .await
+        .unwrap();
+        assert_eq!(w2["default_branch"].as_str(), Some(branch.as_str()));
+        let verify = timeout(c.call::<SettingGet>(&SettingGetParams {
+            key: "verify.command".into(),
+            workspace_id: Some(id(&w2)),
+            ..Default::default()
+        }))
+        .await
+        .unwrap();
+        assert_eq!(
+            (verify.value, verify.from.as_deref()),
+            (json!("cargo test"), Some("workspace"))
+        );
     });
 }
 

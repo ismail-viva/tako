@@ -18,6 +18,7 @@ mod gallery;
 mod keys;
 mod needs;
 mod new_task;
+mod projects;
 mod shell;
 mod store;
 mod tasks;

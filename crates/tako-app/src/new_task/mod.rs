@@ -398,7 +398,7 @@ fn row(t: &Arc<Theme>, field: Field, focused: bool, control: AnyElement) -> impl
 }
 
 /// Chips: (label, chosen, highlighted by the keys, on click).
-fn chips(
+pub(crate) fn chips(
     t: &Arc<Theme>,
     items: impl Iterator<
         Item = (
@@ -440,7 +440,7 @@ fn chips(
 
 /// A text box drawn from `text` (the overlay takes the keys itself): a caret while `focused`,
 /// the placeholder while empty, several lines when `multi`.
-fn text_box(
+pub(crate) fn text_box(
     t: &Arc<Theme>,
     text: &str,
     placeholder: &'static str,

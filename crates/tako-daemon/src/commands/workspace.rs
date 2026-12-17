@@ -7,13 +7,13 @@ use anyhow::{Result, bail};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use tako_core::ids::WorkspaceId;
-use tako_core::status::{ActivityActor, EntityType, WorkspaceStatus};
+use tako_core::status::{ActivityActor, EntityType, SettingScope, WorkspaceStatus};
 use tako_db::repo::{self, project::Project, workspace::Workspace};
 use tako_git::RepoInfo;
 use tako_proto::setup::{Fields, WorkspaceAddParams};
 use tracing::warn;
 
-use super::{change, done, insert, read_back, update};
+use super::{change, insert, read_back, update};
 use crate::bus::Bus;
 use crate::command::{self, Actor, Change};
 use crate::rpc::Shared;
@@ -38,7 +38,13 @@ const ADD: &[&str] = &[
 /// Reads the repo with git before taking the database lock, then adds the row.
 pub(super) fn add(shared: &Shared, params: Option<Value>) -> Result<Value> {
     let p: WorkspaceAddParams = serde_json::from_value(params.unwrap_or(Value::Null))?;
-    let repo = tako_git::repo_info(Path::new(&p.path))?;
+    let mut repo = tako_git::repo_info(Path::new(&p.path))?;
+    if let Some(branch) = p.default_branch.as_deref() {
+        if !tako_git::branch::exists(&repo.path, branch)? {
+            bail!("{} has no branch {branch}", repo.path.display());
+        }
+        branch.clone_into(&mut repo.default_branch);
+    }
     let actor = Actor {
         kind: ActivityActor::User,
         id: None,
@@ -82,15 +88,22 @@ fn insert_row(
         ("status".to_owned(), json!("active")),
     ]);
     let r = insert::<Workspace>(c, &fields, ADD)?;
-    done(
+    let mut changes = vec![change(
+        Some(project.id),
+        EntityType::Workspace,
+        "workspace.added",
         &r,
-        change(
-            Some(project.id),
-            EntityType::Workspace,
-            "workspace.added",
-            &r,
-        ),
-    )
+    )];
+    if let Some(command) = p.verify_command.filter(|v| !v.trim().is_empty()) {
+        changes.push(super::setting::write(
+            c,
+            SettingScope::Workspace,
+            &r.id.to_string(),
+            "verify.command",
+            json!(command),
+        )?);
+    }
+    Ok((super::row_json(&r), changes))
 }
 
 /// `name`'s first letters as a short code, numbered until it is free in the project.

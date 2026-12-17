@@ -28,17 +28,19 @@ use tako_proto::session::{
     SessionInput, SessionLaunch, SessionParams, SessionResize, SessionScreen, SessionStop,
 };
 use tako_proto::setup::{
-    ActivityFeed, Counts, DashboardCounts, DashboardSummary, FeedParams, ListParams, SettingGet,
-    SettingGetParams, SetupList, TaskBoard, TaskCreate, TaskCreateParams, TaskDetail,
-    TaskPriorityParams, TaskQueueMove, TaskQueueMoveParams, TaskSetPriority,
+    ActivityFeed, Counts, CreateParams, DashboardCounts, DashboardSummary, FeedParams, IdParams,
+    ListParams, ProjectArchive, ProjectCreate, ProjectUpdate, RoleDefaultRemove, RoleDefaultSet,
+    SettingGet, SettingGetParams, SettingSet, SettingSetParams, SetupList, TaskBoard, TaskCreate,
+    TaskCreateParams, TaskDetail, TaskPriorityParams, TaskQueueMove, TaskQueueMoveParams,
+    TaskSetPriority, UpdateParams, WorkspaceAdd, WorkspaceAddParams,
 };
 use tako_proto::transcript::{QueryParams as TranscriptParams, Stored, TranscriptQuery};
 
 use crate::components::badge::status_label;
 use crate::keys::bindings::Binding;
 use crate::store::{
-    Finder, Found, Look, Pick, ProjectInfo, SessionRow, Update, affects_counts, affects_finder,
-    affects_keys, affects_projects,
+    Finder, Found, Look, Pick, ProjectInfo, SessionRow, Setup, Update, affects_counts,
+    affects_finder, affects_keys, affects_projects,
 };
 use crate::terminal::{Attached, TermEvent, TermRequest};
 use crate::theme::Choice;
@@ -77,6 +79,27 @@ pub(crate) enum Request {
     /// The Activity screen's `activity.feed` (sent now and after every event), or stop.
     /// Answered with [`Update::Feed`].
     Feed(Option<FeedParams>),
+    /// A Projects screen change; answered with [`Update::SetupDone`].
+    Setup(SetupCall),
+}
+
+/// A Projects screen change, as takod's setup methods take it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SetupCall {
+    /// `project.create`.
+    CreateProject(CreateParams),
+    /// `project.update`.
+    UpdateProject(UpdateParams),
+    /// `project.archive`.
+    ArchiveProject(IdParams),
+    /// `workspace.add`.
+    AddWorkspace(WorkspaceAddParams),
+    /// `setting.set`.
+    SetSetting(SettingSetParams),
+    /// `role_default.set`.
+    SetRole(CreateParams),
+    /// `role_default.remove`.
+    RemoveRole(IdParams),
 }
 
 /// Watch mode's query, kept across reconnects.
@@ -421,10 +444,55 @@ async fn answer(client: &mut Client, request: Request, tx: &UnboundedSender<Upda
             )
         }
         Request::Term(request) => Update::Term(term(client, request).await),
+        Request::Setup(call) => Update::SetupDone(setup_call(client, call).await),
         // Handled by the loop, which keeps the watched task and query.
         Request::OpenDetail(_) | Request::Watch(_) | Request::Feed(_) => return true,
     };
     tx.unbounded_send(update).is_ok()
+}
+
+/// Makes a Projects screen change; answers what changed, as one line for a toast.
+async fn setup_call(client: &mut Client, call: SetupCall) -> Result<String, String> {
+    let text = |row: &Value, k: &str| {
+        row.get(k)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let out = match call {
+        SetupCall::CreateProject(p) => client
+            .call::<ProjectCreate>(&p)
+            .await
+            .map(|r| format!("{} created · add a workspace next", text(&r, "name"))),
+        SetupCall::UpdateProject(p) => client
+            .call::<ProjectUpdate>(&p)
+            .await
+            .map(|r| format!("{} saved", text(&r, "name"))),
+        SetupCall::ArchiveProject(p) => client
+            .call::<ProjectArchive>(&p)
+            .await
+            .map(|r| format!("{} archived", text(&r, "name"))),
+        SetupCall::AddWorkspace(p) => client.call::<WorkspaceAdd>(&p).await.map(|r| {
+            format!(
+                "{} added on {}",
+                text(&r, "short_code"),
+                text(&r, "default_branch")
+            )
+        }),
+        SetupCall::SetSetting(p) => client
+            .call::<SettingSet>(&p)
+            .await
+            .map(|_| format!("{} saved", p.key)),
+        SetupCall::SetRole(p) => client
+            .call::<RoleDefaultSet>(&p)
+            .await
+            .map(|_| "Default agents saved".to_owned()),
+        SetupCall::RemoveRole(p) => client
+            .call::<RoleDefaultRemove>(&p)
+            .await
+            .map(|_| "Default agents saved".to_owned()),
+    };
+    out.map_err(|e| e.to_string())
 }
 
 /// What a launch did, as one line for a toast.
@@ -574,7 +642,10 @@ async fn setting(client: &mut Client, key: &str) -> Result<Value, ClientError> {
 /// list the app has.
 async fn send_projects(client: &mut Client, tx: &UnboundedSender<Update>) -> bool {
     match read_projects(client).await {
-        Ok(p) => tx.unbounded_send(Update::Projects(p)).is_ok(),
+        Ok((p, setup)) => {
+            tx.unbounded_send(Update::Projects(p)).is_ok()
+                && tx.unbounded_send(Update::Setup(Box::new(setup))).is_ok()
+        }
         Err(e) => {
             tracing::warn!(%e, "can't read the projects");
             true
@@ -582,14 +653,24 @@ async fn send_projects(client: &mut Client, tx: &UnboundedSender<Update>) -> boo
     }
 }
 
-async fn read_projects(client: &mut Client) -> Result<Vec<ProjectInfo>, ClientError> {
+async fn read_projects(client: &mut Client) -> Result<(Vec<ProjectInfo>, Setup), ClientError> {
     let list = |table: &str| ListParams {
         table: table.into(),
     };
     let projects = client.call::<SetupList>(&list("project")).await?;
     let workspaces = client.call::<SetupList>(&list("workspace")).await?;
     let modes = client.call::<SetupList>(&list("work_mode")).await?;
-    Ok(project_infos(&projects, &workspaces, &modes))
+    let infos = project_infos(&projects, &workspaces, &modes);
+    let setup = Setup {
+        agents: client.call::<SetupList>(&list("agent")).await?,
+        role_defaults: client
+            .call::<SetupList>(&list("project_role_default"))
+            .await?,
+        settings: client.call::<SetupList>(&list("setting")).await?,
+        projects,
+        workspaces,
+    };
+    Ok((infos, setup))
 }
 
 /// The switcher's rows: projects not archived, each with its workspace count, its active
