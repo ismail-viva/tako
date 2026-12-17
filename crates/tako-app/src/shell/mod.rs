@@ -415,19 +415,15 @@ impl TakoApp {
             })
             .when(full && to != Destination::Dashboard, |d| {
                 d.items_start()
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(hsla(t.c.fg3))
-                            .child(to.side_panel_title()),
-                    )
+                    .gap(px(12.0))
                     .child(
                         div()
                             .text_size(px(t.sizes.small))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(hsla(t.c.fg2))
-                            .child("Filled in with the screen."),
+                            .child(to.side_panel_title()),
                     )
+                    .child(self.sessions_panel())
             })
             .when(!full && to != Destination::Dashboard, |d| {
                 d.child(Icon::new(to.icon(), t.c.fg2))

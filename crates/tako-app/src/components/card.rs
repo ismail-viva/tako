@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, FontWeight, IntoElement, ParentElement, RenderOnce, SharedString, Styled as _,
     Window, div, px,
@@ -15,6 +16,7 @@ use crate::theme::Theme;
 pub(crate) struct Card {
     theme: Arc<Theme>,
     title: Option<SharedString>,
+    grow: bool,
     children: Vec<AnyElement>,
 }
 
@@ -24,6 +26,7 @@ impl Card {
         Self {
             theme: Arc::clone(theme),
             title: None,
+            grow: false,
             children: Vec::new(),
         }
     }
@@ -32,6 +35,13 @@ impl Card {
     #[must_use]
     pub(crate) fn title(mut self, title: impl Into<SharedString>) -> Self {
         self.title = Some(title.into());
+        self
+    }
+
+    /// Fills the space its parent gives it (equal-height cards in a row).
+    #[must_use]
+    pub(crate) fn grow(mut self) -> Self {
+        self.grow = true;
         self
     }
 }
@@ -53,7 +63,8 @@ impl RenderOnce for Card {
             .rounded(px(t.radii.window))
             .bg(hsla(t.c.raised))
             .border_1()
-            .border_color(hsla(t.c.line2))
+            .border_color(hsla(t.c.line))
+            .when(self.grow, |d| d.flex_1())
             .children(self.title.map(|title| {
                 div()
                     .text_size(px(t.sizes.small))

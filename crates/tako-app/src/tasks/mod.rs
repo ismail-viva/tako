@@ -26,8 +26,8 @@ use self::model::{Card, Filters, Item, Model, Sort, View};
 use crate::app::TakoApp;
 use crate::components::badge::{Kbd, PriorityBadge, StatusBadge};
 use crate::components::feedback::StateView;
-use crate::components::hsla;
 use crate::components::segmented::Segmented;
+use crate::components::{hsla, wash};
 use crate::connection::Request;
 use crate::theme::Theme;
 
@@ -564,8 +564,10 @@ impl TakoApp {
             let current = ci == self.tasks.col;
             let cards: AnyElement = if n == 0 {
                 div()
-                    .m(px(6.0))
-                    .h(px(64.0))
+                    .mx(px(8.0))
+                    .mt(px(4.0))
+                    .mb(px(10.0))
+                    .py(px(14.0))
                     .rounded(px(t.radii.panel))
                     .border_1()
                     .border_dashed()
@@ -611,9 +613,10 @@ impl TakoApp {
                 .h_full()
                 .flex()
                 .flex_col()
-                .rounded(px(t.radii.panel))
-                .bg(hsla(t.c.side))
-                .when(current, |d| d.border_1().border_color(hsla(t.c.line2)))
+                .rounded(px(11.0))
+                .bg(wash(t.c.raised2, 0.55))
+                .border_1()
+                .border_color(hsla(if current { t.c.line2 } else { t.c.line }))
                 .child(
                     div()
                         .flex()
@@ -669,17 +672,17 @@ impl TakoApp {
             .gap(px(10.0))
             .h(px(28.0))
             .px(px(22.0))
-            .text_size(px(11.0))
-            .font_weight(FontWeight::SEMIBOLD)
+            .text_size(px(t.sizes.small))
+            .font_weight(FontWeight::MEDIUM)
             .text_color(hsla(t.c.fg3))
-            .child(div().w(px(88.0)).child("KEY"))
-            .child(div().flex_1().child("TITLE"))
-            .child(div().w(px(130.0)).child("STAGE"))
-            .child(div().w(px(90.0)).child("WHERE"))
-            .child(div().w(px(110.0)).child("AGENTS"))
-            .child(div().w(px(34.0)).child("PRIO"))
-            .child(div().w(px(170.0)).child("NOTE"))
-            .child(div().w(px(40.0)).child("AGE"));
+            .child(div().w(px(88.0)).child("Key"))
+            .child(div().flex_1().child("Title"))
+            .child(div().w(px(130.0)).child("Stage"))
+            .child(div().w(px(90.0)).child("Where"))
+            .child(div().w(px(110.0)).child("Agents"))
+            .child(div().w(px(34.0)).child("Prio"))
+            .child(div().w(px(170.0)).child("Note"))
+            .child(div().w(px(40.0)).child("Age"));
         let m2 = Rc::clone(m);
         let selected = selected.map(ToOwned::to_owned);
         let theme = Arc::clone(t);
@@ -763,7 +766,8 @@ fn chip(t: &Theme, id: &'static str, label: String, on: bool) -> gpui::Stateful<
                     .border_color(hsla(t.c.accent_ring))
                     .text_color(hsla(t.c.fg))
             } else {
-                d.border_color(hsla(t.c.line2))
+                d.bg(hsla(t.c.raised2))
+                    .border_color(hsla(t.c.line))
                     .text_color(hsla(t.c.fg2))
                     .hover(|d| d.bg(hsla(t.c.hover)))
             }
@@ -784,18 +788,23 @@ fn heading(t: &Theme, ci: usize, n: usize) -> impl IntoElement {
         .h(px(ROW_H))
         .px(px(22.0))
         .pb(px(6.0))
-        .text_size(px(11.0))
+        .text_size(px(t.sizes.small))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(hsla(t.c.fg3))
+        .text_color(hsla(t.c.fg2))
         .child(
             div()
                 .size(px(7.0))
-                .mb(px(3.0))
+                .mb(px(4.0))
                 .rounded_full()
                 .bg(hsla(t.status_color(id))),
         )
-        .child(label.to_uppercase())
-        .child(n.to_string())
+        .child(label)
+        .child(
+            div()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(hsla(t.c.fg3))
+                .child(n.to_string()),
+        )
 }
 
 fn select<T: 'static>(
@@ -841,7 +850,7 @@ fn board_card(
         .flex_col()
         .gap(px(5.0))
         .rounded(px(t.radii.panel))
-        .bg(hsla(t.c.raised))
+        .bg(hsla(t.c.content))
         .border_1()
         .border_color(hsla(if selected { t.c.accent_ring } else { t.c.line }))
         .hover(|d| d.border_color(hsla(t.c.line2)))

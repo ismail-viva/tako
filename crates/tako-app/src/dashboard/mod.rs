@@ -11,8 +11,9 @@ use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    AnyElement, ClickEvent, Context, FontWeight, HighlightStyle, InteractiveElement as _,
+    IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
+    StyledText, div, px,
 };
 
 use self::model::{ActivityRow, Model, NeedRow, SessionRow, TaskRow, Tone};
@@ -111,11 +112,17 @@ impl TakoApp {
                             .flex_row()
                             .gap(px(6.0))
                             .px(px(12.0))
-                            .text_size(px(11.0))
+                            .pt(px(4.0))
+                            .text_size(px(t.sizes.small))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(hsla(t.c.fg3))
-                            .child(g.kind.name().to_uppercase())
-                            .child(g.rows.len().to_string()),
+                            .text_color(hsla(t.c.fg2))
+                            .child(g.kind.name())
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(hsla(t.c.fg3))
+                                    .child(g.rows.len().to_string()),
+                            ),
                     )
                     .child(rows),
             );
@@ -204,33 +211,41 @@ impl TakoApp {
                 .child(icon(path::ACTIVITY, m.activity.len()))
                 .into_any_element();
         }
-        let section = |name: &str, n: usize, body: Vec<AnyElement>, empty: &str| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.0))
-                .w_full()
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .gap(px(6.0))
-                        .text_size(px(11.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(hsla(t.c.fg3))
-                        .child(name.to_uppercase())
-                        .child(n.to_string()),
-                )
-                .when(body.is_empty(), |d| {
-                    d.child(
+        let section =
+            |icon: &'static str, name: &str, n: usize, body: Vec<AnyElement>, empty: &str| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .w_full()
+                    .child(
                         div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.0))
                             .text_size(px(t.sizes.small))
-                            .text_color(hsla(t.c.fg3))
-                            .child(empty.to_owned()),
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(hsla(t.c.fg2))
+                            .child(Icon::new(icon, t.c.fg2).size(14.0))
+                            .child(name.to_owned())
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(hsla(t.c.fg3))
+                                    .child(n.to_string()),
+                            ),
                     )
-                })
-                .children(body)
-        };
+                    .when(body.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .text_size(px(t.sizes.small))
+                                .text_color(hsla(t.c.fg3))
+                                .child(empty.to_owned()),
+                        )
+                    })
+                    .children(body)
+            };
         let needs = m.needs.iter().map(|n| need_card(&t, n)).collect();
         let sessions = m.sessions.iter().map(|s| session_line(&t, s)).collect();
         let activity = m.activity.iter().map(|a| activity_line(&t, a)).collect();
@@ -240,18 +255,21 @@ impl TakoApp {
             .gap(px(18.0))
             .w_full()
             .child(section(
+                path::INBOX,
                 "Needs you",
                 m.needs.len(),
                 needs,
                 "Nothing waiting on you",
             ))
             .child(section(
+                path::SESSIONS,
                 "Live sessions",
                 m.sessions.len(),
                 sessions,
                 "No agent is working",
             ))
             .child(section(
+                path::ACTIVITY,
                 "Activity",
                 m.activity.len(),
                 activity,
@@ -280,8 +298,10 @@ fn stat_card(
     div()
         .id(SharedString::from(format!("stat-{i}")))
         .flex_1()
+        .flex()
+        .flex_col()
         .min_w(px(150.0))
-        .rounded(px(t.radii.panel))
+        .rounded(px(t.radii.window))
         .when(pressed, |d| {
             d.border_1().border_color(hsla(t.c.accent_ring))
         })
@@ -292,11 +312,11 @@ fn stat_card(
             _ => {}
         }))
         .child(
-            Card::new(t).child(
+            Card::new(t).grow().child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(4.0))
+                    .gap(px(2.0))
                     .child(
                         div()
                             .text_size(px(t.sizes.small))
@@ -306,6 +326,7 @@ fn stat_card(
                     .child(
                         div()
                             .text_size(px(26.0))
+                            .line_height(px(32.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(hsla(tone(t, s.tone)))
                             .child(s.value.to_string()),
@@ -323,18 +344,20 @@ fn stat_card(
 
 fn chip(t: &Theme, text: &str) -> impl IntoElement {
     div()
-        .px(px(6.0))
+        .flex_none()
+        .px(px(7.0))
         .py(px(1.0))
-        .rounded(px(t.radii.control))
+        .rounded(px(t.radii.chip))
+        .bg(hsla(t.c.raised2))
         .border_1()
-        .border_color(hsla(t.c.line2))
+        .border_color(hsla(t.c.line))
         .text_size(px(11.0))
         .text_color(hsla(t.c.fg2))
         .child(text.to_owned())
 }
 
 /// An agent's initial in a circle (the full avatars come with the agent rows in 7.10).
-pub(crate) fn initial(t: &Theme, name: &str) -> impl IntoElement {
+pub(crate) fn initial(t: &Theme, name: &str) -> gpui::Div {
     let letter: String = name
         .chars()
         .next()
@@ -346,9 +369,10 @@ pub(crate) fn initial(t: &Theme, name: &str) -> impl IntoElement {
         .flex()
         .items_center()
         .justify_center()
-        .bg(hsla(t.c.raised))
+        .flex_none()
+        .bg(hsla(t.c.raised2))
         .border_1()
-        .border_color(hsla(t.c.line2))
+        .border_color(hsla(t.c.line))
         .text_size(px(10.0))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(hsla(t.c.fg2))
@@ -402,11 +426,17 @@ fn task_row(
                 .text_color(hsla(t.c.fg3))
                 .child(row.key.clone()),
         )
-        .child(div().flex_1().min_w_0().truncate().child(row.title.clone()))
         .child(
             div()
-                .w(px(190.0))
-                .flex_none()
+                .flex_1()
+                .min_w(px(160.0))
+                .truncate()
+                .child(row.title.clone()),
+        )
+        .child(
+            div()
+                .max_w(px(170.0))
+                .min_w_0()
                 .truncate()
                 .text_size(px(t.sizes.small))
                 .text_color(hsla(t.c.fg2))
@@ -430,7 +460,7 @@ fn task_row(
         )
         .child(
             div()
-                .w(px(140.0))
+                .w(px(128.0))
                 .flex_none()
                 .flex()
                 .justify_end()
@@ -440,6 +470,8 @@ fn task_row(
             div()
                 .w(px(32.0))
                 .flex_none()
+                .flex()
+                .justify_end()
                 .text_size(px(t.sizes.small))
                 .text_color(hsla(t.c.fg3))
                 .child(row.age.clone()),
@@ -487,8 +519,15 @@ fn session_line(t: &Arc<Theme>, s: &SessionRow) -> AnyElement {
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(8.0))
+        .gap(px(9.0))
         .w_full()
+        .px(px(10.0))
+        .py(px(7.0))
+        .rounded(px(t.radii.panel))
+        .bg(hsla(t.c.raised))
+        .border_1()
+        .border_color(hsla(t.c.line))
+        .child(initial(t, &s.handle))
         .child(
             div()
                 .flex()
@@ -500,13 +539,14 @@ fn session_line(t: &Arc<Theme>, s: &SessionRow) -> AnyElement {
                         .truncate()
                         .font(t.fonts.mono.clone())
                         .text_size(px(t.sizes.mono))
+                        .font_weight(FontWeight::MEDIUM)
                         .child(s.handle.clone()),
                 )
                 .child(
                     div()
                         .truncate()
-                        .text_size(px(t.sizes.small))
-                        .text_color(hsla(t.c.fg3))
+                        .text_size(px(12.0))
+                        .text_color(hsla(t.c.fg2))
                         .child(s.note.clone()),
                 ),
         )
@@ -518,19 +558,27 @@ fn activity_line(t: &Theme, a: &ActivityRow) -> AnyElement {
     div()
         .flex()
         .flex_row()
-        .gap(px(6.0))
+        .items_start()
+        .gap(px(8.0))
         .w_full()
-        .text_size(px(t.sizes.small))
+        .text_size(px(12.0))
+        .child(initial(t, &a.who).size(px(18.0)))
         .child(
             div()
                 .flex_1()
                 .min_w_0()
+                .line_height(px(18.0))
+                .text_color(hsla(t.c.fg2))
                 .child(
-                    div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(format!("{} ", a.who)),
-                )
-                .child(div().text_color(hsla(t.c.fg2)).child(a.text.clone())),
+                    StyledText::new(format!("{} {}", a.who, a.text)).with_highlights([(
+                        0..a.who.len(),
+                        HighlightStyle {
+                            color: Some(hsla(t.c.fg)),
+                            font_weight: Some(FontWeight::MEDIUM),
+                            ..HighlightStyle::default()
+                        },
+                    )]),
+                ),
         )
         .child(
             div()

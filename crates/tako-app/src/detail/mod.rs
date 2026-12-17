@@ -246,35 +246,51 @@ fn section(t: &Arc<Theme>, s: &Section) -> impl IntoElement {
                 .child(s.empty),
         );
     }
-    card.children(s.lines.iter().map(|l| line(t, l)))
+    card.children(s.lines.iter().map(|l| line(t, l, s.title)))
 }
 
-fn line(t: &Arc<Theme>, l: &Line) -> impl IntoElement {
+/// One line of a section. A field (no status, with a body) shows its label as a small
+/// caption, and drops it when it only repeats the section's title.
+fn line(t: &Arc<Theme>, l: &Line, title: &str) -> impl IntoElement {
+    let field = l.status.is_none() && l.body.is_some();
+    let caption = field && l.meta.is_empty();
+    let repeat = caption && l.text.eq_ignore_ascii_case(title);
     div()
         .flex()
         .flex_col()
         .gap(px(2.0))
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(8.0))
-                .children(l.status.clone().map(|s| StatusBadge::new(t, s)))
-                .child(div().text_color(hsla(t.c.fg)).child(l.text.clone()))
-                .when(!l.meta.is_empty(), |d| {
-                    d.child(
-                        div()
-                            .text_size(px(t.sizes.small))
-                            .text_color(hsla(t.c.fg3))
-                            .child(SharedString::from(l.meta.clone())),
-                    )
-                }),
-        )
+        .when(caption && !repeat, |d| {
+            d.child(
+                div()
+                    .text_size(px(t.sizes.small))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(hsla(t.c.fg3))
+                    .child(l.text.clone()),
+            )
+        })
+        .when(!caption, |d| {
+            d.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .children(l.status.clone().map(|s| StatusBadge::new(t, s)))
+                    .child(div().text_color(hsla(t.c.fg)).child(l.text.clone()))
+                    .when(!l.meta.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .text_size(px(t.sizes.small))
+                                .text_color(hsla(t.c.fg3))
+                                .child(SharedString::from(l.meta.clone())),
+                        )
+                    }),
+            )
+        })
         .children(l.body.clone().map(|b| {
             div()
-                .text_size(px(t.sizes.small))
-                .text_color(hsla(t.c.fg2))
+                .text_size(px(if caption { t.sizes.ui } else { t.sizes.small }))
+                .text_color(hsla(if caption { t.c.fg } else { t.c.fg2 }))
                 .whitespace_normal()
                 .child(b)
         }))

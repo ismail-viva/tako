@@ -418,17 +418,22 @@ fn chip(t: &Theme, id: SharedString, label: &str, on: bool) -> gpui::Stateful<gp
         .flex()
         .items_center()
         .h(px(24.0))
-        .px(px(10.0))
+        .px(px(9.0))
         .rounded(px(12.0))
+        .border_1()
         .cursor_pointer()
         .text_size(px(t.sizes.small))
         .map(|d| {
             if on {
                 d.bg(hsla(t.c.accent_soft))
+                    .border_color(hsla(t.c.accent_ring))
                     .text_color(hsla(t.c.fg))
                     .font_weight(FontWeight::MEDIUM)
             } else {
-                d.text_color(hsla(t.c.fg2)).hover(|d| d.bg(hsla(t.c.hover)))
+                d.bg(hsla(t.c.raised2))
+                    .border_color(hsla(t.c.line))
+                    .text_color(hsla(t.c.fg2))
+                    .hover(|d| d.bg(hsla(t.c.hover)))
             }
         })
         .child(label.to_owned())

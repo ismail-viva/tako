@@ -210,6 +210,114 @@ impl TakoApp {
         Some((r.id.clone(), r.handle.clone()))
     }
 
+    /// The side panel: the focused pane's session (or the strip's selection) with its
+    /// task, agent, status and the keys that act on it.
+    pub(crate) fn sessions_panel(&self) -> AnyElement {
+        let t = std::sync::Arc::clone(&self.theme);
+        let c = &t.c;
+        let id = self
+            .sessions
+            .cur()
+            .map(|p| p.session.clone())
+            .or_else(|| self.selected_row().map(|(id, _)| id));
+        let row = id.and_then(|id| self.store.finder.rows.iter().find(|r| r.id == id));
+        let Some(row) = row else {
+            return div()
+                .text_size(px(t.sizes.small))
+                .text_color(hsla(c.fg3))
+                .child("Open a session with Enter to see it here.")
+                .into_any_element();
+        };
+        let field = |label: &'static str, value: String, mono: bool| {
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .min_h(px(26.0))
+                .border_b_1()
+                .border_color(hsla(c.line))
+                .child(
+                    div()
+                        .w(px(64.0))
+                        .flex_none()
+                        .text_size(px(t.sizes.small))
+                        .text_color(hsla(c.fg3))
+                        .child(label),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(12.0))
+                        .when(mono, |d| d.font(t.fonts.mono.clone()))
+                        .child(value),
+                )
+        };
+        let task = if row.task.is_empty() {
+            row.task_key.clone()
+        } else {
+            format!("{} · {}", row.task_key, row.task)
+        };
+        let keys = [
+            ("i", "Type in the session"),
+            ("s", "Stop"),
+            ("r", "Resume"),
+            ("w", "Watch mode"),
+        ];
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+            .w_full()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(9.0))
+                    .child(crate::dashboard::initial(&t, &row.agent).size(px(28.0)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font(t.fonts.mono.clone())
+                            .text_size(px(t.sizes.mono))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(row.handle.clone()),
+                    )
+                    .child(StatusBadge::new(&t, row.status.clone())),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(field("Task", task, false))
+                    .child(field("Agent", row.agent.clone(), false))
+                    .child(field("Session", row.id.clone(), true)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .children(keys.into_iter().map(|(k, what)| {
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.0))
+                            .text_size(px(12.0))
+                            .text_color(hsla(c.fg2))
+                            .child(Kbd::new(&t, k))
+                            .child(what)
+                    })),
+            )
+            .into_any_element()
+    }
+
     /// j/k: moves the strip's selection.
     pub(crate) fn sessions_move(&mut self, step: isize, cx: &mut Context<Self>) {
         let n = self.session_rows().len();

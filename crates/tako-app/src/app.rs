@@ -491,7 +491,7 @@ impl Render for TakoApp {
                 .flex()
                 .flex_col()
                 .size_full()
-                .child(status_line(&t, &self.store.link))
+                .children(status_line(&t, &self.store.link))
                 .child(div().flex_1().min_h_0().child(self.dashboard_view(cx)))
                 .into_any_element(),
         };
@@ -507,14 +507,15 @@ impl Render for TakoApp {
     }
 }
 
-fn status_line(t: &Theme, link: &Link) -> impl IntoElement {
+/// The connection strip above the dashboard; hidden while the link is live.
+fn status_line(t: &Theme, link: &Link) -> Option<impl IntoElement> {
     let (dot, text): (gpui::Rgba, SharedString) = match link {
         Link::Connecting => (t.c.fg3, "Connecting".into()),
-        Link::Live { daemon_version } => (t.c.green, format!("takod {daemon_version}").into()),
+        Link::Live { .. } => return None,
         Link::Reconnecting { .. } => (t.c.red, "Offline".into()),
         Link::Stopped => (t.c.orange, "Stopped".into()),
     };
-    div()
+    let line = div()
         .flex()
         .flex_row()
         .items_center()
@@ -527,7 +528,8 @@ fn status_line(t: &Theme, link: &Link) -> impl IntoElement {
         .text_size(px(t.sizes.small))
         .text_color(hsla(t.c.fg2))
         .child(div().size(px(7.0)).rounded_full().bg(hsla(dot)))
-        .child(text)
+        .child(text);
+    Some(line)
 }
 
 #[cfg(test)]
