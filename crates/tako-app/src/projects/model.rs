@@ -869,6 +869,7 @@ mod tests {
                 json!({"scope": "workspace", "scope_id": "w2", "key": "verify.command",
                        "value_json": "\"npm test\""}),
             ],
+            cli_adapters: vec![],
         }
     }
 

@@ -52,6 +52,9 @@ decision = "approve"
 git = { repo = "be", args = ["show", "main:src/x.rs"] }
 expect_stdout = "..."
 [[step]]
+create_agent = { code_name = "lyra", name = "Lyra", role = "reviewer", rank = 2 }  # agent.create
+cli_adapter = "SELECT id FROM cli_adapter WHERE code = 'fake-lyra'"           # its CLI's id
+[[step]]
 feed = true             # activity.feed shows every activity_log entry, newest first
 ```
 

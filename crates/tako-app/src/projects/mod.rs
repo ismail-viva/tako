@@ -113,6 +113,9 @@ impl TakoApp {
 
     /// takod's answer to a change: closes the form with a toast, or shows why it was refused.
     pub(crate) fn setup_done(&mut self, result: Result<String, String>, cx: &mut Context<Self>) {
+        if self.agents_done(&result, cx) {
+            return;
+        }
         if let Some(form) = self.projects_ui.form.as_mut()
             && form.submitting
         {
@@ -1162,7 +1165,7 @@ fn key_badge(t: &Arc<Theme>, key: &str, on: bool) -> impl IntoElement {
 }
 
 /// A raised panel the settings and agent rows sit in.
-fn section_card(t: &Arc<Theme>) -> gpui::Div {
+pub(crate) fn section_card(t: &Arc<Theme>) -> gpui::Div {
     div()
         .flex()
         .flex_col()
@@ -1192,7 +1195,7 @@ fn caption(t: &Arc<Theme>, text: &'static str, keys: &'static str) -> impl IntoE
 }
 
 /// A section heading with a dim note and its keys at the right.
-fn section_title(
+pub(crate) fn section_title(
     t: &Arc<Theme>,
     title: &'static str,
     note: &'static str,

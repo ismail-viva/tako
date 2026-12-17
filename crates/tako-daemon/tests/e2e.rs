@@ -25,7 +25,7 @@ use tako_client::Client;
 use tako_proto::PROTOCOL_VERSION;
 use tako_proto::approval::{Decide, DecideParams};
 use tako_proto::methods::HelloParams;
-use tako_proto::setup::{ActivityFeed, FeedParams};
+use tako_proto::setup::{ActivityFeed, AgentCreate, CreateParams, FeedParams, Fields};
 use tako_testkit::{TempRepo, scaled, temp_dir, workspace_bin, write_file};
 
 #[derive(Debug, Deserialize)]
@@ -57,7 +57,8 @@ struct RepoSpec {
     files: BTreeMap<String, String>,
 }
 
-/// One step; exactly one of `tako`, `wait`, `gate`, `restart`, `decide`, `feed` and `git` is
+/// One step; exactly one of `tako`, `wait`, `gate`, `restart`, `decide`, `create_agent`, `feed`
+/// and `git` is
 /// set.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -85,6 +86,10 @@ struct Step {
     feed: bool,
     /// Text the `tako` or `git` step's stdout must contain.
     expect_stdout: Option<String>,
+    /// Creates an agent over `agent.create` with these fields, as the Agents screen does;
+    /// `cli_adapter` is an SQL query that finds its CLI's id.
+    create_agent: Option<Fields>,
+    cli_adapter: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -448,6 +453,19 @@ impl Run {
             let decision = step.decision.as_deref().ok_or("decide needs decision")?;
             return self.decide(&id, decision, step.note.as_deref());
         }
+        if let Some(fields) = &step.create_agent {
+            let sql = step
+                .cli_adapter
+                .as_deref()
+                .ok_or("create_agent needs cli_adapter")?;
+            let id = self.query(sql)?;
+            if id.is_empty() || id.contains('\n') {
+                return Err(format!("{sql} should find one CLI, found {id:?}"));
+            }
+            let mut fields = fields.clone();
+            fields.insert("cli_adapter_id".into(), id.into());
+            return self.rpc::<AgentCreate>(&CreateParams { fields }).map(drop);
+        }
         if step.feed {
             return self.check_feed();
         }
@@ -459,7 +477,10 @@ impl Run {
             let out = repo.git(&git.args).map_err(|e| e.to_string())?;
             return expect_stdout(&out, step.expect_stdout.as_deref());
         }
-        Err("a step needs one of tako, wait, gate, restart, decide, feed or git".into())
+        Err(
+            "a step needs one of tako, wait, gate, restart, decide, create_agent, feed or git"
+                .into(),
+        )
     }
 
     /// The state worth seeing when a step fails.

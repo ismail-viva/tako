@@ -5,6 +5,7 @@
 //! check); `--gallery` opens the hidden component gallery; `--version` prints the version.
 
 mod activity;
+mod agents;
 mod app;
 #[allow(
     dead_code,

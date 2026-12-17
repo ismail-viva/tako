@@ -92,6 +92,9 @@ impl TakoApp {
         if self.projects_ui.form.is_some() && self.on_projects() {
             return self.projects_form_key(ks, cx);
         }
+        if self.agents_ui.form.is_some() && self.on_agents() {
+            return self.agents_form_key(ks, cx);
+        }
         if self.leader.is_some() {
             self.leader_key(ks, window, cx);
             return true;
@@ -119,6 +122,9 @@ impl TakoApp {
             return true;
         }
         if !typing && self.on_projects() && self.projects_key(ks, cx) {
+            return true;
+        }
+        if !typing && self.on_agents() && self.agents_key(ks, cx) {
             return true;
         }
         if !typing

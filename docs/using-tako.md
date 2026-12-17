@@ -190,6 +190,38 @@ In a form, Tab moves between fields, Enter saves and Esc closes. The path must b
 git repo (a `~` is your home folder); the branch, when given, must exist in it, else the repo's
 own default is used. Clicking a chip, a card or a button does the same as its key.
 
+## Agents
+
+Agents is the global roster: every project uses these agents. The list on the left shows each
+agent in its role's outfit (placeholder art until the final characters land), its title and
+CLI, how many sessions it has live, and Off when it is disabled. The right side shows the chosen
+agent in five tabs: Profile (name, title, role and colour), Model and CLI (the CLI, model, default
+worktree, live sessions at once, extra arguments and the launch command Tako runs), Rules (the
+Markdown it gets at launch, its capabilities and rank), Permissions (what it may do and which
+tools it may use) and Work (its live sessions and finished ones, newest first). The assignment
+reactor picks from these rows: a new reviewer made here is the one Tako sends reviews to.
+
+![Agents](screenshots/agents.png)
+
+| Key | Does |
+| --- | --- |
+| j, k | Pick an agent |
+| 1 to 5 | Pick a tab |
+| n | Add an agent (name, code name, role, CLI, skills) |
+| e | Edit the name, title, model, extra arguments and skills; on Rules, edit the rules |
+| r, R | Next or previous role |
+| c | Next colour |
+| i | Next CLI |
+| w | Next default worktree: own, shared, shared with file claims |
+| [, ] | Fewer or more live sessions at once |
+| -, + | Lower or raise the rank (lower is more senior) |
+| d | Disable or enable: a disabled agent gets no new work |
+| f, F then space | On Permissions, move between the switches and flip one |
+
+In a form, Tab moves between fields, ← and → pick a role or CLI, Enter saves and Esc closes. The
+code name comes from the name when left empty and never changes. Clicking a role tile, a swatch,
+a chip, a switch or a button does the same as its key.
+
 ## Command palette
 
 ![Command palette](screenshots/palette.png)

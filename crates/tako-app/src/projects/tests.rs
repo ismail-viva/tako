@@ -26,6 +26,7 @@ fn setup(dir: &std::path::Path) -> Setup {
         ],
         role_defaults: vec![],
         settings: vec![],
+        cli_adapters: vec![],
     }
 }
 

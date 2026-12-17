@@ -245,6 +245,8 @@ pub(crate) struct TakoApp {
     pub(crate) activity: crate::activity::ActivityState,
     /// The Projects screen.
     pub(crate) projects_ui: crate::projects::ProjectsState,
+    /// The Agents screen's state.
+    pub(crate) agents_ui: crate::agents::AgentsState,
     /// The Needs you count the menu bar shows.
     pub(crate) menu_count: Option<u64>,
     /// The Sessions screen: its panes and layout.
@@ -394,6 +396,7 @@ impl TakoApp {
             needs: crate::needs::NeedsState::default(),
             activity: crate::activity::ActivityState::default(),
             projects_ui: crate::projects::ProjectsState::default(),
+            agents_ui: crate::agents::AgentsState::default(),
             menu_count: None,
             sessions: crate::terminal::sessions::Sessions::default(),
             watch: None,
@@ -483,6 +486,9 @@ impl Render for TakoApp {
             }
             Screen::Counts(_) | Screen::Empty if to == Destination::Projects => {
                 self.projects_view(cx)
+            }
+            Screen::Counts(_) | Screen::Empty if to == Destination::Agents => {
+                self.agents_view(cx)
             }
             Screen::Counts(_) | Screen::Empty if to == Destination::NeedsYou => {
                 self.needs_view(cx)

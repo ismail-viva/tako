@@ -28,18 +28,19 @@ use tako_proto::session::{
     SessionInput, SessionLaunch, SessionParams, SessionResize, SessionScreen, SessionStop,
 };
 use tako_proto::setup::{
-    ActivityFeed, Counts, CreateParams, DashboardCounts, DashboardSummary, FeedParams, IdParams,
-    ListParams, ProjectArchive, ProjectCreate, ProjectUpdate, RoleDefaultRemove, RoleDefaultSet,
-    SettingGet, SettingGetParams, SettingSet, SettingSetParams, SetupList, TaskBoard, TaskCreate,
-    TaskCreateParams, TaskDetail, TaskPriorityParams, TaskQueueMove, TaskQueueMoveParams,
-    TaskSetPriority, UpdateParams, WorkspaceAdd, WorkspaceAddParams,
+    ActivityFeed, AgentCreate, AgentUpdate, Counts, CreateParams, DashboardCounts,
+    DashboardSummary, FeedParams, IdParams, ListParams, ProjectArchive, ProjectCreate,
+    ProjectUpdate, RoleDefaultRemove, RoleDefaultSet, SettingGet, SettingGetParams, SettingSet,
+    SettingSetParams, SetupList, TaskBoard, TaskCreate, TaskCreateParams, TaskDetail,
+    TaskPriorityParams, TaskQueueMove, TaskQueueMoveParams, TaskSetPriority, UpdateParams,
+    WorkspaceAdd, WorkspaceAddParams,
 };
 use tako_proto::transcript::{QueryParams as TranscriptParams, Stored, TranscriptQuery};
 
 use crate::components::badge::status_label;
 use crate::keys::bindings::Binding;
 use crate::store::{
-    Finder, Found, Look, Pick, ProjectInfo, SessionRow, Setup, Update, affects_counts,
+    Finder, Found, Look, Pick, ProjectInfo, SessionRow, Setup, Update, WorkRows, affects_counts,
     affects_finder, affects_keys, affects_projects,
 };
 use crate::terminal::{Attached, TermEvent, TermRequest};
@@ -100,6 +101,10 @@ pub(crate) enum SetupCall {
     SetRole(CreateParams),
     /// `role_default.remove`.
     RemoveRole(IdParams),
+    /// `agent.create`.
+    CreateAgent(CreateParams),
+    /// `agent.update`.
+    UpdateAgent(UpdateParams),
 }
 
 /// Watch mode's query, kept across reconnects.
@@ -491,6 +496,14 @@ async fn setup_call(client: &mut Client, call: SetupCall) -> Result<String, Stri
             .call::<RoleDefaultRemove>(&p)
             .await
             .map(|_| "Default agents saved".to_owned()),
+        SetupCall::CreateAgent(p) => client
+            .call::<AgentCreate>(&p)
+            .await
+            .map(|r| format!("{} joined the roster", text(&r, "name"))),
+        SetupCall::UpdateAgent(p) => client
+            .call::<AgentUpdate>(&p)
+            .await
+            .map(|r| format!("{} saved", text(&r, "name"))),
     };
     out.map_err(|e| e.to_string())
 }
@@ -667,6 +680,7 @@ async fn read_projects(client: &mut Client) -> Result<(Vec<ProjectInfo>, Setup),
             .call::<SetupList>(&list("project_role_default"))
             .await?,
         settings: client.call::<SetupList>(&list("setting")).await?,
+        cli_adapters: client.call::<SetupList>(&list("cli_adapter")).await?,
         projects,
         workspaces,
     };
@@ -738,10 +752,14 @@ async fn send_finder(client: &mut Client, tx: &UnboundedSender<Update>) -> bool 
         let tasks = client.call::<SetupList>(&list("task")).await?;
         let sessions = client.call::<SetupList>(&list("session")).await?;
         let agents = client.call::<SetupList>(&list("agent")).await?;
-        Ok::<_, ClientError>(finder(&tasks, &sessions, &agents))
+        let f = finder(&tasks, &sessions, &agents);
+        Ok::<_, ClientError>((f, WorkRows { sessions, tasks }))
     };
     match read.await {
-        Ok(f) => tx.unbounded_send(Update::Finder(f)).is_ok(),
+        Ok((f, work)) => {
+            tx.unbounded_send(Update::Finder(f)).is_ok()
+                && tx.unbounded_send(Update::Work(Box::new(work))).is_ok()
+        }
         Err(e) => {
             tracing::warn!(%e, "can't read tasks, sessions and agents");
             true

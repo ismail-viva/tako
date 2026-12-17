@@ -119,18 +119,6 @@ default_worktree_mode = "shared"
 max_concurrent_sessions = 2
 capabilities = ["testing"]
 permissions = {}
-
-[[agent]]
-code_name = "lyra"
-name = "Lyra"
-role = "reviewer"
-status = "active"
-rank = 2
-cli_adapter = "fake-lyra"
-default_worktree_mode = "shared"
-max_concurrent_sessions = 2
-capabilities = ["review"]
-permissions = {}
 """
 "criteria.md" = """
 1. The reports page has an Export CSV button.
@@ -172,6 +160,13 @@ tako = ["workspace", "add", "--project", "SHOP", "--name", "Frontend", "--short-
 
 [[step]]
 tako = ["config", "import", "$DIR/config.toml"]
+
+# Lyra joins from the Agents screen (step 7.11): these are the fields its New agent form sends
+# for a reviewer named Lyra on fake-lyra with the "review" skill. The reviewer stage below
+# proves the assignment reactor picks her.
+[[step]]
+create_agent = { code_name = "lyra", name = "Lyra", role = "reviewer", rank = 2, default_worktree_mode = "shared", max_concurrent_sessions = 2, capabilities_json = ["review"], permissions_json = {} }
+cli_adapter = "SELECT id FROM cli_adapter WHERE code = 'fake-lyra'"
 
 # verify.command per workspace: portable argv (git), no shell.
 [[step]]
@@ -230,6 +225,11 @@ timeout_secs = 90
 [[step]]
 wait = "SELECT kind, status, iteration FROM check_run ORDER BY rowid"
 equals = "test failed 1\ntest passed 2\nreview passed 2"
+
+# The reviewer the assignment reactor picked is Lyra, the agent made like the Agents screen does.
+[[step]]
+wait = "SELECT DISTINCT a.code_name FROM agent_session s JOIN agent a ON a.id = s.agent_id WHERE a.role = 'reviewer'"
+equals = "lyra"
 
 # Approve: Nova's summary is waiting; you approve it.
 [[step]]

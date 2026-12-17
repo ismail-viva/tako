@@ -81,6 +81,17 @@ pub(crate) struct Setup {
     pub(crate) role_defaults: Vec<Value>,
     /// Every setting row (`scope`, `scope_id`, `key`, `value_json`).
     pub(crate) settings: Vec<Value>,
+    /// Every agent CLI adapter row.
+    pub(crate) cli_adapters: Vec<Value>,
+}
+
+/// Session and task rows, for the Agents screen's current work and history.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct WorkRows {
+    /// Every session row.
+    pub(crate) sessions: Vec<Value>,
+    /// Every task row.
+    pub(crate) tasks: Vec<Value>,
 }
 
 /// What the connection reports.
@@ -118,6 +129,8 @@ pub(crate) enum Update {
     SetupDone(Result<String, String>),
     /// Tasks, sessions and agents for the command palette.
     Finder(Finder),
+    /// Session and task rows for the Agents screen, read with the palette's.
+    Work(Box<WorkRows>),
     /// The answer to a New task request: the new task's key, or why takod refused it.
     TaskCreated(Result<String, String>),
     /// The answer to a priority or queue change: what changed, or why takod refused it.
@@ -229,6 +242,8 @@ pub(crate) struct Store {
     pub(crate) setup: Option<Box<Setup>>,
     /// Tasks, sessions and agents for the palette.
     pub(crate) finder: Finder,
+    /// Session and task rows for the Agents screen, once read.
+    pub(crate) work: Option<Box<WorkRows>>,
     /// The keybinding rows and leader key from takod, once read.
     pub(crate) keys: Option<(Vec<Binding>, String)>,
     /// The dashboard's lists, once read.
@@ -251,6 +266,7 @@ impl Default for Store {
             projects: Vec::new(),
             setup: None,
             finder: Finder::default(),
+            work: None,
             keys: None,
             summary: None,
             board: None,
@@ -311,6 +327,7 @@ impl Store {
             Update::Projects(projects) => self.projects = projects,
             Update::Setup(setup) => self.setup = Some(setup),
             Update::Finder(finder) => self.finder = finder,
+            Update::Work(work) => self.work = Some(work),
             Update::Keys { rows, leader } => self.keys = Some((rows, leader)),
             Update::Board(board) => {
                 if self.board.as_ref().is_none_or(|b| b.seq <= board.seq) {
@@ -385,7 +402,7 @@ pub(crate) fn affects_keys(entity_type: &str) -> bool {
 pub(crate) fn affects_projects(entity_type: &str) -> bool {
     matches!(
         entity_type,
-        "project" | "workspace" | "work_mode" | "agent" | "setting"
+        "project" | "workspace" | "work_mode" | "agent" | "setting" | "cli_adapter"
     )
 }
 
