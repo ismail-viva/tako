@@ -41,6 +41,7 @@ use tako_proto::setup::{
     WorkModeResetParams, WorkModeUpdate, WorkspaceAdd, WorkspaceAddParams,
 };
 use tako_proto::transcript::{QueryParams as TranscriptParams, Stored, TranscriptQuery};
+use tako_proto::usage::{ReportParams, UsageReport};
 
 use crate::components::badge::status_label;
 use crate::keys::bindings::Binding;
@@ -85,6 +86,9 @@ pub(crate) enum Request {
     /// The Activity screen's `activity.feed` (sent now and after every event), or stop.
     /// Answered with [`Update::Feed`].
     Feed(Option<FeedParams>),
+    /// The Usage screen's `usage.report` (sent now and after every event), or stop. Answered
+    /// with [`Update::Usage`].
+    Usage(Option<ReportParams>),
     /// A Projects screen change; answered with [`Update::SetupDone`].
     Setup(SetupCall),
     /// Settings' `template.preview` of a body; answered with [`Update::Preview`].
@@ -254,6 +258,7 @@ fn run(
         let mut watched = None;
         let mut transcript = None;
         let mut feed = None;
+        let mut usage = None;
         loop {
             if tx.unbounded_send(Update::Connecting).is_err() {
                 return;
@@ -266,6 +271,7 @@ fn run(
                 &mut watched,
                 &mut transcript,
                 &mut feed,
+                &mut usage,
             )
             .await;
             if was_live {
@@ -320,6 +326,8 @@ async fn wait_while_stopped(
 }
 
 /// One connection, until it fails: whether it got live, and why it ended.
+// Each live query is its own piece of state kept across reconnects.
+#[allow(clippy::too_many_arguments)]
 async fn session(
     paths: &Paths,
     launcher: &Launcher,
@@ -328,6 +336,7 @@ async fn session(
     watched: &mut Option<String>,
     transcript: &mut Option<WatchQuery>,
     feed: &mut Option<FeedParams>,
+    usage: &mut Option<ReportParams>,
 ) -> (bool, String) {
     let (mut client, hello) = match launcher.connect_or_start(paths, CLIENT).await {
         Ok(ok) => ok,
@@ -373,6 +382,7 @@ async fn session(
         || !send_detail(&mut client, tx, watched.as_deref()).await
         || !send_transcript(&mut client, tx, transcript.as_ref()).await
         || !send_feed(&mut client, tx, feed.as_ref()).await
+        || !send_usage(&mut client, tx, usage.as_ref()).await
     {
         return (true, "the window closed".into());
     }
@@ -394,6 +404,13 @@ async fn session(
                 if let Request::Feed(params) = request {
                     *feed = params;
                     if !send_feed(&mut client, tx, feed.as_ref()).await {
+                        return (true, "the window closed".into());
+                    }
+                    continue;
+                }
+                if let Request::Usage(params) = request {
+                    *usage = params;
+                    if !send_usage(&mut client, tx, usage.as_ref()).await {
                         return (true, "the window closed".into());
                     }
                     continue;
@@ -434,6 +451,10 @@ async fn session(
             if ours.is_some() && !send_transcript(&mut client, tx, ours).await {
                 return (true, "the window closed".into());
             }
+            // New tokens change Usage.
+            if !send_usage(&mut client, tx, usage.as_ref()).await {
+                return (true, "the window closed".into());
+            }
             continue;
         }
         if changes_look(&event.data) && !send_look(&mut client, tx).await {
@@ -454,6 +475,7 @@ async fn session(
             || !send_approvals(&mut client, tx).await
             || !send_detail(&mut client, tx, watched.as_deref()).await
             || !send_feed(&mut client, tx, feed.as_ref()).await
+            || !send_usage(&mut client, tx, usage.as_ref()).await
         {
             return (true, "the window closed".into());
         }
@@ -536,7 +558,9 @@ async fn answer(client: &mut Client, request: Request, tx: &UnboundedSender<Upda
             }
         }
         // Handled by the loop, which keeps the watched task and query.
-        Request::OpenDetail(_) | Request::Watch(_) | Request::Feed(_) => return true,
+        Request::OpenDetail(_) | Request::Watch(_) | Request::Feed(_) | Request::Usage(_) => {
+            return true;
+        }
     };
     tx.unbounded_send(update).is_ok()
 }
@@ -753,6 +777,31 @@ async fn send_feed(
     };
     tx.unbounded_send(Update::Feed {
         params: params.clone(),
+        result,
+    })
+    .is_ok()
+}
+
+/// Reads the Usage screen's report and sends it with the params it answers; false once the
+/// window has gone. A lost connection keeps what the app has.
+async fn send_usage(
+    client: &mut Client,
+    tx: &UnboundedSender<Update>,
+    params: Option<&ReportParams>,
+) -> bool {
+    let Some(params) = params else {
+        return true;
+    };
+    let result = match client.call::<UsageReport>(params).await {
+        Ok(r) => Ok(r),
+        Err(ClientError::Rpc(e)) => Err(e.message),
+        Err(e) => {
+            tracing::warn!(%e, "can't read usage");
+            return true;
+        }
+    };
+    tx.unbounded_send(Update::Usage {
+        params: *params,
         result,
     })
     .is_ok()

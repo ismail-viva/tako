@@ -26,6 +26,7 @@ use tako_proto::PROTOCOL_VERSION;
 use tako_proto::approval::{Decide, DecideParams};
 use tako_proto::methods::HelloParams;
 use tako_proto::setup::{ActivityFeed, AgentCreate, CreateParams, FeedParams, Fields};
+use tako_proto::usage::{ReportParams, UsageReport};
 use tako_testkit::{TempRepo, scaled, temp_dir, workspace_bin, write_file};
 
 #[derive(Debug, Deserialize)]
@@ -57,9 +58,8 @@ struct RepoSpec {
     files: BTreeMap<String, String>,
 }
 
-/// One step; exactly one of `tako`, `wait`, `gate`, `restart`, `decide`, `create_agent`, `feed`
-/// and `git` is
-/// set.
+/// One step; exactly one of `tako`, `wait`, `gate`, `restart`, `decide`, `create_agent`, `feed`,
+/// `usage` and `git` is set.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Step {
@@ -84,6 +84,9 @@ struct Step {
     /// Checks the Activity screen's feed against `activity_log`.
     #[serde(default)]
     feed: bool,
+    /// Checks Usage's report against `transcript_entry`.
+    #[serde(default)]
+    usage: bool,
     /// Text the `tako` or `git` step's stdout must contain.
     expect_stdout: Option<String>,
     /// Creates an agent over `agent.create` with these fields, as the Agents screen does;
@@ -413,6 +416,79 @@ impl Run {
         Ok(())
     }
 
+    /// Usage's report over everything so far, as `task agent cli tokens entries` lines, with
+    /// its buckets checked against its totals.
+    fn usage_lines(&self) -> Result<String, String> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|e| e.to_string())?
+            .as_millis();
+        let to = i64::try_from(now).map_err(|e| e.to_string())? + 3_600_000;
+        let from = to - 30 * 86_400_000;
+        let report = self.rpc::<UsageReport>(&ReportParams {
+            from,
+            to,
+            bucket_ms: 86_400_000,
+        })?;
+        let mut groups: BTreeMap<(String, String, String), (i64, i64)> = BTreeMap::new();
+        for s in &report.sessions {
+            let mut sum = tako_proto::usage::Totals::default();
+            s.buckets.iter().for_each(|b| sum.add(&b.totals));
+            if sum != s.totals {
+                return Err(format!(
+                    "{}'s buckets add up to {sum:?}, not {:?}",
+                    s.handle, s.totals
+                ));
+            }
+            let key = (
+                s.task.clone().unwrap_or_else(|| "-".into()),
+                s.agent.clone(),
+                s.cli.clone(),
+            );
+            let g = groups.entry(key).or_default();
+            g.0 += s.totals.tokens;
+            g.1 += s.totals.entries;
+        }
+        Ok(groups
+            .iter()
+            .filter(|(_, (_, entries))| *entries > 0)
+            .map(|((task, agent, cli), (tokens, entries))| {
+                format!("{task} {agent} {cli} {tokens} {entries}")
+            })
+            .collect::<Vec<_>>()
+            .join("\n"))
+    }
+
+    /// Usage's totals by task, agent and CLI match `transcript_entry`'s, and some agent time
+    /// was counted.
+    fn check_usage(&self, step: &Step) -> Result<(), String> {
+        let sql = "SELECT ifnull(t.key, '-'), a.name, c.code, ifnull(sum(e.tokens), 0), count(*)
+             FROM transcript_entry e JOIN agent_session s ON s.id = e.session_id
+             JOIN agent a ON a.id = s.agent_id JOIN cli_adapter c ON c.id = a.cli_adapter_id
+             LEFT JOIN task t ON t.id = s.task_id GROUP BY 1, 2, 3 ORDER BY 1, 2, 3";
+        let deadline =
+            Instant::now() + scaled(Duration::from_secs(step.timeout_secs.unwrap_or(20)));
+        loop {
+            let want = self.query(sql)?;
+            let got = self.usage_lines()?;
+            if got == want && !want.is_empty() {
+                break;
+            }
+            if Instant::now() > deadline {
+                return Err(format!(
+                    "Usage shows\n{got}\nbut the transcripts have\n{want}"
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        let running = self
+            .query("SELECT count(*) > 0 FROM session_status_change WHERE to_status = 'running'")?;
+        if running != "1" {
+            return Err("no running time to count".into());
+        }
+        Ok(())
+    }
+
     fn step(&mut self, step: &Step) -> Result<(), String> {
         if let Some(args) = &step.tako {
             let out = self.tako(args)?;
@@ -469,6 +545,9 @@ impl Run {
         if step.feed {
             return self.check_feed();
         }
+        if step.usage {
+            return self.check_usage(step);
+        }
         if let Some(git) = &step.git {
             let repo = self
                 .repos
@@ -478,7 +557,7 @@ impl Run {
             return expect_stdout(&out, step.expect_stdout.as_deref());
         }
         Err(
-            "a step needs one of tako, wait, gate, restart, decide, create_agent, feed or git"
+            "a step needs one of tako, wait, gate, restart, decide, create_agent, feed, usage or git"
                 .into(),
         )
     }
@@ -598,6 +677,11 @@ fn run_scenario(path: &Path) -> Result<(), String> {
         ("$GATES".to_owned(), gates.display().to_string()),
         ("$TAKO".to_owned(), run.tako.display().to_string()),
         ("$FAKE".to_owned(), fake.display().to_string()),
+        // $DIR with forward slashes, for transcript locators (they split on `/`).
+        (
+            "$DIRF".to_owned(),
+            dir.display().to_string().replace('\\', "/"),
+        ),
         ("$DIR".to_owned(), dir.display().to_string()),
     ]);
     // The agent scripts, filled in.

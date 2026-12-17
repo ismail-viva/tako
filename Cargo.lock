@@ -5696,9 +5696,11 @@ dependencies = [
 name = "tako-app"
 version = "0.0.0"
 dependencies = [
+ "dirs 7.0.0",
  "futures",
  "gpui",
  "gpui_platform",
+ "jiff",
  "serde",
  "serde_json",
  "tako-client",

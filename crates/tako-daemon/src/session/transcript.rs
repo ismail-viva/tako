@@ -396,6 +396,63 @@ fn taken(conn: &Connection, id: SessionId) -> Result<Vec<PathBuf>> {
         .collect())
 }
 
+/// Answers `usage.report`: tokens and working time per session, by bucket.
+pub(crate) fn usage(
+    db: &Mutex<Connection>,
+    params: tako_proto::usage::ReportParams,
+) -> Result<serde_json::Value, ErrorObject> {
+    use tako_proto::usage::{Bucket, MAX_BUCKETS, Report, SessionUsage, Totals};
+    let bad = |m: &str| Err(ErrorObject::new(ErrorCode::InvalidParams, m.to_owned()));
+    if params.to <= params.from {
+        return bad("to must be after from");
+    }
+    if params.bucket_ms < 1
+        || (params.to - params.from + params.bucket_ms - 1) / params.bucket_ms > MAX_BUCKETS
+    {
+        return bad("bucket_ms must cut the range into 1 to 400 buckets");
+    }
+    let window = tako_db::repo::usage::Window {
+        from: params.from,
+        to: params.to,
+        bucket_ms: params.bucket_ms,
+        now: crate::lifecycle::now().as_millis(),
+    };
+    let rows = {
+        let conn = command::lock(db);
+        tako_db::repo::usage::report(&conn, window)
+            .map_err(|e| ErrorObject::new(ErrorCode::Internal, e.to_string()))?
+    };
+    let totals = |t: &tako_db::repo::usage::Totals| Totals {
+        tokens: t.tokens,
+        entries: t.entries,
+        running_ms: t.running_ms,
+        waiting_ms: t.waiting_ms,
+        idle_ms: t.idle_ms,
+    };
+    let sessions = rows
+        .into_iter()
+        .map(|r| SessionUsage {
+            totals: totals(&r.totals),
+            buckets: r
+                .buckets
+                .iter()
+                .map(|(at, t)| Bucket {
+                    at: *at,
+                    totals: totals(t),
+                })
+                .collect(),
+            session: r.session,
+            handle: r.handle,
+            project: r.project,
+            task: r.task,
+            agent: r.agent,
+            cli: r.cli,
+        })
+        .collect();
+    serde_json::to_value(Report { params, sessions })
+        .map_err(|e| ErrorObject::new(ErrorCode::Internal, e.to_string()))
+}
+
 /// Answers `transcript.query` and `transcript.usage`.
 pub(crate) fn call(
     db: &Mutex<Connection>,

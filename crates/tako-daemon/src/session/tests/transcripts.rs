@@ -210,6 +210,25 @@ async fn claude_transcript_is_copied_as_it_grows() {
     .unwrap();
     assert_eq!(usage.len(), 1);
     assert_eq!((usage[0].entries, usage[0].tokens), (4, 42));
+    // usage.report (step 7.14) counts the same tokens, and refuses a bad range.
+    let report = |from: i64, to: i64, bucket_ms: i64| {
+        transcript::usage(
+            &live.db,
+            tako_proto::usage::ReportParams {
+                from,
+                to,
+                bucket_ms,
+            },
+        )
+    };
+    let now = crate::lifecycle::now().as_millis();
+    let r: tako_proto::usage::Report =
+        serde_json::from_value(report(now - 86_400_000, now + 3_600_000, 3_600_000).unwrap())
+            .unwrap();
+    let tokens: i64 = r.sessions.iter().map(|s| s.totals.tokens).sum();
+    assert_eq!(tokens, 42);
+    assert!(report(now, now, 1).is_err());
+    assert!(report(0, now, 1_000).is_err());
     live.registry.stop(id).unwrap();
 
     // Watch mode on a finished session: the entries outlive the agent's files and worktree.

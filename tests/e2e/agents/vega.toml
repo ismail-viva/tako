@@ -2,9 +2,17 @@
 # and passes in iteration 2. Waits for Tako's testing notes.
 [agent]
 idle_prompt = "\n> "
+# Usage (step 7.14) reads the tokens of this one transcript line.
+transcript = "$DIRF/transcripts/{session_id}.jsonl"
 
 [[step]]
 action = "session_id"
+
+[[step]]
+action = "transcript"
+kind = "assistant"
+text = "Reading the task."
+tokens = 400
 
 [[step]]
 action = "label"

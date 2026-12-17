@@ -127,6 +127,9 @@ impl TakoApp {
         if !typing && self.on_activity() && self.activity_key(ks, cx) {
             return true;
         }
+        if !typing && self.on_usage() && self.usage_key(ks, cx) {
+            return true;
+        }
         if !typing && self.on_projects() && self.projects_key(ks, cx) {
             return true;
         }

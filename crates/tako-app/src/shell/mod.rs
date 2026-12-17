@@ -72,6 +72,7 @@ impl TakoApp {
             self.save_shell();
         }
         self.activity_sync();
+        self.usage_sync();
         cx.notify();
     }
 

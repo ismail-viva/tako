@@ -35,6 +35,7 @@ resume_cmd = "'$FAKE' --script '$AGENTS/atlas.toml' --resume {resume_token}"
 resume_strategy = "flag"
 idle_pattern = '(?m)^>$'
 transcript_format = "claude_jsonl"
+transcript_locator = "$DIRF/transcripts/{resume_token}.jsonl"
 
 [[cli_adapter]]
 code = "fake-nova"
@@ -44,6 +45,7 @@ resume_cmd = "'$FAKE' --script '$AGENTS/nova-resume.toml' --resume {resume_token
 resume_strategy = "flag"
 idle_pattern = '(?m)^>$'
 transcript_format = "claude_jsonl"
+transcript_locator = "$DIRF/transcripts/{resume_token}.jsonl"
 
 [[cli_adapter]]
 code = "fake-orion"
@@ -53,6 +55,7 @@ resume_cmd = "'$FAKE' --script '$AGENTS/orion-resume.toml' --resume {resume_toke
 resume_strategy = "flag"
 idle_pattern = '(?m)^>$'
 transcript_format = "claude_jsonl"
+transcript_locator = "$DIRF/transcripts/{resume_token}.jsonl"
 
 [[cli_adapter]]
 code = "fake-vega"
@@ -62,6 +65,7 @@ resume_cmd = "'$FAKE' --script '$AGENTS/vega.toml' --resume {resume_token}"
 resume_strategy = "flag"
 idle_pattern = '(?m)^>$'
 transcript_format = "claude_jsonl"
+transcript_locator = "$DIRF/transcripts/{resume_token}.jsonl"
 
 [[cli_adapter]]
 code = "fake-lyra"
@@ -71,6 +75,7 @@ resume_cmd = "'$FAKE' --script '$AGENTS/lyra.toml' --resume {resume_token}"
 resume_strategy = "flag"
 idle_pattern = '(?m)^>$'
 transcript_format = "claude_jsonl"
+transcript_locator = "$DIRF/transcripts/{resume_token}.jsonl"
 
 [[agent]]
 code_name = "atlas"
@@ -264,6 +269,15 @@ expect_stdout = "name,total"
 [[step]]
 git = { repo = "fe", args = ["show", "main:web/reports/export-button.tsx"] }
 expect_stdout = "Export CSV"
+
+# Usage: the Usage screen's report (usage.report) matches the transcripts, by task, agent and
+# CLI, and its buckets add up to its totals.
+[[step]]
+wait = "SELECT count(DISTINCT session_id) >= 5 FROM transcript_entry WHERE tokens > 0"
+equals = "1"
+
+[[step]]
+usage = true
 
 # Activity: every event of the story shows in the Activity screen's feed, newest first, and
 # the task and project filters keep exactly theirs.

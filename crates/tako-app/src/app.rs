@@ -243,6 +243,8 @@ pub(crate) struct TakoApp {
     pub(crate) needs: crate::needs::NeedsState,
     /// The Activity screen.
     pub(crate) activity: crate::activity::ActivityState,
+    /// The Usage screen.
+    pub(crate) usage: crate::usage::UsageState,
     /// The Projects screen.
     pub(crate) projects_ui: crate::projects::ProjectsState,
     /// The Agents screen's state.
@@ -299,6 +301,10 @@ impl TakoApp {
                     }
                     if let Update::Feed { params, result } = update {
                         app.activity_result(&params, result, cx);
+                        return;
+                    }
+                    if let Update::Usage { params, result } = update {
+                        app.usage_result(&params, result, cx);
                         return;
                     }
                     if let Update::Transcript { params, result } = update {
@@ -401,6 +407,7 @@ impl TakoApp {
             detail: None,
             needs: crate::needs::NeedsState::default(),
             activity: crate::activity::ActivityState::default(),
+            usage: crate::usage::UsageState::default(),
             projects_ui: crate::projects::ProjectsState::default(),
             agents_ui: crate::agents::AgentsState::default(),
             settings_ui: crate::settings::SettingsState::default(),
@@ -491,6 +498,7 @@ impl Render for TakoApp {
             Screen::Counts(_) | Screen::Empty if to == Destination::Activity => {
                 self.activity_view(cx)
             }
+            Screen::Counts(_) | Screen::Empty if to == Destination::Usage => self.usage_view(cx),
             Screen::Counts(_) | Screen::Empty if to == Destination::Projects => {
                 self.projects_view(cx)
             }

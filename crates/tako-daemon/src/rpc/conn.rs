@@ -182,6 +182,7 @@ impl Conn {
                 None => Err(not_permitted(method)),
             },
             ActivityReaders::NAME => self.readers(),
+            tako_proto::usage::UsageReport::NAME => self.usage(request.params).await,
             method if tako_proto::transcript::ALL.contains(&method) => {
                 self.transcript(method, request.params).await
             }
@@ -508,6 +509,18 @@ impl Conn {
         let db = std::sync::Arc::clone(&self.shared.db);
         let method = method.to_owned();
         tokio::task::spawn_blocking(move || crate::session::transcript::call(&db, &method, &params))
+            .await
+            .map_err(|e| ErrorObject::new(ErrorCode::Internal, e.to_string()))?
+    }
+
+    /// Usage's report: the user's, run off the async thread.
+    async fn usage(&self, params: Option<Value>) -> Result<Value, ErrorObject> {
+        if !matches!(self.caller, Some(Caller::User)) {
+            return Err(not_permitted(tako_proto::usage::UsageReport::NAME));
+        }
+        let params: tako_proto::usage::ReportParams = parse(params)?;
+        let db = std::sync::Arc::clone(&self.shared.db);
+        tokio::task::spawn_blocking(move || crate::session::transcript::usage(&db, params))
             .await
             .map_err(|e| ErrorObject::new(ErrorCode::Internal, e.to_string()))?
     }

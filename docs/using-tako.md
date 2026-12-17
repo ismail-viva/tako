@@ -164,6 +164,32 @@ about. It opens on the current project and updates as things happen.
 Clicking a kind or a filter does the same; a double click on a row opens it. The Messages tab
 comes in a later step.
 
+## Usage
+
+Usage shows how many tokens agents used and how they spent their time, over a date range. Tokens
+come from each agent CLI's transcript; working time comes from session status changes: running,
+waiting for you (an approval) and idle. The cards sum the range, the chart splits it into hours
+or days in your local calendar, the side card shows tokens by CLI (or time by agent), and the
+breakdown groups it by task, agent, project or CLI. It updates as agents work.
+
+![Usage: tokens, in Tako Dark](screenshots/usage.png)
+
+![Usage: working time by agent, in Tako Light](screenshots/usage-time.png)
+
+| Key | Does |
+| --- | --- |
+| 1, 2 | Tokens or Working time |
+| r, R | Next or previous range: Today, 1h, 12h, 24h, 1w, 1m |
+| b | Next grouping: task, agent, project, CLI |
+| j, k | Move through the breakdown |
+| Enter | Drill in: a task's agents, an agent's tasks, a project's tasks, a CLI's agents |
+| x, Esc | Clear the drill-in filter |
+| e | Export the breakdown as CSV to Downloads (tako-usage.csv) |
+
+Clicking a tab, range or grouping does the same; a double click on a row drills in. Sessions
+with no task (such as the planner's) show as Project work. Costs need a price table, which
+Tako doesn't have yet, so Usage shows tokens only.
+
 ## Projects
 
 Projects is where a project and its git repos are set up. The list on the left shows each

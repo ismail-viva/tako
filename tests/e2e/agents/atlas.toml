@@ -3,9 +3,17 @@
 # $TAKO, $DIR and $GATES are filled in by the scenario runner.
 [agent]
 idle_prompt = "\n> "
+# Usage (step 7.14) reads the tokens of this one transcript line.
+transcript = "$DIRF/transcripts/{session_id}.jsonl"
 
 [[step]]
 action = "session_id"
+
+[[step]]
+action = "transcript"
+kind = "assistant"
+text = "Reading the task."
+tokens = 800
 
 [[step]]
 action = "label"

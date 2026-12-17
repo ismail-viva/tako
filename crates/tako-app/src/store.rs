@@ -182,6 +182,13 @@ pub(crate) enum Update {
         /// The entries.
         result: Result<tako_proto::setup::Feed, String>,
     },
+    /// The Usage screen's report, with the params it answers.
+    Usage {
+        /// The params.
+        params: tako_proto::usage::ReportParams,
+        /// The report.
+        result: Result<tako_proto::usage::Report, String>,
+    },
 }
 
 /// One thing the palette can find: a task, a session or an agent.
@@ -373,7 +380,8 @@ impl Store {
             | Update::Preview { .. }
             | Update::Term(_)
             | Update::Transcript { .. }
-            | Update::Feed { .. } => {}
+            | Update::Feed { .. }
+            | Update::Usage { .. } => {}
         }
         *self != before
     }

@@ -1332,3 +1332,79 @@ fn a_version_2_database_upgrades() {
     assert_eq!(notes.len(), 1);
     assert_eq!(notes[0].data.session_id, None);
 }
+
+/// Step 7.14: usage sums the transcript's tokens by bucket and splits status time across the
+/// buckets it covers, clipped to the range, with what to group the session by.
+#[test]
+fn usage_sums_tokens_and_status_time_by_bucket() {
+    use tako_db::repo::usage::{self, Window};
+    let db = db();
+    let c = &db.conn;
+    let w = work(c);
+    let s = session(c, &w);
+    let t0 = 1_800_000_000_000_i64;
+    for (seq, at, tokens) in [(1, 0, 10), (2, 500, 20), (3, 1_500, 5), (4, 9_000, 100)] {
+        let mut e = entry(s, seq, "work", None);
+        e.ts = UnixMs::from_millis(t0 + at);
+        e.tokens = Some(tokens);
+        transcript::insert(c, new_id!(TranscriptEntryId), &e).unwrap();
+    }
+    // Running from 0, waiting from 1,200, idle from 2,600 until "now" at 3,500.
+    for (status, at) in [
+        (SessionStatus::Running, 0),
+        (SessionStatus::WaitingApproval, 1_200),
+        (SessionStatus::Idle, 2_600),
+    ] {
+        let id = new_id!(SessionStatusChangeId);
+        let change = SessionStatusChange {
+            session_id: s,
+            from_status: None,
+            to_status: status,
+            reason: None,
+            actor_type: StatusChangeActor::Daemon,
+        };
+        repo::insert(c, id, &change).unwrap();
+        c.execute(
+            "UPDATE session_status_change SET created_at = ?1 WHERE id = ?2",
+            rusqlite::params![t0 + at, id.to_string()],
+        )
+        .unwrap();
+    }
+    let window = Window {
+        from: t0,
+        to: t0 + 3_000,
+        bucket_ms: 1_000,
+        now: t0 + 3_500,
+    };
+    let got = usage::report(c, window).unwrap();
+    assert_eq!(got.len(), 1);
+    let u = &got[0];
+    assert_eq!(u.handle, "nova@SHOP-1.be");
+    assert!(u.task.as_deref().is_some_and(|k| k.starts_with("SHOP-")));
+    // The entry at 9,000 is outside the range.
+    assert_eq!((u.totals.tokens, u.totals.entries), (35, 3));
+    assert_eq!(
+        (u.totals.running_ms, u.totals.waiting_ms, u.totals.idle_ms),
+        (1_200, 1_400, 400)
+    );
+    assert_eq!(u.buckets[&0].tokens, 30);
+    assert_eq!(
+        (u.buckets[&1].running_ms, u.buckets[&1].waiting_ms),
+        (200, 800)
+    );
+    assert_eq!(
+        (u.buckets[&2].waiting_ms, u.buckets[&2].idle_ms),
+        (600, 400)
+    );
+    // The buckets add up to the totals.
+    let mut sum = usage::Totals::default();
+    u.buckets.values().for_each(|b| sum.add(b));
+    assert_eq!(sum, u.totals);
+    // A range with nothing in it has no rows.
+    let empty = Window {
+        from: t0 - 10_000,
+        to: t0 - 5_000,
+        ..window
+    };
+    assert!(usage::report(c, empty).unwrap().is_empty());
+}

@@ -36,6 +36,7 @@ pub mod setting;
 pub mod task;
 pub mod theme;
 pub mod transcript;
+pub mod usage;
 pub mod work_item;
 pub mod work_mode;
 pub mod workspace;
