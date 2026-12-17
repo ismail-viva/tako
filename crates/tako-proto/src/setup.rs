@@ -135,6 +135,35 @@ pub struct TemplateResetParams {
     pub name: String,
 }
 
+/// [`TemplatePreview`]'s parameters: a body to render with sample values.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TemplatePreviewParams {
+    /// The template body, e.g. `You are {{agent.name}}`.
+    pub body: String,
+}
+
+/// [`TemplatePreview`]'s result.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Preview {
+    /// The body rendered with each variable's sample value.
+    pub text: String,
+    /// The variables it uses, in order of first use.
+    pub variables: Vec<String>,
+    /// Every variable a template can use.
+    #[serde(default)]
+    pub known: Vec<String>,
+}
+
+/// [`WorkModeReset`]'s parameters: a built-in global work mode.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkModeResetParams {
+    /// e.g. `tdd`.
+    pub code: String,
+}
+
 /// `config.import`: a TOML config file; `dry_run` only reports what would change.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -504,6 +533,18 @@ methods! {
     TemplateDuplicate = "template.duplicate" (TemplateDuplicateParams) -> Value;
     /// Puts a built-in template back as Tako ships it.
     TemplateReset = "template.reset" (TemplateResetParams) -> Value;
+    /// Changes a template's `name` or `body` (checked: every variable must be known).
+    TemplateUpdate = "template.update" (UpdateParams) -> Value;
+    /// Renders a template body with sample values, as the template editor's preview.
+    TemplatePreview = "template.preview" (TemplatePreviewParams) -> Preview;
+    /// Creates a work mode (`project_id`, `code`, `name`, `description`, `instructions`,
+    /// `work_item_order_json`, `plan_approval`, `required_checks_json`, `allow_code_changes`,
+    /// `definition_of_done`).
+    WorkModeCreate = "work_mode.create" (CreateParams) -> Value;
+    /// Changes a work mode; `code` never changes.
+    WorkModeUpdate = "work_mode.update" (UpdateParams) -> Value;
+    /// Puts a built-in work mode back as Tako ships it.
+    WorkModeReset = "work_mode.reset" (WorkModeResetParams) -> Value;
     /// The configuration as TOML (keybindings, themes, templates, policy).
     ConfigExport = "config.export" (()) -> String;
     /// Checks a TOML config file and applies it in one transaction.

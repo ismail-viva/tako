@@ -27,6 +27,7 @@ toml = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+tako-config = { workspace = true }
 gpui = { workspace = true, features = ["test-support"] }
 tako-db = { workspace = true }
 tako-testkit = { workspace = true }

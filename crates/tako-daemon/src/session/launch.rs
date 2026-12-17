@@ -208,12 +208,24 @@ fn render_template(
     unread: &[String],
 ) -> Result<String> {
     let project = need::<Project>(conn, session.project_id, "project")?.data;
+    // `template.<kind>` names the active template (agent, project, then global): the
+    // project's own row of that name before the global one; the default when none has it.
+    let ctx = tako_config::lookup::Context {
+        project: Some(session.project_id),
+        agent: Some(session.agent_id),
+        ..Default::default()
+    };
+    let active = tako_config::lookup::get(conn, &format!("template.{kind}"), ctx)?
+        .value
+        .as_str()
+        .unwrap_or("default")
+        .to_owned();
     let template: String = conn
         .query_row(
             "SELECT body FROM prompt_template
              WHERE kind = ?2 AND (project_id = ?1 OR project_id IS NULL)
-             ORDER BY project_id IS NULL, name <> 'default', rowid LIMIT 1",
-            params![session.project_id.to_string(), kind],
+             ORDER BY name <> ?3, project_id IS NULL, name <> 'default', rowid LIMIT 1",
+            params![session.project_id.to_string(), kind, active],
             |r| r.get(0),
         )
         .optional()?

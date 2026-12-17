@@ -32,8 +32,10 @@ use tako_proto::setup::{
     DashboardSummary, FeedParams, IdParams, ListParams, ProjectArchive, ProjectCreate,
     ProjectUpdate, RoleDefaultRemove, RoleDefaultSet, SettingGet, SettingGetParams, SettingSet,
     SettingSetParams, SetupList, TaskBoard, TaskCreate, TaskCreateParams, TaskDetail,
-    TaskPriorityParams, TaskQueueMove, TaskQueueMoveParams, TaskSetPriority, UpdateParams,
-    WorkspaceAdd, WorkspaceAddParams,
+    TaskPriorityParams, TaskQueueMove, TaskQueueMoveParams, TaskSetPriority, TemplateCreate,
+    TemplateDuplicate, TemplateDuplicateParams, TemplatePreview, TemplatePreviewParams,
+    TemplateReset, TemplateResetParams, TemplateUpdate, UpdateParams, WorkModeCreate,
+    WorkModeReset, WorkModeResetParams, WorkModeUpdate, WorkspaceAdd, WorkspaceAddParams,
 };
 use tako_proto::transcript::{QueryParams as TranscriptParams, Stored, TranscriptQuery};
 
@@ -82,6 +84,8 @@ pub(crate) enum Request {
     Feed(Option<FeedParams>),
     /// A Projects screen change; answered with [`Update::SetupDone`].
     Setup(SetupCall),
+    /// Settings' `template.preview` of a body; answered with [`Update::Preview`].
+    Preview(String),
 }
 
 /// A Projects screen change, as takod's setup methods take it.
@@ -105,6 +109,20 @@ pub(crate) enum SetupCall {
     CreateAgent(CreateParams),
     /// `agent.update`.
     UpdateAgent(UpdateParams),
+    /// `template.create`.
+    CreateTemplate(CreateParams),
+    /// `template.update`.
+    UpdateTemplate(UpdateParams),
+    /// `template.duplicate`.
+    DuplicateTemplate(TemplateDuplicateParams),
+    /// `template.reset`.
+    ResetTemplate(TemplateResetParams),
+    /// `work_mode.create`.
+    CreateWorkMode(CreateParams),
+    /// `work_mode.update`.
+    UpdateWorkMode(UpdateParams),
+    /// `work_mode.reset`.
+    ResetWorkMode(WorkModeResetParams),
 }
 
 /// Watch mode's query, kept across reconnects.
@@ -450,6 +468,15 @@ async fn answer(client: &mut Client, request: Request, tx: &UnboundedSender<Upda
         }
         Request::Term(request) => Update::Term(term(client, request).await),
         Request::Setup(call) => Update::SetupDone(setup_call(client, call).await),
+        Request::Preview(body) => {
+            let out = client
+                .call::<TemplatePreview>(&TemplatePreviewParams { body: body.clone() })
+                .await;
+            Update::Preview {
+                body,
+                result: out.map_err(|e| e.to_string()),
+            }
+        }
         // Handled by the loop, which keeps the watched task and query.
         Request::OpenDetail(_) | Request::Watch(_) | Request::Feed(_) => return true,
     };
@@ -504,6 +531,34 @@ async fn setup_call(client: &mut Client, call: SetupCall) -> Result<String, Stri
             .call::<AgentUpdate>(&p)
             .await
             .map(|r| format!("{} saved", text(&r, "name"))),
+        SetupCall::CreateTemplate(p) => client
+            .call::<TemplateCreate>(&p)
+            .await
+            .map(|r| format!("{} template created", text(&r, "name"))),
+        SetupCall::UpdateTemplate(p) => client
+            .call::<TemplateUpdate>(&p)
+            .await
+            .map(|r| format!("{} template saved", text(&r, "name"))),
+        SetupCall::DuplicateTemplate(p) => client
+            .call::<TemplateDuplicate>(&p)
+            .await
+            .map(|r| format!("{} template created", text(&r, "name"))),
+        SetupCall::ResetTemplate(p) => client
+            .call::<TemplateReset>(&p)
+            .await
+            .map(|r| format!("{} template reset", text(&r, "name"))),
+        SetupCall::CreateWorkMode(p) => client
+            .call::<WorkModeCreate>(&p)
+            .await
+            .map(|r| format!("{} work mode created", text(&r, "name"))),
+        SetupCall::UpdateWorkMode(p) => client
+            .call::<WorkModeUpdate>(&p)
+            .await
+            .map(|r| format!("{} work mode saved", text(&r, "name"))),
+        SetupCall::ResetWorkMode(p) => client
+            .call::<WorkModeReset>(&p)
+            .await
+            .map(|r| format!("{} work mode reset", text(&r, "name"))),
     };
     out.map_err(|e| e.to_string())
 }
@@ -675,6 +730,8 @@ async fn read_projects(client: &mut Client) -> Result<(Vec<ProjectInfo>, Setup),
     let modes = client.call::<SetupList>(&list("work_mode")).await?;
     let infos = project_infos(&projects, &workspaces, &modes);
     let setup = Setup {
+        templates: client.call::<SetupList>(&list("prompt_template")).await?,
+        work_modes: modes,
         agents: client.call::<SetupList>(&list("agent")).await?,
         role_defaults: client
             .call::<SetupList>(&list("project_role_default"))

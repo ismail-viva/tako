@@ -200,7 +200,7 @@ pub(crate) struct TakoApp {
     /// Starts takod after a manual stop (absent in tests).
     pub(crate) control: Option<Control>,
     /// Built-in themes with takod's rows laid over them.
-    themes: Themes,
+    pub(crate) themes: Themes,
     /// The theme drawn with.
     pub(crate) theme: Arc<Theme>,
     _appearance: gpui::Subscription,
@@ -247,6 +247,8 @@ pub(crate) struct TakoApp {
     pub(crate) projects_ui: crate::projects::ProjectsState,
     /// The Agents screen's state.
     pub(crate) agents_ui: crate::agents::AgentsState,
+    /// The Settings screen's state.
+    pub(crate) settings_ui: crate::settings::SettingsState,
     /// The Needs you count the menu bar shows.
     pub(crate) menu_count: Option<u64>,
     /// The Sessions screen: its panes and layout.
@@ -285,6 +287,10 @@ impl TakoApp {
                     }
                     if let Update::SetupDone(result) = update {
                         app.setup_done(result, cx);
+                        return;
+                    }
+                    if let Update::Preview { body, result } = update {
+                        app.settings_preview(body, result, cx);
                         return;
                     }
                     if let Update::Term(event) = update {
@@ -397,6 +403,7 @@ impl TakoApp {
             activity: crate::activity::ActivityState::default(),
             projects_ui: crate::projects::ProjectsState::default(),
             agents_ui: crate::agents::AgentsState::default(),
+            settings_ui: crate::settings::SettingsState::default(),
             menu_count: None,
             sessions: crate::terminal::sessions::Sessions::default(),
             watch: None,
@@ -486,6 +493,9 @@ impl Render for TakoApp {
             }
             Screen::Counts(_) | Screen::Empty if to == Destination::Projects => {
                 self.projects_view(cx)
+            }
+            Screen::Counts(_) | Screen::Empty if to == Destination::Settings => {
+                self.settings_view(cx)
             }
             Screen::Counts(_) | Screen::Empty if to == Destination::Agents => {
                 self.agents_view(cx)

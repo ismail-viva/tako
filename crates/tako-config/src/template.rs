@@ -39,6 +39,53 @@ pub fn help(name: &str) -> Option<&'static str> {
     })
 }
 
+/// A sample value for a template variable, used by the template editor's preview; empty for a
+/// name Tako doesn't know.
+#[must_use]
+pub fn sample(name: &str) -> &'static str {
+    match name {
+        "agent.instructions" => "Keep diffs small.",
+        "agent.name" => "Nova",
+        "agent.role" => "developer",
+        "approval.question" => "Merge SHOP-42 into main?",
+        "message.from" => "orion@SHOP-42.be",
+        "message.priority" => "normal",
+        "project.name" => "Shop",
+        "project.workspaces" => "Backend (~/code/shop-api)\nFrontend (~/code/shop-web)",
+        "session.handle" => "nova@SHOP-42.be",
+        "session.unread_messages" => "orion: the export test is green",
+        "task.acceptance_criteria" => "- CSV has one row per order\n- Totals match the report",
+        "task.changes" => "Added the export endpoint and its tests",
+        "task.checks" => "test: passed\nreview: pending",
+        "task.goal" => "Add CSV export to the reports page",
+        "task.key" => "SHOP-42",
+        "task.pinned_notes" => "Use the existing money formatter",
+        "task.risks" => "Large reports may time out",
+        "task.status" => "in_progress",
+        "task.title" => "Add CSV export",
+        "work_mode.instructions" => "Follow the plan. Keep commits small.",
+        "work_mode.name" => "Standard",
+        "workspace.name" => "Backend",
+        "workspace.path" => "~/code/shop-api",
+        _ => "",
+    }
+}
+
+/// The template editor's preview: `body` rendered with every variable's [`sample`], and the
+/// variables it uses, in order of first use.
+///
+/// # Errors
+///
+/// As [`check`].
+pub fn preview(body: &str) -> Result<(String, Vec<&str>), ConfigError> {
+    let used = check(body)?;
+    let values: BTreeMap<&str, String> = VARIABLES
+        .iter()
+        .map(|v| (*v, sample(v).to_owned()))
+        .collect();
+    Ok((render(body, &values)?, used))
+}
+
 /// One piece of a parsed template.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Piece<'a> {

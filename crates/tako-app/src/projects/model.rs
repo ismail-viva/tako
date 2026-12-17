@@ -178,9 +178,10 @@ fn setting(setup: &Setup, key: &str, scope: &str, scope_id: Option<&str>) -> Opt
         .settings
         .iter()
         .find(|s| {
+            // Global rows carry an empty scope id.
             text(s, "key") == key
                 && text(s, "scope") == scope
-                && s.get("scope_id").and_then(Value::as_str) == scope_id
+                && (scope_id.is_none() || s.get("scope_id").and_then(Value::as_str) == scope_id)
         })
         .and_then(|s| match s.get("value_json") {
             Some(Value::String(raw)) => serde_json::from_str(raw).ok(),
@@ -870,6 +871,7 @@ mod tests {
                        "value_json": "\"npm test\""}),
             ],
             cli_adapters: vec![],
+            ..Setup::default()
         }
     }
 

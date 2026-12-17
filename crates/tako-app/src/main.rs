@@ -20,6 +20,7 @@ mod keys;
 mod needs;
 mod new_task;
 mod projects;
+mod settings;
 mod shell;
 mod store;
 mod tasks;

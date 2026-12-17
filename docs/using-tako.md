@@ -222,6 +222,50 @@ In a form, Tab moves between fields, ← and → pick a role or CLI, Enter saves
 code name comes from the name when left empty and never changes. Clicking a role tile, a swatch,
 a chip, a switch or a button does the same as its key.
 
+## Settings
+
+Settings (Ctrl+, or Cmd+, on a Mac) has four sections on the left: General, Automation, Work
+modes and Prompt templates. Every change goes to `takod` straight away and applies at once:
+takod reads a setting each time it uses it, so there is nothing to save or restart.
+
+![Settings: Automation](screenshots/settings.png)
+
+General picks the theme (or light and dark themes that follow the system) and whether Tako
+opens at login; the daemon keeps running either way. Automation holds the policy switches (queue
+tasks without you, let the planner pick agents, approve plans first, merge without your
+approval) and the limits, each with its range: tasks running at once, retries before
+reassigning, QA cycles before a task is blocked and minutes without progress before it counts as
+stalled. Switch the scope between Global and the current project with g; each row says whether
+its value is set globally or for this project. Raising tasks running at once starts a waiting
+task straight away.
+
+Work modes lists the global modes and each project's own. The right side shows the chosen mode's
+work item order, plan approval, required checks, whether agents may change code, its
+instructions and its definition of done. Built-ins can be changed, duplicated or reset.
+
+![Settings: editing a prompt template](screenshots/settings-templates.png)
+
+Prompt templates lists the templates by kind, with the active one of each kind marked. The right
+side shows the body, the variables it uses and a preview filled with sample values. In the edit
+form the preview follows as you type, and an unknown variable is named before you save. Making a
+template active sets `template.<kind>`, and the next agent launch uses it.
+
+| Key | Does |
+| --- | --- |
+| 1 to 4 | Pick a section |
+| j, k | Move between rows, modes or templates |
+| space | Flip a switch, or move a theme on |
+| -, + | Lower or raise a number, inside its range |
+| g | On Automation, switch between Global and the current project |
+| n | New work mode or template |
+| e or Enter | Edit the chosen work mode or template |
+| d | Duplicate it |
+| Shift+R | Reset a built-in to what Tako ships |
+| a | Make the chosen template active for its kind |
+
+In a form, Tab moves between fields, ← and → pick an option, Shift+Enter starts a new line in a
+long field, Enter saves and Esc closes. Work item and check lists are comma separated.
+
 ## Command palette
 
 ![Command palette](screenshots/palette.png)

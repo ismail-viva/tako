@@ -132,13 +132,16 @@ fn tick(registry: &Arc<Registry>, layout: &Layout) {
     super::assign::advance(registry, layout);
 }
 
-/// Whether `action` may let a queued or planned task move, or change running work.
+/// Whether `action` may let a queued or planned task move, or change running work (a setting
+/// change counts: the queue reads its limits on every pass).
 fn wakes(action: &str) -> bool {
     action.starts_with("task.")
         || action.starts_with("approval.")
         || action == "session.status_changed"
         || action == "work_item.status_changed"
         || action.starts_with("check_run.")
+        // A changed limit (automation.max_parallel_tasks, plan approval, ...) applies at once.
+        || action == "setting.changed"
 }
 
 /// Runs the queue now, whenever a task, approval, session or work item status changes, and

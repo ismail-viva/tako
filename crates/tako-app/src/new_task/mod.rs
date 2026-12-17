@@ -469,7 +469,9 @@ pub(crate) fn text_box(
                     .flex_row()
                     .items_center()
                     .min_h(px(20.0))
-                    .child(line.to_owned())
+                    .min_w_0()
+                    // Long lines wrap inside the box instead of running past it.
+                    .child(div().min_w_0().flex_shrink(1.0).child(line.to_owned()))
                     .when(focused && i == last, |d| d.child(caret())),
             );
         }

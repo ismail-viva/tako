@@ -238,6 +238,30 @@ fn templates_render_and_reject_unknown_variables() {
 }
 
 #[test]
+fn template_preview_uses_sample_values_and_names_problems() {
+    for name in template::VARIABLES {
+        assert!(!template::sample(name).is_empty(), "{name} has no sample");
+    }
+    let (text, used) =
+        template::preview("You are {{agent.name}} on {{ task.key }}; {{agent.name}} again.")
+            .unwrap();
+    assert_eq!(text, "You are Nova on SHOP-42; Nova again.");
+    assert_eq!(used, ["agent.name", "task.key"]);
+    let (text, used) = template::preview("No variables.").unwrap();
+    assert_eq!((text.as_str(), used.len()), ("No variables.", 0));
+    let e = template::preview("Hi {{agent.nickname}}")
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("agent.nickname"), "{e}");
+    assert!(template::preview("Hi {{agent.name").is_err());
+    // Every shipped template previews.
+    let db = seeded();
+    for r in repo::list::<PromptTemplate>(&db.conn).unwrap() {
+        template::preview(&r.data.body).expect(&r.data.name);
+    }
+}
+
+#[test]
 fn export_then_import_is_an_identity() {
     let db = seeded();
     let text = toml_io::export(&db.conn).unwrap();

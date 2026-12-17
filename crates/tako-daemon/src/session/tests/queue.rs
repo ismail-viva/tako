@@ -414,3 +414,39 @@ async fn plan_approval_holds_the_task_until_you_approve() {
     s.wait_status(&key, TaskStatus::InProgress).await;
     s.wait_work_sessions(&key, 1).await;
 }
+
+#[tokio::test]
+async fn raising_max_parallel_tasks_starts_a_waiting_task_at_once() {
+    let s = served();
+    let repo = TempRepo::new().unwrap();
+    let project = s.live.f.project.to_string();
+    let shared = crate::rpc::Shared {
+        db: Arc::clone(&s.live.db),
+        events: s.registry.events().clone(),
+        stop: Arc::default(),
+        user_token_hash: tako_proto::token::hash("user").into(),
+        sessions: Arc::clone(&s.registry),
+    };
+    let set = |n: u32| {
+        super::settings::call(
+            &shared,
+            "setting.set",
+            json!({"key": "automation.max_parallel_tasks", "scope": "project",
+                    "scope_id": project, "value": n}),
+        )
+    };
+    set(1);
+    let first = s.queued("First", 2, 100);
+    let second = s.queued("Second", 2, 200);
+    s.queue(&repo, false);
+    s.wait_status(&first, TaskStatus::InProgress).await;
+    s.wait_work_sessions(&first, 1).await;
+    // Let the first task's sessions settle, so only the setting can wake the queue.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(s.status_of(&second), TaskStatus::Todo, "one slot");
+
+    // No restart: the queue reads the limit on every pass, and a setting change wakes it
+    // (its own timer is 30 s away, longer than this wait).
+    set(2);
+    s.wait_status(&second, TaskStatus::InProgress).await;
+}

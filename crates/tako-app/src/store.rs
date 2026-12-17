@@ -83,6 +83,10 @@ pub(crate) struct Setup {
     pub(crate) settings: Vec<Value>,
     /// Every agent CLI adapter row.
     pub(crate) cli_adapters: Vec<Value>,
+    /// Every work mode row, global and per project.
+    pub(crate) work_modes: Vec<Value>,
+    /// Every prompt template row.
+    pub(crate) templates: Vec<Value>,
 }
 
 /// Session and task rows, for the Agents screen's current work and history.
@@ -127,6 +131,13 @@ pub(crate) enum Update {
     Setup(Box<Setup>),
     /// The answer to a Projects screen change: what changed, or why takod refused it.
     SetupDone(Result<String, String>),
+    /// Settings' template preview: the body sent and takod's rendering of it.
+    Preview {
+        /// The body as sent.
+        body: String,
+        /// The rendering, or why the body is refused.
+        result: Result<tako_proto::setup::Preview, String>,
+    },
     /// Tasks, sessions and agents for the command palette.
     Finder(Finder),
     /// Session and task rows for the Agents screen, read with the palette's.
@@ -351,6 +362,7 @@ impl Store {
             | Update::Launched(_)
             | Update::Decided(_)
             | Update::SetupDone(_)
+            | Update::Preview { .. }
             | Update::Term(_)
             | Update::Transcript { .. }
             | Update::Feed { .. } => {}

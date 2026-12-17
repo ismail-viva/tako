@@ -12,6 +12,7 @@ mod project;
 mod setting;
 mod template;
 pub(crate) mod work;
+mod work_mode;
 pub(crate) mod workspace;
 
 use anyhow::{Context as _, Result, anyhow, bail};
@@ -84,6 +85,11 @@ pub(crate) fn dispatch(
             run(|c, p| template::duplicate(c, parse::<m::TemplateDuplicate>(p)?))
         }
         m::TemplateReset::NAME => run(|c, p| template::reset(c, parse::<m::TemplateReset>(p)?)),
+        m::TemplateUpdate::NAME => run(|c, p| template::update(c, parse::<m::TemplateUpdate>(p)?)),
+        m::TemplatePreview::NAME => run(|_, p| template::preview(&parse::<m::TemplatePreview>(p)?)),
+        m::WorkModeCreate::NAME => run(|c, p| work_mode::create(c, parse::<m::WorkModeCreate>(p)?)),
+        m::WorkModeUpdate::NAME => run(|c, p| work_mode::update(c, parse::<m::WorkModeUpdate>(p)?)),
+        m::WorkModeReset::NAME => run(|c, p| work_mode::reset(c, &parse::<m::WorkModeReset>(p)?)),
         m::DashboardCounts::NAME => run(|c, _| Ok((json!(dashboard::counts(c)?), vec![]))),
         m::DashboardSummary::NAME => run(|c, _| Ok((json!(dashboard::summary(c)?), vec![]))),
         m::ActivityFeed::NAME => run(|c, p| {
@@ -496,6 +502,108 @@ mod tests {
             json!({"kind": "launch", "name": builtin}),
         )
         .unwrap();
+
+        // Template edits round-trip; bad bodies and empty names are refused.
+        let u = call(
+            &s,
+            "template.update",
+            json!({"id": t["id"], "fields": {"body": "Hello {{task.key}}", "name": "mine2"}}),
+        )
+        .unwrap();
+        assert_eq!(
+            (u["body"].as_str(), u["name"].as_str()),
+            (Some("Hello {{task.key}}"), Some("mine2"))
+        );
+        for bad in [
+            json!({"body": "{{nope}}"}),
+            json!({"name": " "}),
+            json!({"kind": "recap"}),
+        ] {
+            assert!(call(&s, "template.update", json!({"id": t["id"], "fields": bad})).is_err());
+        }
+        let pv = call(
+            &s,
+            "template.preview",
+            json!({"body": "Hi {{agent.name}} on {{task.key}}"}),
+        )
+        .unwrap();
+        assert_eq!(
+            (&pv["text"], &pv["variables"]),
+            (
+                &json!("Hi Nova on SHOP-42"),
+                &json!(["agent.name", "task.key"])
+            )
+        );
+        assert!(
+            pv["known"]
+                .as_array()
+                .is_some_and(|k| k.len() > 10 && k.contains(&json!("task.title")))
+        );
+        assert!(
+            call(&s, "template.preview", json!({"body": "{{nope}}"}))
+                .unwrap_err()
+                .contains("nope")
+        );
+
+        // Work modes: create, edit and reset round-trip, checked.
+        let wm = call(&s, "work_mode.create", json!({"fields": {"code": "strict", "name": "Strict", "instructions": "Claim first.", "work_item_order_json": ["test", "implement"], "required_checks_json": ["test", "lint"], "plan_approval": true, "allow_code_changes": true}})).unwrap();
+        assert_eq!(
+            (wm["is_builtin"].clone(), wm["plan_approval"].clone()),
+            (json!(0), json!(1))
+        );
+        assert_eq!(wm["required_checks_json"], r#"["test","lint"]"#);
+        let wm2 = call(&s, "work_mode.update", json!({"id": wm["id"], "fields": {"instructions": "Run {{task.key}} tests.", "plan_approval": null, "allow_code_changes": false}})).unwrap();
+        assert_eq!(
+            (
+                wm2["plan_approval"].clone(),
+                wm2["allow_code_changes"].clone()
+            ),
+            (Value::Null, json!(0))
+        );
+        for bad in [
+            json!({"code": "other"}),
+            json!({"work_item_order_json": ["nap"]}),
+            json!({"required_checks_json": ["vibes"]}),
+            json!({"instructions": "{{nope}}"}),
+            json!({"name": ""}),
+        ] {
+            assert!(
+                call(
+                    &s,
+                    "work_mode.update",
+                    json!({"id": wm["id"], "fields": bad.clone()})
+                )
+                .is_err(),
+                "{bad}"
+            );
+        }
+        assert!(
+            call(
+                &s,
+                "work_mode.create",
+                json!({"fields": {"code": "Bad", "name": "B", "instructions": ""}})
+            )
+            .is_err()
+        );
+        let tdd: (String, String) = s
+            .db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT id, instructions FROM work_mode WHERE code = 'tdd' AND project_id IS NULL",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        call(
+            &s,
+            "work_mode.update",
+            json!({"id": tdd.0, "fields": {"instructions": "changed"}}),
+        )
+        .unwrap();
+        let back = call(&s, "work_mode.reset", json!({"code": "tdd"})).unwrap();
+        assert_eq!(back["instructions"], tdd.1.as_str());
+        assert!(call(&s, "work_mode.reset", json!({"code": "strict"})).is_err());
         assert_eq!(
             call(&s, "project.archive", json!({"id": pid})).unwrap()["id"],
             pid
@@ -515,7 +623,7 @@ mod tests {
                 .unwrap()
                 .query_row("SELECT count(*) FROM activity_log", [], |r| r.get(0))
                 .unwrap();
-        assert_eq!(entries, 12);
+        assert_eq!(entries, 17);
         assert!(
             dispatch(
                 &s,

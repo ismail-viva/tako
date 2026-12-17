@@ -57,6 +57,7 @@ pub(crate) mod tests {
     mod qa;
     mod queue;
     mod recovery;
+    mod settings;
     mod transcripts;
     mod work;
 

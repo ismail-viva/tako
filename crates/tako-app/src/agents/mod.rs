@@ -58,7 +58,7 @@ pub(crate) struct AgentsState {
     weak: Option<gpui::WeakEntity<TakoApp>>,
 }
 
-type OnClick = Box<dyn Fn(&ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static>;
+pub(crate) type OnClick = Box<dyn Fn(&ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static>;
 
 /// How many switches Permissions has.
 const SWITCHES: usize = model::PERMS.len() + model::TOOLS.len();
@@ -1457,7 +1457,7 @@ fn chips_tools(app: &TakoApp, t: &Arc<Theme>, d: &Detail, cursor: Option<usize>)
 }
 
 /// A small rounded label.
-fn pill(t: &Arc<Theme>, text: &str, color: gpui::Rgba) -> AnyElement {
+pub(crate) fn pill(t: &Arc<Theme>, text: &str, color: gpui::Rgba) -> AnyElement {
     div()
         .px(px(7.0))
         .py(px(1.0))
@@ -1470,7 +1470,7 @@ fn pill(t: &Arc<Theme>, text: &str, color: gpui::Rgba) -> AnyElement {
         .into_any_element()
 }
 
-fn mono_pill(t: &Arc<Theme>, text: &str) -> AnyElement {
+pub(crate) fn mono_pill(t: &Arc<Theme>, text: &str) -> AnyElement {
     div()
         .px(px(7.0))
         .py(px(1.0))
@@ -1485,7 +1485,12 @@ fn mono_pill(t: &Arc<Theme>, text: &str) -> AnyElement {
         .into_any_element()
 }
 
-fn stepper(t: &Arc<Theme>, label: &'static str, ix: &'static str, on: OnClick) -> AnyElement {
+pub(crate) fn stepper(
+    t: &Arc<Theme>,
+    label: &'static str,
+    ix: &'static str,
+    on: OnClick,
+) -> AnyElement {
     let c = &t.c;
     div()
         .id(ix)
@@ -1506,7 +1511,7 @@ fn stepper(t: &Arc<Theme>, label: &'static str, ix: &'static str, on: OnClick) -
 }
 
 /// The design's settings card (`.setcard`).
-fn setcard(t: &Arc<Theme>) -> gpui::Div {
+pub(crate) fn setcard(t: &Arc<Theme>) -> gpui::Div {
     div()
         .flex()
         .flex_col()
@@ -1519,7 +1524,7 @@ fn setcard(t: &Arc<Theme>) -> gpui::Div {
 }
 
 /// A settings row (`.srow`): title and help on the left, the control on the right.
-fn srow(
+pub(crate) fn srow(
     t: &Arc<Theme>,
     title: &str,
     help: &str,

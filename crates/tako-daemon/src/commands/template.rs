@@ -1,4 +1,4 @@
-//! Prompt templates: create, duplicate, reset. Activity records them under `setting` (the data
+//! Prompt templates: create, update, duplicate, reset, and the editor's preview. Activity records them under `setting` (the data
 //! model's entity types have no template).
 
 use anyhow::{Result, anyhow, bail};
@@ -9,9 +9,12 @@ use tako_core::ids::PromptTemplateId;
 use tako_core::status::{EntityType, PromptTemplateKind};
 use tako_db::repo::{Record, prompt_template::PromptTemplate};
 use tako_db::seed::{self, Builtin};
-use tako_proto::setup::{CreateParams, Fields, TemplateDuplicateParams, TemplateResetParams};
+use tako_proto::setup::{
+    CreateParams, Fields, Preview, TemplateDuplicateParams, TemplatePreviewParams,
+    TemplateResetParams, UpdateParams,
+};
 
-use super::{change, done, insert, read_back};
+use super::{change, done, insert, read_back, to_value, update as update_row};
 use crate::command::Change;
 
 const CREATE: &[&str] = &["project_id", "kind", "name", "body", "is_builtin"];
@@ -26,6 +29,32 @@ pub(super) fn create(c: &Connection, mut p: CreateParams) -> Result<(Value, Vec<
     p.fields.insert("is_builtin".into(), json!(false));
     let r = insert::<PromptTemplate>(c, &p.fields, CREATE)?;
     done(&r, entry(&r, "template.created"))
+}
+
+pub(super) fn update(c: &Connection, p: UpdateParams) -> Result<(Value, Vec<Change>)> {
+    if let Some(body) = p.fields.get("body") {
+        template::check(body.as_str().unwrap_or_default())?;
+    }
+    if let Some(name) = p.fields.get("name")
+        && name.as_str().is_none_or(|n| n.trim().is_empty())
+    {
+        bail!("a template needs a name");
+    }
+    let r = update_row::<PromptTemplate>(c, &p.id, &p.fields, &["name", "body"])?;
+    done(&r, entry(&r, "template.updated"))
+}
+
+pub(super) fn preview(p: &TemplatePreviewParams) -> Result<(Value, Vec<Change>)> {
+    let (text, used) = template::preview(&p.body)?;
+    let out = Preview {
+        text,
+        variables: used.into_iter().map(str::to_owned).collect(),
+        known: template::VARIABLES
+            .iter()
+            .map(|v| (*v).to_owned())
+            .collect(),
+    };
+    Ok((to_value(out)?, vec![]))
 }
 
 pub(super) fn duplicate(
