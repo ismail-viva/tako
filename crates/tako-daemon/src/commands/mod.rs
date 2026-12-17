@@ -3,6 +3,7 @@
 //! through its typed `Row`, so a value its type refuses (a bad code name, enum or id) rolls the
 //! command back.
 
+mod activity;
 mod agent;
 mod board;
 mod dashboard;
@@ -85,6 +86,12 @@ pub(crate) fn dispatch(
         m::TemplateReset::NAME => run(|c, p| template::reset(c, parse::<m::TemplateReset>(p)?)),
         m::DashboardCounts::NAME => run(|c, _| Ok((json!(dashboard::counts(c)?), vec![]))),
         m::DashboardSummary::NAME => run(|c, _| Ok((json!(dashboard::summary(c)?), vec![]))),
+        m::ActivityFeed::NAME => run(|c, p| {
+            Ok((
+                json!(activity::feed(c, &parse::<m::ActivityFeed>(p)?)?),
+                vec![],
+            ))
+        }),
         m::TaskBoard::NAME => run(|c, _| Ok((json!(board::board(c)?), vec![]))),
         m::TaskDetail::NAME => run(|c, p| {
             Ok((

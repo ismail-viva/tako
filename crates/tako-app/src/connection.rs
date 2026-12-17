@@ -28,9 +28,9 @@ use tako_proto::session::{
     SessionInput, SessionLaunch, SessionParams, SessionResize, SessionScreen, SessionStop,
 };
 use tako_proto::setup::{
-    Counts, DashboardCounts, DashboardSummary, ListParams, SettingGet, SettingGetParams, SetupList,
-    TaskBoard, TaskCreate, TaskCreateParams, TaskDetail, TaskPriorityParams, TaskQueueMove,
-    TaskQueueMoveParams, TaskSetPriority,
+    ActivityFeed, Counts, DashboardCounts, DashboardSummary, FeedParams, ListParams, SettingGet,
+    SettingGetParams, SetupList, TaskBoard, TaskCreate, TaskCreateParams, TaskDetail,
+    TaskPriorityParams, TaskQueueMove, TaskQueueMoveParams, TaskSetPriority,
 };
 use tako_proto::transcript::{QueryParams as TranscriptParams, Stored, TranscriptQuery};
 
@@ -74,6 +74,9 @@ pub(crate) enum Request {
     /// Watch mode's `transcript.query` (sent now, and again whenever the session stores new
     /// entries while following), or stop. Answered with [`Update::Transcript`].
     Watch(Option<WatchQuery>),
+    /// The Activity screen's `activity.feed` (sent now and after every event), or stop.
+    /// Answered with [`Update::Feed`].
+    Feed(Option<FeedParams>),
 }
 
 /// Watch mode's query, kept across reconnects.
@@ -155,15 +158,25 @@ fn run(
     };
     runtime.block_on(async {
         let mut failures = 0usize;
-        // The task the detail screen shows and Watch mode's query, kept across reconnects.
+        // The task the detail screen shows, Watch mode's query and the Activity screen's
+        // feed, kept across reconnects.
         let mut watched = None;
         let mut transcript = None;
+        let mut feed = None;
         loop {
             if tx.unbounded_send(Update::Connecting).is_err() {
                 return;
             }
-            let (was_live, error) =
-                session(paths, launcher, tx, asked, &mut watched, &mut transcript).await;
+            let (was_live, error) = session(
+                paths,
+                launcher,
+                tx,
+                asked,
+                &mut watched,
+                &mut transcript,
+                &mut feed,
+            )
+            .await;
             if was_live {
                 failures = 0;
                 // takod writes the marker before it closes its socket, so it is there by now
@@ -217,6 +230,7 @@ async fn session(
     asked: &mut UnboundedReceiver<Request>,
     watched: &mut Option<String>,
     transcript: &mut Option<WatchQuery>,
+    feed: &mut Option<FeedParams>,
 ) -> (bool, String) {
     let (mut client, hello) = match launcher.connect_or_start(paths, CLIENT).await {
         Ok(ok) => ok,
@@ -261,6 +275,7 @@ async fn session(
         || !send_approvals(&mut client, tx).await
         || !send_detail(&mut client, tx, watched.as_deref()).await
         || !send_transcript(&mut client, tx, transcript.as_ref()).await
+        || !send_feed(&mut client, tx, feed.as_ref()).await
     {
         return (true, "the window closed".into());
     }
@@ -275,6 +290,13 @@ async fn session(
                 if let Request::OpenDetail(task) = request {
                     *watched = task;
                     if !send_detail(&mut client, tx, watched.as_deref()).await {
+                        return (true, "the window closed".into());
+                    }
+                    continue;
+                }
+                if let Request::Feed(params) = request {
+                    *feed = params;
+                    if !send_feed(&mut client, tx, feed.as_ref()).await {
                         return (true, "the window closed".into());
                     }
                     continue;
@@ -334,6 +356,7 @@ async fn session(
             || !send_board(&mut client, tx).await
             || !send_approvals(&mut client, tx).await
             || !send_detail(&mut client, tx, watched.as_deref()).await
+            || !send_feed(&mut client, tx, feed.as_ref()).await
         {
             return (true, "the window closed".into());
         }
@@ -399,7 +422,7 @@ async fn answer(client: &mut Client, request: Request, tx: &UnboundedSender<Upda
         }
         Request::Term(request) => Update::Term(term(client, request).await),
         // Handled by the loop, which keeps the watched task and query.
-        Request::OpenDetail(_) | Request::Watch(_) => return true,
+        Request::OpenDetail(_) | Request::Watch(_) | Request::Feed(_) => return true,
     };
     tx.unbounded_send(update).is_ok()
 }
@@ -451,6 +474,31 @@ async fn send_detail(
             true
         }
     }
+}
+
+/// Reads the Activity screen's feed and sends it with the params it answers; false once the
+/// window has gone. A lost connection keeps what the app has.
+async fn send_feed(
+    client: &mut Client,
+    tx: &UnboundedSender<Update>,
+    params: Option<&FeedParams>,
+) -> bool {
+    let Some(params) = params else {
+        return true;
+    };
+    let result = match client.call::<ActivityFeed>(params).await {
+        Ok(f) => Ok(f),
+        Err(ClientError::Rpc(e)) => Err(e.message),
+        Err(e) => {
+            tracing::warn!(%e, "can't read the activity feed");
+            return true;
+        }
+    };
+    tx.unbounded_send(Update::Feed {
+        params: params.clone(),
+        result,
+    })
+    .is_ok()
 }
 
 /// Runs Watch mode's query and sends the answer with the query it answers; false once the

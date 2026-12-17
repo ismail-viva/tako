@@ -361,6 +361,78 @@ pub struct SummaryActivity {
     pub created_at: i64,
 }
 
+/// [`ActivityFeed`]'s parameters: every filter that is set must match.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FeedParams {
+    /// Only this project's entries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    /// Only entries about this task, or a session, approval, work item or check run of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+    /// Only entries this agent made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    /// Only entries about this kind of entity (`task`, `agent_session`, `approval`...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// Only entries older than this seq (the next page).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<i64>,
+    /// How many entries at most (default and maximum [`FEED_MAX`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+}
+
+/// The most entries one [`ActivityFeed`] call returns.
+pub const FEED_MAX: u32 = 1000;
+
+/// One activity entry on the Activity screen, with names looked up.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FeedEntry {
+    /// Its seq.
+    pub seq: i64,
+    /// Its project, when it has one.
+    pub project_id: Option<String>,
+    /// `user`, `agent`, `daemon` or `cli`.
+    pub actor_type: String,
+    /// The actor's id, when there is one.
+    pub actor_id: Option<String>,
+    /// The agent's name when an agent acted.
+    pub actor: Option<String>,
+    /// e.g. `task.status_changed`.
+    pub action: String,
+    /// e.g. `task`.
+    pub entity_type: String,
+    /// The entity's id.
+    pub entity_id: String,
+    /// The task it is about (itself, or the task of a session, approval, work item or check
+    /// run).
+    pub task_id: Option<String>,
+    /// That task's key.
+    pub task_key: Option<String>,
+    /// A session's handle (`nova@SHOP-1`) when the entry is about a session.
+    pub session: Option<String>,
+    /// JSON text: before and after values.
+    pub data_json: Option<String>,
+    /// Unix ms.
+    pub created_at: i64,
+}
+
+/// [`ActivityFeed`]'s answer.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Feed {
+    /// The newest activity entry's seq when read; 0 when there is none.
+    pub seq: i64,
+    /// takod's clock when read, Unix milliseconds.
+    pub now: i64,
+    /// The matching entries, newest first.
+    pub entries: Vec<FeedEntry>,
+    /// Older matching entries are left: ask again with `before` the last entry's seq.
+    pub more: bool,
+}
+
 /// A project's task slots.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SummarySlots {
@@ -442,6 +514,8 @@ methods! {
     /// Moves a queued task in its project's queue; it takes the priority of the task it now
     /// sits before (or after, when last), and queue times shift so the order holds.
     TaskQueueMove = "task.queue_move" (TaskQueueMoveParams) -> Value;
+    /// The Activity screen's feed: activity entries newest first, filtered, names looked up.
+    ActivityFeed = "activity.feed" (FeedParams) -> Feed;
     /// Everything about one task (by id or key), for the task detail screen.
     TaskDetail = "task.detail" (crate::detail::TaskRef) -> crate::detail::Detail;
     /// Stops the daemon; the answer may be lost as it shuts down.

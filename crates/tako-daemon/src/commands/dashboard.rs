@@ -198,7 +198,7 @@ fn activity(c: &Connection) -> Result<Vec<SummaryActivity>> {
            l.action, l.entity_type,
            CASE l.entity_type
              WHEN 'task' THEN (SELECT key FROM task WHERE id = l.entity_id)
-             WHEN 'agent_session' THEN (SELECT t.key FROM agent_session s
+             WHEN 'session' THEN (SELECT t.key FROM agent_session s
                                           JOIN task t ON t.id = s.task_id WHERE s.id = l.entity_id)
              WHEN 'approval' THEN (SELECT t.key FROM approval ap
                                      JOIN task t ON t.id = ap.task_id WHERE ap.id = l.entity_id)

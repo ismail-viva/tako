@@ -4,6 +4,7 @@
 //! `tako-app --first-frame` prints the time to the first frame and quits (the cold-start
 //! check); `--gallery` opens the hidden component gallery; `--version` prints the version.
 
+mod activity;
 mod app;
 #[allow(
     dead_code,

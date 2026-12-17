@@ -2,19 +2,19 @@
 
 Plan: docs/PLAN.md  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
 
-Overall: 45 of 57 steps (79%) · Phase 7: App screens, 8 of 14 done
+Overall: 46 of 57 steps (81%) · Phase 7: App screens, 9 of 14 done
 
 ## Current
 
-Step: 7.9 Activity [UI stack]
+Step: 7.10 Projects and workspaces [UI stack]
 Status: not started
 Branch: main (Ismail: push everything to main)
 
-Resume note: 7.8 done. Watch mode lives in tako-app/src/watch/: model.rs (pure: the five kind groups from the stored kind and tool name, Minimal and Everything views, filters turned into a `transcript.query` with an FTS prefix search, rows with elapsed time, file and body) and mod.rs (WatchState on TakoApp, drawn over the Sessions destination with `from` for Esc; keys in the `watch` context). The connection keeps one Watch query and re-asks on the `transcript` topic while following that session. Terminal `w` now opens Watch; the old read-only toggle moved to `W` (pane.read_only). Leader `g w` opens it too.
+Resume note: 7.9 done. Activity lives in tako-app/src/activity/: model.rs (pure: kind chips, filters turned into takod's new `activity.feed` params, filter cycling, rows with actor, text, entity and what Enter opens, time groups) and mod.rs (ActivityState on TakoApp; the connection keeps one feed query and re-asks after every activity event; keys handled in keys::intercept while Activity shows, since the data model has no `activity` keybinding context). takod's `activity.feed` (commands/activity.rs) filters by project, task (its own entries and those of its sessions, approvals, work items, checks and messages), agent and kind, newest first with paging. The CSV export e2e story now ends with `feed = true`, which checks the feed against activity_log.
 
-Next action: run step 7.9 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Prompt:
+Next action: run step 7.10 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Prompt:
 
-> Tako step 7.9 Activity [UI stack]. Read CLAUDE.md, PROGRESS.md and step 7.9 in the plan, and open the Activity artboard in the Tako Mac app design (search Main.dc.html for what you need instead of reading it whole). Build the Activity screen in crates/tako-app: the activity_log feed with filters by project, task, agent and kind; grouping by time; open the related item (task, session, approval). Check what takod already serves for activity before adding a query. Done when the feed shows every event from the CSV export scenario in order. Tests: filter tests. Gate: `cargo xtask ci`, push to main once, then wait until that commit's main CI run finishes green on Linux and Windows (macOS only if Ismail asks again) before reporting. Update PROGRESS.md and docs/using-tako.md if a screen changes, report in about 10 lines. Work quickly at medium effort; read only what the step needs.
+> Tako step 7.10 Projects and workspaces [UI stack]. Read CLAUDE.md, PROGRESS.md and step 7.10 in the plan, and open the Projects artboard in the Tako Mac app design (search Main.dc.html for what you need instead of reading it whole). Build the Projects screen in crates/tako-app: project list and detail; add a project and its workspaces (repo path, default branch, verify command); role defaults per project; archive. Check what takod already serves (project.*, workspace.*) before adding a query. Done when a project set up here works for a task end to end. Tests: form validation; path checks (must be a git repo). Keep the screen polished and macOS-like (follow the design's spacing, type and colours; check it in a real screenshot under Xvfb before pushing). Gate: `cargo xtask ci`, push to main once, then wait until that commit's main CI run finishes green on Linux and Windows (macOS only if Ismail asks again) before reporting. Update PROGRESS.md and docs/using-tako.md if a screen changes, report in about 10 lines. Work quickly at medium effort; read only what the step needs.
 
 ## Log
 
@@ -23,6 +23,10 @@ Next action: run step 7.9 when Ismail says so. Sessions follow Ismail's rule (CL
 Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
+
+### 7.9 Activity - 2026-12-17 - see the step report for the commit - tag not pushed (see Open questions)
+Verified: full `cargo xtask ci` locally. New tests: takod's `activity.feed` filter test (project, task with its sessions, approvals, work items, checks and messages, agent, kind, combined filters, paging with limit and before, newest first, actor names, task keys and session handles); the CSV export e2e scenario's new `feed = true` step checks the feed holds every activity_log entry in seq order, and the SHOP-1 and project filters match SQL; view-model tests (filters to params, cycling, rows and targets, time groups in order); GPUI UI tests (Activity asks for the current project's feed, draws the groups, j/k move, f and p send new params and a stale answer is dropped, 0 clears, Enter opens the task detail, leaving stops the feed; a closed session and an entry with no screen say so; an error shows). Checked by eye under Xvfb against a live takod with the CSV export story's data (docs/screenshots/activity.png).
+Notes: Data-model gap: keybinding.context has no `activity`, so Activity's keys are fixed in the screen (not rebindable yet). The Messages tab isn't built. Time groups are relative (last 15 minutes … older), since the app has no local time zone. Fixed takod's dashboard activity query, which matched entity_type 'agent_session' instead of 'session'. The screen shows the newest 1,000 matching entries, with no paging back yet. On Linux, DejaVu Sans Mono sits about 2 px higher than Inter in a row (macOS uses SF Mono and SF Pro).
 
 ### 7.8 Watch mode - 2026-12-16 - see the step report for the commit - tag not pushed (see Open questions)
 Verified: full `cargo xtask ci` locally (512 tests). New tests: view-model tests (every stored kind's label and group, Minimal, kind groups cycling into takod's kinds, tool/path/search params with FTS quoting, tool and file cycling, counts and tabs, 1,000 rows built within a frame); GPUI UI tests (w on Tasks asks for the task's sessions, the newest completed session's tab loads, j/k pauses follow, Enter folds, m/f/t/p and / each send the right `transcript.query`, a stale answer is dropped, g t switches tab, o on a file whose worktree is gone says so, Esc returns to Tasks and stops the query; an error and a task with no sessions show; w attaches); the daemon's transcript test now deletes the agent's transcript files after stopping and still finds the entries by prefix search. Search budget (3.4's bench, 1M entries, release): Watch's prefix search 23 ms, other searches under 1 ms (budget 50 ms).

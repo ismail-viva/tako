@@ -25,6 +25,7 @@ use tako_client::Client;
 use tako_proto::PROTOCOL_VERSION;
 use tako_proto::approval::{Decide, DecideParams};
 use tako_proto::methods::HelloParams;
+use tako_proto::setup::{ActivityFeed, FeedParams};
 use tako_testkit::{TempRepo, scaled, temp_dir, workspace_bin, write_file};
 
 #[derive(Debug, Deserialize)]
@@ -56,7 +57,8 @@ struct RepoSpec {
     files: BTreeMap<String, String>,
 }
 
-/// One step; exactly one of `tako`, `wait`, `gate`, `restart`, `decide` and `git` is set.
+/// One step; exactly one of `tako`, `wait`, `gate`, `restart`, `decide`, `feed` and `git` is
+/// set.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Step {
@@ -78,6 +80,9 @@ struct Step {
     note: Option<String>,
     /// git in one of the scenario's repos.
     git: Option<GitStep>,
+    /// Checks the Activity screen's feed against `activity_log`.
+    #[serde(default)]
+    feed: bool,
     /// Text the `tako` or `git` step's stdout must contain.
     expect_stdout: Option<String>,
 }
@@ -301,16 +306,11 @@ impl Run {
         Ok(stdout)
     }
 
-    fn decide(&self, id: &str, decision: &str, note: Option<&str>) -> Result<(), String> {
+    /// One RPC call as the user.
+    fn rpc<M: tako_proto::methods::Method>(&self, params: &M::Params) -> Result<M::Result, String> {
         let token = std::fs::read_to_string(self.home.join("user.token"))
             .map_err(|e| format!("reading user.token: {e}"))?;
         let socket = self.socket()?;
-        let params = DecideParams {
-            approval: id.to_owned(),
-            decision: decision.to_owned(),
-            answer: None,
-            note: note.map(str::to_owned),
-        };
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -326,11 +326,86 @@ impl Run {
                 .await
                 .map_err(|e| format!("connecting: {e}"))?;
             client
-                .call::<Decide>(&params)
+                .call::<M>(params)
                 .await
-                .map(drop)
-                .map_err(|e| format!("approval.decide: {e}"))
+                .map_err(|e| format!("{}: {e}", M::NAME))
         })
+    }
+
+    fn decide(&self, id: &str, decision: &str, note: Option<&str>) -> Result<(), String> {
+        let params = DecideParams {
+            approval: id.to_owned(),
+            decision: decision.to_owned(),
+            answer: None,
+            note: note.map(str::to_owned),
+        };
+        self.rpc::<Decide>(&params).map(drop)
+    }
+
+    /// The Activity screen's feed, paged 100 at a time with `filter`, as `seq action` lines.
+    fn feed(&self, filter: &FeedParams) -> Result<String, String> {
+        let mut lines = Vec::new();
+        let mut before = None;
+        loop {
+            let page = self.rpc::<ActivityFeed>(&FeedParams {
+                before,
+                limit: Some(100),
+                ..filter.clone()
+            })?;
+            for e in &page.entries {
+                lines.push(format!("{} {}", e.seq, e.action));
+            }
+            if !page.more {
+                return Ok(lines.join("\n"));
+            }
+            before = page.entries.last().map(|e| e.seq);
+        }
+    }
+
+    /// Every activity entry shows in the feed, newest first, and the task and project filters
+    /// keep exactly that task's and project's entries.
+    fn check_feed(&self) -> Result<(), String> {
+        let all = self.query("SELECT seq, action FROM activity_log ORDER BY seq DESC")?;
+        let got = self.feed(&FeedParams::default())?;
+        if got != all || all.is_empty() {
+            return Err(format!(
+                "the feed shows\n{got}\nbut activity_log has\n{all}"
+            ));
+        }
+        let task = self.query("SELECT id FROM task WHERE key = 'SHOP-1'")?;
+        let project = self.query("SELECT project_id FROM task WHERE key = 'SHOP-1'")?;
+        let of_task = self.query(&format!(
+            "SELECT l.seq, l.action FROM activity_log l
+             WHERE (l.entity_type = 'task' AND l.entity_id = '{task}')
+                OR (l.entity_type = 'session' AND l.entity_id IN (SELECT id FROM agent_session WHERE task_id = '{task}'))
+                OR (l.entity_type = 'approval' AND l.entity_id IN (SELECT id FROM approval WHERE task_id = '{task}'))
+                OR (l.entity_type = 'work_item' AND l.entity_id IN (SELECT id FROM work_item WHERE task_id = '{task}'))
+                OR (l.entity_type = 'check_run' AND l.entity_id IN (SELECT id FROM check_run WHERE task_id = '{task}'))
+                OR (l.entity_type = 'message' AND l.entity_id IN (SELECT id FROM message WHERE task_id = '{task}'))
+             ORDER BY l.seq DESC"
+        ))?;
+        let got = self.feed(&FeedParams {
+            task_id: Some(task),
+            ..FeedParams::default()
+        })?;
+        if got != of_task || of_task.is_empty() {
+            return Err(format!(
+                "SHOP-1's feed shows\n{got}\nbut its entries are\n{of_task}"
+            ));
+        }
+        let of_project = self.query(&format!(
+            "SELECT seq, action FROM activity_log WHERE project_id = '{project}' ORDER BY seq DESC"
+        ))?;
+        let got = self.feed(&FeedParams {
+            project_id: Some(project),
+            ..FeedParams::default()
+        })?;
+        if got != of_project {
+            return Err(format!(
+                "the project's feed shows\n{got}\nbut its entries are\n{of_project}"
+            ));
+        }
+        Ok(())
     }
 
     fn step(&mut self, step: &Step) -> Result<(), String> {
@@ -373,6 +448,9 @@ impl Run {
             let decision = step.decision.as_deref().ok_or("decide needs decision")?;
             return self.decide(&id, decision, step.note.as_deref());
         }
+        if step.feed {
+            return self.check_feed();
+        }
         if let Some(git) = &step.git {
             let repo = self
                 .repos
@@ -381,7 +459,7 @@ impl Run {
             let out = repo.git(&git.args).map_err(|e| e.to_string())?;
             return expect_stdout(&out, step.expect_stdout.as_deref());
         }
-        Err("a step needs one of tako, wait, gate, restart, decide or git".into())
+        Err("a step needs one of tako, wait, gate, restart, decide, feed or git".into())
     }
 
     /// The state worth seeing when a step fails.

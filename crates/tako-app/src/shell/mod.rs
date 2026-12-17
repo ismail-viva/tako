@@ -71,6 +71,7 @@ impl TakoApp {
         if self.shell.go(to) {
             self.save_shell();
         }
+        self.activity_sync();
         cx.notify();
     }
 

@@ -128,6 +128,13 @@ pub(crate) enum Update {
         /// The entries and sessions.
         result: Result<tako_proto::transcript::QueryResult, String>,
     },
+    /// The Activity screen's feed, with the params it answers.
+    Feed {
+        /// The params.
+        params: tako_proto::setup::FeedParams,
+        /// The entries.
+        result: Result<tako_proto::setup::Feed, String>,
+    },
 }
 
 /// One thing the palette can find: a task, a session or an agent.
@@ -304,7 +311,8 @@ impl Store {
             | Update::Launched(_)
             | Update::Decided(_)
             | Update::Term(_)
-            | Update::Transcript { .. } => {}
+            | Update::Transcript { .. }
+            | Update::Feed { .. } => {}
         }
         *self != before
     }

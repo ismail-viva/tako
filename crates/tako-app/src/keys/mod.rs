@@ -112,6 +112,9 @@ impl TakoApp {
             }
         }
         let typing = contexts.iter().any(|c| c.contains("TextInput"));
+        if !typing && self.on_activity() && self.activity_key(ks, cx) {
+            return true;
+        }
         if !typing
             && plain_key(ks).is_some_and(|k| k == self.keymap.leader)
             && self.keymap.leader_bindings(LEADER_CONTEXT).next().is_some()

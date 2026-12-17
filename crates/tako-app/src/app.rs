@@ -241,6 +241,8 @@ pub(crate) struct TakoApp {
     pub(crate) detail: Option<crate::detail::DetailState>,
     /// The Needs you screen.
     pub(crate) needs: crate::needs::NeedsState,
+    /// The Activity screen.
+    pub(crate) activity: crate::activity::ActivityState,
     /// The Needs you count the menu bar shows.
     pub(crate) menu_count: Option<u64>,
     /// The Sessions screen: its panes and layout.
@@ -279,6 +281,10 @@ impl TakoApp {
                     }
                     if let Update::Term(event) = update {
                         app.term_event(event, cx);
+                        return;
+                    }
+                    if let Update::Feed { params, result } = update {
+                        app.activity_result(&params, result, cx);
                         return;
                     }
                     if let Update::Transcript { params, result } = update {
@@ -380,6 +386,7 @@ impl TakoApp {
             tasks: crate::tasks::TasksState::new(),
             detail: None,
             needs: crate::needs::NeedsState::default(),
+            activity: crate::activity::ActivityState::default(),
             menu_count: None,
             sessions: crate::terminal::sessions::Sessions::default(),
             watch: None,
@@ -464,6 +471,9 @@ impl Render for TakoApp {
             Screen::Counts(_) | Screen::Empty if self.on_watch() => self.watch_view(cx),
             Screen::Counts(_) | Screen::Empty if self.on_detail() => self.detail_view(cx),
             Screen::Counts(_) | Screen::Empty if to == Destination::Tasks => self.tasks_view(cx),
+            Screen::Counts(_) | Screen::Empty if to == Destination::Activity => {
+                self.activity_view(cx)
+            }
             Screen::Counts(_) | Screen::Empty if to == Destination::NeedsYou => {
                 self.needs_view(cx)
             }

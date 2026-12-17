@@ -264,3 +264,8 @@ expect_stdout = "name,total"
 [[step]]
 git = { repo = "fe", args = ["show", "main:web/reports/export-button.tsx"] }
 expect_stdout = "Export CSV"
+
+# Activity: every event of the story shows in the Activity screen's feed, newest first, and
+# the task and project filters keep exactly theirs.
+[[step]]
+feed = true

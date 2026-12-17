@@ -51,6 +51,8 @@ decision = "approve"
 [[step]]
 git = { repo = "be", args = ["show", "main:src/x.rs"] }
 expect_stdout = "..."
+[[step]]
+feed = true             # activity.feed shows every activity_log entry, newest first
 ```
 
 Placeholders: `$TAKO`, `$FAKE`, `$DIR`, `$AGENTS`, `$GATES` and

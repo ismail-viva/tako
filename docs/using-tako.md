@@ -144,6 +144,26 @@ transcript, so finished sessions stay readable after their worktrees are gone.
 
 Watch mode shows the newest 1,000 entries that match; search or filter to reach older ones.
 
+## Activity
+
+Activity is the log of everything that happened: what agents, Tako and you did, newest first
+and grouped by how long ago (last 15 minutes, last hour, earlier today, yesterday, this week,
+older). Each row shows its seq, its age, who acted, the action, what it means and what it's
+about. It opens on the current project and updates as things happen.
+
+![Activity](screenshots/activity.png)
+
+| Key | Does |
+| --- | --- |
+| j, k | Move through the events |
+| Enter | Open what the event is about: the task, the session's terminal or the approval |
+| f | Next kind: tasks, sessions, work items, checks, approvals, messages, settings, agents, projects, then all |
+| p, t, a | Next project, task, agent (each ends back at all) |
+| 0, Esc | Clear the filters |
+
+Clicking a kind or a filter does the same; a double click on a row opens it. The Messages tab
+comes in a later step.
+
 ## Command palette
 
 ![Command palette](screenshots/palette.png)
