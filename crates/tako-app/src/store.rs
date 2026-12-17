@@ -83,6 +83,8 @@ pub(crate) struct Setup {
     pub(crate) settings: Vec<Value>,
     /// Every agent CLI adapter row.
     pub(crate) cli_adapters: Vec<Value>,
+    /// Every keybinding row, disabled ones too.
+    pub(crate) keybindings: Vec<Value>,
     /// Every work mode row, global and per project.
     pub(crate) work_modes: Vec<Value>,
     /// Every prompt template row.
@@ -131,6 +133,8 @@ pub(crate) enum Update {
     Setup(Box<Setup>),
     /// The answer to a Projects screen change: what changed, or why takod refused it.
     SetupDone(Result<String, String>),
+    /// Settings' daemon status, or why it can't be read.
+    Daemon(Result<Box<tako_proto::setup::DaemonInfo>, String>),
     /// Settings' template preview: the body sent and takod's rendering of it.
     Preview {
         /// The body as sent.
@@ -265,6 +269,8 @@ pub(crate) struct Store {
     pub(crate) detail: Option<Result<Box<Detail>, String>>,
     /// The pending approvals (Needs you), once read.
     pub(crate) approvals: Option<Vec<ApprovalRow>>,
+    /// Settings' daemon status, once asked for.
+    pub(crate) daemon: Option<Result<Box<tako_proto::setup::DaemonInfo>, String>>,
 }
 
 impl Default for Store {
@@ -283,6 +289,7 @@ impl Default for Store {
             board: None,
             detail: None,
             approvals: None,
+            daemon: None,
         }
     }
 }
@@ -356,6 +363,7 @@ impl Store {
                 }
             }
             Update::Approvals(rows) => self.approvals = Some(rows),
+            Update::Daemon(daemon) => self.daemon = Some(daemon),
             // The window handles them; nothing here reads them.
             Update::TaskCreated(_)
             | Update::TaskChanged(_)

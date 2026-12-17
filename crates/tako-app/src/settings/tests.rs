@@ -173,6 +173,170 @@ fn settings_round_trip_from_the_keys(cx: &mut TestAppContext) {
     });
 }
 
+/// Every request but previews and daemon status reads, in order.
+fn calls(asked: &mut UnboundedReceiver<Request>) -> (Vec<SetupCall>, usize) {
+    let (mut out, mut daemon) = (Vec::new(), 0);
+    while let Ok(r) = asked.try_recv() {
+        match r {
+            Request::Setup(call) => out.push(call),
+            Request::Daemon => daemon += 1,
+            Request::Preview(_) => {}
+            other => panic!("unexpected request: {other:?}"),
+        }
+    }
+    (out, daemon)
+}
+
+fn one(asked: &mut UnboundedReceiver<Request>) -> SetupCall {
+    let (mut calls, _) = calls(asked);
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    calls.remove(0)
+}
+
+/// Settings part two: each new pane's keys send the takod call it stands for.
+#[gpui::test]
+fn settings_part_two_round_trips(cx: &mut TestAppContext) {
+    let (tx, rx) = unbounded();
+    let (control, mut asked) = Control::for_test();
+    let (view, cx) = cx.add_window_view(move |window, cx| {
+        let mut app = TakoApp::new(rx, None, window, cx);
+        app.control = Some(control);
+        app
+    });
+    tx.unbounded_send(Update::Connected {
+        daemon_version: "0.1.0".into(),
+        counts: tako_proto::setup::Counts::default(),
+    })
+    .unwrap();
+    let mut rows = setup();
+    rows.cli_adapters = vec![json!({"id": "a1", "code": "claude", "name": "Claude Code",
+        "launch_cmd": "claude {args}", "resume_cmd": "claude --resume {resume_token}",
+        "resume_strategy": "flag", "idle_pattern": "^> $",
+        "transcript_format": "claude_jsonl"})];
+    rows.keybindings = vec![
+        json!({"id": "k1", "context": "global", "keys": "cmd-1", "command": "nav.go",
+               "args_json": "{\"screen\":\"dashboard\"}", "is_builtin": 1, "disabled": 0}),
+        json!({"id": "k2", "context": "watch", "keys": "f", "command": "watch.follow",
+               "is_builtin": 1, "disabled": 0}),
+    ];
+    tx.unbounded_send(Update::Setup(Box::new(rows))).unwrap();
+    cx.run_until_parked();
+    view.update(cx, |app, cx| app.go(Destination::Settings, cx));
+    cx.run_until_parked();
+
+    // Agent CLIs: e opens the form, ⏎ sends cli_adapter.update with empty fields cleared.
+    cx.simulate_keystrokes("5 e");
+    view.update(cx, |app, _| assert!(app.settings_ui.form.is_some()));
+    cx.simulate_keystrokes("enter");
+    let SetupCall::UpdateAdapter(p) = one(&mut asked) else {
+        panic!("not cli_adapter.update");
+    };
+    assert_eq!(p.id, "a1");
+    assert_eq!(p.fields["launch_cmd"], json!("claude {args}"));
+    assert_eq!(p.fields["resume_pattern"], serde_json::Value::Null);
+    assert_eq!(p.fields["transcript_format"], json!("claude_jsonl"));
+    tx.unbounded_send(Update::SetupDone(Ok("Claude Code CLI saved".into())))
+        .unwrap();
+    cx.run_until_parked();
+    // t runs the test launch.
+    cx.simulate_keystrokes("t");
+    assert_eq!(
+        one(&mut asked),
+        SetupCall::TestAdapter(tako_proto::setup::AdapterCodeParams {
+            code: "claude".into()
+        })
+    );
+
+    // Sessions and terminal, then Watch and transcripts: plain setting rows.
+    cx.simulate_keystrokes("6 space");
+    let SetupCall::SetSetting(p) = one(&mut asked) else {
+        panic!("not setting.set");
+    };
+    assert_eq!((p.key.as_str(), p.value), ("resume.on_start", json!(false)));
+    cx.simulate_keystrokes("7 space");
+    let SetupCall::SetSetting(p) = one(&mut asked) else {
+        panic!("not setting.set");
+    };
+    assert_eq!(
+        (p.key.as_str(), p.value),
+        ("watch.default_view", json!("everything"))
+    );
+
+    // Keybindings: ⏎ records the next keys; Esc cancels; x turns a row off; p flips presets.
+    cx.simulate_keystrokes("8 enter escape");
+    view.update(cx, |app, _| assert!(app.settings_ui.recording.is_none()));
+    assert!(calls(&mut asked).0.is_empty());
+    cx.simulate_keystrokes("enter alt-9");
+    let SetupCall::Rebind(p) = one(&mut asked) else {
+        panic!("not keybinding.rebind");
+    };
+    assert_eq!((p.id.as_str(), p.keys.as_str()), ("k1", "alt-9"));
+    cx.simulate_keystrokes("j x");
+    assert_eq!(
+        one(&mut asked),
+        SetupCall::DisableKey(tako_proto::setup::DisableParams {
+            id: "k2".into(),
+            disabled: true
+        })
+    );
+    cx.simulate_keystrokes("p");
+    assert_eq!(
+        one(&mut asked),
+        SetupCall::KeyPreset(tako_proto::setup::PresetParams {
+            preset: "mac".into()
+        })
+    );
+    // f shows only the global context.
+    cx.simulate_keystrokes("f");
+    view.update(cx, |app, _| assert_eq!(app.settings_key_rows().len(), 1));
+
+    // Themes: ⏎ uses the focused theme.
+    cx.simulate_keystrokes("9 enter");
+    let SetupCall::SetSetting(p) = one(&mut asked) else {
+        panic!("not setting.set");
+    };
+    assert_eq!(p.key, "ui.theme");
+    assert!(p.value.is_string());
+
+    // Data and daemon: asks takod's status, backs up, restores on the second press, exports.
+    cx.simulate_keystrokes("0");
+    cx.run_until_parked();
+    assert_eq!(calls(&mut asked).1, 1, "daemon.status asked once");
+    tx.unbounded_send(Update::Daemon(Ok(Box::new(
+        tako_proto::setup::DaemonInfo {
+            version: "0.1.0".into(),
+            backups_dir: "/data/tako/backups".into(),
+            backups: vec![tako_proto::setup::Backup {
+                path: "/data/tako/backups/tako-1.db".into(),
+                name: "tako-1.db".into(),
+                bytes: 4096,
+                created_at: 0,
+            }],
+            ..Default::default()
+        },
+    ))))
+    .unwrap();
+    cx.run_until_parked();
+    cx.simulate_keystrokes("b");
+    assert_eq!(one(&mut asked), SetupCall::Backup);
+    cx.simulate_keystrokes("enter");
+    assert!(calls(&mut asked).0.is_empty(), "the first press only asks");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        one(&mut asked),
+        SetupCall::Restore(tako_proto::setup::RestoreParams {
+            path: "/data/tako/backups/tako-1.db".into()
+        })
+    );
+    cx.simulate_keystrokes("x");
+    let SetupCall::Export(path) = one(&mut asked) else {
+        panic!("not config.export");
+    };
+    assert!(path.ends_with("tako.toml") && path.starts_with("/data/tako"));
+    cx.simulate_keystrokes("shift-R");
+    assert_eq!(one(&mut asked), SetupCall::StopDaemon);
+}
+
 /// Typing in a template form asks for a fresh preview of each new body.
 #[gpui::test]
 fn template_form_previews_as_you_type(cx: &mut TestAppContext) {
@@ -214,7 +378,9 @@ fn template_form_previews_as_you_type(cx: &mut TestAppContext) {
 /// The defaults and limits the screen shows are takod's.
 #[test]
 fn keys_match_takods_schema() {
-    for k in model::keys(0).iter().chain(model::keys(1).iter()) {
+    let all: Vec<_> = (0..model::SECTIONS.len()).flat_map(model::keys).collect();
+    assert!(all.len() > 30);
+    for k in &all {
         let def = schema::find(k.key).unwrap_or_else(|| panic!("{} isn't a setting", k.key));
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(k.default).unwrap(),
@@ -223,8 +389,11 @@ fn keys_match_takods_schema() {
             k.key
         );
         match (k.kind, &def.ty) {
-            (Kind::Int { min, max }, SettingType::Int { min: a, max: b }) => {
+            (Kind::Int { min, max, .. }, SettingType::Int { min: a, max: b }) => {
                 assert_eq!((min, max), (*a, *b), "{}", k.key);
+            }
+            (Kind::Choice(mine), SettingType::Choice(theirs)) => {
+                assert_eq!(mine, *theirs, "{}", k.key);
             }
             (Kind::Bool, SettingType::Bool) | (Kind::Theme, SettingType::Choice(_)) => {}
             (kind, ty) => panic!("{}: {kind:?} vs {ty:?}", k.key),

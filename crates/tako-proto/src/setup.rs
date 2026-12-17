@@ -164,6 +164,137 @@ pub struct WorkModeResetParams {
     pub code: String,
 }
 
+/// A CLI adapter named by its code: [`CliAdapterReset`] and [`CliAdapterTest`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AdapterCodeParams {
+    /// e.g. `claude`.
+    pub code: String,
+}
+
+/// [`CliAdapterTest`]'s answer: whether the launch command's program starts.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdapterTest {
+    /// The program ran and exited (any exit code counts: it was found and started).
+    pub ok: bool,
+    /// The launch command's first word, e.g. `claude`.
+    pub program: String,
+    /// Where it was found on `PATH`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// The first line it printed for `--version`, or why it didn't start.
+    pub output: String,
+}
+
+/// [`KeybindingRebind`]'s parameters.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RebindParams {
+    /// The keybinding row.
+    pub id: String,
+    /// The new keys, e.g. `cmd-shift-k` or `g t`.
+    pub keys: String,
+}
+
+/// [`KeybindingDisable`]'s parameters.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DisableParams {
+    /// The keybinding row.
+    pub id: String,
+    /// Off (true) or back on (false).
+    pub disabled: bool,
+}
+
+/// [`KeybindingPreset`]'s parameters.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PresetParams {
+    /// `vim` or `mac`.
+    pub preset: String,
+}
+
+/// [`DaemonStatus`]'s answer: the Settings Data and daemon pane.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DaemonInfo {
+    /// takod's version.
+    pub version: String,
+    /// takod's process id.
+    pub pid: u32,
+    /// The socket or pipe it listens on.
+    pub socket: String,
+    /// The database file.
+    pub database: String,
+    /// The database's size in bytes (WAL included).
+    pub database_bytes: u64,
+    /// Where backups go.
+    pub backups_dir: String,
+    /// When this run started (unix ms).
+    pub started_at: i64,
+    /// Sessions with a live process.
+    pub live_sessions: i64,
+    /// The latest daemon runs, newest first.
+    pub starts: Vec<DaemonStart>,
+    /// Event readers and how far behind the activity log each is.
+    pub consumers: Vec<Consumer>,
+    /// Every table and its row count.
+    pub tables: Vec<TableCount>,
+    /// Backups on disk, newest first.
+    pub backups: Vec<Backup>,
+}
+
+/// One `daemon_instance` row.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DaemonStart {
+    /// Unix ms.
+    pub started_at: i64,
+    /// Unix ms; none while running.
+    pub stopped_at: Option<i64>,
+    /// `running`, `clean` or `crash`.
+    pub state: String,
+}
+
+/// One `event_consumer` row.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Consumer {
+    /// e.g. `orchestrator.queue`.
+    pub name: String,
+    /// Last activity seq handled.
+    pub last_seq: i64,
+    /// Entries not handled yet.
+    pub behind: i64,
+}
+
+/// A table and its row count.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TableCount {
+    /// e.g. `task`.
+    pub name: String,
+    /// Rows.
+    pub rows: i64,
+}
+
+/// A backup file.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Backup {
+    /// Its full path.
+    pub path: String,
+    /// Its file name, e.g. `tako-20261217-101500.db`.
+    pub name: String,
+    /// Bytes.
+    pub bytes: u64,
+    /// Unix ms, from the file's modified time.
+    pub created_at: i64,
+}
+
+/// [`DataRestore`]'s parameters: a backup from [`DaemonInfo::backups`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestoreParams {
+    /// The backup's path; must be in the backups folder.
+    pub path: String,
+}
+
 /// `config.import`: a TOML config file; `dry_run` only reports what would change.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -566,6 +697,33 @@ methods! {
     ActivityFeed = "activity.feed" (FeedParams) -> Feed;
     /// Everything about one task (by id or key), for the task detail screen.
     TaskDetail = "task.detail" (crate::detail::TaskRef) -> crate::detail::Detail;
+    /// Creates a CLI adapter (`code`, `name`, `launch_cmd`, `resume_cmd`, `resume_strategy`,
+    /// `resume_pattern`, `idle_pattern`, `permission_pattern`, `clear_pattern`,
+    /// `interrupt_keys`, `transcript_locator`, `transcript_format`), checked as takod loads it.
+    CliAdapterCreate = "cli_adapter.create" (CreateParams) -> Value;
+    /// Changes a CLI adapter; `code` never changes.
+    CliAdapterUpdate = "cli_adapter.update" (UpdateParams) -> Value;
+    /// Puts a built-in CLI adapter back as Tako ships it.
+    CliAdapterReset = "cli_adapter.reset" (AdapterCodeParams) -> Value;
+    /// Runs the launch command's program with `--version`: is it installed and does it start?
+    CliAdapterTest = "cli_adapter.test" (AdapterCodeParams) -> AdapterTest;
+    /// Gives a keybinding new keys: a built-in row is turned off and your own row takes its
+    /// command; your own row changes in place. Refused when the keys clash in that context.
+    KeybindingRebind = "keybinding.rebind" (RebindParams) -> Value;
+    /// Turns a keybinding off or back on.
+    KeybindingDisable = "keybinding.disable" (DisableParams) -> Value;
+    /// Undoes your change: your own row goes and the built-in it replaced comes back on; a
+    /// built-in row is put back as Tako ships it.
+    KeybindingReset = "keybinding.reset" (IdParams) -> Value;
+    /// Switches the built-in keybindings to a preset (`keys.preset`); your own rows stay.
+    KeybindingPreset = "keybinding.preset" (PresetParams) -> Value;
+    /// The daemon, its event readers, its tables and the backups on disk.
+    DaemonStatus = "daemon.status" (()) -> DaemonInfo;
+    /// Copies the database into the backups folder now.
+    DataBackup = "data.backup" (()) -> Backup;
+    /// Replaces the database with a backup (after backing up the current one); refused while
+    /// a session is live. takod should be restarted afterwards.
+    DataRestore = "data.restore" (RestoreParams) -> Backup;
     /// Stops the daemon; the answer may be lost as it shuts down.
     DaemonStop = "daemon.stop" (()) -> bool;
 }

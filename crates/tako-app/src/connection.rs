@@ -28,14 +28,17 @@ use tako_proto::session::{
     SessionInput, SessionLaunch, SessionParams, SessionResize, SessionScreen, SessionStop,
 };
 use tako_proto::setup::{
-    ActivityFeed, AgentCreate, AgentUpdate, Counts, CreateParams, DashboardCounts,
-    DashboardSummary, FeedParams, IdParams, ListParams, ProjectArchive, ProjectCreate,
-    ProjectUpdate, RoleDefaultRemove, RoleDefaultSet, SettingGet, SettingGetParams, SettingSet,
-    SettingSetParams, SetupList, TaskBoard, TaskCreate, TaskCreateParams, TaskDetail,
-    TaskPriorityParams, TaskQueueMove, TaskQueueMoveParams, TaskSetPriority, TemplateCreate,
-    TemplateDuplicate, TemplateDuplicateParams, TemplatePreview, TemplatePreviewParams,
-    TemplateReset, TemplateResetParams, TemplateUpdate, UpdateParams, WorkModeCreate,
-    WorkModeReset, WorkModeResetParams, WorkModeUpdate, WorkspaceAdd, WorkspaceAddParams,
+    ActivityFeed, AdapterCodeParams, AgentCreate, AgentUpdate, CliAdapterCreate, CliAdapterReset,
+    CliAdapterTest, CliAdapterUpdate, ConfigExport, Counts, CreateParams, DaemonStatus, DaemonStop,
+    DashboardCounts, DashboardSummary, DataBackup, DataRestore, DisableParams, FeedParams,
+    IdParams, KeybindingDisable, KeybindingPreset, KeybindingRebind, KeybindingReset, ListParams,
+    PresetParams, ProjectArchive, ProjectCreate, ProjectUpdate, RebindParams, RestoreParams,
+    RoleDefaultRemove, RoleDefaultSet, SettingGet, SettingGetParams, SettingSet, SettingSetParams,
+    SetupList, TaskBoard, TaskCreate, TaskCreateParams, TaskDetail, TaskPriorityParams,
+    TaskQueueMove, TaskQueueMoveParams, TaskSetPriority, TemplateCreate, TemplateDuplicate,
+    TemplateDuplicateParams, TemplatePreview, TemplatePreviewParams, TemplateReset,
+    TemplateResetParams, TemplateUpdate, UpdateParams, WorkModeCreate, WorkModeReset,
+    WorkModeResetParams, WorkModeUpdate, WorkspaceAdd, WorkspaceAddParams,
 };
 use tako_proto::transcript::{QueryParams as TranscriptParams, Stored, TranscriptQuery};
 
@@ -86,6 +89,8 @@ pub(crate) enum Request {
     Setup(SetupCall),
     /// Settings' `template.preview` of a body; answered with [`Update::Preview`].
     Preview(String),
+    /// Settings' `daemon.status`; answered with [`Update::Daemon`].
+    Daemon,
 }
 
 /// A Projects screen change, as takod's setup methods take it.
@@ -123,6 +128,30 @@ pub(crate) enum SetupCall {
     UpdateWorkMode(UpdateParams),
     /// `work_mode.reset`.
     ResetWorkMode(WorkModeResetParams),
+    /// `cli_adapter.create`.
+    CreateAdapter(CreateParams),
+    /// `cli_adapter.update`.
+    UpdateAdapter(UpdateParams),
+    /// `cli_adapter.reset`.
+    ResetAdapter(AdapterCodeParams),
+    /// `cli_adapter.test`: the toast says what the program answered.
+    TestAdapter(AdapterCodeParams),
+    /// `keybinding.rebind`.
+    Rebind(RebindParams),
+    /// `keybinding.disable`.
+    DisableKey(DisableParams),
+    /// `keybinding.reset`.
+    ResetKey(IdParams),
+    /// `keybinding.preset`.
+    KeyPreset(PresetParams),
+    /// `data.backup`.
+    Backup,
+    /// `data.restore`.
+    Restore(RestoreParams),
+    /// `config.export`, written to the path.
+    Export(String),
+    /// `daemon.stop`; with [`Control::restart`] the thread starts takod again.
+    StopDaemon,
 }
 
 /// Watch mode's query, kept across reconnects.
@@ -138,6 +167,7 @@ pub(crate) struct WatchQuery {
 #[derive(Debug, Clone)]
 pub(crate) struct Control {
     start: Arc<AtomicBool>,
+    restart: Arc<AtomicBool>,
     requests: UnboundedSender<Request>,
 }
 
@@ -145,6 +175,12 @@ impl Control {
     /// Asks the thread to start takod after a manual stop.
     pub(crate) fn start(&self) {
         self.start.store(true, Ordering::SeqCst);
+    }
+
+    /// Stops takod and starts it again; false when the thread has gone.
+    pub(crate) fn restart(&self) -> bool {
+        self.restart.store(true, Ordering::SeqCst);
+        self.send(Request::Setup(SetupCall::StopDaemon))
     }
 
     /// Sends `request` to takod once connected; false when the thread has gone.
@@ -157,7 +193,15 @@ impl Control {
     pub(crate) fn for_test() -> (Self, futures::channel::mpsc::UnboundedReceiver<Request>) {
         let (requests, rx) = futures::channel::mpsc::unbounded();
         let start = Arc::new(AtomicBool::new(false));
-        (Self { start, requests }, rx)
+        let restart = Arc::new(AtomicBool::new(false));
+        (
+            Self {
+                start,
+                restart,
+                requests,
+            },
+            rx,
+        )
     }
 }
 
@@ -174,6 +218,7 @@ pub(crate) fn spawn(
     let (requests, mut asked) = unbounded();
     let control = Control {
         start: Arc::default(),
+        restart: Arc::default(),
         requests,
     };
     let thread_control = control.clone();
@@ -227,6 +272,12 @@ fn run(
                 failures = 0;
                 // takod writes the marker before it closes its socket, so it is there by now
                 // when the stop was on purpose; a crash or a kill leaves none.
+                if paths.stopped_marker().exists() && control.restart.swap(false, Ordering::SeqCst)
+                {
+                    tracing::info!("takod was stopped to restart; starting it again");
+                    let _gone = std::fs::remove_file(paths.stopped_marker());
+                    continue;
+                }
                 if paths.stopped_marker().exists() {
                     tracing::info!("takod was stopped; leaving it stopped");
                     if tx.unbounded_send(Update::Stopped).is_err() {
@@ -468,6 +519,13 @@ async fn answer(client: &mut Client, request: Request, tx: &UnboundedSender<Upda
         }
         Request::Term(request) => Update::Term(term(client, request).await),
         Request::Setup(call) => Update::SetupDone(setup_call(client, call).await),
+        Request::Daemon => Update::Daemon(
+            client
+                .call::<DaemonStatus>(&())
+                .await
+                .map(Box::new)
+                .map_err(|e| e.to_string()),
+        ),
         Request::Preview(body) => {
             let out = client
                 .call::<TemplatePreview>(&TemplatePreviewParams { body: body.clone() })
@@ -559,6 +617,69 @@ async fn setup_call(client: &mut Client, call: SetupCall) -> Result<String, Stri
             .call::<WorkModeReset>(&p)
             .await
             .map(|r| format!("{} work mode reset", text(&r, "name"))),
+        SetupCall::CreateAdapter(p) => client
+            .call::<CliAdapterCreate>(&p)
+            .await
+            .map(|r| format!("{} CLI added", text(&r, "name"))),
+        SetupCall::UpdateAdapter(p) => client
+            .call::<CliAdapterUpdate>(&p)
+            .await
+            .map(|r| format!("{} CLI saved", text(&r, "name"))),
+        SetupCall::ResetAdapter(p) => client
+            .call::<CliAdapterReset>(&p)
+            .await
+            .map(|r| format!("{} CLI reset", text(&r, "name"))),
+        SetupCall::TestAdapter(p) => {
+            client
+                .call::<CliAdapterTest>(&p)
+                .await
+                .map(|r| match (r.ok, r.path) {
+                    (true, Some(path)) => {
+                        format!("{} started from {path}: {}", r.program, r.output)
+                    }
+                    _ => format!("Test launch failed: {}", r.output),
+                })
+        }
+        SetupCall::Rebind(p) => client
+            .call::<KeybindingRebind>(&p)
+            .await
+            .map(|_| format!("Bound to {}", p.keys)),
+        SetupCall::DisableKey(p) => client.call::<KeybindingDisable>(&p).await.map(|_| {
+            if p.disabled {
+                "Keybinding turned off"
+            } else {
+                "Keybinding turned on"
+            }
+            .to_owned()
+        }),
+        SetupCall::ResetKey(p) => client
+            .call::<KeybindingReset>(&p)
+            .await
+            .map(|_| "Keybinding reset".to_owned()),
+        SetupCall::KeyPreset(p) => client
+            .call::<KeybindingPreset>(&p)
+            .await
+            .map(|_| format!("{} keys on", p.preset)),
+        SetupCall::Backup => client
+            .call::<DataBackup>(&())
+            .await
+            .map(|b| format!("Backed up to {}", b.name)),
+        SetupCall::Restore(p) => client
+            .call::<DataRestore>(&p)
+            .await
+            .map(|b| format!("Restored {}; restart takod to reload it", b.name)),
+        SetupCall::Export(path) => match client.call::<ConfigExport>(&()).await {
+            Ok(toml) => {
+                return std::fs::write(&path, toml)
+                    .map(|()| format!("Exported to {path}"))
+                    .map_err(|e| format!("can't write {path}: {e}"));
+            }
+            Err(e) => Err(e),
+        },
+        SetupCall::StopDaemon => client
+            .call::<DaemonStop>(&())
+            .await
+            .map(|_| "Restarting takod…".to_owned()),
     };
     out.map_err(|e| e.to_string())
 }
@@ -738,6 +859,7 @@ async fn read_projects(client: &mut Client) -> Result<(Vec<ProjectInfo>, Setup),
             .await?,
         settings: client.call::<SetupList>(&list("setting")).await?,
         cli_adapters: client.call::<SetupList>(&list("cli_adapter")).await?,
+        keybindings: client.call::<SetupList>(&list("keybinding")).await?,
         projects,
         workspaces,
     };

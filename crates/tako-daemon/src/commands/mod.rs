@@ -4,10 +4,13 @@
 //! command back.
 
 mod activity;
+mod adapter;
 mod agent;
 mod board;
 mod dashboard;
+mod data;
 mod detail;
+mod keybinding;
 mod project;
 mod setting;
 mod template;
@@ -55,6 +58,16 @@ pub(crate) fn dispatch(
     if method == m::DaemonStop::NAME {
         shared.stop.notify_one();
         return Some(Ok(json!(true)));
+    }
+    match method {
+        m::DaemonStatus::NAME => return Some(answer(data::status(shared))),
+        m::DataBackup::NAME => return Some(answer(data::backup(shared))),
+        m::DataRestore::NAME => {
+            let restored = parse::<m::DataRestore>(params.unwrap_or(Value::Null))
+                .and_then(|p| data::restore(shared, &p));
+            return Some(answer(restored));
+        }
+        _ => {}
     }
     let run = |f: Handler| {
         let actor = Actor {
@@ -109,6 +122,26 @@ pub(crate) fn dispatch(
             run(|c, p| board::set_priority(c, &parse::<m::TaskSetPriority>(p)?))
         }
         m::TaskQueueMove::NAME => run(|c, p| board::queue_move(c, &parse::<m::TaskQueueMove>(p)?)),
+        m::CliAdapterCreate::NAME => {
+            run(|c, p| adapter::create(c, parse::<m::CliAdapterCreate>(p)?))
+        }
+        m::CliAdapterUpdate::NAME => {
+            run(|c, p| adapter::update(c, parse::<m::CliAdapterUpdate>(p)?))
+        }
+        m::CliAdapterReset::NAME => run(|c, p| adapter::reset(c, &parse::<m::CliAdapterReset>(p)?)),
+        m::CliAdapterTest::NAME => run(|c, p| adapter::test(c, &parse::<m::CliAdapterTest>(p)?)),
+        m::KeybindingRebind::NAME => {
+            run(|c, p| keybinding::rebind(c, &parse::<m::KeybindingRebind>(p)?))
+        }
+        m::KeybindingDisable::NAME => {
+            run(|c, p| keybinding::disable(c, &parse::<m::KeybindingDisable>(p)?))
+        }
+        m::KeybindingReset::NAME => {
+            run(|c, p| keybinding::reset(c, &parse::<m::KeybindingReset>(p)?))
+        }
+        m::KeybindingPreset::NAME => {
+            run(|c, p| keybinding::preset(c, &parse::<m::KeybindingPreset>(p)?))
+        }
         m::ConfigExport::NAME => run(|c, _| Ok((json!(tako_config::toml_io::export(c)?), vec![]))),
         m::ConfigImport::NAME => run(|c, p| config_import(c, parse::<m::ConfigImport>(p)?)),
         _ => Err(anyhow!("no setup method {method}")),
@@ -118,6 +151,12 @@ pub(crate) fn dispatch(
 
 /// The error and its causes, skipping a cause whose text the message already holds (database
 /// errors repeat their source's text).
+/// A typed answer as JSON, its error as the setup methods' error.
+fn answer<T: Serialize>(r: Result<T>) -> Result<Value, ErrorObject> {
+    r.and_then(|v| serde_json::to_value(v).map_err(Into::into))
+        .map_err(|e| ErrorObject::new(ErrorCode::InvalidParams, message(&e)))
+}
+
 fn message(e: &anyhow::Error) -> String {
     let mut out = String::new();
     for cause in e.chain().map(ToString::to_string) {
@@ -303,6 +342,9 @@ fn done<T: Row>(r: &Record<T>, c: Change) -> Result<(Value, Vec<Change>)> {
 fn to_value(v: impl Serialize) -> Result<Value> {
     Ok(serde_json::to_value(v)?)
 }
+
+#[cfg(test)]
+mod settings_tests;
 
 #[cfg(test)]
 mod tests {

@@ -1,10 +1,13 @@
-//! The Settings screen (⌘,): General, Automation, Work modes and Prompt templates.
+//! The Settings screen (⌘,): General, Automation, Work modes, Prompt templates, Agent CLIs,
+//! Sessions and terminal, Watch and transcripts, Keybindings, Themes, and Data and daemon.
 //!
-//! Every change is one takod call (`setting.set`, `work_mode.*`, `template.*`); takod reads
+//! Every change is one takod call (`setting.set`, `work_mode.*`, `template.*`,
+//! `cli_adapter.*`, `keybinding.*`, `data.*`); takod reads
 //! settings when it uses them, so a change applies at once. The list refreshes from takod's
 //! `setting` events like the Projects and Agents screens.
 
 pub(crate) mod model;
+mod panes;
 #[cfg(test)]
 mod tests;
 
@@ -49,6 +52,16 @@ pub(crate) struct SettingsState {
     pub(crate) mode: Option<String>,
     /// The chosen template's id.
     pub(crate) template: Option<String>,
+    /// The chosen agent CLI's id.
+    pub(crate) adapter: Option<String>,
+    /// The keybinding context the table shows; all when `None`.
+    pub(crate) key_context: Option<String>,
+    /// The keybinding row waiting for its new keys.
+    pub(crate) recording: Option<String>,
+    /// takod's status was asked for on this visit.
+    daemon_asked: bool,
+    /// The backup a second Restore press restores.
+    confirm_restore: Option<String>,
     /// The open form.
     pub(crate) form: Option<Form>,
     /// The body last sent for a preview.
@@ -150,6 +163,11 @@ impl TakoApp {
         let to = match key.kind {
             Kind::Bool => Some(json!(!now.as_bool().unwrap_or(false))),
             Kind::Int { .. } => model::step(&now, key.kind, if back { -1 } else { 1 }),
+            Kind::Choice(list) => Some(json!(model::cycle(
+                list,
+                now.as_str().unwrap_or_default(),
+                back
+            ))),
             Kind::Theme => {
                 let names = self.theme_names();
                 let refs: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -177,6 +195,7 @@ impl TakoApp {
 
     fn settings_new(&mut self, cx: &mut Context<Self>) {
         match self.settings_ui.section {
+            model::CLIS => self.settings_open(Form::new_adapter(None), cx),
             2 => self.settings_open(Form::new_mode(None), cx),
             3 => {
                 let kind = self
@@ -190,6 +209,11 @@ impl TakoApp {
 
     fn settings_edit(&mut self, cx: &mut Context<Self>) {
         match self.settings_ui.section {
+            model::CLIS => {
+                if let Some(f) = self.adapter_form(false) {
+                    self.settings_open(f, cx);
+                }
+            }
             2 => {
                 if let Some(m) = self.chosen_mode() {
                     self.settings_open(Form::edit_mode(&m), cx);
@@ -206,6 +230,11 @@ impl TakoApp {
 
     fn settings_duplicate(&mut self, cx: &mut Context<Self>) {
         match self.settings_ui.section {
+            model::CLIS => {
+                if let Some(f) = self.adapter_form(true) {
+                    self.settings_open(f, cx);
+                }
+            }
             2 => {
                 if let Some(m) = self.chosen_mode() {
                     self.settings_open(Form::new_mode(Some(&m)), cx);
@@ -222,6 +251,8 @@ impl TakoApp {
 
     fn settings_reset(&mut self, cx: &mut Context<Self>) {
         let call = match self.settings_ui.section {
+            model::CLIS => self.reset_adapter(),
+            model::KEYS => self.reset_key(),
             2 => self.chosen_mode().and_then(|m| model::reset_mode(&m)),
             3 => self
                 .chosen_template()
@@ -231,6 +262,9 @@ impl TakoApp {
         match call {
             Some(call) => {
                 self.projects_send(call, cx);
+            }
+            None if self.settings_ui.section == model::KEYS => {
+                self.toast("Only a changed keybinding can be put back".into(), cx);
             }
             None => self.toast("Only built-ins can be reset".into(), cx),
         }
@@ -396,15 +430,42 @@ impl TakoApp {
         };
         let section = self.settings_ui.section;
         match key.as_str() {
-            n @ ("1" | "2" | "3" | "4") => {
-                self.settings_ui.section = n.parse::<usize>().unwrap_or(1) - 1;
-                self.settings_ui.row = 0;
+            n if n.len() == 1 && n.chars().all(|c| c.is_ascii_digit()) => {
+                let n = n.parse::<usize>().unwrap_or(1);
+                self.settings_go(if n == 0 { 9 } else { n - 1 });
             }
             "j" | "down" | "k" | "up" => {
                 let down = matches!(key.as_str(), "j" | "down");
                 self.settings_move(down);
             }
-            _ if section < 2 => {
+            "h" | "left" | "l" | "right" if section == model::THEMES => {
+                let down = matches!(key.as_str(), "l" | "right");
+                self.settings_move(down);
+            }
+            "t" if section == model::CLIS => self.settings_test_adapter(cx),
+            "enter" | "c" if section == model::KEYS => self.settings_change_key(),
+            "x" if section == model::KEYS => self.settings_toggle_key(cx),
+            "f" if section == model::KEYS => self.settings_cycle_context(),
+            "p" if section == model::KEYS => {
+                let next = if self.key_preset_is_mac() {
+                    "vim"
+                } else {
+                    "mac"
+                };
+                self.settings_set_preset(next, cx);
+            }
+            "enter" | "space" | " " if section == model::THEMES => {
+                self.settings_apply_focused_theme(cx);
+            }
+            "s" if section == model::THEMES => {
+                let on = !self.look_choice().follow_system;
+                self.settings_follow_system(on, cx);
+            }
+            "b" if section == model::DATA => self.settings_backup(cx),
+            "enter" if section == model::DATA => self.settings_restore(cx),
+            "x" if section == model::DATA => self.settings_export(cx),
+            "R" if section == model::DATA => self.settings_restart(cx),
+            _ if !model::keys(section).is_empty() => {
                 let keys = model::keys(section);
                 let Some(k) = keys.get(self.settings_ui.row.min(keys.len().saturating_sub(1)))
                 else {
@@ -457,8 +518,51 @@ impl TakoApp {
                     .unwrap_or(0);
                 self.settings_ui.template = all.get(step(at, all.len())).map(|t| t.id.clone());
             }
+            model::CLIS => {
+                let all = self.settings_adapters();
+                let at = self
+                    .chosen_adapter()
+                    .and_then(|a| all.iter().position(|x| x.id == a.id))
+                    .unwrap_or(0);
+                self.settings_ui.adapter = all.get(step(at, all.len())).map(|a| a.id.clone());
+            }
+            model::KEYS => {
+                let n = self.settings_key_rows().len();
+                self.settings_ui.row = step(self.settings_ui.row, n);
+            }
+            model::THEMES => {
+                let n = self.themes.all().len();
+                self.settings_ui.row = step(self.settings_ui.row, n);
+            }
+            model::DATA => {
+                let n = match &self.store.daemon {
+                    Some(Ok(d)) => d.backups.len(),
+                    _ => 0,
+                };
+                self.settings_ui.row = step(self.settings_ui.row, n);
+                self.settings_ui.confirm_restore = None;
+            }
             s => self.settings_ui.row = step(self.settings_ui.row, model::keys(s).len()),
         }
+    }
+
+    /// Shows section `at` from its top.
+    fn settings_go(&mut self, at: usize) {
+        self.settings_ui.section = at.min(SECTIONS.len() - 1);
+        self.settings_ui.row = 0;
+        self.settings_ui.recording = None;
+        self.settings_ui.confirm_restore = None;
+        if at == model::DATA {
+            self.settings_ui.daemon_asked = false;
+        }
+    }
+
+    fn key_preset_is_mac(&self) -> bool {
+        self.store
+            .setup
+            .as_deref()
+            .and_then(|s| model::global(s, "keys.preset"))
+            .is_some_and(|v| v.as_str() == Some("mac"))
     }
 
     fn settings_click(&self, f: impl Fn(&mut Self, &mut Context<Self>) + 'static) -> OnClick {
@@ -483,11 +587,18 @@ impl TakoApp {
         let c = &t.c;
         let at = self.settings_ui.section.min(SECTIONS.len() - 1);
         let section = SECTIONS[at];
+        if at == model::DATA {
+            self.settings_ask_daemon();
+        }
         let body = match (self.store.setup.as_deref(), at) {
             (None, _) => StateView::loading(&t, "Reading settings…").into_any_element(),
-            (Some(_), 0 | 1) => self.settings_keys_view(&t, at),
-            (Some(_), 2) => self.settings_modes_view(&t),
-            (Some(_), _) => self.settings_templates_view(&t),
+            (Some(_), model::MODES) => self.settings_modes_view(&t),
+            (Some(_), model::TEMPLATES) => self.settings_templates_view(&t),
+            (Some(_), model::CLIS) => self.settings_clis_view(&t),
+            (Some(_), model::KEYS) => self.settings_keymap_view(&t),
+            (Some(_), model::THEMES) => self.settings_themes_view(&t),
+            (Some(_), model::DATA) => self.settings_data_view(&t),
+            (Some(_), _) => self.settings_keys_view(&t, at),
         };
         let scope = (at == 1).then(|| self.settings_scope_view(&t));
         let header = div()
@@ -552,10 +663,7 @@ impl TakoApp {
         let mut list = div().flex().flex_col().gap(px(2.0));
         for (i, s) in SECTIONS.iter().enumerate() {
             let on = i == at;
-            let pick = self.settings_click(move |app, _| {
-                app.settings_ui.section = i;
-                app.settings_ui.row = 0;
-            });
+            let pick = self.settings_click(move |app, _| app.settings_go(i));
             list = list.child(
                 div()
                     .id(("settings-section", i))
@@ -585,7 +693,7 @@ impl TakoApp {
                         div()
                             .text_size(px(11.0))
                             .text_color(hsla(c.fg3))
-                            .child((i + 1).to_string()),
+                            .child(((i + 1) % 10).to_string()),
                     ),
             );
         }
@@ -650,19 +758,9 @@ impl TakoApp {
             .into_any_element()
     }
 
-    /// General or Automation: titled cards of setting rows.
+    /// Titled cards of setting rows (General, Automation, Sessions and terminal, Watch).
     fn settings_keys_view(&self, t: &Arc<Theme>, at: usize) -> AnyElement {
-        let groups: Vec<(&'static str, &'static str, &[Key])> = if at == 0 {
-            vec![
-                ("Appearance", "", &model::APPEARANCE),
-                ("App", "", &model::APP),
-            ]
-        } else {
-            vec![
-                ("Policy", "space flips", &model::POLICY),
-                ("Limits", "− + change", &model::LIMITS),
-            ]
-        };
+        let groups = model::groups(at);
         let mut out = div().flex().flex_col().gap(px(10.0));
         let mut index = 0;
         for (title, note, keys) in groups {
@@ -710,19 +808,12 @@ impl TakoApp {
                     self.settings_click(move |app, cx| app.settings_poke(&key_copy, true, cx));
                 let plus =
                     self.settings_click(move |app, cx| app.settings_poke(&key_copy, false, cx));
-                let ids: [(&'static str, &'static str); 4] = [
-                    ("settings-minus-0", "settings-plus-0"),
-                    ("settings-minus-1", "settings-plus-1"),
-                    ("settings-minus-2", "settings-plus-2"),
-                    ("settings-minus-3", "settings-plus-3"),
-                ];
-                let (mi, pi) = ids[index % 4];
                 div()
                     .flex()
                     .flex_row()
                     .items_center()
                     .gap(px(8.0))
-                    .child(stepper(t, "−", mi, minus))
+                    .child(stepper(t, "−", ("settings-minus", index), minus))
                     .child(
                         div()
                             .min_w(px(44.0))
@@ -738,8 +829,21 @@ impl TakoApp {
                             .text_color(hsla(c.fg))
                             .child(value.as_i64().unwrap_or_default().to_string()),
                     )
-                    .child(stepper(t, "+", pi, plus))
+                    .child(stepper(t, "+", ("settings-plus", index), plus))
                     .into_any_element()
+            }
+            Kind::Choice(list) => {
+                let now = value.as_str().unwrap_or_default().to_owned();
+                let next = self.settings_click(move |app, cx| {
+                    let to = model::cycle(list, &now, false);
+                    app.settings_write(&key_copy, json!(to), cx);
+                });
+                choice_pill(
+                    t,
+                    ("settings-choice", index),
+                    value.as_str().unwrap_or_default(),
+                    next,
+                )
             }
             Kind::Theme => {
                 let names = self.theme_names();
@@ -1243,6 +1347,10 @@ impl TakoApp {
                 "Use {{variables}} like {{agent.name}} or {{task.key}}. The preview fills them \
                  with sample values."
             }
+            FormKind::NewAdapter | FormKind::EditAdapter { .. } => {
+                "Commands take {model}, {args} and {resume_token}; patterns are regular \
+                 expressions read from the terminal. Empty fields are left out."
+            }
         };
         let cancel_sheet = self.settings_click(|app, cx| app.settings_close(cx));
         let cancel_button = self.settings_click(|app, cx| app.settings_close(cx));
@@ -1443,5 +1551,38 @@ fn code_block(t: &Arc<Theme>, text: &str) -> AnyElement {
         .text_size(px(12.0))
         .text_color(hsla(c.fg))
         .child(body)
+        .into_any_element()
+}
+
+/// A value that moves on to the next choice when clicked (a popup button, macOS style).
+pub(crate) fn choice_pill(
+    t: &Arc<Theme>,
+    id: impl Into<gpui::ElementId>,
+    label: &str,
+    on: crate::agents::OnClick,
+) -> AnyElement {
+    let c = &t.c;
+    div()
+        .id(id)
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .px(px(10.0))
+        .py(px(4.0))
+        .rounded(px(t.radii.input))
+        .bg(hsla(c.raised2))
+        .border_1()
+        .border_color(hsla(c.line))
+        .hover(|s| s.bg(hsla(c.hover)))
+        .cursor_pointer()
+        .on_click(on)
+        .child(div().text_color(hsla(c.fg)).child(label.to_owned()))
+        .child(
+            div()
+                .text_size(px(10.0))
+                .text_color(hsla(c.fg3))
+                .child("⌃⌄"),
+        )
         .into_any_element()
 }

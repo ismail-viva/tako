@@ -98,6 +98,9 @@ impl TakoApp {
         if self.settings_ui.form.is_some() && self.on_settings() {
             return self.settings_form_key(ks, cx);
         }
+        if self.settings_ui.recording.is_some() && self.on_settings() {
+            return self.settings_record(ks, cx);
+        }
         if self.leader.is_some() {
             self.leader_key(ks, window, cx);
             return true;

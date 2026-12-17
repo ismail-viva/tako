@@ -20,7 +20,7 @@ pub(crate) struct Section {
 }
 
 /// Settings part one's sections, in the design's order.
-pub(crate) const SECTIONS: [Section; 4] = [
+pub(crate) const SECTIONS: [Section; 10] = [
     Section {
         name: "General",
         desc: "How Tako looks and how it starts.",
@@ -38,7 +38,55 @@ pub(crate) const SECTIONS: [Section; 4] = [
         name: "Prompt templates",
         desc: "Text Tako gives to agents or shows you. One template per kind is active.",
     },
+    Section {
+        name: "Agent CLIs",
+        desc: "How the daemon drives each coding agent: launch and resume commands, the \
+               patterns it watches for and where transcripts live.",
+    },
+    Section {
+        name: "Sessions and terminal",
+        desc: "How agent sessions resume, how terminals look and when Tako calls a session \
+               failed.",
+    },
+    Section {
+        name: "Watch and transcripts",
+        desc: "The read-only view of saved transcripts, and how long they are kept.",
+    },
+    Section {
+        name: "Keybindings",
+        desc: "Vim-style by default, and everything also works with the mouse. Every command \
+               can be rebound per context.",
+    },
+    Section {
+        name: "Themes",
+        desc: "Pick how Tako looks. Workspace colours sit on top of the theme.",
+    },
+    Section {
+        name: "Data and daemon",
+        desc: "The background daemon, its event readers, backups, and every table Tako keeps.",
+    },
 ];
+
+/// The sections that are lists of setting rows.
+pub(crate) const GENERAL: usize = 0;
+/// Automation.
+pub(crate) const AUTOMATION: usize = 1;
+/// Work modes.
+pub(crate) const MODES: usize = 2;
+/// Prompt templates.
+pub(crate) const TEMPLATES: usize = 3;
+/// Agent CLIs.
+pub(crate) const CLIS: usize = 4;
+/// Sessions and terminal.
+pub(crate) const SESSIONS: usize = 5;
+/// Watch and transcripts.
+pub(crate) const WATCH: usize = 6;
+/// Keybindings.
+pub(crate) const KEYS: usize = 7;
+/// Themes.
+pub(crate) const THEMES: usize = 8;
+/// Data and daemon.
+pub(crate) const DATA: usize = 9;
 
 /// What kind of control a key gets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,9 +99,13 @@ pub(crate) enum Kind {
         min: i64,
         /// The largest value takod takes.
         max: i64,
+        /// How much − and + move it.
+        by: i64,
     },
     /// One of the theme names.
     Theme,
+    /// One of a fixed list (takod's choices), cycled.
+    Choice(&'static [&'static str]),
 }
 
 /// A setting the screen edits; `default` is takod's schema default, as JSON.
@@ -166,39 +218,271 @@ pub(crate) const LIMITS: [Key; 4] = [
         "automation.max_parallel_tasks",
         "Tasks running at once",
         "Per project, 1 to 50",
-        Kind::Int { min: 1, max: 50 },
+        Kind::Int {
+            min: 1,
+            max: 50,
+            by: 1,
+        },
         "2",
     ),
     key(
         "automation.max_retries",
         "Retries before reassigning",
         "Per work item, 0 to 10",
-        Kind::Int { min: 0, max: 10 },
+        Kind::Int {
+            min: 0,
+            max: 10,
+            by: 1,
+        },
         "2",
     ),
     key(
         "automation.max_qa_iterations",
         "QA cycles before blocking",
         "Test and fix rounds, 1 to 50",
-        Kind::Int { min: 1, max: 50 },
+        Kind::Int {
+            min: 1,
+            max: 50,
+            by: 1,
+        },
         "5",
     ),
     key(
         "automation.stall_minutes",
         "Minutes without progress",
         "Then the task counts as stalled, 1 to 1440",
-        Kind::Int { min: 1, max: 1440 },
+        Kind::Int {
+            min: 1,
+            max: 1440,
+            by: 1,
+        },
         "20",
     ),
 ];
 
-/// The keys section `at` lists, in row order; empty for the editors.
-pub(crate) fn keys(at: usize) -> Vec<Key> {
+/// Sessions: Resume.
+pub(crate) const RESUME: [Key; 3] = [
+    key(
+        "resume.on_start",
+        "Resume interrupted sessions at start",
+        "Only sessions that were working come back by themselves",
+        Kind::Bool,
+        "true",
+    ),
+    key(
+        "resume.max_parallel",
+        "Sessions resumed at once",
+        "Interrupted sessions resume in batches",
+        Kind::Int {
+            min: 1,
+            max: 10,
+            by: 1,
+        },
+        "3",
+    ),
+    key(
+        "resume.recap",
+        "Paste a recap when there is no resume token",
+        "Task, pinned notes, last status and unread messages",
+        Kind::Bool,
+        "true",
+    ),
+];
+
+/// Sessions: Terminal.
+pub(crate) const TERMINAL: [Key; 6] = [
+    key(
+        "terminal.font",
+        "Font",
+        "Used by every session pane",
+        Kind::Choice(&["SF Mono", "JetBrains Mono", "Berkeley Mono"]),
+        r#""SF Mono""#,
+    ),
+    key(
+        "terminal.font_size",
+        "Font size",
+        "Points",
+        Kind::Int {
+            min: 10,
+            max: 18,
+            by: 1,
+        },
+        "12",
+    ),
+    key(
+        "terminal.scrollback",
+        "Scrollback",
+        "Lines kept per session",
+        Kind::Int {
+            min: 1000,
+            max: 100_000,
+            by: 1000,
+        },
+        "10000",
+    ),
+    key(
+        "terminal.cursor",
+        "Cursor",
+        "Its shape",
+        Kind::Choice(&["block", "bar", "underline"]),
+        r#""block""#,
+    ),
+    key(
+        "terminal.copy_on_select",
+        "Copy on select",
+        "Selected text goes to the clipboard",
+        Kind::Bool,
+        "true",
+    ),
+    key(
+        "terminal.bell",
+        "Bell",
+        "What a bell in a session does",
+        Kind::Choice(&["off", "visual", "sound"]),
+        r#""visual""#,
+    ),
+];
+
+/// Sessions: Health and messages.
+pub(crate) const HEALTH: [Key; 4] = [
+    key(
+        "session.heartbeat_seconds",
+        "Heartbeat every",
+        "Seconds, while a session is alive",
+        Kind::Int {
+            min: 1,
+            max: 30,
+            by: 1,
+        },
+        "5",
+    ),
+    key(
+        "session.failed_after_seconds",
+        "Failed after silence of",
+        "Seconds with no heartbeat and no process",
+        Kind::Int {
+            min: 10,
+            max: 300,
+            by: 10,
+        },
+        "30",
+    ),
+    key(
+        "delivery.max_attempts",
+        "Delivery attempts",
+        "Then a message is marked failed",
+        Kind::Int {
+            min: 1,
+            max: 10,
+            by: 1,
+        },
+        "3",
+    ),
+    key(
+        "delivery.expire_minutes",
+        "Queued messages expire after",
+        "Minutes",
+        Kind::Int {
+            min: 5,
+            max: 1440,
+            by: 5,
+        },
+        "60",
+    ),
+];
+
+/// Watch: Watch mode.
+pub(crate) const WATCH_MODE: [Key; 5] = [
+    key(
+        "watch.default_view",
+        "Default view",
+        "Minimal shows prompts, replies and summaries",
+        Kind::Choice(&["minimal", "everything"]),
+        r#""minimal""#,
+    ),
+    key(
+        "watch.tabs_position",
+        "Session tabs",
+        "Where the tabs sit",
+        Kind::Choice(&["top", "bottom"]),
+        r#""top""#,
+    ),
+    key(
+        "watch.follow_live",
+        "Follow live sessions",
+        "F pauses",
+        Kind::Bool,
+        "true",
+    ),
+    key(
+        "watch.fold_lines",
+        "Fold tool output longer than",
+        "Lines",
+        Kind::Int {
+            min: 4,
+            max: 80,
+            by: 2,
+        },
+        "12",
+    ),
+    key(
+        "watch.dim_thinking",
+        "Dim thinking",
+        "Thinking shows fainter than replies",
+        Kind::Bool,
+        "true",
+    ),
+];
+
+/// Watch: Transcripts.
+pub(crate) const TRANSCRIPTS: [Key; 2] = [
+    key(
+        "transcript.retention_days",
+        "Keep bodies of archived tasks",
+        "Days. 0 keeps them. Summaries always stay",
+        Kind::Int {
+            min: 0,
+            max: 365,
+            by: 30,
+        },
+        "0",
+    ),
+    key(
+        "transcript.search",
+        "Full-text search",
+        "Indexes summaries and bodies",
+        Kind::Bool,
+        "true",
+    ),
+];
+
+/// A section's titled groups of setting rows: title, the hint beside it, the rows.
+pub(crate) fn groups(at: usize) -> Vec<(&'static str, &'static str, &'static [Key])> {
     match at {
-        0 => APPEARANCE.iter().chain(APP.iter()).copied().collect(),
-        1 => POLICY.iter().chain(LIMITS.iter()).copied().collect(),
+        GENERAL => vec![("Appearance", "", &APPEARANCE), ("App", "", &APP)],
+        AUTOMATION => vec![
+            ("Policy", "space flips", &POLICY),
+            ("Limits", "− + change", &LIMITS),
+        ],
+        SESSIONS => vec![
+            ("Resume", "", &RESUME),
+            ("Terminal", "", &TERMINAL),
+            ("Health and messages", "", &HEALTH),
+        ],
+        WATCH => vec![
+            ("Watch mode", "", &WATCH_MODE),
+            ("Transcripts", "", &TRANSCRIPTS),
+        ],
         _ => Vec::new(),
     }
+}
+
+/// The keys section `at` lists, in row order; empty for the editors.
+pub(crate) fn keys(at: usize) -> Vec<Key> {
+    groups(at)
+        .into_iter()
+        .flat_map(|(_, _, k)| k.iter().copied())
+        .collect()
 }
 
 /// Where a setting is written: everywhere, or one project.
@@ -282,11 +566,11 @@ pub(crate) fn set(key: &str, scope: &Scope, value: Value) -> SetupCall {
 
 /// A number moved by `delta`, kept inside the key's limits; `None` when nothing changes.
 pub(crate) fn step(value: &Value, kind: Kind, delta: i64) -> Option<Value> {
-    let Kind::Int { min, max } = kind else {
+    let Kind::Int { min, max, by } = kind else {
         return None;
     };
     let now = value.as_i64().unwrap_or(min);
-    let to = now.saturating_add(delta).clamp(min, max);
+    let to = now.saturating_add(delta.saturating_mul(by)).clamp(min, max);
     (to != now).then(|| json!(to))
 }
 
@@ -505,6 +789,26 @@ pub(crate) enum Field {
     Done,
     /// Template body.
     Body,
+    /// CLI launch command.
+    Launch,
+    /// CLI resume command.
+    Resume,
+    /// CLI resume strategy: flag, capture or none.
+    Strategy,
+    /// The pattern that reads a resume token from the screen.
+    ResumePattern,
+    /// The pattern that shows the CLI is idle.
+    Idle,
+    /// The pattern of a permission prompt.
+    Permission,
+    /// The pattern that shows a cleared conversation.
+    Clear,
+    /// The keys that interrupt the CLI.
+    Interrupt,
+    /// Where the transcript file is.
+    Locator,
+    /// The transcript format.
+    Format,
 }
 
 impl Field {
@@ -521,6 +825,16 @@ impl Field {
             Self::CodeChanges => "Code changes",
             Self::Done => "Done when",
             Self::Body => "Body",
+            Self::Launch => "Launch",
+            Self::Resume => "Resume",
+            Self::Strategy => "Strategy",
+            Self::ResumePattern => "Resume pattern",
+            Self::Idle => "Idle",
+            Self::Permission => "Permission",
+            Self::Clear => "Clear",
+            Self::Interrupt => "Interrupt",
+            Self::Locator => "Transcript",
+            Self::Format => "Format",
         }
     }
 
@@ -535,13 +849,24 @@ impl Field {
             Self::Checks => "None yet, e.g. test, review",
             Self::Done => "None yet, e.g. - [ ] Tests pass",
             Self::Body => "You are {{agent.name}} on {{task.key}}.",
-            Self::Approval | Self::CodeChanges => "",
+            Self::Launch => "claude --model {model} {args}",
+            Self::Resume => "claude --resume {resume_token}",
+            Self::ResumePattern => "None, e.g. session id: (\\S+)",
+            Self::Idle => "a regex, e.g. ^> $",
+            Self::Permission => "None, e.g. Allow .*\\?",
+            Self::Clear => "None, e.g. ^/clear",
+            Self::Interrupt => "None, e.g. escape",
+            Self::Locator => "None, e.g. ~/.claude/projects/{cwd_slug}/{resume_token}.jsonl",
+            Self::Approval | Self::CodeChanges | Self::Strategy | Self::Format => "",
         }
     }
 
     /// Picked from a few options.
     pub(crate) fn choice(self) -> bool {
-        matches!(self, Self::Approval | Self::CodeChanges)
+        matches!(
+            self,
+            Self::Approval | Self::CodeChanges | Self::Strategy | Self::Format
+        )
     }
 
     /// Takes several lines.
@@ -551,7 +876,21 @@ impl Field {
 
     /// Set in a monospaced font.
     pub(crate) fn mono(self) -> bool {
-        matches!(self, Self::Code | Self::Order | Self::Checks | Self::Body)
+        matches!(
+            self,
+            Self::Code
+                | Self::Order
+                | Self::Checks
+                | Self::Body
+                | Self::Launch
+                | Self::Resume
+                | Self::ResumePattern
+                | Self::Idle
+                | Self::Permission
+                | Self::Clear
+                | Self::Interrupt
+                | Self::Locator
+        )
     }
 
     /// The options of a choice field.
@@ -559,6 +898,8 @@ impl Field {
         match self {
             Self::Approval => &["policy", "always", "never"],
             Self::CodeChanges => &["yes", "no"],
+            Self::Strategy => &STRATEGIES,
+            Self::Format => &FORMATS,
             _ => &[],
         }
     }
@@ -581,6 +922,13 @@ pub(crate) enum FormKind {
     },
     /// Editing a template.
     EditTemplate {
+        /// Its id.
+        id: String,
+    },
+    /// A new agent CLI.
+    NewAdapter,
+    /// Editing an agent CLI.
+    EditAdapter {
         /// Its id.
         id: String,
     },
@@ -707,6 +1055,8 @@ impl Form {
             FormKind::EditMode { .. } => "Edit work mode",
             FormKind::NewTemplate { .. } => "New template",
             FormKind::EditTemplate { .. } => "Edit template",
+            FormKind::NewAdapter => "New agent CLI",
+            FormKind::EditAdapter { .. } => "Edit agent CLI",
         }
     }
 
@@ -803,6 +1153,7 @@ impl Form {
             return Err(bad(Field::Name, "give it a name"));
         }
         match &self.kind {
+            FormKind::NewAdapter | FormKind::EditAdapter { .. } => self.adapter_call(),
             FormKind::NewTemplate { kind } => {
                 let mut f = Map::new();
                 f.insert("kind".into(), json!(kind));
@@ -862,17 +1213,7 @@ impl Form {
                         fields: f,
                     })),
                     _ => {
-                        let code = self.get(Field::Code).trim();
-                        let ok = code.chars().next().is_some_and(|c| c.is_ascii_lowercase())
-                            && code
-                                .chars()
-                                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
-                        if !ok {
-                            return Err(bad(
-                                Field::Code,
-                                "lower-case letters, digits and _, starting with a letter",
-                            ));
-                        }
+                        let code = self.code()?;
                         f.insert("code".into(), json!(code));
                         Ok(SetupCall::CreateWorkMode(CreateParams { fields: f }))
                     }
@@ -880,6 +1221,322 @@ impl Form {
             }
         }
     }
+}
+
+impl Form {
+    /// The new row's code, checked.
+    fn code(&self) -> Result<&str, Invalid> {
+        let code = self.get(Field::Code).trim();
+        let ok = code.chars().next().is_some_and(|c| c.is_ascii_lowercase())
+            && code
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+        if ok {
+            Ok(code)
+        } else {
+            Err(Invalid {
+                field: Field::Code,
+                message: "lower-case letters, digits and _, starting with a letter".into(),
+            })
+        }
+    }
+
+    /// A new agent CLI, starting from `from` when duplicating.
+    pub(crate) fn new_adapter(from: Option<&Adapter>) -> Self {
+        let base = from.cloned().unwrap_or(Adapter {
+            strategy: "none".into(),
+            format: "pty_only".into(),
+            ..Adapter::default()
+        });
+        let (name, code) = match from {
+            Some(a) => (format!("{} copy", a.name), format!("{}_copy", a.code)),
+            None => (String::new(), String::new()),
+        };
+        Self::new(
+            FormKind::NewAdapter,
+            vec![
+                (Field::Name, name),
+                (Field::Code, code),
+                (Field::Launch, base.launch),
+                (Field::Resume, base.resume),
+                (Field::Strategy, base.strategy),
+                (Field::ResumePattern, base.resume_pattern),
+                (Field::Idle, base.idle),
+                (Field::Permission, base.permission),
+                (Field::Clear, base.clear),
+                (Field::Interrupt, base.interrupt),
+                (Field::Locator, base.locator),
+                (Field::Format, base.format),
+            ],
+        )
+    }
+
+    /// Editing agent CLI `a`.
+    pub(crate) fn edit_adapter(a: &Adapter) -> Self {
+        let mut f = Self::new_adapter(Some(a));
+        f.kind = FormKind::EditAdapter { id: a.id.clone() };
+        f.fields.retain(|(field, _)| *field != Field::Code);
+        f.set(Field::Name, a.name.clone());
+        f
+    }
+
+    /// `cli_adapter.create` or `.update`; empty optional fields are cleared.
+    fn adapter_call(&self) -> Result<SetupCall, Invalid> {
+        let bad = |field, message: &str| Invalid {
+            field,
+            message: message.to_owned(),
+        };
+        if self.get(Field::Launch).trim().is_empty() {
+            return Err(bad(Field::Launch, "give the command that starts it"));
+        }
+        if self.get(Field::Idle).trim().is_empty() {
+            return Err(bad(Field::Idle, "give the pattern that shows it's idle"));
+        }
+        if self.get(Field::Strategy) == "capture"
+            && self.get(Field::ResumePattern).trim().is_empty()
+        {
+            return Err(bad(
+                Field::ResumePattern,
+                "capture reads the token with this pattern",
+            ));
+        }
+        let mut f = Map::new();
+        f.insert("name".into(), json!(self.get(Field::Name).trim()));
+        for (field, column) in ADAPTER_COLUMNS {
+            let v = self.get(field).trim();
+            let required = matches!(
+                field,
+                Field::Launch | Field::Idle | Field::Strategy | Field::Format
+            );
+            f.insert(
+                column.into(),
+                if v.is_empty() && !required {
+                    Value::Null
+                } else {
+                    json!(v)
+                },
+            );
+        }
+        match &self.kind {
+            FormKind::EditAdapter { id } => Ok(SetupCall::UpdateAdapter(UpdateParams {
+                id: id.clone(),
+                fields: f,
+            })),
+            _ => {
+                f.insert("code".into(), json!(self.code()?));
+                Ok(SetupCall::CreateAdapter(CreateParams { fields: f }))
+            }
+        }
+    }
+}
+
+/// Resume strategies, as takod's schema lists them.
+pub(crate) const STRATEGIES: [&str; 3] = ["flag", "capture", "none"];
+
+/// Transcript formats, as takod's schema lists them.
+pub(crate) const FORMATS: [&str; 4] = ["claude_jsonl", "codex_jsonl", "gemini_json", "pty_only"];
+
+/// The CLI form's fields and their columns, after the name.
+const ADAPTER_COLUMNS: [(Field, &str); 10] = [
+    (Field::Launch, "launch_cmd"),
+    (Field::Resume, "resume_cmd"),
+    (Field::Strategy, "resume_strategy"),
+    (Field::ResumePattern, "resume_pattern"),
+    (Field::Idle, "idle_pattern"),
+    (Field::Permission, "permission_pattern"),
+    (Field::Clear, "clear_pattern"),
+    (Field::Interrupt, "interrupt_keys"),
+    (Field::Locator, "transcript_locator"),
+    (Field::Format, "transcript_format"),
+];
+
+/// An agent CLI row as the editor shows it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Adapter {
+    /// Its id.
+    pub(crate) id: String,
+    /// Its code (`claude`).
+    pub(crate) code: String,
+    /// Its display name.
+    pub(crate) name: String,
+    /// The launch command.
+    pub(crate) launch: String,
+    /// The resume command.
+    pub(crate) resume: String,
+    /// flag, capture or none.
+    pub(crate) strategy: String,
+    /// Reads the resume token from the screen.
+    pub(crate) resume_pattern: String,
+    /// Shows the CLI is idle.
+    pub(crate) idle: String,
+    /// A permission prompt.
+    pub(crate) permission: String,
+    /// A cleared conversation.
+    pub(crate) clear: String,
+    /// Keys that interrupt.
+    pub(crate) interrupt: String,
+    /// Where the transcript is.
+    pub(crate) locator: String,
+    /// The transcript format.
+    pub(crate) format: String,
+}
+
+impl Adapter {
+    /// The value shown for `field`.
+    pub(crate) fn get(&self, field: Field) -> &str {
+        match field {
+            Field::Name => &self.name,
+            Field::Code => &self.code,
+            Field::Launch => &self.launch,
+            Field::Resume => &self.resume,
+            Field::Strategy => &self.strategy,
+            Field::ResumePattern => &self.resume_pattern,
+            Field::Idle => &self.idle,
+            Field::Permission => &self.permission,
+            Field::Clear => &self.clear,
+            Field::Interrupt => &self.interrupt,
+            Field::Locator => &self.locator,
+            Field::Format => &self.format,
+            _ => "",
+        }
+    }
+}
+
+/// The CLI fields the detail shows, in order.
+pub(crate) const ADAPTER_FIELDS: [Field; 10] = [
+    Field::Launch,
+    Field::Resume,
+    Field::Strategy,
+    Field::ResumePattern,
+    Field::Idle,
+    Field::Permission,
+    Field::Clear,
+    Field::Interrupt,
+    Field::Locator,
+    Field::Format,
+];
+
+/// The agent CLIs, by name.
+pub(crate) fn adapters(setup: &Setup) -> Vec<Adapter> {
+    let mut out: Vec<Adapter> = setup
+        .cli_adapters
+        .iter()
+        .map(|a| Adapter {
+            id: text(a, "id").to_owned(),
+            code: text(a, "code").to_owned(),
+            name: text(a, "name").to_owned(),
+            launch: text(a, "launch_cmd").to_owned(),
+            resume: text(a, "resume_cmd").to_owned(),
+            strategy: text(a, "resume_strategy").to_owned(),
+            resume_pattern: text(a, "resume_pattern").to_owned(),
+            idle: text(a, "idle_pattern").to_owned(),
+            permission: text(a, "permission_pattern").to_owned(),
+            clear: text(a, "clear_pattern").to_owned(),
+            interrupt: text(a, "interrupt_keys").to_owned(),
+            locator: text(a, "transcript_locator").to_owned(),
+            format: text(a, "transcript_format").to_owned(),
+        })
+        .collect();
+    out.sort_by_key(|a| a.name.to_lowercase());
+    out
+}
+
+/// A keybinding row as the editor shows it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct KeyRow {
+    /// Its id.
+    pub(crate) id: String,
+    /// Where it applies.
+    pub(crate) context: String,
+    /// The keys as stored.
+    pub(crate) keys: String,
+    /// The command.
+    pub(crate) command: String,
+    /// The command's arguments as stored (JSON), if any.
+    pub(crate) args: Option<String>,
+    /// Shipped with Tako.
+    pub(crate) builtin: bool,
+    /// Turned off.
+    pub(crate) disabled: bool,
+}
+
+impl KeyRow {
+    /// The command with its arguments, as the table shows it.
+    pub(crate) fn command_label(&self) -> String {
+        let args: Vec<String> = match self.args.as_deref().map(serde_json::from_str::<Value>) {
+            Some(Ok(Value::Object(m))) => m
+                .values()
+                .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_owned))
+                .collect(),
+            Some(Ok(Value::Null) | Err(_)) | None => Vec::new(),
+            Some(Ok(v)) => vec![v.to_string()],
+        };
+        if args.is_empty() {
+            self.command.clone()
+        } else {
+            format!("{} {}", self.command, args.join(" "))
+        }
+    }
+}
+
+/// The keybinding rows a table shows: your own rows, then built-ins that no row of yours
+/// replaces (a rebound built-in is kept turned off), ordered by context then command.
+pub(crate) fn keybindings(setup: &Setup) -> Vec<KeyRow> {
+    let rows: Vec<KeyRow> = setup
+        .keybindings
+        .iter()
+        .map(|k| KeyRow {
+            id: text(k, "id").to_owned(),
+            context: text(k, "context").to_owned(),
+            keys: text(k, "keys").to_owned(),
+            command: text(k, "command").to_owned(),
+            args: k
+                .get("args_json")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            builtin: flag(k, "is_builtin").unwrap_or(false),
+            disabled: flag(k, "disabled").unwrap_or(false),
+        })
+        .collect();
+    let replaced = |b: &KeyRow| {
+        b.builtin
+            && b.disabled
+            && rows.iter().any(|u| {
+                !u.builtin && u.context == b.context && u.command == b.command && u.args == b.args
+            })
+    };
+    let mut out: Vec<KeyRow> = rows.iter().filter(|r| !replaced(r)).cloned().collect();
+    out.sort_by(|a, b| {
+        context_rank(&a.context)
+            .cmp(&context_rank(&b.context))
+            .then_with(|| a.command.cmp(&b.command))
+            .then_with(|| a.keys.cmp(&b.keys))
+    });
+    out
+}
+
+fn context_rank(c: &str) -> (usize, String) {
+    let at = KEY_CONTEXTS
+        .iter()
+        .position(|x| *x == c)
+        .unwrap_or(KEY_CONTEXTS.len());
+    (at, c.to_owned())
+}
+
+/// Contexts in the order the filter shows them; others follow by name.
+pub(crate) const KEY_CONTEXTS: [&str; 7] = [
+    "global",
+    "dashboard",
+    "task_list",
+    "task",
+    "approval",
+    "watch",
+    "terminal",
+];
+
+/// A global setting's value as stored, if set.
+pub(crate) fn global(setup: &Setup, key: &str) -> Option<Value> {
+    row_value(setup, key, "global", None)
 }
 
 fn yes_no(b: bool) -> String {
@@ -1085,5 +1742,50 @@ mod tests {
             duplicate_template(tpl),
             SetupCall::DuplicateTemplate(TemplateDuplicateParams { ref name, .. }) if name == "default-copy"
         ));
+    }
+
+    #[test]
+    fn rebound_builtins_hide_and_cli_forms_check_their_patterns() {
+        let s = Setup {
+            keybindings: vec![
+                json!({"id": "b", "context": "global", "keys": "cmd-1", "command": "nav.go",
+                       "args_json": "{}", "is_builtin": 1, "disabled": 1}),
+                json!({"id": "u", "context": "global", "keys": "cmd-9", "command": "nav.go",
+                       "args_json": "{}", "is_builtin": 0, "disabled": 0}),
+                json!({"id": "off", "context": "watch", "keys": "f", "command": "watch.follow",
+                       "is_builtin": 1, "disabled": 1}),
+            ],
+            ..Setup::default()
+        };
+        let ids: Vec<String> = keybindings(&s).into_iter().map(|k| k.id).collect();
+        assert_eq!(
+            ids,
+            ["u", "off"],
+            "a rebound built-in hides; a turned-off one shows"
+        );
+
+        let mut f = Form::new_adapter(None);
+        for (field, text) in [
+            (Field::Name, "Mine"),
+            (Field::Code, "mine"),
+            (Field::Launch, "mine {args}"),
+            (Field::Idle, "^> $"),
+        ] {
+            f.focus_on(field);
+            f.type_text(text);
+        }
+        f.focus_on(Field::Strategy);
+        f.step(false);
+        f.step(false);
+        assert_eq!(f.get(Field::Strategy), "capture");
+        assert_eq!(f.validate().unwrap_err().field, Field::ResumePattern);
+        f.focus_on(Field::ResumePattern);
+        f.type_text("id: (\\S+)");
+        let Ok(SetupCall::CreateAdapter(p)) = f.validate() else {
+            panic!("not cli_adapter.create");
+        };
+        assert_eq!(p.fields["code"], json!("mine"));
+        assert_eq!(p.fields["resume_strategy"], json!("capture"));
+        assert_eq!(p.fields["permission_pattern"], Value::Null);
     }
 }

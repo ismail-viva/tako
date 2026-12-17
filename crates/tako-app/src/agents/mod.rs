@@ -1488,7 +1488,7 @@ pub(crate) fn mono_pill(t: &Arc<Theme>, text: &str) -> AnyElement {
 pub(crate) fn stepper(
     t: &Arc<Theme>,
     label: &'static str,
-    ix: &'static str,
+    ix: impl Into<gpui::ElementId>,
     on: OnClick,
 ) -> AnyElement {
     let c = &t.c;

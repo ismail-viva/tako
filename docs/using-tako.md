@@ -224,8 +224,9 @@ a chip, a switch or a button does the same as its key.
 
 ## Settings
 
-Settings (Ctrl+, or Cmd+, on a Mac) has four sections on the left: General, Automation, Work
-modes and Prompt templates. Every change goes to `takod` straight away and applies at once:
+Settings (Ctrl+, or Cmd+, on a Mac) has ten sections on the left: General, Automation, Work
+modes, Prompt templates, Agent CLIs, Sessions and terminal, Watch and transcripts, Keybindings,
+Themes, and Data and daemon. Every change goes to `takod` straight away and applies at once:
 takod reads a setting each time it uses it, so there is nothing to save or restart.
 
 ![Settings: Automation](screenshots/settings.png)
@@ -250,9 +251,45 @@ side shows the body, the variables it uses and a preview filled with sample valu
 form the preview follows as you type, and an unknown variable is named before you save. Making a
 template active sets `template.<kind>`, and the next agent launch uses it.
 
+![Settings: Agent CLIs](screenshots/settings-clis.png)
+
+Agent CLIs lists the coding agents Tako can drive. The right side shows the chosen CLI's launch
+and resume commands, how it finds the resume token, and the patterns Tako reads from its
+terminal (idle, permission prompt, cleared conversation), with where its transcript lives and
+its format. Edit, duplicate and add CLIs in a form; built-ins can be reset. Test launch (t) runs
+the launch command's program with `--version`, without a shell, and shows what it answered or
+that it isn't on your PATH.
+
+Sessions and terminal holds how interrupted sessions resume, the terminal's font, size,
+scrollback, cursor, copy on select and bell, and when a session counts as failed and how long
+messages wait for delivery. Watch and transcripts holds Watch mode's defaults (view, tab bar,
+following, folded lines, dimmed thinking) and how long transcripts are kept.
+
+![Settings: Keybindings](screenshots/settings-keybindings.png)
+
+Keybindings shows every row of the key table. Switch between the Vim and Mac standard presets
+with p, and filter by context with f or the chips. Change (Enter) records the next keys you
+press; Esc cancels. If the keys already run another command in the same context, takod refuses
+them and says which. x turns a row off, and Shift+R puts a changed row back to what Tako ships.
+
+![Settings: Themes, in Tako Light](screenshots/settings-themes.png)
+
+Themes shows a small preview of each theme. Click one, or move with the arrows and press Enter,
+to use it; with Follow system appearance on (s), a light theme becomes the light-mode theme and a
+dark one the dark-mode theme.
+
+![Settings: Data and daemon](screenshots/settings-data.png)
+
+Data and daemon shows the daemon (version, PID, socket, database and its size, recent starts),
+its event readers and how far behind each is, and every table Tako stores with its row count.
+Back up now (b) writes a copy of the whole database to the backups folder next to it. Restore
+(Enter, pressed twice) puts the chosen backup back, keeping a copy of what it replaces; takod
+refuses while sessions are running. Export settings (x) writes `tako.toml` next to the database,
+the same file `tako config export` makes. Restart daemon (Shift+R) stops takod and starts it again.
+
 | Key | Does |
 | --- | --- |
-| 1 to 4 | Pick a section |
+| 1 to 9, 0 | Pick a section |
 | j, k | Move between rows, modes or templates |
 | space | Flip a switch, or move a theme on |
 | -, + | Lower or raise a number, inside its range |
@@ -262,9 +299,14 @@ template active sets `template.<kind>`, and the next agent launch uses it.
 | d | Duplicate it |
 | Shift+R | Reset a built-in to what Tako ships |
 | a | Make the chosen template active for its kind |
+| t | On Agent CLIs, test launch the chosen CLI |
+| Enter, x, f, p | On Keybindings: change keys, turn a row off, filter, switch preset |
+| Enter, s | On Themes: use the theme, follow the system |
+| b, Enter, x, Shift+R | On Data and daemon: back up, restore, export, restart takod |
 
 In a form, Tab moves between fields, ← and → pick an option, Shift+Enter starts a new line in a
-long field, Enter saves and Esc closes. Work item and check lists are comma separated.
+long field, Enter saves and Esc closes. Work item and check lists are comma separated; empty CLI
+fields are left out.
 
 ## Command palette
 

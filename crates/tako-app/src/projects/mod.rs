@@ -113,6 +113,7 @@ impl TakoApp {
 
     /// takod's answer to a change: closes the form with a toast, or shows why it was refused.
     pub(crate) fn setup_done(&mut self, result: Result<String, String>, cx: &mut Context<Self>) {
+        self.settings_refresh_daemon();
         if self.agents_done(&result, cx) || self.settings_done(&result, cx) {
             return;
         }
