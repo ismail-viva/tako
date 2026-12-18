@@ -219,6 +219,73 @@ impl Selection {
         }
         out.join("\n")
     }
+
+    /// The word around `at`: a run of characters that aren't blanks or brackets, quotes and
+    /// separators (a double click). None on a blank.
+    #[must_use]
+    pub(crate) fn word(term: &Term, at: Pos) -> Option<Self> {
+        let cols = columns(term.row(at.row)?);
+        let i = cols.iter().rposition(|(c, _)| *c <= at.col)?;
+        let in_word = |ch: char| !ch.is_whitespace() && !"()[]{}<>'\"`,;|".contains(ch);
+        if !in_word(cols[i].1) {
+            return None;
+        }
+        let mut a = i;
+        while a > 0 && in_word(cols[a - 1].1) {
+            a -= 1;
+        }
+        let mut b = i;
+        while b + 1 < cols.len() && in_word(cols[b + 1].1) {
+            b += 1;
+        }
+        Some(Self {
+            anchor: Pos {
+                row: at.row,
+                col: cols[a].0,
+            },
+            head: Pos {
+                row: at.row,
+                col: cols[b].0,
+            },
+        })
+    }
+
+    /// The whole line at `at` (a triple click).
+    #[must_use]
+    pub(crate) fn line(term: &Term, at: Pos) -> Option<Self> {
+        let cols = columns(term.row(at.row)?);
+        let end = cols
+            .iter()
+            .rev()
+            .find(|(_, ch)| !ch.is_whitespace())
+            .map(|(c, _)| *c)?;
+        Some(Self {
+            anchor: Pos {
+                row: at.row,
+                col: 0,
+            },
+            head: Pos {
+                row: at.row,
+                col: end,
+            },
+        })
+    }
+
+    /// Everything, scrollback included (Select All).
+    #[must_use]
+    pub(crate) fn all(term: &Term) -> Option<Self> {
+        let last = (0..term.total()).rev().find(|&r| {
+            term.row(r)
+                .is_some_and(|l| columns(l).iter().any(|(_, ch)| !ch.is_whitespace()))
+        })?;
+        Some(Self {
+            anchor: Pos::default(),
+            head: Pos {
+                row: last,
+                col: usize::from(u16::MAX),
+            },
+        })
+    }
 }
 
 /// A search hit.
@@ -383,18 +450,6 @@ pub(crate) fn is_text(ks: &Keystroke) -> bool {
             .key_char
             .as_deref()
             .is_some_and(|c| !c.is_empty() && !c.chars().any(char::is_control))
-}
-
-/// Text to paste: bracketed when the program asked for it.
-#[must_use]
-pub(crate) fn paste_text(text: &str, bracketed: bool) -> String {
-    let clean = text.replace("\r\n", "\r").replace('\n', "\r");
-    if bracketed {
-        // A pasted end marker would end the paste early.
-        format!("\x1b[200~{}\x1b[201~", clean.replace("\x1b[201~", ""))
-    } else {
-        clean
-    }
 }
 
 fn rgb(r: u8, g: u8, b: u8) -> Hsla {
@@ -598,6 +653,28 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn double_and_triple_clicks_pick_a_word_and_a_line() {
+        let t = Term::new(screen(&["  cd (~/code/tako) now  ", ""], &["above"]));
+        let text = |s: Option<Selection>| s.map(|s| s.text(&t));
+        let at = |col| Pos { row: 1, col };
+        assert_eq!(
+            text(Selection::word(&t, at(9))).as_deref(),
+            Some("~/code/tako")
+        );
+        assert_eq!(text(Selection::word(&t, at(3))).as_deref(), Some("cd"));
+        assert_eq!(Selection::word(&t, at(0)), None, "a blank picks nothing");
+        assert_eq!(
+            text(Selection::line(&t, at(30))).as_deref(),
+            Some("  cd (~/code/tako) now")
+        );
+        assert_eq!(Selection::line(&t, Pos { row: 2, col: 0 }), None);
+        assert_eq!(
+            text(Selection::all(&t)).as_deref(),
+            Some("above\n  cd (~/code/tako) now")
+        );
+    }
+
+    #[test]
     fn search_finds_every_hit_ignoring_case() {
         let t = Term::new(screen(&["Error: one error", "fine"], &["ERROR before"]));
         let hits = search(&t, "error");
@@ -645,12 +722,6 @@ pub(crate) mod tests {
         assert_eq!(encode(&a).as_deref(), Some("\x1ba"));
         assert!(!is_text(&a));
         assert!(!is_text(&key("enter")));
-    }
-
-    #[test]
-    fn pastes_use_carriage_returns_and_brackets_when_asked() {
-        assert_eq!(paste_text("a\nb\r\nc", false), "a\rb\rc");
-        assert_eq!(paste_text("x\x1b[201~y", true), "\x1b[200~xy\x1b[201~");
     }
 
     #[test]

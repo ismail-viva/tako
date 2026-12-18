@@ -401,8 +401,12 @@ fn switching_the_keybinding_preset() {
     assert_eq!(setting(c, seed::KEY_PRESET_SETTING), "mac");
     let keys = all::<Keybinding>(c);
     assert!(keys.iter().any(|k| k.data == mine));
-    assert!(keys.iter().any(|k| k.data.keys == "cmd-n"));
+    assert!(keys.iter().any(|k| k.data.keys == "cmd-/"));
     assert!(!keys.iter().any(|k| k.data.keys == "<leader> n"));
+    assert!(
+        keys.iter().any(|k| k.data.keys == "cmd-n"),
+        "new task is shared"
+    );
     assert!(
         keys.iter().any(|k| k.data.keys == "cmd-k"),
         "shared bindings stay"
@@ -410,7 +414,7 @@ fn switching_the_keybinding_preset() {
     assert_eq!(seed::seed_builtins(c).unwrap(), 0);
 
     seed::apply_keybinding_preset(c, "vim").unwrap();
-    assert!(!all::<Keybinding>(c).iter().any(|k| k.data.keys == "cmd-n"));
+    assert!(!all::<Keybinding>(c).iter().any(|k| k.data.keys == "cmd-/"));
     assert!(matches!(
         seed::apply_keybinding_preset(c, "emacs"),
         Err(DbError::NotBuiltin { .. })

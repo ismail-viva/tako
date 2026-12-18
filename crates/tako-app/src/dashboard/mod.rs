@@ -136,7 +136,10 @@ impl TakoApp {
             } else {
                 (
                     "No tasks yet",
-                    "Add one with `tako task create`, or ⌘N once the new task sheet is built.",
+                    crate::shell::actions::key(
+                        "Add one with ⌘N or `tako task create`.",
+                        "Add one with Ctrl+N or `tako task create`.",
+                    ),
                 )
             };
             list = list.child(StateView::empty(&t, head, body));

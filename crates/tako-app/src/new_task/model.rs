@@ -395,6 +395,32 @@ fn is_task_key(key: &str) -> bool {
         && no.chars().all(|c| c.is_ascii_digit())
 }
 
+impl crate::keys::TextForm for NewTaskForm {
+    fn type_text(&mut self, text: &str) {
+        NewTaskForm::type_text(self, text);
+    }
+
+    fn field_text(&self) -> Option<String> {
+        match self.focus {
+            Field::Goal => Some(self.goal.clone()),
+            Field::DependsOn => Some(self.depends_on.clone()),
+            _ => None,
+        }
+    }
+
+    fn clear_field(&mut self) {
+        match self.focus {
+            Field::Goal => self.goal.clear(),
+            Field::DependsOn => self.depends_on.clear(),
+            _ => {}
+        }
+    }
+
+    fn multiline(&self) -> bool {
+        self.focus == Field::Goal
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]

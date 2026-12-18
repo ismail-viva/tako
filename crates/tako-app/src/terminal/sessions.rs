@@ -94,6 +94,8 @@ pub(crate) struct Sessions {
     pub(crate) file: Option<PathBuf>,
     /// The strip's scroll, kept on the selected card.
     pub(crate) strip: gpui::ScrollHandle,
+    /// The focused pane's right-click menu, where it opened (window coordinates).
+    pub(crate) menu: Option<gpui::Point<gpui::Pixels>>,
 }
 
 impl Sessions {

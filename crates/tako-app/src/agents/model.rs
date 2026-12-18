@@ -850,5 +850,30 @@ fn default_perms(role: &str) -> Map<String, Value> {
     m
 }
 
+impl crate::keys::TextForm for Form {
+    fn type_text(&mut self, text: &str) {
+        Form::type_text(self, text);
+    }
+
+    fn field_text(&self) -> Option<String> {
+        self.fields
+            .get(self.focus)
+            .filter(|_| !self.focused().choice())
+            .map(|f| f.1.clone())
+    }
+
+    fn clear_field(&mut self) {
+        if !self.focused().choice()
+            && let Some(f) = self.fields.get_mut(self.focus)
+        {
+            f.1.clear();
+        }
+    }
+
+    fn multiline(&self) -> bool {
+        matches!(self.kind, FormKind::Rules { .. })
+    }
+}
+
 #[cfg(test)]
 mod tests;

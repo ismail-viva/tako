@@ -226,6 +226,17 @@ impl TakoApp {
 
     /// A keystroke while typing a filter; true when it was used.
     pub(crate) fn tasks_filter_key(&mut self, ks: &Keystroke, cx: &mut Context<Self>) -> bool {
+        if crate::keys::clip_key(ks) == Some(crate::keys::Clip::Paste) {
+            if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
+                self.tasks
+                    .filters
+                    .query
+                    .push_str(&crate::keys::paste_text(&text, false));
+                self.reset_selection();
+                cx.notify();
+            }
+            return true;
+        }
         let Some(key) = crate::keys::plain_key(ks) else {
             return false;
         };
@@ -364,7 +375,10 @@ impl TakoApp {
         let selected = self.tasks_selected(&m).map(|c| c.id);
         let body = if m.shown == 0 {
             let (head, text) = if self.tasks.filters == Filters::default() {
-                ("No tasks yet", "Press ⌘N to add one.")
+                (
+                    "No tasks yet",
+                    crate::shell::actions::key("Press ⌘N to add one.", "Press Ctrl+N to add one."),
+                )
             } else {
                 (
                     "No task matches",

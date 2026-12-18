@@ -18,9 +18,9 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Bounds, ClipboardItem, Context, ElementInputHandler, EntityInputHandler, Font,
     FontWeight, Hsla, InteractiveElement as _, IntoElement, Keystroke, MouseButton, MouseDownEvent,
-    MouseMoveEvent, ParentElement as _, Pixels, Point, ScrollEvent, SharedString,
+    MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, ScrollEvent, SharedString,
     StrikethroughStyle, Styled as _, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window,
-    canvas, div, fill, point, px, size,
+    anchored, canvas, deferred, div, fill, point, px, size,
 };
 use tako_pty::{Line, Screen, Update as GridUpdate};
 
@@ -28,6 +28,7 @@ use self::model::{Hit, Pos, Selection, Term, flags};
 use crate::app::TakoApp;
 use crate::components::badge::Kbd;
 use crate::components::hsla;
+use crate::components::menu::{Menu, MenuItem};
 use crate::connection::Request;
 use crate::shell::nav::Destination;
 use crate::theme::Terminal as Palette;
@@ -314,6 +315,15 @@ impl TermPane {
     }
 }
 
+/// What the pane's right-click menu does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MenuAct {
+    Copy,
+    Paste,
+    SelectAll,
+    Clear,
+}
+
 impl TakoApp {
     pub(crate) fn term_send(&self, request: TermRequest) {
         if let Some(c) = &self.control {
@@ -525,6 +535,31 @@ impl TakoApp {
             return;
         };
         cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.toast("Copied".into(), cx);
+    }
+
+    /// Selects everything in the focused pane, scrollback included.
+    pub(crate) fn term_select_all(&mut self, cx: &mut Context<Self>) {
+        if let Some(p) = self.sessions.cur_mut() {
+            p.selection = p.term.as_ref().and_then(Selection::all);
+            cx.notify();
+        }
+    }
+
+    /// Runs a pick from the pane's right-click menu.
+    fn term_menu_pick(&mut self, act: MenuAct, cx: &mut Context<Self>) {
+        self.sessions.menu = None;
+        match act {
+            MenuAct::Copy => self.term_copy(cx),
+            MenuAct::Paste => self.term_paste(cx),
+            MenuAct::SelectAll => self.term_select_all(cx),
+            MenuAct::Clear => {
+                if let Some(p) = self.sessions.cur_mut() {
+                    p.selection = None;
+                }
+            }
+        }
+        cx.notify();
     }
 
     /// Pastes the clipboard into the session (attach mode).
@@ -547,12 +582,8 @@ impl TakoApp {
         };
         p.scroll = 0;
         p.selection = None;
-        let bracketed = p.term.as_ref().is_some_and(|t| t.bracketed_paste);
-        let text = if paste {
-            model::paste_text(text, bracketed)
-        } else {
-            text.to_owned()
-        };
+        // takod brackets a paste itself when the program asked for it.
+        let text = text.to_owned();
         let session = p.session.clone();
         self.term_send(TermRequest::Input {
             session,
@@ -636,6 +667,11 @@ impl TakoApp {
         let key = ks.key.as_str();
         let copy = (m.platform && key == "c") || (m.control && m.shift && key == "c");
         let paste = (m.platform && key == "v") || (m.control && m.shift && key == "v");
+        let select_all = (m.platform && key == "a") || (m.control && m.shift && key == "a");
+        if select_all {
+            self.term_select_all(cx);
+            return true;
+        }
         if copy && self.sessions.cur().is_some_and(|p| p.selection.is_some()) {
             self.term_copy(cx);
             return true;
@@ -680,6 +716,51 @@ impl TakoApp {
         }
     }
 
+    /// The pane's right-click menu at `at`: Copy, Paste, Select All, Clear Selection.
+    fn term_menu(&self, at: Point<Pixels>, p: &TermPane, cx: &mut Context<Self>) -> AnyElement {
+        let (copy, paste, all) = if cfg!(target_os = "macos") {
+            ("⌘C", "⌘V", "⌘A")
+        } else {
+            ("Ctrl+Shift+C", "Ctrl+Shift+V", "Ctrl+Shift+A")
+        };
+        let selected = p.selection.is_some_and(|s| s.anchor != s.head);
+        let mut acts: Vec<(MenuItem, MenuAct)> = Vec::new();
+        if selected {
+            acts.push((MenuItem::with_shortcut("Copy", copy), MenuAct::Copy));
+        }
+        if p.typing() {
+            acts.push((MenuItem::with_shortcut("Paste", paste), MenuAct::Paste));
+        }
+        acts.push((
+            MenuItem::with_shortcut("Select All", all),
+            MenuAct::SelectAll,
+        ));
+        if selected {
+            acts.push((MenuItem::action("Clear Selection"), MenuAct::Clear));
+        }
+        let (items, acts): (Vec<_>, Vec<_>) = acts.into_iter().unzip();
+        let this = cx.entity().downgrade();
+        let menu = Menu::new(&self.theme, items).on_pick(move |i, _, cx| {
+            if let Some(act) = acts.get(i).copied() {
+                let _gone = this.update(cx, |app, cx| app.term_menu_pick(act, cx));
+            }
+        });
+        deferred(
+            anchored().position(at).snap_to_window().child(
+                div()
+                    .id("terminal-menu")
+                    .occlude()
+                    .on_mouse_down_out(cx.listener(|app, _, _, cx| {
+                        app.sessions.menu = None;
+                        cx.notify();
+                    }))
+                    .child(menu),
+            ),
+        )
+        .with_priority(1)
+        .into_any_element()
+    }
+
     fn term_pos(&self, at: Point<Pixels>) -> Option<Pos> {
         let p = self.sessions.cur()?;
         let g = p.geom.get();
@@ -712,10 +793,23 @@ impl TakoApp {
             cx.open_url(&url);
             return;
         }
-        p.selection = Some(Selection {
-            anchor: pos,
-            head: pos,
-        });
+        let picked = match (e.click_count, p.term.as_ref()) {
+            (2, Some(t)) => Selection::word(t, pos),
+            (n, Some(t)) if n >= 3 => Selection::line(t, pos),
+            _ => None,
+        };
+        self.sessions.menu = None;
+        if let Some(sel) = picked {
+            if let Some(p) = self.sessions.cur_mut() {
+                p.selection = Some(sel);
+            }
+            self.term_copy(cx);
+        } else if let Some(p) = self.sessions.cur_mut() {
+            p.selection = Some(Selection {
+                anchor: pos,
+                head: pos,
+            });
+        }
         cx.notify();
     }
 
@@ -734,7 +828,11 @@ impl TakoApp {
         }
     }
 
-    fn term_mouse_up(&mut self, cx: &mut Context<Self>) {
+    fn term_mouse_up(&mut self, clicks: usize, cx: &mut Context<Self>) {
+        if clicks > 1 {
+            // A double or triple click already selected and copied.
+            return;
+        }
         let selected = self
             .sessions
             .cur()
@@ -781,7 +879,10 @@ impl TakoApp {
                     crate::components::feedback::StateView::empty(
                         &t,
                         "No pane open",
-                        "Pick a session above and press Enter, or open one from ⌘K.",
+                        crate::shell::actions::key(
+                            "Pick a session above and press Enter, or open one from ⌘K.",
+                            "Pick a session above and press Enter, or open one from Ctrl+K.",
+                        ),
                     ),
                 ))
                 .into_any_element();
@@ -1005,6 +1106,11 @@ impl TakoApp {
         let resizes = !p.watch && p.subscription.is_some();
         let typing = p.typing() && i == self.sessions.focus;
         let marked = p.marked.clone().filter(|_| typing);
+        let menu = self
+            .sessions
+            .menu
+            .filter(|_| i == self.sessions.focus)
+            .map(|at| self.term_menu(at, p, cx));
         div()
             .id(("terminal", i))
             .size_full()
@@ -1024,12 +1130,23 @@ impl TakoApp {
             .on_mouse_move(cx.listener(|app, e: &MouseMoveEvent, _, cx| app.term_mouse_move(e, cx)))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|app, _, _, cx| app.term_mouse_up(cx)),
+                cx.listener(|app, e: &MouseUpEvent, _, cx| app.term_mouse_up(e.click_count, cx)),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |app, e: &MouseDownEvent, window, cx| {
+                    window.focus(&app.focus, cx);
+                    app.focus_pane(i);
+                    app.sessions.menu = Some(e.position);
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
             )
             .on_scroll(cx.listener(move |app, e: &ScrollEvent, _, cx| {
                 app.focus_pane(i);
                 app.term_wheel(e, cx);
             }))
+            .children(menu)
             .child(
                 canvas(
                     move |bounds, _, _| {
@@ -1217,8 +1334,9 @@ impl Frame {
                         usize::from(u16::MAX)
                     };
                     let end = to.min((f32::from(bounds.size.width) / m.cell) as usize + 1);
-                    let mut c = fg;
-                    c.a = 0.28;
+                    // The theme's bright blue, like a system text selection.
+                    let mut c: Hsla = self.palette.ansi[12].into();
+                    c.a = 0.42;
                     quad(window, r, from, end.saturating_sub(from), c);
                 }
             }

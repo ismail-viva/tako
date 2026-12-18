@@ -11,8 +11,9 @@ pub(crate) mod registry;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement, KeyContext,
-    Keystroke, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    AnyElement, App, ClipboardItem, Context, FontWeight, InteractiveElement as _, IntoElement,
+    KeyContext, Keystroke, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
+    Window, div, px,
 };
 
 use self::bindings::Keymap;
@@ -50,6 +51,97 @@ pub(crate) fn plain_key(ks: &Keystroke) -> Option<String> {
         }
         _ => Some(ks.key.clone()),
     }
+}
+
+/// The character a key types, if it types one: Shift and Option (or AltGr) still type, since
+/// many keyboard layouts need them for `~`, `@`, `[` or `|`; ⌘ and Ctrl keys don't.
+pub(crate) fn typed(ks: &Keystroke) -> Option<&str> {
+    let m = ks.modifiers;
+    if m.platform || m.function || (m.control && !m.alt) {
+        return None;
+    }
+    ks.key_char
+        .as_deref()
+        .filter(|c| !c.is_empty() && !c.chars().any(char::is_control))
+}
+
+/// A clipboard key in a text field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Clip {
+    /// ⌘C or Ctrl+C: copy the field.
+    Copy,
+    /// ⌘X or Ctrl+X: copy the field and empty it.
+    Cut,
+    /// ⌘V or Ctrl+V: paste.
+    Paste,
+}
+
+/// `ks` as a clipboard key: ⌘ on macOS, Ctrl elsewhere.
+pub(crate) fn clip_key(ks: &Keystroke) -> Option<Clip> {
+    let m = ks.modifiers;
+    let command = if cfg!(target_os = "macos") {
+        m.platform && !m.control
+    } else {
+        m.control && !m.platform
+    };
+    if !command || m.alt || m.shift {
+        return None;
+    }
+    match ks.key.as_str() {
+        "c" => Some(Clip::Copy),
+        "x" => Some(Clip::Cut),
+        "v" => Some(Clip::Paste),
+        _ => None,
+    }
+}
+
+/// `text` made ready to paste: Windows line ends become `\n`, a trailing line break goes, and
+/// a one-line field gets spaces for line breaks and tabs.
+pub(crate) fn paste_text(text: &str, multiline: bool) -> String {
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let text = text.trim_end_matches('\n');
+    if multiline {
+        text.to_owned()
+    } else {
+        text.replace(['\n', '\t'], " ")
+    }
+}
+
+/// A form with a focused text field, for the clipboard keys.
+pub(crate) trait TextForm {
+    /// Types into the focused field.
+    fn type_text(&mut self, text: &str);
+    /// The focused field's text, when it takes text.
+    fn field_text(&self) -> Option<String>;
+    /// Empties the focused field.
+    fn clear_field(&mut self);
+    /// The focused field takes several lines.
+    fn multiline(&self) -> bool {
+        false
+    }
+}
+
+/// Copy, cut or paste in `form`'s focused field; true when `ks` was a clipboard key.
+pub(crate) fn form_clipboard(form: &mut impl TextForm, ks: &Keystroke, cx: &mut App) -> bool {
+    let Some(clip) = clip_key(ks) else {
+        return false;
+    };
+    match clip {
+        Clip::Paste => {
+            if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
+                form.type_text(&paste_text(&text, form.multiline()));
+            }
+        }
+        Clip::Copy | Clip::Cut => {
+            if let Some(text) = form.field_text().filter(|t| !t.is_empty()) {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                if clip == Clip::Cut {
+                    form.clear_field();
+                }
+            }
+        }
+    }
+    true
 }
 
 impl TakoApp {
@@ -247,6 +339,12 @@ impl TakoApp {
             ("backspace", false) => {
                 state.query.pop();
                 state.selected = 0;
+            }
+            _ if clip_key(ks) == Some(Clip::Paste) => {
+                if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
+                    state.query.push_str(&paste_text(&text, false));
+                    state.selected = 0;
+                }
             }
             _ => match plain_key(ks) {
                 Some(k) if k.chars().count() == 1 || k == "space" => {
@@ -527,6 +625,31 @@ mod tests {
     use crate::shell::actions::menus;
     use crate::shell::nav::Destination;
     use crate::store::{Finder, Found, Update};
+
+    #[test]
+    fn clipboard_keys_typed_characters_and_pasted_text() {
+        fn ks(s: &'static str) -> Keystroke {
+            Keystroke::parse(s).unwrap()
+        }
+        let (paste, copy, cut, shifted) = if cfg!(target_os = "macos") {
+            ("cmd-v", "cmd-c", "cmd-x", "cmd-shift-v")
+        } else {
+            ("ctrl-v", "ctrl-c", "ctrl-x", "ctrl-shift-v")
+        };
+        assert_eq!(clip_key(&ks(paste)), Some(Clip::Paste));
+        assert_eq!(clip_key(&ks(copy)), Some(Clip::Copy));
+        assert_eq!(clip_key(&ks(cut)), Some(Clip::Cut));
+        assert_eq!(clip_key(&ks(shifted)), None);
+        assert_eq!(clip_key(&ks("v")), None);
+        let mut at = ks("alt-2");
+        at.key_char = Some("@".into());
+        assert_eq!(typed(&at), Some("@"));
+        let mut ctrl = ks("ctrl-a");
+        ctrl.key_char = Some("a".into());
+        assert_eq!(typed(&ctrl), None);
+        assert_eq!(paste_text("a\r\nb\tc\n", false), "a b c");
+        assert_eq!(paste_text("a\r\nb\n\n", true), "a\nb");
+    }
 
     fn open(
         cx: &mut TestAppContext,

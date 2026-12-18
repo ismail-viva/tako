@@ -523,6 +523,16 @@ impl Form {
         }
     }
 
+    /// Replaces `field`'s text.
+    pub(crate) fn set(&mut self, field: Field, text: &str) {
+        if let Some(f) = self.fields.iter_mut().find(|f| f.0 == field) {
+            f.1 = text.to_owned();
+        }
+        if self.error.as_ref().is_some_and(|e| e.field == field) {
+            self.error = None;
+        }
+    }
+
     /// Types into the focused field; key prefixes are upper case, short codes lower case.
     pub(crate) fn type_text(&mut self, typed: &str) {
         let field = self.focused();
@@ -639,25 +649,52 @@ impl Form {
 }
 
 /// `typed` as a full path (a leading `~` is the home folder) to the top of a git checkout, or
-/// why it isn't one.
+/// why it isn't one. Pasted or dropped paths are cleaned first (quotes, `file://`, a trailing
+/// slash, `\ ` escapes), and a folder inside a checkout gives the checkout's top.
 pub(crate) fn check_repo(typed: &str) -> Result<PathBuf, String> {
+    let typed = clean_path(typed);
     if typed.is_empty() {
         return Err("Give the path of the repo's main checkout.".into());
     }
-    let path = expand_home(typed);
+    let path = expand_home(&typed);
     if !path.is_absolute() {
         return Err("Use a full path, like ~/code/shop-api.".into());
     }
     if !path.is_dir() {
         return Err(format!("There's no folder at {}.", path.display()));
     }
-    if !path.join(".git").exists() {
-        return Err(format!(
-            "{} isn't the top of a git repo (it has no .git).",
-            path.display()
-        ));
+    path.ancestors()
+        .find(|a| a.join(".git").exists())
+        .map(Path::to_path_buf)
+        .ok_or_else(|| {
+            format!(
+                "{} isn't in a git repo (no .git in it or above it).",
+                path.display()
+            )
+        })
+}
+
+/// A typed, pasted or dropped path without its wrapping: spaces and line breaks at the ends,
+/// matching quotes, a `file://` prefix (with `%20` for spaces), shell `\ ` escapes and a
+/// trailing slash.
+pub(crate) fn clean_path(typed: &str) -> String {
+    let mut p = typed.trim();
+    for q in ['"', '\''] {
+        if p.len() >= 2 && p.starts_with(q) && p.ends_with(q) {
+            p = p[1..p.len() - 1].trim();
+        }
     }
-    Ok(path)
+    let mut p = match p.strip_prefix("file://") {
+        Some(rest) => rest.replace("%20", " "),
+        None => p.to_owned(),
+    };
+    if !cfg!(windows) {
+        p = p.replace("\\ ", " ");
+    }
+    while p.len() > 1 && (p.ends_with('/') || p.ends_with('\\')) && !p.ends_with(":\\") {
+        p.pop();
+    }
+    p
 }
 
 fn expand_home(typed: &str) -> PathBuf {
@@ -686,6 +723,25 @@ fn is_branch_name(b: &str) -> bool {
         && !b
             .chars()
             .any(|c| c.is_whitespace() || c.is_control() || "~^:?*[\\".contains(c))
+}
+
+impl crate::keys::TextForm for Form {
+    fn type_text(&mut self, text: &str) {
+        Form::type_text(self, text);
+    }
+
+    fn field_text(&self) -> Option<String> {
+        self.fields
+            .get(self.focus)
+            .filter(|_| true)
+            .map(|f| f.1.clone())
+    }
+
+    fn clear_field(&mut self) {
+        if true && let Some(f) = self.fields.get_mut(self.focus) {
+            f.1.clear();
+        }
+    }
 }
 
 #[cfg(test)]
@@ -748,10 +804,7 @@ mod tests {
             ("", "Give the path"),
             ("relative/path", "full path"),
             (&*dir.path().join("nope").to_string_lossy(), "no folder"),
-            (
-                &*dir.path().to_string_lossy(),
-                "isn't the top of a git repo",
-            ),
+            (&*dir.path().to_string_lossy(), "isn't in a git repo"),
         ] {
             let e = add(path).validate().unwrap_err();
             assert_eq!(e.field, Field::Path);
@@ -778,6 +831,27 @@ mod tests {
         assert_eq!(p.default_branch.as_deref(), Some("main"));
         assert_eq!(p.verify_command.as_deref(), Some("cargo test"));
         assert_eq!(p.description, "The API");
+    }
+
+    #[test]
+    fn pasted_paths_and_folders_inside_a_repo_find_the_checkout() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("shop api");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::create_dir_all(repo.join("src/bin")).unwrap();
+        let shown = repo.to_string_lossy().into_owned();
+        for typed in [
+            format!("  {shown}/\n"),
+            format!("'{shown}'"),
+            format!("\"{shown}/src/bin\""),
+            format!("file://{}", shown.replace(' ', "%20")),
+        ] {
+            assert_eq!(check_repo(&typed), Ok(repo.clone()), "{typed:?}");
+        }
+        if !cfg!(windows) {
+            assert_eq!(check_repo(&shown.replace(' ', "\\ ")), Ok(repo.clone()));
+        }
+        assert_eq!(clean_path("/"), "/");
     }
 
     #[test]

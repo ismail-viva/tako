@@ -249,16 +249,18 @@ impl TakoApp {
                 self.needs.note.pop();
             }
             "space" => self.needs.note.push(' '),
-            _ if command || m.alt => return matches!(k, "q" | "w"),
-            _ => {
-                if let Some(c) = ks
-                    .key_char
-                    .as_deref()
-                    .filter(|c| !c.is_empty() && !c.chars().any(char::is_control))
-                {
-                    self.needs.note.push_str(c);
+            _ if crate::keys::clip_key(ks) == Some(crate::keys::Clip::Paste) => {
+                if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
+                    self.needs
+                        .note
+                        .push_str(&crate::keys::paste_text(&text, true));
                 }
             }
+            _ => match crate::keys::typed(ks) {
+                Some(c) => self.needs.note.push_str(c),
+                None if command || m.alt => return matches!(k, "q" | "w"),
+                None => {}
+            },
         }
         cx.notify();
         true

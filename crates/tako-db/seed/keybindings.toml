@@ -17,6 +17,7 @@ common = [
   { context = "global", keys = "cmd-8", command = "nav.go", args = { screen = "agents" } },
   { context = "global", keys = "cmd-,", command = "nav.go", args = { screen = "settings" } },
   { context = "global", keys = "cmd-k", command = "palette.open" },
+  { context = "global", keys = "cmd-n", command = "task.new" },
   { context = "global", keys = "cmd-b", command = "sidebar.cycle" },
   { context = "global", keys = "alt-cmd-b", command = "inspector.cycle" },
   { context = "terminal", keys = "ctrl-space", command = "terminal.leave" },
@@ -130,7 +131,6 @@ vim = [
   { context = "approval", keys = "enter", command = "task.open" },
 ]
 mac = [
-  { context = "global", keys = "cmd-n", command = "task.new" },
   { context = "global", keys = "cmd-/", command = "keys.show" },
   { context = "global", keys = "cmd-t", command = "theme.pick" },
   { context = "global", keys = "shift-cmd-t", command = "theme.twin" },

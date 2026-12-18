@@ -49,7 +49,8 @@ only active tasks. With a task selected, a approves its waiting approval.
 
 Tasks (Ctrl+3) shows every task by stage: backlog, clarifying, queued, planned, in progress,
 testing, awaiting approval and done. Switch between Board and List with v, filter with /, and
-drag queued cards (or use the queue keys) to change what starts next.
+drag queued cards (or use the queue keys) to change what starts next. Ctrl+N (Cmd+N on a Mac,
+or Space n) opens the new task sheet from any screen; Ctrl+Enter creates the task.
 
 ![Task detail](screenshots/task-detail.png)
 
@@ -113,8 +114,13 @@ each one live, and nothing you press reaches an agent until you start typing in 
 | x | Detach the focused pane |
 | Ctrl+C, Ctrl+V | Copy the selection, paste into the session (Cmd on a Mac; while typing, Ctrl+C goes to the agent) |
 
-Click a pane to focus it. Drag to select and the text is copied when you let go. The mouse
-wheel scrolls back through the output, and Ctrl+click (Cmd+click on a Mac) opens a link. You
+Click a pane to focus it. Drag to select and the text is copied when you let go; double-click
+picks a word and triple-click a line, and both copy too. Right-click a pane for Copy, Paste
+(while typing), Select All and Clear Selection; Ctrl+Shift+A (Cmd+A on a Mac) selects
+everything, scrollback included. The mouse wheel scrolls back through the output, and
+Ctrl+click (Cmd+click on a Mac) opens a link.
+
+![The terminal's right-click menu](screenshots/terminal-menu.png) You
 can also open a session from the palette (Ctrl+K, then its name, like atlas@SHOP-1).
 
 ![A session's terminal](screenshots/sessions-terminal.png)
@@ -206,7 +212,7 @@ task, and a banner says so until it has one.
 | --- | --- |
 | j, k | Pick a project |
 | a | Add a project (name, key prefix like SHOP, description) |
-| w | Add a workspace: the repo's path, its name and short code, the branch tasks start from, the verify command and what the planner should know about it |
+| w | Add a workspace (see below): the repo's path, its name and short code, the branch tasks start from, the verify command and what the planner should know about it |
 | e | Edit the name and description (the key prefix never changes) |
 | s | Next status: backlog, planned, in progress, completed, cancelled |
 | +, - | More or fewer tasks at once |
@@ -214,8 +220,12 @@ task, and a banner says so until it has one.
 | r then 1 to 9 | Pick the lead or a role row, then set the lead or add or remove that agent (agents are tried in the order shown) |
 | x, x | Archive the project (press twice) |
 
-In a form, Tab moves between fields, Enter saves and Esc closes. The path must be the top of a
-git repo (a `~` is your home folder); the branch, when given, must exist in it, else the repo's
+In a form, Tab moves between fields, Enter saves and Esc closes. Ctrl+V pastes into a field,
+Ctrl+C copies it and Ctrl+X cuts it (Cmd on a Mac); this works in every form in Tako, and
+Option or AltGr characters type as usual. For the workspace path, Choose… (Ctrl+O, Cmd+O on a
+Mac) opens the system folder picker, or type or paste the path: quotes, a trailing slash, a
+file:// link or a folder inside the repo are all fine, Tako finds the repo's top (a `~` is
+your home folder); the branch, when given, must exist in it, else the repo's
 own default is used. Clicking a chip, a card or a button does the same as its key.
 
 ## Agents

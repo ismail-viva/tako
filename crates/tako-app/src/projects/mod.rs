@@ -17,11 +17,12 @@ use std::sync::Arc;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement, Keystroke,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    ParentElement as _, PathPromptOptions, SharedString, StatefulInteractiveElement as _,
+    Styled as _, div, px,
 };
 use serde_json::{Value, json};
 
-use self::model::{Detail, Form, FormKind, ListRow, WorkspaceCard};
+use self::model::{Detail, Field, Form, FormKind, ListRow, WorkspaceCard};
 use crate::app::TakoApp;
 use crate::components::badge::Kbd;
 use crate::components::button::{Button, ButtonKind};
@@ -200,10 +201,64 @@ impl TakoApp {
         }
     }
 
+    /// Asks for the workspace's folder with the system's folder picker (⌘O or Choose…).
+    pub(crate) fn projects_choose_folder(&mut self, cx: &mut Context<Self>) {
+        let adding = self
+            .projects_ui
+            .form
+            .as_ref()
+            .is_some_and(|f| !f.submitting && matches!(f.kind, FormKind::AddWorkspace { .. }));
+        if !adding || self.native.is_none() {
+            return;
+        }
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Add Workspace".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let paths = match picked.await {
+                Ok(Ok(Some(paths))) => paths,
+                Ok(Ok(None)) => return,
+                _ => {
+                    let _gone = this.update(cx, |app, cx| {
+                        app.toast(
+                            "The folder picker isn't available here. Type or paste the path."
+                                .into(),
+                            cx,
+                        );
+                    });
+                    return;
+                }
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let _gone = this.update(cx, |app, cx| {
+                if let Some(form) = app.projects_ui.form.as_mut() {
+                    form.set(Field::Path, &path.to_string_lossy());
+                    form.focus_on(Field::Name);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     /// A keystroke while a form is open; nearly all are used.
     pub(crate) fn projects_form_key(&mut self, ks: &Keystroke, cx: &mut Context<Self>) -> bool {
         let m = ks.modifiers;
         let k = ks.key.as_str();
+        let command = if cfg!(target_os = "macos") {
+            m.platform
+        } else {
+            m.control
+        };
+        if command && k == "o" {
+            self.projects_choose_folder(cx);
+            return true;
+        }
         if k == "enter" && !m.shift {
             self.projects_submit(cx);
             return true;
@@ -212,7 +267,14 @@ impl TakoApp {
             self.projects_close(cx);
             return true;
         }
-        if m.platform || m.control || m.alt {
+        if let Some(form) = self.projects_ui.form.as_mut()
+            && !form.submitting
+            && crate::keys::form_clipboard(form, ks, cx)
+        {
+            cx.notify();
+            return true;
+        }
+        if crate::keys::typed(ks).is_none() && (m.platform || m.control || m.alt) {
             return matches!(k, "q" | "w");
         }
         let Some(form) = self.projects_ui.form.as_mut() else {
@@ -221,10 +283,7 @@ impl TakoApp {
         if form.submitting {
             return true;
         }
-        let typed = ks
-            .key_char
-            .as_deref()
-            .filter(|c| !c.is_empty() && !c.chars().any(char::is_control));
+        let typed = crate::keys::typed(ks);
         match k {
             "tab" => form.tab(m.shift),
             "backspace" => form.backspace(),
@@ -1070,6 +1129,21 @@ impl TakoApp {
                             .when(f.mono(), |d| d.font(t.fonts.mono.clone()))
                             .on_click(focus_it)
                             .child(text_box(t, value, f.placeholder(), focus == f, false)),
+                    )
+                    .when(
+                        f == Field::Path && matches!(form.kind, FormKind::AddWorkspace { .. }),
+                        |d| {
+                            let choose =
+                                self.projects_click(|app, cx| app.projects_choose_folder(cx));
+                            d.child(
+                                div().ml(px(8.0)).flex_none().child(
+                                    Button::new(t, "projects-form-choose", "Choose…")
+                                        .kind(ButtonKind::Secondary)
+                                        .shortcut(key("⌘O", "Ctrl+O"))
+                                        .on_click(move |e, w, cx| choose(e, w, cx)),
+                                ),
+                            )
+                        },
                     ),
             );
         }

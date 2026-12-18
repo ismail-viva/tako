@@ -139,17 +139,18 @@ impl TakoApp {
         let Some(form) = self.new_task.as_mut() else {
             return false;
         };
-        if command || m.alt {
+        if !form.submitting && crate::keys::form_clipboard(form, ks, cx) {
+            cx.notify();
+            return true;
+        }
+        if crate::keys::typed(ks).is_none() && (command || m.alt) {
             // Quit and close-window go on to their bindings; other shortcuts wait.
             return matches!(k, "q" | "w");
         }
         if form.submitting {
             return true;
         }
-        let typed = ks
-            .key_char
-            .as_deref()
-            .filter(|c| !c.is_empty() && !c.chars().any(char::is_control));
+        let typed = crate::keys::typed(ks);
         match (k, form.focus) {
             ("tab", _) => form.tab(m.shift),
             ("backspace", _) => form.backspace(),

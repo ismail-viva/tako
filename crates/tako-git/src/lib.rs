@@ -82,12 +82,14 @@ pub fn repo_info(path: &Path) -> Result<RepoInfo, GitError> {
             path: PathBuf::from(&top),
             source,
         })?;
-    if top != canonical {
+    if top != canonical && !same_dir(&top, &canonical) {
         return Err(GitError::NotTop {
             path: canonical,
             top,
         });
     }
+    // git's spelling of the top (on a case-blind disk the typed one can differ in case).
+    let canonical = top;
     let origin_head = git(
         &canonical,
         &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
@@ -103,6 +105,23 @@ pub fn repo_info(path: &Path) -> Result<RepoInfo, GitError> {
         default_branch,
         path: canonical,
     })
+}
+
+/// Whether `a` and `b` name the same folder (macOS and Windows disks ignore case, so two
+/// spellings can).
+fn same_dir(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        match (std::fs::metadata(a), std::fs::metadata(b)) {
+            (Ok(x), Ok(y)) => x.dev() == y.dev() && x.ino() == y.ino(),
+            _ => false,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+    }
 }
 
 /// Environment variables that pick a repo, overriding `-C`.

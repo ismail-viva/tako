@@ -841,6 +841,26 @@ mod tests {
         assert!(failures.is_empty(), "{failures:#?}");
     }
 
+    /// Terminal text stays readable on the terminal background and on the selection highlight
+    /// (`ansi[12]` at 42% over the background, as the terminal pane paints it).
+    #[test]
+    fn terminal_text_reads_on_its_background_and_selection() {
+        let mut failures = Vec::new();
+        for t in Themes::builtin().all() {
+            let p = &t.terminal;
+            let on_bg = contrast(p.foreground, p.background);
+            if on_bg < AA {
+                failures.push(format!("{}: text on terminal = {on_bg:.2}", t.name));
+            }
+            let sel = over(p.ansi[12], p.background, 0.42);
+            let on_sel = contrast(p.foreground, sel);
+            if on_sel < 3.0 {
+                failures.push(format!("{}: text on selection = {on_sel:.2}", t.name));
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
     #[test]
     fn the_check_catches_low_contrast() {
         let mut t = (*Themes::builtin().resolve(&Choice::default(), Appearance::Dark)).clone();

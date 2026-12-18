@@ -391,7 +391,15 @@ impl TakoApp {
             self.settings_close(cx);
             return true;
         }
-        if m.platform || m.control || m.alt {
+        if let Some(form) = self.settings_ui.form.as_mut()
+            && !form.submitting
+            && crate::keys::form_clipboard(form, ks, cx)
+        {
+            self.settings_ask_preview();
+            cx.notify();
+            return true;
+        }
+        if crate::keys::typed(ks).is_none() && (m.platform || m.control || m.alt) {
             return matches!(k, "q" | "w");
         }
         let Some(form) = self.settings_ui.form.as_mut() else {
@@ -400,10 +408,7 @@ impl TakoApp {
         if form.submitting {
             return true;
         }
-        let typed = ks
-            .key_char
-            .as_deref()
-            .filter(|c| !c.is_empty() && !c.chars().any(char::is_control));
+        let typed = crate::keys::typed(ks);
         match k {
             "tab" => form.tab(m.shift),
             "backspace" => form.backspace(),
