@@ -2,8 +2,8 @@
 //!
 //! `ci` is the gate every step must pass: formatting, clippy with warnings
 //! denied, the test suite under nextest, doc tests and `cargo deny`.
-//! `e2e` runs end-to-end scenarios from `tests/e2e`. `bench` checks the performance budgets
-//! that have a benchmark so far (in release).
+//! `e2e` runs end-to-end scenarios from `tests/e2e`. `bench` checks the performance budgets in
+//! release (`TAKO_BENCH_SLACK` loosens the time budgets on shared CI runners).
 
 mod e2e;
 
@@ -107,8 +107,18 @@ const BENCH_STEPS: &[Step] = &[
         needs: None,
     },
     Step {
-        name: "fake agent (release)",
-        args: &["build", "--release", "--locked", "-p", "tako-fake-agent"],
+        name: "binaries (release)",
+        args: &[
+            "build",
+            "--release",
+            "--locked",
+            "-p",
+            "tako-fake-agent",
+            "-p",
+            "tako-daemon",
+            "-p",
+            "tako-app",
+        ],
         needs: None,
     },
     Step {
@@ -128,6 +138,40 @@ const BENCH_STEPS: &[Step] = &[
         ],
         needs: None,
     },
+    Step {
+        name: "app searches and cold start",
+        args: &[
+            "test",
+            "--release",
+            "--locked",
+            "-p",
+            "tako-app",
+            "--bin",
+            "tako-app",
+            "perf::",
+            "--",
+            "--ignored",
+            "--nocapture",
+            "--test-threads=1",
+        ],
+        needs: None,
+    },
+    Step {
+        name: "daemon under load",
+        args: &[
+            "test",
+            "--release",
+            "--locked",
+            "-p",
+            "tako-daemon",
+            "--test",
+            "load_bench",
+            "--",
+            "--ignored",
+            "--nocapture",
+        ],
+        needs: None,
+    },
 ];
 
 const USAGE: &str = "\
@@ -136,7 +180,7 @@ usage: cargo xtask <task>
 tasks:
   ci              run the full gate: fmt, clippy -D warnings, nextest, doc tests, cargo deny
   e2e <scenario>  run one end-to-end scenario from tests/e2e (or `all`, or `--list`)
-  bench           check performance budgets in release (transcript search, typing latency)
+  bench           check performance budgets in release (search, typing, cold start, daemon load)
   help            show this message";
 
 fn main() -> ExitCode {

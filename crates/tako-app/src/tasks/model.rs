@@ -215,8 +215,8 @@ fn line(t: &SummaryTask, queued: bool) -> String {
     t.mode.clone()
 }
 
-fn card(t: &SummaryTask, now: i64) -> Card {
-    let queued = t.status == "todo" && t.queued_at.is_some();
+fn card(t: &SummaryTask, now: i64, meta: String) -> Card {
+    let queued = is_queued(t);
     let progress = (t.items_total > 0 && t.items_done > 0 && t.items_done < t.items_total)
         .then(|| t.items_done.saturating_mul(100) / t.items_total);
     Card {
@@ -230,7 +230,7 @@ fn card(t: &SummaryTask, now: i64) -> Card {
         workspaces: t.workspaces.clone(),
         agents: t.agents.clone(),
         mode: t.mode.clone(),
-        meta: line(t, queued),
+        meta,
         age: age(now, t.updated_at),
         progress,
         queued,
@@ -242,24 +242,36 @@ fn in_scope(t: &SummaryTask, project: Option<&str>, f: &Filters) -> bool {
     f.all_projects || project.is_none_or(|p| t.project_id == p)
 }
 
-fn matches(c: &Card, f: &Filters) -> bool {
-    if f.active_only && !ACTIVE.contains(&c.status.as_str()) {
+fn is_queued(t: &SummaryTask) -> bool {
+    t.status == "todo" && t.queued_at.is_some()
+}
+
+/// Whether `t` passes the filters other than the query. Checked before a card is built, so a
+/// narrow filter builds few.
+fn passes(t: &SummaryTask, f: &Filters) -> bool {
+    if f.active_only && !ACTIVE.contains(&t.status.as_str()) {
         return false;
     }
-    if f.priority.is_some_and(|p| c.priority != p) {
+    if f.priority.is_some_and(|p| t.priority != p) {
         return false;
     }
-    if f.agent.as_ref().is_some_and(|a| !c.agents.contains(a)) {
+    if f.agent.as_ref().is_some_and(|a| !t.agents.contains(a)) {
         return false;
     }
-    if f.mode.as_ref().is_some_and(|m| &c.mode != m) {
+    if f.mode.as_ref().is_some_and(|m| &t.mode != m) {
         return false;
     }
-    let q = f.query.trim().to_lowercase();
-    q.is_empty()
-        || c.key.to_lowercase().contains(&q)
-        || c.title.to_lowercase().contains(&q)
-        || c.meta.to_lowercase().contains(&q)
+    true
+}
+
+/// Whether `text` holds `q` (already lower case), ignoring case; allocates only for non-ASCII.
+fn holds(text: &str, q: &str) -> bool {
+    if text.is_ascii() && q.is_ascii() {
+        let (t, q) = (text.as_bytes(), q.as_bytes());
+        q.len() <= t.len() && t.windows(q.len()).any(|w| w.eq_ignore_ascii_case(q))
+    } else {
+        text.to_lowercase().contains(q)
+    }
 }
 
 /// The number in a key (`SHOP-42` is 42).
@@ -279,20 +291,34 @@ pub(crate) fn build(board: &Board, project: Option<&str>, f: &Filters, sort: Sor
         .iter()
         .filter(|t| in_scope(t, project, f))
         .collect();
-    let mut agents: Vec<String> = scoped.iter().flat_map(|t| t.agents.clone()).collect();
-    agents.sort();
-    agents.dedup();
-    let mut modes: Vec<String> = scoped.iter().map(|t| t.mode.clone()).collect();
-    modes.sort();
-    modes.dedup();
+    let agents: Vec<String> = scoped
+        .iter()
+        .flat_map(|t| t.agents.iter().map(String::as_str))
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let modes: Vec<String> = scoped
+        .iter()
+        .map(|t| t.mode.as_str())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
     let active = scoped
         .iter()
         .filter(|t| ACTIVE.contains(&t.status.as_str()))
         .count();
+    let q = f.query.trim().to_lowercase();
     let cards: Vec<Card> = scoped
         .iter()
-        .map(|t| card(t, board.now))
-        .filter(|c| matches(c, f))
+        .filter(|t| passes(t, f))
+        .filter_map(|t| {
+            // The query matches the key, the title or the card line (lower-cased once above).
+            let meta = line(t, is_queued(t));
+            let found = q.is_empty() || holds(&t.key, &q) || holds(&t.title, &q);
+            (found || holds(&meta, &q)).then(|| card(t, board.now, meta))
+        })
         .collect();
     let mut columns: Vec<Column> = COLUMNS
         .iter()
@@ -302,14 +328,15 @@ pub(crate) fn build(board: &Board, project: Option<&str>, f: &Filters, sort: Sor
             cards: Vec::new(),
         })
         .collect();
-    for c in &cards {
+    let all = (sort != Sort::Stage).then(|| cards.clone());
+    for c in cards {
         if let Some(col) = columns.get_mut(column_of(&c.status)) {
-            col.cards.push(c.clone());
+            col.cards.push(c);
         }
     }
     let (rows, items) = match sort {
         Sort::Stage => {
-            let mut rows = Vec::with_capacity(cards.len());
+            let mut rows = Vec::new();
             let mut items = Vec::new();
             for (ci, col) in columns.iter().enumerate() {
                 if col.cards.is_empty() {
@@ -324,7 +351,7 @@ pub(crate) fn build(board: &Board, project: Option<&str>, f: &Filters, sort: Sor
             (rows, items)
         }
         other => {
-            let mut rows = cards.clone();
+            let mut rows = all.unwrap_or_default();
             // Stable, so ties keep queue order.
             match other {
                 Sort::Priority => rows.sort_by_key(|c| c.priority),

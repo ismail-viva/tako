@@ -2,8 +2,9 @@
 //! JSON-RPC message). Empty frames and frames over [`MAX_FRAME`] are errors, and the connection
 //! that sent one is closed, since the stream can't be trusted after it.
 
-/// The largest payload accepted, in bytes (1 MiB).
-pub const MAX_FRAME: usize = 1 << 20;
+/// The largest payload accepted, in bytes (16 MiB). Step 8.3 raised it from 1 MiB: the task
+/// board for 5,000 tasks is about 1.5 MB.
+pub const MAX_FRAME: usize = 16 << 20;
 
 /// Bytes in the length prefix.
 pub const HEADER: usize = 4;

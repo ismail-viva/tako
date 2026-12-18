@@ -15,7 +15,7 @@
 //! note. The iteration goes up and the task returns to `in_progress`. At
 //! `automation.max_qa_iterations` the task is blocked instead, with a blocker approval for you.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow};
@@ -149,17 +149,30 @@ pub(crate) fn mode(c: &Connection, task: &Task) -> Result<(Vec<WorkItemKind>, Ve
 
 /// When the task last entered `status` (0 when never recorded).
 pub(crate) fn since(c: &Connection, task: TaskId, status: TaskStatus) -> Result<i64> {
-    Ok(c.query_row(
+    Ok(c.prepare_cached(
         "SELECT ifnull(max(created_at), 0) FROM activity_log
          WHERE entity_type = 'task' AND entity_id = ?1 AND action = 'task.status_changed'
            AND json_extract(data_json, '$.to') = ?2",
-        params![task.to_string(), status.as_str()],
-        |r| r.get(0),
-    )?)
+    )?
+    .query_row(params![task.to_string(), status.as_str()], |r| r.get(0))?)
 }
 
-fn facts(c: &Connection, task: &Record<Task>) -> Result<Facts> {
-    let (order, required) = mode(c, &task.data)?;
+/// Work modes already looked up in this pass, by work mode and project.
+type Modes = HashMap<(String, String), (Vec<WorkItemKind>, Vec<CheckKind>)>;
+
+fn facts(c: &Connection, task: &Record<Task>, modes: &mut Modes) -> Result<Facts> {
+    let key = (
+        task.data.work_mode_id.to_string(),
+        task.data.project_id.to_string(),
+    );
+    let (order, required) = match modes.get(&key) {
+        Some(m) => m.clone(),
+        None => {
+            let m = mode(c, &task.data)?;
+            modes.insert(key, m.clone());
+            m
+        }
+    };
     let mut blocking = vec![WorkItemKind::Implement, WorkItemKind::Fix];
     if let Some(at) = order.iter().position(|k| *k == WorkItemKind::Implement) {
         blocking.extend(order.iter().take(at).copied());
@@ -170,21 +183,19 @@ fn facts(c: &Connection, task: &Record<Task>) -> Result<Facts> {
         .collect::<Vec<_>>()
         .join(", ");
     let id = task.id.to_string();
-    let has_items: bool = c.query_row(
-        "SELECT EXISTS (SELECT 1 FROM work_item WHERE task_id = ?1 AND status <> 'cancelled')",
-        [&id],
-        |r| r.get(0),
-    )?;
-    let blocking_open: bool = c.query_row(
-        &format!(
+    let has_items: bool = c
+        .prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM work_item WHERE task_id = ?1 AND status <> 'cancelled')",
+        )?
+        .query_row([&id], |r| r.get(0))?;
+    let blocking_open: bool = c
+        .prepare_cached(&format!(
             "SELECT EXISTS (SELECT 1 FROM work_item WHERE task_id = ?1 AND kind IN ({list})
                AND status IN ('todo', 'in_progress', 'blocked', 'failed'))"
-        ),
-        [&id],
-        |r| r.get(0),
-    )?;
+        ))?
+        .query_row([&id], |r| r.get(0))?;
     let from = since(c, task.id, task.data.status)?;
-    let mut stmt = c.prepare(
+    let mut stmt = c.prepare_cached(
         "SELECT id, kind, status FROM check_run
          WHERE task_id = ?1 AND iteration = ?2 AND created_at >= ?3
            AND status IN ('passed', 'failed')
@@ -223,10 +234,11 @@ pub(crate) fn pass(registry: &Arc<Registry>) {
                 .collect::<rusqlite::Result<_>>()?
         };
         let (mut restart, mut changes) = (Vec::new(), Vec::new());
+        let mut modes = Modes::new();
         for id in ids {
             let id: TaskId = id.parse()?;
             let task = repo::get::<Task>(c, id)?.ok_or_else(|| anyhow!("no task {id}"))?;
-            match decide(&facts(c, &task)?) {
+            match decide(&facts(c, &task, &mut modes)?) {
                 Verdict::Wait => {}
                 Verdict::Advance => changes.extend(advance(c, &task)?),
                 Verdict::Fail(run) => {

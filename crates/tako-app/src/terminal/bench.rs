@@ -116,6 +116,14 @@ fn typing_latency_meets_the_budget() {
     let at = |q: f64| samples[((samples.len() as f64 * q) as usize).min(samples.len() - 1)];
     let (p50, p99) = (at(0.5), at(0.99));
     println!("typing latency over {KEYS} keys: p50 {p50:?}, p99 {p99:?}");
-    assert!(p50 < Duration::from_millis(8), "p50 {p50:?} is over 8 ms");
-    assert!(p99 < Duration::from_millis(16), "p99 {p99:?} is over 16 ms");
+    // TAKO_BENCH_SLACK loosens the budget on shared CI runners.
+    let slack = crate::perf::slack();
+    assert!(
+        p50.as_secs_f64() * 1000.0 < 8.0 * slack,
+        "p50 {p50:?} is over 8 ms"
+    );
+    assert!(
+        p99.as_secs_f64() * 1000.0 < 16.0 * slack,
+        "p99 {p99:?} is over 16 ms"
+    );
 }

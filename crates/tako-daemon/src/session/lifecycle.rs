@@ -187,6 +187,9 @@ pub(crate) fn transition(
             s.stop_reason = None;
             s.stopped_at = None;
             s.pid = None;
+            // A relaunch counts as a heartbeat: the failure watch gives it its full window
+            // instead of judging it by the heartbeat from before it stopped.
+            s.last_heartbeat_at = Some(at);
         }
         SessionStatus::Running if from == SessionStatus::Starting => {
             s.started_at = Some(at);
@@ -622,6 +625,35 @@ mod tests {
             judge(&conn, id, at(30_000), after, false).unwrap(),
             Verdict::Failed
         );
+    }
+
+    /// A session started again long after its last heartbeat isn't judged failed at once.
+    #[test]
+    fn starting_again_counts_as_a_heartbeat() {
+        let f = fx();
+        let events = bus::new(bus::CAPACITY);
+        let new = new_session(&f);
+        let t0 = UnixMs::from_millis(1_000_000);
+        let id = command::run(&f.db, &events, &USER, |c| {
+            let (row, ch) = create(c, &new, t0)?;
+            Ok((row.id, ch))
+        })
+        .unwrap();
+        let after = Duration::from_secs(30);
+        let step = |e: SessionEvent| Step::new(e, StatusChangeActor::Daemon, "test");
+        for (e, at) in [(SessionEvent::Launched, t0), (SessionEvent::Interrupt, t0)] {
+            command::run(&f.db, &events, &USER, |c| transition(c, id, &step(e), at)).unwrap();
+        }
+        let later = UnixMs::from_millis(t0.as_millis() + 3_600_000);
+        command::run(&f.db, &events, &USER, |c| {
+            transition(c, id, &step(SessionEvent::DaemonStart), later)
+        })
+        .unwrap();
+        let conn = command::lock(&f.db);
+        let soon = UnixMs::from_millis(later.as_millis() + 1_000);
+        assert_eq!(judge(&conn, id, soon, after, false).unwrap(), Verdict::Fine);
+        let timers = failure_timers(&conn, after).unwrap();
+        assert_eq!(timers[0].at.as_millis(), later.as_millis() + 30_000);
     }
 
     #[test]

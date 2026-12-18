@@ -123,7 +123,8 @@ pub fn get<T: Row>(conn: &Connection, id: T::Id) -> Result<Option<Record<T>>, Db
         T::TABLE
     );
     Ok(conn
-        .query_row(&sql, [id.to_string()], read_record)
+        .prepare_cached(&sql)?
+        .query_row([id.to_string()], read_record)
         .optional()?)
 }
 

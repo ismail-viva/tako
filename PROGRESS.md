@@ -2,19 +2,19 @@
 
 Plan: docs/PLAN.md  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
 
-Overall: 53 of 57 steps (93%) · Phase 7: App screens, 14 of 14 done · Phase 8: Hardening and release, 2 of 6 done
+Overall: 54 of 57 steps (95%) · Phase 7: App screens, 14 of 14 done · Phase 8: Hardening and release, 3 of 6 done
 
 ## Current
 
-Step: 8.3 Performance pass
+Step: 8.4 Security pass (security-sensitive)
 Status: not started
 Branch: main (Ismail: push everything to main)
 
-Resume note: 8.2 done. Clipboard keys for every text field live in keys/mod.rs (`typed`, `clip_key`, `paste_text`, the `TextForm` trait and `form_clipboard`); the projects, agents, settings and new task forms implement `TextForm`. Terminal selection extras (word, line, all) are in terminal/model.rs; the right-click menu is `term_menu` in terminal/mod.rs. Workspace paths go through `projects::model::clean_path`, and tako-git's `repo_info` compares folders by identity (`same_dir`). The audit is docs/a11y-audit.md. Local note: the gate ran on Rust 1.97 with RUSTC_BOOTSTRAP and rust-version lowered locally (not committed); CI runs 1.100.1.
+Resume note: 8.3 done. Benchmarks: `cargo xtask bench` (docs/perf.md lists what it runs, the numbers and what still needs Ismail's Mac); the load seeder and daemon checks are crates/tako-daemon/tests/load_bench.rs (`TAKO_BENCH_HOME` keeps the 2-minute seed), the app checks crates/tako-app/src/perf.rs; CI's `bench` job runs them on Linux under Xvfb with `TAKO_BENCH_SLACK=3`. The frame limit is 16 MiB (tako-proto frame.rs). Local note: the gate ran on Rust 1.97 with RUSTC_BOOTSTRAP and rust-version lowered locally (not committed); the app needs mesa-vulkan-drivers under Xvfb.
 
-Next action: run step 8.3 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Prompt:
+Next action: run step 8.4 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Prompt:
 
-> Tako step 8.3 Performance pass. Read CLAUDE.md, PROGRESS.md and step 8.3 in the plan; read only what the step needs. Seed a large data set (50 projects, 5,000 tasks, 20 live sessions with the fake agent, 1M transcript entries) with an xtask or testkit seeder; profile app start, frame time, typing latency in a terminal pane, daemon CPU and memory, and search (palette, task filter, Watch search); fix the worst offenders; add benchmarks to `cargo xtask bench` and to CI with thresholds so a regression fails the build. Done when all budgets in the plan pass on the reference machines (record what CI runners measure and what still needs Ismail's Mac) and CI fails on a regression. Keep anything visible polished and macOS-like; check it in a real screenshot under Xvfb in dark and light before pushing. Gate: `cargo xtask ci`, push to main once, then wait until that commit's main CI run finishes green on Linux, Windows and macOS (skip macOS only if its job is queued or paused) before reporting. Update PROGRESS.md, report in about 10 lines. Work quickly at medium effort.
+> Tako step 8.4 Security pass (security-sensitive). Read CLAUDE.md, PROGRESS.md and step 8.4 in the plan; read only what the step needs. Write docs/threat-model.md covering the local socket, agent tokens, adapter argv, transcript parsing, worktree paths, merge and verify commands and secrets in logs, listing each mitigation with the test that proves it; run each fuzz target for 10 minutes; get `cargo audit` and `cargo deny` clean; add tests that tokens and secrets never reach logs or transcripts; run /security-review across the repo and fix the findings. Done when there are no open high or critical findings and the threat model lists each mitigation with its test. Run /security-review before the commit. Keep anything visible polished and macOS-like; check it in a real screenshot under Xvfb in dark and light before pushing. Gate: `cargo xtask ci`, push to main once, then wait until that commit's main CI run finishes green on Linux, Windows and macOS (skip macOS only if its job is queued or paused) before reporting. Update PROGRESS.md, report in about 10 lines. Work quickly at medium effort.
 
 ## Log
 
@@ -23,6 +23,10 @@ Next action: run step 8.3 when Ismail says so. Sessions follow Ismail's rule (CL
 Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
+
+### 8.3 Performance pass - 2026-12-18 - see the step report for the commit - tag not pushed (see Open questions)
+Verified: full `cargo xtask ci` locally and the whole `cargo xtask bench` under Xvfb. Load: 50 projects, 5,000 tasks, 1,050 sessions (20 live fake agents with 10,000 lines each), 1M transcript entries. Cold start 161 ms (400), daemon ready 13 ms (200), 11.9 MB per idle session (15), daemon idle CPU 0.92% (1%), RPC p99 0.17 ms (2), transcript search median 0.7 to 30 ms (50), palette 6.6 ms and task filter 10.3 ms per keystroke (16). New test: a relaunched session counts as a heartbeat. CI has a `bench` job (Linux, Xvfb) with every budget times 3.
+Notes: Fixed: the 5,000-task board was over the 1 MiB frame limit and never arrived (limit now 16 MiB; an oversized answer becomes an error); the 30 s orchestrator pass (QA re-read work modes and re-prepared queries per task, 170 ms to about 90 ms); per-session message checks 5 times a second with two queries (now one, once a second while quiet); a session relaunched after a long stop could be failed before its process started; the task filter built and copied every card three times; the client parsed each answer twice. Board and dashboard reads with 5,000 tasks take about 70 ms (own 100 ms guard, not a plan budget). Still needs Ismail's Mac: Metal frame times at 60/120 Hz, nine panes at 60 fps, app idle CPU, daemon CPU and memory on macOS (docs/perf.md).
 
 ### 8.2 Accessibility and usability pass - 2026-12-18 - see the step report for the commit - tag not pushed (see Open questions)
 Verified: full `cargo xtask ci` locally. New tests: clipboard keys, typed characters with Option/AltGr and pasted text cleanup; pasted workspace paths (quotes, trailing slash, file://, escaped spaces, a folder inside the repo) finding the checkout; word, line and all selections in the terminal; terminal text contrast on its background and the selection highlight in every theme (the existing theme contrast test still passes in all 19). Under Xvfb, keys only, in dark and light: every screen, New task (Ctrl+N, Ctrl+Enter), adding a project's workspace from a quoted subfolder path, terminal double-click, right-click menu, Select All and paste.
@@ -298,6 +302,7 @@ Notes: 13 empty crates plus xtask; binaries are takod (tako-daemon), tako (tako-
 
 ## Follow-ups and known issues
 
+- 8.3: CI holds the budgets times 3 on shared runners, not the plan's 10% regression guard (needs a dedicated machine with stored baselines). Prefix transcript searches are the slowest (about 30 ms, up to 50 ms): a prefix index needs the FTS index rebuilt from the compressed bodies. Board and dashboard send every task in one answer (about 70 ms for 5,000). Metal frame times, nine panes at 60 fps, app idle CPU and macOS daemon numbers still need Ismail's Mac (docs/perf.md).
 - 8.1: no real menu bar or tray item (GPUI 0.3 has no API); no Windows taskbar badge; macOS login item and URL scheme move to SMAppService and Info.plist with the bundle in 8.5; reduced motion is read but unused until something animates; the Linux single-instance mailbox is polled every 400 ms.
 
 - Own-mode agent branches are merged into the task branch only at delivery (5.6). Testers and reviewers in own mode test their own branch, made from the task branch when their session started, so they don't see teammates' commits before testing; merge own branches into the task branch when the task enters testing and refresh checkers' worktrees (phase 7 or earlier, decide with Ismail).

@@ -223,8 +223,14 @@ fn search_over_a_million_entries_meets_the_budget() {
         assert!(hits > 0, "{name} found nothing");
         worst = worst.max(slowest);
     }
+    // TAKO_BENCH_SLACK loosens the budget on shared CI runners.
+    let slack = std::env::var("TAKO_BENCH_SLACK")
+        .ok()
+        .and_then(|s| s.parse::<f64>().ok())
+        .filter(|s| *s >= 1.0)
+        .unwrap_or(1.0);
     assert!(
-        worst < BUDGET,
+        worst.as_secs_f64() < BUDGET.as_secs_f64() * slack,
         "slowest search took {worst:?}, budget {BUDGET:?}"
     );
 }

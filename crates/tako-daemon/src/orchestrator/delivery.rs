@@ -152,12 +152,12 @@ fn required_passed(c: &Connection, task: &Record<Task>) -> Result<bool> {
     let (_, required) = qa::mode(c, &task.data)?;
     let id = task.id.to_string();
     let from = qa::since(c, task.id, TaskStatus::InReview)?;
-    let failed: bool = c.query_row(
-        "SELECT EXISTS (SELECT 1 FROM check_run WHERE task_id = ?1 AND iteration = ?2
+    let failed: bool = c
+        .prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM check_run WHERE task_id = ?1 AND iteration = ?2
            AND created_at >= ?3 AND status = 'failed' AND kind <> 'final_verification')",
-        params![id, task.data.iteration, from],
-        |r| r.get(0),
-    )?;
+        )?
+        .query_row(params![id, task.data.iteration, from], |r| r.get(0))?;
     if failed {
         return Ok(false);
     }
@@ -165,12 +165,14 @@ fn required_passed(c: &Connection, task: &Record<Task>) -> Result<bool> {
         .iter()
         .filter(|k| **k != CheckKind::FinalVerification)
     {
-        let passed: bool = c.query_row(
-            "SELECT EXISTS (SELECT 1 FROM check_run WHERE task_id = ?1 AND iteration = ?2
+        let passed: bool = c
+            .prepare_cached(
+                "SELECT EXISTS (SELECT 1 FROM check_run WHERE task_id = ?1 AND iteration = ?2
                AND kind = ?3 AND status = 'passed')",
-            params![id, task.data.iteration, kind.as_str()],
-            |r| r.get(0),
-        )?;
+            )?
+            .query_row(params![id, task.data.iteration, kind.as_str()], |r| {
+                r.get(0)
+            })?;
         if !passed {
             return Ok(false);
         }

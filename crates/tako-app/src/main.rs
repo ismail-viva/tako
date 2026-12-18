@@ -21,6 +21,8 @@ mod gallery;
 mod keys;
 mod needs;
 mod new_task;
+#[cfg(test)]
+mod perf;
 mod platform;
 mod projects;
 mod settings;

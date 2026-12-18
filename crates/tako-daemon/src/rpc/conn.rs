@@ -536,9 +536,22 @@ impl Conn {
     }
 
     async fn reply(&self, response: Response) {
-        if let Ok(bytes) = serde_json::to_vec(&response) {
-            let _queued = self.out.send(bytes).await;
+        let Ok(mut bytes) = serde_json::to_vec(&response) else {
+            return;
+        };
+        // An answer too big for one frame becomes an error, so the caller isn't left waiting.
+        if bytes.len() > frame::MAX_FRAME {
+            warn!(bytes = bytes.len(), "an answer is over the frame limit");
+            let error = Response::err(
+                response.id,
+                ErrorObject::new(ErrorCode::Internal, "the answer is too large to send"),
+            );
+            let Ok(small) = serde_json::to_vec(&error) else {
+                return;
+            };
+            bytes = small;
         }
+        let _queued = self.out.send(bytes).await;
     }
 
     async fn refuse(&self, id: Option<Id>, code: ErrorCode, message: String) -> Next {

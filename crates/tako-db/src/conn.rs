@@ -33,6 +33,7 @@ pub fn open(path: &Path) -> Result<Connection, DbError> {
 /// for this file (for example on some network file systems).
 pub fn configure(conn: &Connection) -> Result<(), DbError> {
     conn.busy_timeout(BUSY_TIMEOUT)?;
+    conn.set_prepared_statement_cache_capacity(64);
     let mode: String = conn.pragma_update_and_check(None, "journal_mode", "wal", |r| r.get(0))?;
     if !mode.eq_ignore_ascii_case("wal") {
         return Err(DbError::NotWal { mode });

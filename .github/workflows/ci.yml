@@ -53,6 +53,33 @@ jobs:
       - name: cargo xtask ci
         run: cargo xtask ci
 
+  # Step 8.3: the performance budgets under load (cargo xtask bench). Shared runners are
+  # noisy and render in software, so time and CPU budgets get TAKO_BENCH_SLACK; memory is never
+  # loosened. Real-machine numbers (a Mac) are recorded in docs/perf.md.
+  bench:
+    name: cargo xtask bench (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      TAKO_BENCH_SLACK: "3"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install || rustup show
+
+      - name: Install GPUI's Linux libraries, Xvfb and a software Vulkan driver
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libfreetype-dev libfontconfig-dev \
+            xvfb mesa-vulkan-drivers
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: cargo xtask bench
+        run: xvfb-run -a -s "-screen 0 1600x1000x24" cargo xtask bench
+
   fuzz:
     name: fuzz the frame decoder and transcript parsers (short runs)
     runs-on: ubuntu-latest

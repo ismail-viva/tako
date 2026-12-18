@@ -50,6 +50,10 @@ use crate::messaging::{deliver, lanes};
 pub(crate) const SNAPSHOT_EVERY: Duration = Duration::from_secs(30);
 /// How often an actor looks at its delivery queue.
 const DELIVERY_TICK: Duration = Duration::from_millis(200);
+
+/// How often a quiet session looks for messages to type (one with new output looks every
+/// [`DELIVERY_TICK`]); keeps idle sessions off the database.
+const QUIET_LOOK: Duration = Duration::from_secs(1);
 /// How long output must be quiet before the adapter's patterns read the screen: an agent at
 /// work keeps printing (a spinner, a timer), so a settled screen is one waiting for someone.
 const SETTLE: Duration = Duration::from_millis(800);
@@ -800,6 +804,7 @@ impl SessionActor {
         let mut deliver = tokio::time::interval(DELIVERY_TICK);
         deliver.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut saved_at = 0;
+        let (mut mail_read, mut mail_at) = (u64::MAX, std::time::Instant::now());
         let exit = loop {
             tokio::select! {
                 exit = self.pty.wait_exit() => break exit,
@@ -817,8 +822,15 @@ impl SessionActor {
                     if let Err(e) = self.watch() {
                         warn!(session = %self.id, "reading the screen failed: {e:#}");
                     }
-                    if let Err(e) = self.deliver() {
-                        warn!(session = %self.id, "delivery failed: {e:#}");
+                    let read = self.pty.bytes_read();
+                    let due = read != mail_read
+                        || mail_at.elapsed() >= QUIET_LOOK
+                        || !locked(&self.queue).is_empty();
+                    if due {
+                        (mail_read, mail_at) = (read, std::time::Instant::now());
+                        if let Err(e) = self.deliver() {
+                            warn!(session = %self.id, "delivery failed: {e:#}");
+                        }
                     }
                 }
             }
@@ -930,8 +942,16 @@ impl SessionActor {
     /// urgent ones at once (interrupting a busy agent), the rest in one batch at a quiet idle
     /// prompt. Each copy moves queued, pasting, delivered in the database.
     fn deliver_messages(&self) -> Result<()> {
-        let status = self.registry.status(self.id)?;
-        if !matches!(status, SessionStatus::Running | SessionStatus::Idle) {
+        // One cheap look first: this runs every tick for every live session.
+        let (status, any): (String, bool) = command::lock(&self.registry.db)
+            .prepare_cached(
+                "SELECT s.status, EXISTS (SELECT 1 FROM delivery d
+                   WHERE d.recipient_session_id = s.id AND d.state IN ('queued', 'pasting'))
+                 FROM agent_session s WHERE s.id = ?1",
+            )?
+            .query_row([self.id.to_string()], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let status: SessionStatus = status.parse()?;
+        if !any || !matches!(status, SessionStatus::Running | SessionStatus::Idle) {
             return Ok(());
         }
         let pending = deliver::pending(&command::lock(&self.registry.db), self.id)?;

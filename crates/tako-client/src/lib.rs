@@ -144,10 +144,17 @@ impl Client {
     }
 
     async fn read(&mut self) -> Result<Incoming, ClientError> {
-        let mut chunk = [0u8; 8192];
+        let mut chunk = vec![0u8; 64 * 1024];
         loop {
             if let Some(payload) = self.decoder.next_frame()? {
-                return Ok(serde_json::from_slice(&payload)?);
+                // Parsed once into a value, then by shape: the untagged `Incoming` would buffer
+                // a large answer (a 5,000-task board) a second time.
+                let value: Value = serde_json::from_slice(&payload)?;
+                return Ok(if value.get("method").is_some() {
+                    Incoming::Notification(serde_json::from_value(value)?)
+                } else {
+                    Incoming::Response(serde_json::from_value(value)?)
+                });
             }
             let n = self.stream.read(&mut chunk).await?;
             if n == 0 {

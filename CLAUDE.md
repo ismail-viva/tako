@@ -38,7 +38,7 @@ Source of truth: docs/PLAN.md (this build plan), docs/data-model.md (data model 
 - `cargo xtask ci`  full gate: fmt, clippy -D warnings, nextest, the e2e scenarios, doc tests, cargo deny
 - `cargo nextest run -p <crate>`  one crate's tests
 - `cargo xtask e2e <scenario>`  one end-to-end scenario (from step 0.3)
-- `cargo xtask bench`  performance budgets (later)
+- `cargo xtask bench`  performance budgets in release (see docs/perf.md; CI runs it with `TAKO_BENCH_SLACK=3`)
 - Tools the gate needs: `cargo install --locked cargo-nextest cargo-deny`
 
 ## Rust conventions
