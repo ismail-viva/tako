@@ -4,18 +4,11 @@ Tako is a desktop app that runs a team of coding agents (Claude Code, Codex, Gem
 
 Stack (decided 2026-12-13): GPUI app, own Rust tokio daemon, portable-pty with alacritty_terminal, SQLite. Don't add another UI or terminal framework. See docs/adr/0002-stack.md.
 
-Source of truth: docs/PLAN.md (this build plan), docs/data-model.md (data model and agent flow), and the Tako Mac app design. If code and these disagree, stop and ask.
-
 ## How we work
 
-- Sessions (Ismail's rule, changed 2026-12-13: "Keep 500k", "Change the compact at 40% to 50%", "Change 80% to 70%, means only resume on existing session if context is less then 70%, create new session if context is 70% or more"): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact.
-- One step at a time. Read PROGRESS.md first, then the step in docs/PLAN.md. Do only that step, and start the next one only when Ismail says so.
-- Never skip a step or combine steps.
-- A step is done only when `cargo xtask ci` passes and every "Done when" item is checked.
-- Context: at 50% used, write a resume note in PROGRESS.md and compact. Report the session's context % in every step report.
-- Git: commit and push straight to `main` (Ismail's rule, 2026-12-13; no step branches). Conventional Commits with `[step X.Y]`, tag `step-X.Y` once CI is green on all three OSes (tag pushes are refused for now; see PROGRESS.md). Never push red, never force-push main.
-- End every session with the Step completion report from docs/PLAN.md, including the next step's prompt.
-- Security-sensitive steps (2.2, 3.3, 4.1, 5.5, 8.4) also need /security-review before commit.
+- A change is done only when `cargo xtask ci` passes.
+- Git: Conventional Commits. Never push red, never force-push main.
+- Security-sensitive changes (socket, auth and tokens, adapter argv, transcript parsing, worktree paths, merges) also need /security-review before commit.
 
 ## Crates
 
@@ -37,9 +30,21 @@ Source of truth: docs/PLAN.md (this build plan), docs/data-model.md (data model 
 
 - `cargo xtask ci`  full gate: fmt, clippy -D warnings, nextest, the e2e scenarios, doc tests, cargo deny
 - `cargo nextest run -p <crate>`  one crate's tests
-- `cargo xtask e2e <scenario>`  one end-to-end scenario (from step 0.3)
+- `cargo xtask e2e <scenario>`  one end-to-end scenario
 - `cargo xtask bench`  performance budgets in release (see docs/perf.md; CI runs it with `TAKO_BENCH_SLACK=3`)
 - Tools the gate needs: `cargo install --locked cargo-nextest cargo-deny`
+- `cargo nextest run -p <crate> <test_name_substring>`  one test
+- `cargo xtask e2e --list` / `cargo xtask e2e all`  list or run every scenario (`tests/e2e/*.toml`, format in tests/e2e/README.md)
+- Name a test `slow_*` or `e2e_*` to get the long timeout and the 2-thread `slow` group (.config/nextest.toml); `e2e_*` tests are excluded from the gate's main test step and run in its e2e step.
+- App screenshots: run `tako-app` under Xvfb (needs mesa-vulkan-drivers); set `TAKO_HOME` to keep dev runs off your real data and OS registration.
+
+## Architecture
+
+- Write path in takod: an RPC request (`rpc/`) runs a command (`command.rs`, `commands/`) that validates, changes rows and appends its events to `activity_log` in one transaction (the outbox). After commit the events go on the bus (`bus.rs`, a tokio broadcast) and out to client subscriptions as JSON-RPC notifications.
+- Reactors (`reactor.rs`, `orchestrator/`, `notifier.rs`, `checks.rs`) react to `activity_log` events and timers by issuing commands. Each stores its last handled seq in `event_consumer` in the same transaction as its effects, so a crash replays exactly the unhandled events.
+- Sessions (`session/`): takod launches agent CLIs through tako-adapters' argv builders on a tako-pty PTY, parses their transcripts (tako-adapters `transcript/`) and recovers sessions after a restart.
+- App: `connection.rs` is a background thread with its own tokio runtime that starts takod if needed, subscribes, and reconnects after a crash (not after `tako daemon stop`). It sends `Update`s to `store.rs`, a pure reducer the views read; test view rules there without a window or daemon.
+- RPC method names and payload types are shared from tako-proto (`methods.rs` plus one module per area); frames are length-limited to 16 MiB (`frame.rs`).
 
 ## Rust conventions
 

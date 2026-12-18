@@ -35,5 +35,3 @@ app and the `tako` CLI talk to it over JSON-RPC on a local socket.
 cargo build --release
 ./target/release/tako-app
 ```
-
-Tako is in active development; PROGRESS.md tracks the build.
