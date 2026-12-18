@@ -40,6 +40,31 @@ pub(crate) struct Look {
     pub(crate) themes: Vec<Value>,
     /// The `ui.theme*` settings.
     pub(crate) choice: Choice,
+    /// The settings the platform integration applies.
+    pub(crate) native: NativeSettings,
+}
+
+/// The settings [`crate::platform`] applies: `ui.launch_at_login`, `ui.menu_bar` and
+/// `ui.accent`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NativeSettings {
+    /// Register Tako as a login item.
+    pub(crate) launch_at_login: bool,
+    /// Show the Needs you count on the app icon and its menu.
+    pub(crate) menu_bar: bool,
+    /// `auto` (the system's accent, else the theme's own) or a named accent.
+    pub(crate) accent: String,
+}
+
+impl Default for NativeSettings {
+    /// The settings' seeded defaults.
+    fn default() -> Self {
+        Self {
+            launch_at_login: false,
+            menu_bar: true,
+            accent: "auto".into(),
+        }
+    }
 }
 
 /// A workspace or work mode the New task overlay offers: its code and display name.
@@ -550,6 +575,7 @@ mod tests {
         let look = Look {
             themes: vec![serde_json::json!({"name": "x"})],
             choice: Choice::default(),
+            native: NativeSettings::default(),
         };
         assert!(store.apply(Update::Look(look.clone())));
         assert!(!store.apply(Update::Look(look.clone())));

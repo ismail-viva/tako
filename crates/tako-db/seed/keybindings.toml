@@ -76,6 +76,8 @@ vim = [
   { context = "task", keys = "enter", command = "session.attach" },
   { context = "task", keys = "a", command = "session.attach" },
   { context = "task", keys = "s", command = "session.shell" },
+  { context = "task", keys = "o", command = "worktree.reveal" },
+  { context = "task", keys = "e", command = "worktree.editor" },
   { context = "task", keys = "r", command = "approval.open" },
   { context = "task", keys = "U", command = "usage.open_task" },
   { context = "task", keys = "tab", command = "focus.next" },

@@ -223,7 +223,7 @@ defs! {
     "ui.theme_light", Choice(ANY_NAME), r#""tako-light""#, Global, "Light theme when following the system";
     "ui.theme_dark", Choice(ANY_NAME), r#""tako-dark""#, Global, "Dark theme when following the system";
     "ui.follow_system", Bool, "false", Global, "Light theme by day, dark theme at night";
-    "ui.accent", Choice(&["auto", "indigo", "violet", "blue", "teal", "coral"]), r#""auto""#, Global, "Accent colour; auto uses the theme's own";
+    "ui.accent", Choice(&["auto", "indigo", "violet", "blue", "teal", "coral"]), r#""auto""#, Global, "Accent colour; auto follows the system's accent, else the theme's own";
     "ui.font", Choice(&["SF Pro", "Inter", "IBM Plex Sans"]), r#""SF Pro""#, Global, "Interface font";
     "ui.font_size", Int { min: 11, max: 16 }, "13", Global, "Interface size in points";
     "ui.density", Choice(&["compact", "regular", "roomy"]), r#""regular""#, Global, "How tall lists and boards are";

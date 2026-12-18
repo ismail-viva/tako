@@ -94,33 +94,110 @@ impl TakoApp {
         }
     }
 
-    /// Open a shell (s): the task's worktrees. A shell pane comes with the Sessions screen.
-    pub(crate) fn detail_shell(&mut self, cx: &mut Context<Self>) {
+    /// The task's key and its worktrees (the sessions' first, then shared ones), while the
+    /// detail shows a loaded task.
+    fn detail_worktrees(&self) -> Option<(String, Vec<String>)> {
         if !self.on_detail() {
-            return;
+            return None;
         }
         let Some(Ok(d)) = self.store.detail.as_ref() else {
+            return None;
+        };
+        let mut paths: Vec<String> = Vec::new();
+        for p in d.sessions.iter().map(|s| s.worktree_path.as_str()).chain(
+            d.workspaces
+                .iter()
+                .filter_map(|w| w.shared_worktree_path.as_deref()),
+        ) {
+            if !p.is_empty() && !paths.iter().any(|q| q == p) {
+                paths.push(p.to_owned());
+            }
+        }
+        Some((d.task.key.clone(), paths))
+    }
+
+    /// Open a shell (s): the task's worktrees. A shell pane comes with the Sessions screen.
+    pub(crate) fn detail_shell(&mut self, cx: &mut Context<Self>) {
+        let Some((key, mut paths)) = self.detail_worktrees() else {
             return;
         };
-        let mut paths: Vec<&str> = d
-            .sessions
-            .iter()
-            .map(|s| s.worktree_path.as_str())
-            .chain(
-                d.workspaces
-                    .iter()
-                    .filter_map(|w| w.shared_worktree_path.as_deref()),
-            )
-            .collect();
         paths.sort_unstable();
-        paths.dedup();
         let text = if paths.is_empty() {
-            format!("{} has no worktree yet", d.task.key)
+            format!("{key} has no worktree yet")
         } else {
             format!(
                 "Tako can't open a shell here yet. Worktrees: {}",
                 paths.join(", ")
             )
+        };
+        self.toast(text, cx);
+    }
+
+    /// Reveal (o): the task's worktree in Finder, File Explorer or the file manager.
+    pub(crate) fn detail_reveal(&mut self, cx: &mut Context<Self>) {
+        let Some((key, paths)) = self.detail_worktrees() else {
+            return;
+        };
+        let Some(path) = paths.first() else {
+            self.toast(format!("{key} has no worktree yet"), cx);
+            return;
+        };
+        if self.native.is_some() {
+            cx.reveal_path(std::path::Path::new(path));
+        }
+        let place = if cfg!(target_os = "macos") {
+            "Finder"
+        } else if cfg!(windows) {
+            "File Explorer"
+        } else {
+            "the file manager"
+        };
+        self.toast(format!("Showing {path} in {place}"), cx);
+    }
+
+    /// Open in editor (e): the task's worktree in `$TAKO_EDITOR`, else the first of Zed,
+    /// Cursor, VS Code, Sublime Text or IntelliJ IDEA found on PATH, else the system's opener.
+    pub(crate) fn detail_editor(&mut self, cx: &mut Context<Self>) {
+        let Some((key, paths)) = self.detail_worktrees() else {
+            return;
+        };
+        let Some(path) = paths.first().cloned() else {
+            self.toast(format!("{key} has no worktree yet"), cx);
+            return;
+        };
+        let dir = std::path::Path::new(&path);
+        let argv = crate::platform::editor_argv(
+            dir,
+            std::env::var("TAKO_EDITOR").ok().as_deref(),
+            std::env::var_os("PATH").as_deref(),
+        );
+        let text = match argv {
+            Some(argv) => {
+                let name = std::path::Path::new(&argv[0])
+                    .file_stem()
+                    .map_or_else(|| argv[0].clone(), |s| s.to_string_lossy().into_owned());
+                if self.native.is_some() {
+                    let (program, args) = argv.split_at(1);
+                    if let Err(e) = std::process::Command::new(&program[0])
+                        .args(args)
+                        .stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .spawn()
+                        .map(|mut child| std::thread::spawn(move || child.wait()))
+                    {
+                        self.toast(format!("Can't start {name}: {e}"), cx);
+                        return;
+                    }
+                }
+                format!("Opening {path} in {name}")
+            }
+            None => {
+                if self.native.is_some() {
+                    cx.open_with_system(dir);
+                }
+                format!("Opening {path}")
+            }
         };
         self.toast(text, cx);
     }
@@ -357,6 +434,17 @@ mod tests {
                 toast.contains("/wt/nova") && toast.contains("/wt/shop-42"),
                 "{toast}"
             );
+        });
+        // o reveals the first worktree; e opens it in an editor.
+        cx.simulate_keystrokes("o");
+        view.read_with(cx, |app, _| {
+            let toast = app.toast.as_deref().unwrap();
+            assert!(toast.starts_with("Showing /wt/"), "{toast}");
+        });
+        cx.simulate_keystrokes("e");
+        view.read_with(cx, |app, _| {
+            let toast = app.toast.as_deref().unwrap();
+            assert!(toast.starts_with("Opening /wt/"), "{toast}");
         });
         // Tasks keys don't apply on the detail.
         cx.simulate_keystrokes("shift-k");

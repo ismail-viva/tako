@@ -77,8 +77,8 @@ fn settings_round_trip_from_the_keys(cx: &mut TestAppContext) {
         (p.key.as_str(), p.scope.as_str(), p.value),
         ("ui.follow_system", "global", json!(true))
     );
-    // Open at login is the last General row.
-    cx.simulate_keystrokes("j j j j space");
+    // Open at login comes after the accent.
+    cx.simulate_keystrokes("j j j j j space");
     let SetupCall::SetSetting(p) = next_call(&mut asked) else {
         panic!("not setting.set");
     };

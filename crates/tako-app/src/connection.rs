@@ -863,7 +863,21 @@ async fn read_look(client: &mut Client) -> Result<Look, ClientError> {
     if let Some(v) = setting(client, "ui.follow_system").await?.as_bool() {
         choice.follow_system = v;
     }
-    Ok(Look { themes, choice })
+    let mut native = crate::store::NativeSettings::default();
+    if let Some(v) = setting(client, "ui.launch_at_login").await?.as_bool() {
+        native.launch_at_login = v;
+    }
+    if let Some(v) = setting(client, "ui.menu_bar").await?.as_bool() {
+        native.menu_bar = v;
+    }
+    if let Some(v) = setting(client, "ui.accent").await?.as_str() {
+        v.clone_into(&mut native.accent);
+    }
+    Ok(Look {
+        themes,
+        choice,
+        native,
+    })
 }
 
 async fn setting(client: &mut Client, key: &str) -> Result<Value, ClientError> {

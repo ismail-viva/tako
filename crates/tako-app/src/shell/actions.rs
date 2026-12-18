@@ -105,6 +105,10 @@ actions!(
         LaunchAgents,
         /// Task detail: a shell in the task's worktrees (s).
         OpenShell,
+        /// Task detail: show the task's worktree in Finder or the file manager (o).
+        RevealWorktree,
+        /// Task detail: open the task's worktree in an editor (e).
+        OpenInEditor,
         /// Needs you and the Dashboard: approve, allow, answer or acknowledge (a).
         Approve,
         /// Needs you and the Dashboard: ask for changes (c).
@@ -283,6 +287,17 @@ pub(crate) fn menus(needs_you: u64) -> Vec<Menu> {
             MenuItem::action("Close", CloseWindow),
         ]),
         Menu::new("Help").items([MenuItem::action("About Tako", About)]),
+    ]
+}
+
+/// The app icon's menu (the Dock menu; the jump list on Windows): Needs You with its count, and
+/// New Task, in [`crate::platform::DOCK_LINKS`]'s order.
+#[must_use]
+pub(crate) fn dock_menu(needs_you: u64) -> Vec<MenuItem> {
+    let [needs, new] = crate::platform::dock_titles(needs_you);
+    vec![
+        MenuItem::action(needs, GoNeedsYou),
+        MenuItem::action(new, NewTask),
     ]
 }
 

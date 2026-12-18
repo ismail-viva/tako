@@ -55,7 +55,9 @@ drag queued cards (or use the queue keys) to change what starts next.
 
 Enter opens a task: its goal, scope, acceptance criteria, definition of done, dependencies and
 work items, with who is doing what. a launches the task's agents, s opens a shell in one of
-its worktrees and Esc goes back.
+its worktrees, o shows that worktree in Finder (File Explorer, or your file manager), e opens it
+in your editor and Esc goes back. The editor is `$TAKO_EDITOR` if you set it (for example
+`code --wait`), else the first of zed, cursor, code, subl or idea on your PATH.
 
 ## Needs you
 
@@ -333,6 +335,28 @@ the same file `tako config export` makes. Restart daemon (Shift+R) stops takod a
 In a form, Tab moves between fields, ← and → pick an option, Shift+Enter starts a new line in a
 long field, Enter saves and Esc closes. Work item and check lists are comma separated; empty CLI
 fields are left out.
+
+## On your desktop
+
+Tako fits in with the rest of your system:
+
+- **Needs you count:** the app icon shows how many items wait for you (the Dock badge on macOS,
+  the launcher count on Linux docks that support it). Right-click the icon for Needs You and
+  New Task…; on Windows they are in the taskbar jump list. Turn the count off with Show the
+  Needs you count in Settings, General.
+- **Notifications:** when takod flags a new approval (the project's notify_on types) and Tako
+  isn't in front, you get a system notification. Click it to open the item in Needs you.
+- **Open at login:** the setting in Settings, General adds Tako as a login item (a LaunchAgent
+  on macOS, the Run key on Windows, an autostart entry on Linux).
+- **Links:** `tako://task/SHOP-12` opens that task, `tako://needs` opens Needs you and
+  `tako://new` starts a new task. Paste one in a browser, a chat or a terminal
+  (`open` on macOS, `xdg-open` on Linux, `start` on Windows). If Tako is already running, the
+  link goes to that window.
+- **Accent colour:** Auto follows your system's accent (macOS, Windows and GNOME), or pick one
+  of Tako's own in Settings, General.
+
+Tako registers its links and login item only for a normal install; with `TAKO_HOME` set (test
+and development runs) it leaves your system alone.
 
 ## Command palette
 

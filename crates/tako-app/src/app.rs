@@ -12,8 +12,8 @@ use std::sync::Arc;
 
 use gpui::{
     App, AppContext as _, Bounds, Context, IntoElement, ParentElement as _, Pixels, Render,
-    SharedString, Styled as _, Task, TitlebarOptions, Window, WindowBounds, WindowOptions, div,
-    point, prelude::*, px, size,
+    SharedString, Styled as _, SystemNotification, SystemNotificationAction, Task, TitlebarOptions,
+    Window, WindowBounds, WindowOptions, div, point, prelude::*, px, size,
 };
 use serde::{Deserialize, Serialize};
 use tako_client::launch::Launcher;
@@ -25,6 +25,8 @@ use crate::components::hsla;
 use crate::connection::{self, Control};
 use crate::keys::bindings::Keymap;
 use crate::keys::palette::PaletteState;
+use crate::platform::deeplink::{self, DeepLink};
+use crate::platform::{Claim, Native, Prefs};
 use crate::shell::nav::Destination;
 use crate::shell::state::ShellState;
 use crate::store::{Link, Screen, Store, Update};
@@ -34,6 +36,8 @@ use crate::theme::{ActiveTheme, Appearance, Theme, Themes};
 const DEFAULT_SIZE: (f32, f32) = (1280.0, 820.0);
 /// The smallest saved size restored; anything smaller is a broken file.
 const MIN_SIZE: f32 = 480.0;
+/// How often the running app looks for links a second launch handed over.
+const LINK_POLL: Duration = Duration::from_millis(400);
 /// How long the bounds must stay put before they're written.
 const SAVE_DELAY: Duration = Duration::from_millis(400);
 
@@ -127,9 +131,18 @@ fn opening_bounds(saved: Option<WindowState>, cx: &App) -> WindowBounds {
 }
 
 /// Runs the app until its window closes. With `first_frame`, prints the time from `started`
-/// to the first frame and quits (the cold-start check).
-pub(crate) fn run(started: Instant, first_frame: bool) {
-    gpui_platform::application().run(move |cx: &mut App| {
+/// to the first frame and quits (the cold-start check). `link` is a `tako://` link or jump
+/// list task the app was launched with; when Tako is already running it goes to that app.
+pub(crate) fn run(started: Instant, first_frame: bool, link: Option<DeepLink>) {
+    let opened_urls: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+    let application = gpui_platform::application();
+    let urls = Arc::clone(&opened_urls);
+    application.on_open_urls(move |list| {
+        if let Ok(mut queue) = urls.lock() {
+            queue.extend(list);
+        }
+    });
+    application.run(move |cx: &mut App| {
         let paths = match Paths::detect() {
             Ok(p) => p,
             Err(e) => {
@@ -138,6 +151,46 @@ pub(crate) fn run(started: Instant, first_frame: bool) {
                 return;
             }
         };
+        let instance = if first_frame {
+            None
+        } else {
+            match crate::platform::claim(&paths.runtime_dir) {
+                Ok(Claim::First(instance)) => Some(instance),
+                Ok(Claim::Second(mailbox)) => {
+                    match crate::platform::post(&mailbox, link.as_ref().unwrap_or(&DeepLink::Open))
+                    {
+                        Ok(()) => {
+                            cx.quit();
+                            return;
+                        }
+                        Err(e) => tracing::warn!(%e, "can't reach the running app"),
+                    }
+                    None
+                }
+                Err(e) => {
+                    tracing::warn!(%e, "can't take the app lock");
+                    None
+                }
+            }
+        };
+        cx.set_app_identity("dev.tako.app", "Tako");
+        let native = (!first_frame).then(crate::platform::native);
+        if let Some(native) = native
+            && crate::platform::may_register()
+        {
+            if let Ok(exe) = std::env::current_exe() {
+                cx.background_executor()
+                    .spawn(async move {
+                        if let Err(e) = native.register_links(&exe) {
+                            tracing::warn!(%e, "can't register tako:// links");
+                        }
+                    })
+                    .detach();
+            }
+            if cfg!(target_os = "macos") {
+                cx.register_url_scheme(deeplink::SCHEME).detach();
+            }
+        }
         let (updates, control) = match connection::spawn(paths.clone(), Launcher::default()) {
             Ok(ok) => ok,
             Err(e) => {
@@ -171,6 +224,8 @@ pub(crate) fn run(started: Instant, first_frame: bool) {
                 if first_frame {
                     app.report_first_frame = Some(started);
                 }
+                app.native = native;
+                app.refresh_prefs(window, cx);
                 app
             })
         });
@@ -181,9 +236,43 @@ pub(crate) fn run(started: Instant, first_frame: bool) {
         })
         .detach();
         cx.spawn(async move |cx| {
-            if let Err(error) = opened.await {
-                eprintln!("tako-app: can't open a window: {error:#}");
-                cx.update(|cx| cx.quit());
+            let handle = match opened.await {
+                Ok(handle) => handle,
+                Err(error) => {
+                    eprintln!("tako-app: can't open a window: {error:#}");
+                    cx.update(|cx| cx.quit());
+                    return;
+                }
+            };
+            cx.update(|cx| {
+                cx.on_system_notification_response(move |response, cx| {
+                    let _ = handle.update(cx, |app, window, cx| {
+                        app.notification_opened(response.tag.to_string(), window, cx);
+                    });
+                });
+            });
+            let mut links: Vec<DeepLink> = link.into_iter().collect();
+            loop {
+                if !links.is_empty() {
+                    let follow = handle.update(cx, |app, window, cx| {
+                        for link in links.drain(..) {
+                            app.follow_link(link, window, cx);
+                        }
+                    });
+                    if follow.is_err() {
+                        break;
+                    }
+                }
+                cx.background_executor().timer(LINK_POLL).await;
+                links.extend(
+                    instance
+                        .as_ref()
+                        .map(crate::platform::Instance::take)
+                        .unwrap_or_default(),
+                );
+                if let Ok(mut queue) = opened_urls.lock() {
+                    links.extend(queue.drain(..).filter_map(|url| deeplink::parse(&url)));
+                }
             }
         })
         .detach();
@@ -257,6 +346,16 @@ pub(crate) struct TakoApp {
     pub(crate) sessions: crate::terminal::sessions::Sessions,
     /// Watch mode, while open.
     pub(crate) watch: Option<crate::watch::WatchState>,
+    /// The OS integration (absent in tests, so they never touch the system).
+    pub(crate) native: Option<&'static dyn Native>,
+    /// The OS's accent and reduced-motion setting, once read.
+    pub(crate) prefs: Prefs,
+    /// The approvals already announced, once the first list is read.
+    pub(crate) announced: Option<std::collections::HashSet<String>>,
+    /// The open-at-login value last applied.
+    pub(crate) login_applied: Option<bool>,
+    /// The count last put on the app icon and its menu.
+    pub(crate) badge: Option<u64>,
     _keys: gpui::Subscription,
 }
 
@@ -316,6 +415,7 @@ impl TakoApp {
                     }
                     let look = matches!(update, Update::Look(_));
                     let keys = matches!(update, Update::Keys { .. });
+                    let approvals = matches!(update, Update::Approvals(_));
                     if app.store.apply(update) {
                         if keys && let Some((rows, leader)) = app.store.keys.clone() {
                             app.set_keymap(Keymap::load(rows, &leader), cx);
@@ -327,6 +427,10 @@ impl TakoApp {
                                 .as_ref()
                                 .map_or_else(Themes::builtin, |l| Themes::with_rows(&l.themes));
                             app.restyle(window, cx);
+                            app.apply_native(cx);
+                        }
+                        if approvals {
+                            app.announce(window, cx);
                         }
                         app.update_menu_count(cx);
                         cx.notify();
@@ -339,6 +443,7 @@ impl TakoApp {
         });
         let appearance = cx.observe_window_appearance(window, |app, window, cx| {
             app.restyle(window, cx);
+            app.refresh_prefs(window, cx);
         });
         let bounds = cx.observe_window_bounds(window, |app, window, cx| {
             app.schedule_save(window.window_bounds(), cx);
@@ -414,6 +519,11 @@ impl TakoApp {
             menu_count: None,
             sessions: crate::terminal::sessions::Sessions::default(),
             watch: None,
+            native: None,
+            prefs: Prefs::default(),
+            announced: None,
+            login_applied: None,
+            badge: None,
             _keys: keys,
         }
     }
@@ -429,10 +539,132 @@ impl TakoApp {
         let theme = self
             .themes
             .resolve(&choice, Appearance::of_window(window.appearance()));
+        let named = self
+            .store
+            .look
+            .as_ref()
+            .map_or("auto", |l| l.native.accent.as_str());
+        let accent = match named {
+            "auto" => self.prefs.accent,
+            name => crate::platform::named_accent(name),
+        };
+        let theme = match accent {
+            Some(accent) => {
+                let mut t = (*theme).clone();
+                let [fill, soft, ring, fg] = crate::platform::accent_tokens(accent, t.is_dark());
+                t.c.accent = fill;
+                t.c.accent_soft = soft;
+                t.c.accent_ring = ring;
+                t.c.accent_fg = fg;
+                Arc::new(t)
+            }
+            None => theme,
+        };
         if theme != self.theme {
             self.theme = Arc::clone(&theme);
             cx.set_global(ActiveTheme(theme));
             cx.notify();
+        }
+    }
+
+    /// Reads the OS's accent and reduced-motion setting off the main thread, then restyles.
+    pub(crate) fn refresh_prefs(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some(native) = self.native else {
+            return;
+        };
+        let read = cx
+            .background_executor()
+            .spawn(async move { native.prefs() });
+        cx.spawn_in(window, async move |this, cx| {
+            let prefs = read.await;
+            let _ = this.update_in(cx, |app, window, cx| {
+                if app.prefs != prefs {
+                    app.prefs = prefs;
+                    app.restyle(window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Makes the login item match `ui.launch_at_login` (off the main thread).
+    fn apply_native(&mut self, cx: &mut Context<Self>) {
+        let (Some(native), Some(look)) = (self.native, &self.store.look) else {
+            return;
+        };
+        let on = look.native.launch_at_login;
+        if self.login_applied == Some(on) || !crate::platform::may_register() {
+            return;
+        }
+        self.login_applied = Some(on);
+        let Ok(exe) = std::env::current_exe() else {
+            return;
+        };
+        cx.background_executor()
+            .spawn(async move {
+                if let Err(e) = native.launch_at_login(on, &exe) {
+                    tracing::warn!(%e, on, "can't set open at login");
+                }
+            })
+            .detach();
+    }
+
+    /// Posts a system notification for each approval takod newly marked as notified, while
+    /// the window isn't the one in front.
+    fn announce(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some(rows) = self.store.approvals.as_ref() else {
+            return;
+        };
+        let new = crate::platform::fresh(&mut self.announced, rows);
+        if self.native.is_none() || window.is_window_active() {
+            return;
+        }
+        for row in new {
+            let (title, body) = crate::platform::notice(row);
+            cx.show_system_notification(SystemNotification {
+                tag: row.id.clone().into(),
+                title: title.into(),
+                body: body.into(),
+                actions: vec![SystemNotificationAction {
+                    id: "open".into(),
+                    label: "Open".into(),
+                }],
+            });
+        }
+    }
+
+    /// A notification was clicked: Needs you, with its approval selected.
+    pub(crate) fn notification_opened(
+        &mut self,
+        approval: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.activate_window();
+        cx.activate(true);
+        self.needs.selected = Some(approval);
+        self.follow_link(DeepLink::NeedsYou, window, cx);
+    }
+
+    /// Goes where `link` points and brings the window forward.
+    pub(crate) fn follow_link(
+        &mut self,
+        link: DeepLink,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.activate_window();
+        cx.activate(true);
+        match link {
+            DeepLink::Task(key) => self.open_detail(key, cx),
+            DeepLink::NeedsYou => {
+                if self.detail.is_some() {
+                    self.close_detail(cx);
+                }
+                self.go(Destination::NeedsYou, cx);
+            }
+            DeepLink::NewTask => self.open_new_task(cx),
+            DeepLink::Open => {}
         }
     }
 
@@ -696,6 +928,10 @@ mod tests {
         tx.unbounded_send(Update::Look(crate::store::Look {
             themes: Vec::new(),
             choice,
+            native: crate::store::NativeSettings {
+                accent: "coral".into(),
+                ..Default::default()
+            },
         }))
         .unwrap();
         cx.run_until_parked();

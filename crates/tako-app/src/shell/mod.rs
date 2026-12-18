@@ -33,6 +33,7 @@ use self::actions::{
     RequestChanges, SessionWatch, TerminalCopy, TerminalInsert, TerminalLeave, TerminalPaste,
     TerminalSearch, WriteNote,
 };
+use self::actions::{OpenInEditor, RevealWorktree};
 use self::nav::Destination;
 use self::state::PanelMode;
 use crate::app::TakoApp;
@@ -126,6 +127,19 @@ impl TakoApp {
         if self.menu_count != Some(n) {
             self.menu_count = Some(n);
             cx.set_menus(actions::menus(n));
+        }
+        // The app icon's badge and menu, unless `ui.menu_bar` is off.
+        let shown = if self.store.look.as_ref().is_none_or(|l| l.native.menu_bar) {
+            n
+        } else {
+            0
+        };
+        if let Some(native) = self.native
+            && self.badge != Some(shown)
+        {
+            self.badge = Some(shown);
+            native.set_badge(shown);
+            cx.set_dock_menu(actions::dock_menu(shown));
         }
     }
 
@@ -232,6 +246,8 @@ impl TakoApp {
             }))
             .on_action(cx.listener(|app, _: &OpenPalette, _, cx| app.toggle_palette(cx)))
             .on_action(cx.listener(|app, _: &NewTask, _, cx| app.open_new_task(cx)))
+            .on_action(cx.listener(|app, _: &RevealWorktree, _, cx| app.detail_reveal(cx)))
+            .on_action(cx.listener(|app, _: &OpenInEditor, _, cx| app.detail_editor(cx)))
             .on_action(cx.listener(|app, _: &OpenLeader, _, cx| app.open_leader(cx)))
             .on_action(cx.listener(|app, _: &StartDaemon, _, cx| {
                 if let Some(control) = &app.control {

@@ -140,7 +140,7 @@ const fn key(
 }
 
 /// General: Appearance.
-pub(crate) const APPEARANCE: [Key; 4] = [
+pub(crate) const APPEARANCE: [Key; 5] = [
     key(
         "ui.follow_system",
         "Match the system",
@@ -169,16 +169,32 @@ pub(crate) const APPEARANCE: [Key; 4] = [
         Kind::Theme,
         "\"tako-dark\"",
     ),
+    key(
+        "ui.accent",
+        "Accent colour",
+        "Auto follows the system's accent, else the theme's own",
+        Kind::Choice(&["auto", "indigo", "violet", "blue", "teal", "coral"]),
+        "\"auto\"",
+    ),
 ];
 
 /// General: App.
-pub(crate) const APP: [Key; 1] = [key(
-    "ui.launch_at_login",
-    "Open at login",
-    "The daemon keeps running either way",
-    Kind::Bool,
-    "false",
-)];
+pub(crate) const APP: [Key; 2] = [
+    key(
+        "ui.launch_at_login",
+        "Open at login",
+        "The daemon keeps running either way",
+        Kind::Bool,
+        "false",
+    ),
+    key(
+        "ui.menu_bar",
+        "Show the Needs you count",
+        "On the app icon and its menu",
+        Kind::Bool,
+        "true",
+    ),
+];
 
 /// Automation: the policy switches.
 pub(crate) const POLICY: [Key; 4] = [

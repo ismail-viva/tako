@@ -2,7 +2,9 @@
 //! running.
 //!
 //! `tako-app --first-frame` prints the time to the first frame and quits (the cold-start
-//! check); `--gallery` opens the hidden component gallery; `--version` prints the version.
+//! check); `--gallery` opens the hidden component gallery; `--version` prints the version. A
+//! `tako://` link (or a jump list's `--dock-action N`) opens where it points, in the running
+//! app when there is one.
 
 mod activity;
 mod agents;
@@ -19,6 +21,7 @@ mod gallery;
 mod keys;
 mod needs;
 mod new_task;
+mod platform;
 mod projects;
 mod settings;
 mod shell;
@@ -43,7 +46,18 @@ fn banner() -> String {
 fn main() {
     let started = Instant::now();
     let mut first_frame = false;
-    for arg in std::env::args().skip(1) {
+    let mut link = None;
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut i = 0;
+    while let Some(arg) = args.get(i) {
+        i += 1;
+        if let Some(l) = platform::link_arg(arg, args.get(i).map(String::as_str)) {
+            if arg == "--dock-action" {
+                i += 1;
+            }
+            link = Some(l);
+            continue;
+        }
         match arg.as_str() {
             "--version" | "-V" => {
                 println!("{}", banner());
@@ -60,7 +74,7 @@ fn main() {
             }
         }
     }
-    app::run(started, first_frame);
+    app::run(started, first_frame, link);
 }
 
 #[cfg(test)]

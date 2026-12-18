@@ -9,9 +9,10 @@ use crate::shell::actions::{
     About, Approve, CloseWindow, ColumnNext, ColumnPrev, CycleSidePanel, CycleSidebar, CycleSort,
     Deny, FilterList, GoActivity, GoAgents, GoDashboard, GoNeedsYou, GoProjects, GoSessions,
     GoSettings, GoTasks, GoUsage, Hide, HideOthers, LaunchAgents, ListNext, ListPrev, Minimize,
-    NewTask, OpenApproval, OpenLeader, OpenPalette, OpenShell, OpenTask, PickOption1, PickOption2,
-    PriorityDown, PriorityUp, QueueDown, QueueUp, Quit, RequestChanges, ShowAll, StartDaemon,
-    SwitchProject, ToggleActiveOnly, ToggleBoardView, WriteNote, Zoom,
+    NewTask, OpenApproval, OpenInEditor, OpenLeader, OpenPalette, OpenShell, OpenTask, PickOption1,
+    PickOption2, PriorityDown, PriorityUp, QueueDown, QueueUp, Quit, RequestChanges,
+    RevealWorktree, ShowAll, StartDaemon, SwitchProject, ToggleActiveOnly, ToggleBoardView,
+    WriteNote, Zoom,
 };
 use crate::shell::actions::{
     GoWatch, PaneReadOnly, WatchAttach, WatchCopy, WatchFold, WatchFollow, WatchKinds,
@@ -296,6 +297,15 @@ pub(crate) const COMMANDS: &[Command] = &[
     on("task", "session.shell", "Open a shell", || {
         Box::new(OpenShell)
     }),
+    on("task", "worktree.reveal", "Reveal the worktree", || {
+        Box::new(RevealWorktree)
+    }),
+    on(
+        "task",
+        "worktree.editor",
+        "Open the worktree in an editor",
+        || Box::new(OpenInEditor),
+    ),
     on("task", "approval.open", "Review its approval", || {
         Box::new(OpenApproval)
     }),
