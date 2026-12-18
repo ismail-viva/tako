@@ -39,6 +39,10 @@ budget miss fails the job, so a regression fails the build.
 | Task board, 5,000 tasks, one answer (median) | 100 ms (not a plan budget) | 69 ms |
 | Dashboard summary, 5,000 tasks (median) | 100 ms (not a plan budget) | 77 ms |
 
+GitHub's ubuntu-latest runner (first `bench` job, 2026-12-18) measured: cold start 98 ms,
+palette 2.5 ms and task filter 6.5 ms per keystroke, daemon ready 7 ms, 12.5 MB per session,
+idle CPU 0.33%, RPC p99 0.03 ms, prefix search 20 ms, board 33 ms and dashboard 36 ms.
+
 ## What step 8.3 fixed
 
 - The task board for 5,000 tasks (about 1.8 MB) was over the 1 MiB frame limit: takod dropped
@@ -55,6 +59,8 @@ budget miss fails the job, so a regression fails the build.
 - The task filter built every card before filtering and copied each card three times: 15 ms to
   10 ms per keystroke.
 - The client parsed each answer twice (an untagged enum buffers the whole message): now once.
+- `daemon.stop` could close the caller's connection before its answer went out (CI caught it):
+  takod now waits 200 ms before closing connections on that stop.
 
 ## Still needs Ismail's Mac
 

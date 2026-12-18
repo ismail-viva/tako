@@ -142,6 +142,8 @@ async fn a_task_passes_testing_and_reaches_review() {
         TaskStatus::InProgress,
         "kai is still on it"
     );
+    // Past the clock's tick (about 16 ms on Windows), so testing starts after that run.
+    tokio::time::sleep(Duration::from_millis(40)).await;
 
     s.finish_work(&key);
     qa::pass(&s.registry);

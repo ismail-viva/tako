@@ -230,6 +230,10 @@ fn run(exit_on_stdin_close: bool) -> Result<()> {
                 }
             }
         };
+        // Give the `daemon.stop` caller's answer a moment to go out before the connections close.
+        if reason == "daemon.stop" {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
         // Written before the socket closes, so a client that sees the drop finds it and knows
         // the stop was deliberate (not a crash) and leaves takod stopped.
         if let Err(e) = std::fs::write(paths.stopped_marker(), reason) {
