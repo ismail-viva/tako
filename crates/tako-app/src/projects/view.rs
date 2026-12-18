@@ -227,6 +227,95 @@ impl TakoApp {
             .into_any_element()
     }
 
+    /// A new project, laid out like a project's details being edited: name and key prefix side
+    /// by side, the description under them, Save and Cancel; workspaces and default agents are
+    /// added once it's saved.
+    pub(super) fn new_project_main(&self, t: &Arc<Theme>, form: &Form) -> AnyElement {
+        let c = &t.c;
+        let cell = |field: Field, id: &'static str| {
+            let focus_it = self.projects_click(move |app, _| {
+                if let Some(form) = app.projects_ui.form.as_mut() {
+                    form.focus_on(field);
+                }
+            });
+            let mut text = input(
+                t,
+                form.get(field),
+                field.placeholder(),
+                form.focused() == field,
+                false,
+            );
+            if field.mono() {
+                text = text.font(t.fonts.mono.clone());
+            }
+            div().id(id).cursor_text().on_click(focus_it).child(text)
+        };
+        let fields = div()
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(12.0))
+                    .child(
+                        labeled(t, "Project name", None, cell(Field::Name, "np-name"))
+                            .flex_1()
+                            .min_w_0(),
+                    )
+                    .child(
+                        labeled(t, "Key prefix", None, cell(Field::KeyPrefix, "np-key"))
+                            .w(px(120.0))
+                            .flex_none(),
+                    ),
+            )
+            .child(labeled(
+                t,
+                "Description",
+                None,
+                cell(Field::Description, "np-desc"),
+            ))
+            .child(
+                div()
+                    .text_size(px(11.5))
+                    .text_color(hsla(c.fg3))
+                    .child("Tasks get keys from the prefix, like SHOP-12. It never changes."),
+            )
+            .child(self.edit_bar(t, form, "np"));
+        let later = |icon, title: &'static str| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(section_title(t, icon, title, "", &[]))
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(hsla(c.fg3))
+                        .child("Added once the project is saved."),
+                )
+        };
+        div()
+            .id("project-new")
+            .size_full()
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.0))
+                    .max_w(px(940.0))
+                    .px(px(28.0))
+                    .pt(px(22.0))
+                    .pb(px(30.0))
+                    .child(fields)
+                    .child(later(path::FOLDER_OPEN, "Workspaces"))
+                    .child(later(path::AGENTS, "Default agents for this project")),
+            )
+            .into_any_element()
+    }
+
     /// The open edit form when it's this project's.
     fn editing_project(&self, d: &Detail) -> Option<&Form> {
         self.projects_ui

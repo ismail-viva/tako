@@ -524,8 +524,8 @@ fn activity_entry(seq: i64) -> ActivityLog {
 fn all_29_tables_exist_strict_with_their_triggers() {
     let db = db();
     let c = &db.conn;
-    assert_eq!(migrate::latest_version(), 4);
-    assert_eq!(migrate::current_version(c).unwrap(), 4);
+    assert_eq!(migrate::latest_version(), 5);
+    assert_eq!(migrate::current_version(c).unwrap(), 5);
     let mut stmt = c
         .prepare(
             "SELECT name FROM pragma_table_list \
@@ -1327,10 +1327,23 @@ fn a_version_2_database_upgrades() {
         .unwrap();
     }
     let conn = tako_db::open(&path).unwrap();
-    assert_eq!(migrate::current_version(&conn).unwrap(), 4);
+    assert_eq!(migrate::current_version(&conn).unwrap(), 5);
     let notes = repo::list::<TaskNote>(&conn).unwrap();
     assert_eq!(notes.len(), 1);
     assert_eq!(notes[0].data.session_id, None);
+    // Version 5 rebuilt workspace: its rows and the task links to them survive.
+    let linked: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM task_workspace tw JOIN workspace w ON w.id = tw.workspace_id",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(linked >= 1);
+    let fk_on: bool = conn
+        .pragma_query_value(None, "foreign_keys", |r| r.get(0))
+        .unwrap();
+    assert!(fk_on, "foreign keys are back on after migrating");
 }
 
 /// Step 7.14: usage sums the transcript's tokens by bucket and splits status time across the

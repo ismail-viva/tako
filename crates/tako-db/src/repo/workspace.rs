@@ -19,7 +19,7 @@ table_row! {
         color: String,
         /// Description.
         description: String,
-        /// Unique folder path.
+        /// Folder path, unique within the project.
         path: String,
         /// Default branch.
         default_branch: String,

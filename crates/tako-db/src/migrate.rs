@@ -6,7 +6,7 @@
 //! - `{{updated_at_triggers}}`: one trigger per table the migration creates, keeping
 //!   `updated_at` current on every update that doesn't set it
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension as _};
 use tako_core::status::ENUMS;
 
 use crate::DbError;
@@ -44,6 +44,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "task_plan_approval",
         sql: include_str!("../migrations/0004_task_plan_approval.sql"),
     },
+    Migration {
+        version: 5,
+        name: "workspace_path_per_project",
+        sql: include_str!("../migrations/0005_workspace_path_per_project.sql"),
+    },
 ];
 
 /// The current time in unix ms, as SQL.
@@ -76,6 +81,16 @@ pub fn migrate(conn: &mut Connection) -> Result<(), DbError> {
     if found > known {
         return Err(DbError::NewerSchema { found, known });
     }
+    // Foreign keys go off while migrating, as SQLite's table rebuild needs (a dropped table
+    // would otherwise cascade its deletes); each migration checks them before it commits.
+    let keys: bool = conn.pragma_query_value(None, "foreign_keys", |row| row.get(0))?;
+    conn.pragma_update(None, "foreign_keys", false)?;
+    let done = apply(conn, found);
+    conn.pragma_update(None, "foreign_keys", keys)?;
+    done
+}
+
+fn apply(conn: &mut Connection, found: u32) -> Result<(), DbError> {
     for migration in MIGRATIONS.iter().filter(|m| m.version > found) {
         let sql = expand(migration)?;
         let fail = |source| DbError::Migration {
@@ -85,6 +100,16 @@ pub fn migrate(conn: &mut Connection) -> Result<(), DbError> {
         };
         let tx = conn.transaction().map_err(fail)?;
         tx.execute_batch(&sql).map_err(fail)?;
+        let broken: Option<String> = tx
+            .query_row("PRAGMA foreign_key_check", [], |r| r.get(0))
+            .optional()
+            .map_err(fail)?;
+        if let Some(table) = broken {
+            return Err(fail(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY),
+                Some(format!("a foreign key in {table} breaks")),
+            )));
+        }
         tx.pragma_update(None, "user_version", migration.version)
             .map_err(fail)?;
         tx.commit().map_err(fail)?;

@@ -398,9 +398,12 @@ impl TakoApp {
         let rows = self.roster_rows();
         let detail = self.agents_detail();
         let nav = self.agents_nav(&t, &rows, detail.as_ref());
-        let main = match (&self.store.setup, &detail) {
-            (None, _) => StateView::loading(&t, "Reading agents…").into_any_element(),
-            (Some(_), None) => StateView::empty(
+        // An open form shows in place of the agent's details.
+        let form = self.agents_form_view(&t);
+        let main = match (form, &self.store.setup, &detail) {
+            (Some(form), _, _) => form,
+            (None, None, _) => StateView::loading(&t, "Reading agents…").into_any_element(),
+            (None, Some(_), None) => StateView::empty(
                 &t,
                 "No agents yet",
                 "Agents are the coding CLIs Tako runs, each with a role. Press n to add one.",
@@ -412,7 +415,7 @@ impl TakoApp {
                     .on_click(self.agents_click(|app, cx| app.agents_new(cx))),
             )
             .into_any_element(),
-            (Some(_), Some(d)) => self.agents_main(&t, d),
+            (None, Some(_), Some(d)) => self.agents_main(&t, d),
         };
         div()
             .relative()
@@ -422,7 +425,6 @@ impl TakoApp {
             .bg(hsla(t.c.content))
             .child(nav)
             .child(div().flex_1().min_w_0().h_full().child(main))
-            .children(self.agents_form_view(&t))
             .into_any_element()
     }
 
@@ -1425,12 +1427,10 @@ impl TakoApp {
                 "Shift ⏎ starts a new line",
             ),
         };
-        let cancel_sheet = self.agents_click(|app, cx| app.agents_close(cx));
         let cancel_button = self.agents_click(|app, cx| app.agents_close(cx));
         let submit = self.agents_click(|app, cx| app.agents_submit(cx));
         let sheet = Sheet::new(t, form.title())
             .width(600.0)
-            .on_dismiss(move |e, w, cx| cancel_sheet(e, w, cx))
             .child(
                 div()
                     .text_size(px(12.0))
@@ -1463,14 +1463,7 @@ impl TakoApp {
                 .shortcut(key("⏎", "⏎"))
                 .on_click(move |e, w, cx| submit(e, w, cx)),
             );
-        Some(
-            div()
-                .id("agents-form")
-                .absolute()
-                .inset_0()
-                .child(sheet)
-                .into_any_element(),
-        )
+        Some(sheet.into_any_element())
     }
 }
 

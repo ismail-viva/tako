@@ -1111,7 +1111,8 @@ impl Form {
             .map_or("", |(_, v)| v.as_str())
     }
 
-    fn set(&mut self, field: Field, value: String) {
+    /// Sets `field`'s text.
+    pub(crate) fn set(&mut self, field: Field, value: String) {
         if let Some((_, v)) = self.fields.iter_mut().find(|(f, _)| *f == field) {
             *v = value;
         }
@@ -1638,9 +1639,41 @@ impl crate::keys::TextForm for Form {
     }
 }
 
+/// `command` with its first word (the program) replaced by `program`, quoted when it has a
+/// space; the rest of the command is kept.
+pub(crate) fn with_program(command: &str, program: &str) -> String {
+    let rest = command
+        .trim_start()
+        .split_once(char::is_whitespace)
+        .map_or("", |(_, rest)| rest.trim_start());
+    let program = if program.contains(' ') {
+        format!("\"{program}\"")
+    } else {
+        program.to_owned()
+    };
+    if rest.is_empty() {
+        program
+    } else {
+        format!("{program} {rest}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_browsed_program_replaces_only_the_first_word() {
+        assert_eq!(
+            with_program("claude --model {model} {args}", "/opt/bin/claude"),
+            "/opt/bin/claude --model {model} {args}"
+        );
+        assert_eq!(with_program("", "/usr/bin/codex"), "/usr/bin/codex");
+        assert_eq!(
+            with_program("gemini {args}", "/Apps/My Tools/gemini"),
+            "\"/Apps/My Tools/gemini\" {args}"
+        );
+    }
 
     fn setup() -> Setup {
         Setup {
