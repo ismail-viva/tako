@@ -175,6 +175,7 @@ pub(crate) struct Avatar {
     color: String,
     size: f32,
     badge: bool,
+    ring: bool,
 }
 
 impl Avatar {
@@ -186,6 +187,7 @@ impl Avatar {
             color: color.to_owned(),
             size: 20.0,
             badge: false,
+            ring: false,
         }
     }
 
@@ -193,6 +195,13 @@ impl Avatar {
     #[must_use]
     pub(crate) fn size(mut self, size: f32) -> Self {
         self.size = size;
+        self
+    }
+
+    /// Circles it in its colour, as the design's lists show agents.
+    #[must_use]
+    pub(crate) fn ring(mut self, ring: bool) -> Self {
+        self.ring = ring;
         self
     }
 
@@ -207,10 +216,26 @@ impl Avatar {
 impl RenderOnce for Avatar {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let picture = image(&self.character, &self.role, &self.color, self.badge);
-        div()
-            .flex_none()
-            .size(px(self.size))
-            .child(img(picture).size(px(self.size)))
+        let ring = self
+            .ring
+            .then(|| crate::theme::parse_color(&color_hex(&self.color)))
+            .flatten();
+        match ring {
+            Some(c) => div()
+                .flex_none()
+                .size(px(self.size + 4.0))
+                .rounded_full()
+                .border_2()
+                .border_color(super::hsla(c))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(img(picture).size(px(self.size - 2.0)).rounded_full()),
+            None => div()
+                .flex_none()
+                .size(px(self.size))
+                .child(img(picture).size(px(self.size))),
+        }
     }
 }
 

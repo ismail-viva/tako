@@ -1,29 +1,28 @@
 //! The task detail screen (step 7.4): one task with its goal, scope, criteria, work items,
-//! agents and sessions, notes, check runs, approvals, branch and worktrees, and timeline. It
-//! opens over Tasks or the Dashboard (Enter), reads takod's `task.detail` through the
-//! connection thread (re-read after every event) and runs its actions through takod:
-//! launch agents is `session.launch`. Escape goes back.
+//! check runs, approvals and timeline, and a right column of workspaces, agents and sessions,
+//! dependencies, notes and details. It opens over Tasks or the Dashboard (Enter), reads
+//! takod's `task.detail` through the connection thread (re-read after every event) and runs
+//! its actions: Watch (w), Shell (s), Attach (a, takod's `session.launch`) and Review and
+//! approve (r, Needs you). Escape goes back.
 
 pub(crate) mod model;
+mod view;
 
 use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement,
-    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement, ScrollHandle,
+    StatefulInteractiveElement as _, Styled as _, div, px,
 };
 
-use self::model::{Line, Model, Section};
+use self::model::Model;
 use crate::app::TakoApp;
-use crate::components::badge::{PriorityBadge, StatusBadge};
 use crate::components::button::{Button, ButtonKind};
-use crate::components::card::Card;
 use crate::components::feedback::StateView;
-use crate::components::hsla;
+use crate::components::icon::path;
 use crate::connection::Request;
 use crate::shell::nav::Destination;
-use crate::theme::Theme;
 
 /// The open detail screen.
 #[derive(Debug, Clone)]
@@ -229,148 +228,64 @@ impl TakoApp {
             }
             Some(Ok(m)) => m,
         };
-        let launch = Button::new(&t, "detail-launch", "Launch agents")
-            .kind(ButtonKind::Primary)
-            .when_some(self.key_hint("session.attach@task"), Button::shortcut)
-            .on_click(cx.listener(|app, _, _, cx| app.detail_launch(cx)));
-        let shell = Button::new(&t, "detail-shell", "Open a shell")
+        let hint = |id: &str| self.key_hint(id);
+        let watch = Button::new(&t, "detail-watch", "Watch")
             .kind(ButtonKind::Secondary)
-            .when_some(self.key_hint("session.shell@task"), Button::shortcut)
+            .icon(path::WATCH)
+            .when_some(hint("session.watch@task"), Button::shortcut)
+            .on_click(cx.listener(|app, _, _, cx| app.watch_key(cx)));
+        let shell = Button::new(&t, "detail-shell", "Shell")
+            .kind(ButtonKind::Secondary)
+            .icon(path::SESSIONS)
+            .when_some(hint("session.shell@task"), Button::shortcut)
             .on_click(cx.listener(|app, _, _, cx| app.detail_shell(cx)));
-        let back = Button::new(&t, "detail-back", "Back")
-            .shortcut("esc")
-            .on_click(cx.listener(|app, _, _, cx| app.close_detail(cx)));
+        let attach = Button::new(&t, "detail-launch", "Attach")
+            .kind(ButtonKind::Secondary)
+            .icon(path::ATTACH)
+            .when_some(hint("session.attach@task"), Button::shortcut)
+            .on_click(cx.listener(|app, _, _, cx| app.detail_launch(cx)));
+        let review = Button::new(&t, "detail-review", "Review and approve")
+            .kind(ButtonKind::Primary)
+            .icon(path::CHECK)
+            .when_some(hint("approval.open@task"), Button::shortcut)
+            .on_click(cx.listener(|app, _, _, cx| app.needs_open_from_detail(cx)));
+        let buttons = div()
+            .flex()
+            .flex_row()
+            .flex_none()
+            .gap(px(8.0))
+            .child(watch)
+            .child(shell)
+            .child(attach)
+            .child(review)
+            .into_any_element();
         div()
-            .id("task-detail")
             .size_full()
-            .overflow_y_scroll()
-            .track_scroll(&state.scroll)
+            .flex()
+            .flex_row()
             .child(
                 div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.0))
-                    .p(px(20.0))
-                    .child(header(&t, &m))
+                    .id("task-detail")
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&state.scroll)
                     .child(
                         div()
                             .flex()
-                            .flex_row()
-                            .gap(px(8.0))
-                            .child(launch)
-                            .child(shell)
-                            .child(back),
-                    )
-                    .children(m.sections.iter().map(|s| section(&t, s))),
+                            .flex_col()
+                            .gap(px(16.0))
+                            .pt(px(22.0))
+                            .px(px(26.0))
+                            .pb(px(30.0))
+                            .child(self.detail_header(&m, buttons))
+                            .children(self.detail_main(&m)),
+                    ),
             )
+            .child(self.detail_side(&m))
             .into_any_element()
     }
-}
-
-fn header(t: &Arc<Theme>, m: &Model) -> impl IntoElement {
-    let facts = m.facts.iter().map(|(label, value)| {
-        div()
-            .flex()
-            .flex_row()
-            .gap(px(4.0))
-            .child(div().text_color(hsla(t.c.fg3)).child(*label))
-            .child(div().text_color(hsla(t.c.fg2)).child(value.clone()))
-    });
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(8.0))
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(8.0))
-                .child(
-                    div()
-                        .font(t.fonts.mono.clone())
-                        .text_color(hsla(t.c.fg3))
-                        .child(m.key.clone()),
-                )
-                .child(
-                    div()
-                        .text_size(px(t.sizes.ui * 1.4))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(m.title.clone()),
-                )
-                .child(StatusBadge::new(t, m.status.clone()).label(m.stage.clone()))
-                .child(PriorityBadge::new(t, m.priority)),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .gap_x(px(16.0))
-                .gap_y(px(4.0))
-                .text_size(px(t.sizes.small))
-                .children(facts),
-        )
-}
-
-fn section(t: &Arc<Theme>, s: &Section) -> impl IntoElement {
-    let mut card = Card::new(t).title(s.title);
-    if s.lines.is_empty() {
-        card = card.child(
-            div()
-                .text_size(px(t.sizes.small))
-                .text_color(hsla(t.c.fg3))
-                .child(s.empty),
-        );
-    }
-    card.children(s.lines.iter().map(|l| line(t, l, s.title)))
-}
-
-/// One line of a section. A field (no status, with a body) shows its label as a small
-/// caption, and drops it when it only repeats the section's title.
-fn line(t: &Arc<Theme>, l: &Line, title: &str) -> impl IntoElement {
-    let field = l.status.is_none() && l.body.is_some();
-    let caption = field && l.meta.is_empty();
-    let repeat = caption && l.text.eq_ignore_ascii_case(title);
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(2.0))
-        .when(caption && !repeat, |d| {
-            d.child(
-                div()
-                    .text_size(px(t.sizes.small))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(hsla(t.c.fg3))
-                    .child(l.text.clone()),
-            )
-        })
-        .when(!caption, |d| {
-            d.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(8.0))
-                    .children(l.status.clone().map(|s| StatusBadge::new(t, s)))
-                    .child(div().text_color(hsla(t.c.fg)).child(l.text.clone()))
-                    .when(!l.meta.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .text_size(px(t.sizes.small))
-                                .text_color(hsla(t.c.fg3))
-                                .child(SharedString::from(l.meta.clone())),
-                        )
-                    }),
-            )
-        })
-        .children(l.body.clone().map(|b| {
-            div()
-                .text_size(px(if caption { t.sizes.ui } else { t.sizes.small }))
-                .text_color(hsla(if caption { t.c.fg } else { t.c.fg2 }))
-                .whitespace_normal()
-                .child(b)
-        }))
 }
 
 #[cfg(test)]

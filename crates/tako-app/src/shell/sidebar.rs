@@ -70,18 +70,33 @@ impl TakoApp {
             .h_full()
             .flex()
             .flex_col()
-            .bg(hsla(t.c.side))
+            .bg(super::chrome::glass(t.c.side, 0.78))
             .border_r_1()
             .border_color(hsla(t.c.line))
             .child(
-                div()
+                super::chrome::drag(div().id("sidebar-top"))
                     .h(px(TOP))
                     .flex_none()
-                    .window_control_area(gpui::WindowControlArea::Drag),
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .when(icons, |d| d.justify_center())
+                    .px(px(18.0))
+                    .children(super::chrome::traffic_lights("sidebar-lights")),
             )
             .child(self.switcher_button(icons, cx))
-            .child(nav)
-            .child(div().flex_1())
+            .child(
+                div()
+                    .id("sidebar-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(nav)
+                    .when(!icons, |d| {
+                        d.children(self.sidebar_workspaces())
+                            .children(self.sidebar_agents(cx))
+                    }),
+            )
             .child(
                 div()
                     .flex()
@@ -131,6 +146,219 @@ impl TakoApp {
                     }),
             )
             .into_any_element()
+    }
+
+    /// A section head in the sidebar, with an optional button at its right.
+    fn sidebar_head(&self, label: &'static str) -> gpui::Div {
+        let t = &self.theme;
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .px(px(18.0))
+            .pt(px(14.0))
+            .pb(px(4.0))
+            .text_size(px(11.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(hsla(t.c.fg3))
+            .child(div().flex_1().child(label))
+    }
+
+    /// The current project's workspaces: colour, name, code and live sessions.
+    fn sidebar_workspaces(&self) -> Option<AnyElement> {
+        let t = &self.theme;
+        let setup = self.store.setup.as_deref()?;
+        let project = self.current_project()?;
+        let text = |v: &serde_json::Value, k: &str| {
+            v.get(k)
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let mut list = div().flex().flex_col().gap(px(1.0)).px(px(10.0));
+        let mut any = false;
+        for w in setup
+            .workspaces
+            .iter()
+            .filter(|w| text(w, "project_id") == project.id && text(w, "status") != "archived")
+        {
+            any = true;
+            let code = text(w, "short_code");
+            let colour =
+                crate::theme::parse_color(&crate::components::avatar::color_hex(&text(w, "color")))
+                    .unwrap_or(t.c.accent);
+            let tail = format!(".{code}");
+            let live = self
+                .store
+                .finder
+                .rows
+                .iter()
+                .filter(|r| {
+                    r.handle.ends_with(&tail)
+                        && matches!(
+                            r.status.as_str(),
+                            "starting" | "running" | "idle" | "waiting"
+                        )
+                })
+                .count();
+            list = list.child(
+                div()
+                    .id(gpui::SharedString::from(format!("side-ws-{code}")))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(9.0))
+                    .h(px(28.0))
+                    .px(px(8.0))
+                    .rounded(px(t.radii.control))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(hsla(t.c.hover)))
+                    .on_click(|_, window, cx| {
+                        window.dispatch_action(Box::new(super::actions::GoProjects), cx);
+                    })
+                    .child(
+                        div()
+                            .size(px(10.0))
+                            .flex_none()
+                            .rounded(px(3.0))
+                            .bg(hsla(colour)),
+                    )
+                    .child(div().flex_1().min_w_0().truncate().child(text(w, "name")))
+                    .child(
+                        div()
+                            .font(t.fonts.mono.clone())
+                            .text_size(px(11.0))
+                            .text_color(hsla(colour))
+                            .child(code),
+                    )
+                    .when(live > 0, |d| {
+                        d.child(
+                            div()
+                                .text_size(px(11.0))
+                                .text_color(hsla(t.c.fg3))
+                                .child(live.to_string()),
+                        )
+                    }),
+            );
+        }
+        any.then(|| {
+            div()
+                .child(self.sidebar_head("Workspaces"))
+                .child(list)
+                .into_any_element()
+        })
+    }
+
+    /// Every agent: avatar with a status dot, name, role and what it's doing.
+    fn sidebar_agents(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let t = &self.theme;
+        let setup = self.store.setup.as_deref()?;
+        let rows = crate::agents::model::roster(setup, self.store.work.as_deref());
+        if rows.is_empty() {
+            return None;
+        }
+        let mut list = div()
+            .flex()
+            .flex_col()
+            .gap(px(1.0))
+            .px(px(10.0))
+            .pb(px(8.0));
+        for a in rows {
+            let live = a.live > 0
+                || self
+                    .store
+                    .finder
+                    .rows
+                    .iter()
+                    .any(|r| r.agent == a.name && r.status == "running");
+            let (dot, state) = if live {
+                (t.c.green, "working")
+            } else if a.status == "active" {
+                (t.c.fg3, "idle")
+            } else {
+                (t.c.line2, "off")
+            };
+            list = list.child(
+                div()
+                    .id(gpui::SharedString::from(format!("side-agent-{}", a.id)))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(9.0))
+                    .h(px(36.0))
+                    .px(px(8.0))
+                    .rounded(px(t.radii.control))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(hsla(t.c.hover)))
+                    .on_click(|_, window, cx| {
+                        window.dispatch_action(Box::new(super::actions::GoAgents), cx);
+                    })
+                    .child(
+                        div()
+                            .relative()
+                            .flex_none()
+                            .child(
+                                crate::components::avatar::Avatar::new(
+                                    &a.character,
+                                    crate::agents::model::outfit(&a.role),
+                                    &a.color,
+                                )
+                                .size(24.0),
+                            )
+                            .child(
+                                div()
+                                    .absolute()
+                                    .right(px(-2.0))
+                                    .bottom(px(-2.0))
+                                    .size(px(9.0))
+                                    .rounded_full()
+                                    .border_2()
+                                    .border_color(hsla(t.c.side))
+                                    .bg(hsla(dot)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(div().truncate().child(a.name.clone()))
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(11.0))
+                                    .text_color(hsla(t.c.fg2))
+                                    .child(crate::agents::model::role_label(&a.role)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(hsla(t.c.fg3))
+                            .child(state),
+                    ),
+            );
+        }
+        let add = div()
+            .id("side-agent-add")
+            .size(px(20.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(5.0))
+            .cursor_pointer()
+            .hover(|s| s.bg(hsla(t.c.hover)))
+            .on_click(cx.listener(|app, _, _, cx| {
+                app.go(super::nav::Destination::Agents, cx);
+            }))
+            .child(Icon::new(path::PLUS, t.c.fg3).size(13.0));
+        Some(
+            div()
+                .child(self.sidebar_head("Agents · global").child(add))
+                .child(list)
+                .into_any_element(),
+        )
     }
 
     fn switcher_button(&self, icons: bool, cx: &mut Context<Self>) -> impl IntoElement {

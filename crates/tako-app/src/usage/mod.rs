@@ -28,6 +28,7 @@ use crate::app::TakoApp;
 use crate::components::badge::Kbd;
 use crate::components::button::Button;
 use crate::components::feedback::StateView;
+use crate::components::icon::{Glyph, Icon, path};
 use crate::components::segmented::Segmented;
 use crate::components::{hsla, wash};
 use crate::connection::Request;
@@ -446,7 +447,7 @@ impl TakoApp {
                     .gap(px(10.0))
                     .px(px(8.0))
                     .pb(px(8.0))
-                    .child(card_title(t, "Breakdown"))
+                    .child(card_title(t, path::LAYERS, "Breakdown"))
                     .child(groups)
                     .child(Kbd::new(t, "b"))
                     .child(div().flex_1())
@@ -487,8 +488,14 @@ fn card(t: &Theme) -> gpui::Div {
         .border_color(hsla(t.c.line))
 }
 
-fn card_title(t: &Theme, s: impl Into<SharedString>) -> gpui::Div {
+/// The design's `.ctitle`: a 14px icon in the meta colour, then the title.
+fn card_title(t: &Theme, glyph: Glyph, s: impl Into<SharedString>) -> gpui::Div {
     div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .child(Icon::new(glyph, t.c.fg3).size(14.0))
         .text_size(px(t.sizes.small))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(hsla(t.c.fg2))
@@ -560,7 +567,7 @@ fn stat(t: &Theme, label: &str, value: String, note: String, warn: bool) -> AnyE
             div()
                 .mt(px(4.0))
                 .text_size(px(22.0))
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(FontWeight(650.0))
                 .text_color(hsla(t.c.fg))
                 .truncate()
                 .child(value),
@@ -820,7 +827,7 @@ fn chart(t: &Theme, u: &UsageState, series: &[Totals]) -> AnyElement {
                 .flex()
                 .flex_row()
                 .items_center()
-                .child(card_title(t, title))
+                .child(card_title(t, path::CHART, title))
                 .child(div().flex_1())
                 .child(legends),
         )
@@ -957,7 +964,14 @@ fn side(
         .gap(px(10.0))
         .px(px(14.0))
         .py(px(12.0))
-        .child(card_title(t, title))
+        .child(card_title(
+            t,
+            match tab {
+                Tab::Tokens => path::MODEL,
+                Tab::Time => path::CLOCK,
+            },
+            title,
+        ))
         .child(list)
         .child(
             div()

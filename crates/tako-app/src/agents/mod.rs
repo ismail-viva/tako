@@ -8,6 +8,7 @@
 //! on Permissions f/F move between the switches and space flips one.
 
 pub(crate) mod model;
+pub(crate) mod parts;
 #[cfg(test)]
 mod tests;
 
@@ -21,11 +22,13 @@ use gpui::{
 use serde_json::{Value, json};
 
 use self::model::{Detail, Field, Form, FormKind, Row, WorkRow};
+use self::parts::{ctitle, section_card, seg_disabled, tab_seg};
 use crate::app::TakoApp;
 use crate::components::avatar::{self, Avatar};
 use crate::components::badge::{Kbd, status_label};
 use crate::components::button::{Button, ButtonKind};
 use crate::components::feedback::StateView;
+use crate::components::icon::{Icon, path};
 use crate::components::segmented::Segmented;
 use crate::components::sheet::Sheet;
 use crate::components::toggle::Toggle;
@@ -33,7 +36,6 @@ use crate::components::{hsla, wash};
 use crate::connection::SetupCall;
 use crate::keys::plain_key;
 use crate::new_task::{chips, text_box};
-use crate::projects::{section_card, section_title};
 use crate::shell::actions::key;
 use crate::shell::nav::Destination;
 use crate::theme::{Theme, parse_color};
@@ -442,6 +444,30 @@ impl TakoApp {
         self.agents_click(move |app, cx| app.agents_set(col, value.clone(), cx))
     }
 
+    /// The design's small accent "+ New agent  n" button right under the list.
+    fn agents_new_row(&self, t: &Arc<Theme>) -> AnyElement {
+        let c = &t.c;
+        div()
+            .id("agents-add")
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(7.0))
+            .mt(px(4.0))
+            .px(px(10.0))
+            .py(px(7.0))
+            .rounded(px(t.radii.control))
+            .text_color(hsla(c.accent_fg))
+            .font_weight(FontWeight::MEDIUM)
+            .hover(|s| s.bg(hsla(c.hover)))
+            .cursor_pointer()
+            .on_click(self.agents_click(|app, cx| app.agents_new(cx)))
+            .child(Icon::new(path::PLUS, c.accent_fg).size(12.0))
+            .child(div().flex_1().child("New agent"))
+            .child(Kbd::new(t, "n"))
+            .into_any_element()
+    }
+
     fn agents_nav(&self, t: &Arc<Theme>, rows: &[Row], detail: Option<&Detail>) -> AnyElement {
         let c = &t.c;
         let mut list = div().flex().flex_col().gap(px(2.0));
@@ -477,9 +503,13 @@ impl TakoApp {
                     .when(!on, |d| d.hover(|s| s.bg(hsla(c.hover))))
                     .cursor_pointer()
                     .on_click(pick)
-                    .child(div().flex_none().when(off, |d| d.opacity(0.5)).child(
-                        Avatar::new(&r.character, model::outfit(&r.role), &r.color).size(32.0),
-                    ))
+                    .child(
+                        div().flex_none().when(off, |d| d.opacity(0.5)).child(
+                            Avatar::new(&r.character, model::outfit(&r.role), &r.color)
+                                .size(32.0)
+                                .ring(true),
+                        ),
+                    )
                     .child(
                         div()
                             .flex()
@@ -578,13 +608,8 @@ impl TakoApp {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .child(list),
-            )
-            .child(
-                Button::new(t, "agents-add", "New agent")
-                    .kind(ButtonKind::Primary)
-                    .shortcut("n")
-                    .on_click(self.agents_click(|app, cx| app.agents_new(cx))),
+                    .child(list)
+                    .child(self.agents_new_row(t)),
             )
             .into_any_element()
     }
@@ -598,10 +623,11 @@ impl TakoApp {
             .items_center()
             .gap(px(18.0))
             .child(
-                div()
-                    .flex_none()
-                    .when(off, |e| e.opacity(0.55))
-                    .child(Avatar::new(&d.character, model::outfit(&d.role), &d.color).size(84.0)),
+                div().flex_none().when(off, |e| e.opacity(0.55)).child(
+                    Avatar::new(&d.character, model::outfit(&d.role), &d.color)
+                        .size(84.0)
+                        .ring(true),
+                ),
             )
             .child(
                 div()
@@ -677,23 +703,20 @@ impl TakoApp {
             .flex_row()
             .items_center()
             .gap(px(10.0))
-            .child(
-                Segmented::new(
-                    t,
-                    "agent-tabs",
-                    model::TABS.iter().map(|(l, _)| *l),
-                    self.agents_ui.tab,
-                )
-                .on_select(move |i, _, cx| {
+            .child(tab_seg(
+                t,
+                "agent-tabs",
+                &model::TABS,
+                self.agents_ui.tab,
+                move |i, _, cx| {
                     if let Some(this) = &weak {
                         let _gone = this.update(cx, |app, cx| {
                             app.agents_ui.tab = i;
                             cx.notify();
                         });
                     }
-                }),
-            )
-            .child(Kbd::new(t, "1–5"));
+                },
+            ));
         let banner = off.then(|| {
             div()
                 .flex()
@@ -811,7 +834,11 @@ impl TakoApp {
                     .when(!on, |e| e.hover(|s| s.bg(hsla(c.hover))))
                     .cursor_pointer()
                     .on_click(self.agents_set_click("role", json!(code)))
-                    .child(Avatar::new(&d.character, model::outfit(code), &d.color).size(56.0))
+                    .child(
+                        Avatar::new(&d.character, model::outfit(code), &d.color)
+                            .size(56.0)
+                            .ring(true),
+                    )
                     .child(
                         div()
                             .font_weight(FontWeight::MEDIUM)
@@ -856,15 +883,17 @@ impl TakoApp {
                     .child(field("Name", &d.name, "agent-name"))
                     .child(field("Title", &d.title, "agent-title")),
             )
-            .child(section_title(
+            .child(ctitle(
                 t,
+                path::FLAG,
                 "Role",
                 "the same character dresses for each role",
                 "r",
             ))
             .child(roles)
-            .child(section_title(
+            .child(ctitle(
                 t,
+                path::GOAL,
                 "Colour",
                 "the ring and outfit accents",
                 "c",
@@ -983,6 +1012,22 @@ impl TakoApp {
             ))
             .child(srow(
                 t,
+                "Reasoning effort",
+                "Higher thinks longer and costs more · not saved yet",
+                "",
+                seg_disabled(t, &model::EFFORTS, 1),
+                false,
+            ))
+            .child(srow(
+                t,
+                "Permission mode",
+                "What the CLI may do before Tako asks you · not saved yet",
+                "",
+                seg_disabled(t, &model::PERM_MODES, 0),
+                false,
+            ))
+            .child(srow(
+                t,
                 "Default worktree",
                 "own, shared, or shared with file claims",
                 "w",
@@ -1010,8 +1055,9 @@ impl TakoApp {
             .flex_col()
             .gap(px(14.0))
             .child(card)
-            .child(section_title(
+            .child(ctitle(
                 t,
+                path::SESSIONS,
                 "Launch command",
                 "what Tako runs in the worktree",
                 "",
@@ -1092,10 +1138,17 @@ impl TakoApp {
             .flex()
             .flex_col()
             .gap(px(14.0))
-            .child(section_title(t, "Rules", "Markdown · sent at launch", "e"))
-            .child(rules)
-            .child(section_title(
+            .child(ctitle(
                 t,
+                path::DOC,
+                format!("Rules for {}", d.name),
+                "Markdown · sent at launch",
+                "e",
+            ))
+            .child(rules)
+            .child(ctitle(
+                t,
+                path::LIST,
                 "Capabilities",
                 "the planner matches work against these",
                 "e",
@@ -1257,7 +1310,13 @@ impl TakoApp {
             .flex()
             .flex_col()
             .gap(px(12.0))
-            .child(section_title(t, "Working now", "live sessions", ""))
+            .child(ctitle(
+                t,
+                path::SESSIONS,
+                "Working now",
+                "live sessions",
+                "",
+            ))
             .child(
                 div()
                     .text_size(px(t.sizes.small))
@@ -1272,8 +1331,9 @@ impl TakoApp {
                 &live,
                 "Nothing right now. Tako assigns work as tasks are planned.",
             ))
-            .child(section_title(
+            .child(ctitle(
                 t,
+                path::HISTORY,
                 "History",
                 "finished sessions, newest first",
                 "",

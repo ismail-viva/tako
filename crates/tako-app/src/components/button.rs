@@ -35,6 +35,7 @@ pub(crate) struct Button {
     kind: ButtonKind,
     disabled: bool,
     shortcut: Option<SharedString>,
+    icon: Option<super::icon::Glyph>,
     on_click: Option<OnClick>,
 }
 
@@ -52,6 +53,7 @@ impl Button {
             kind: ButtonKind::Plain,
             disabled: false,
             shortcut: None,
+            icon: None,
             on_click: None,
         }
     }
@@ -74,6 +76,13 @@ impl Button {
     #[must_use]
     pub(crate) fn shortcut(mut self, keys: impl Into<SharedString>) -> Self {
         self.shortcut = Some(keys.into());
+        self
+    }
+
+    /// Shows an icon before the label.
+    #[must_use]
+    pub(crate) fn icon(mut self, glyph: super::icon::Glyph) -> Self {
+        self.icon = Some(glyph);
         self
     }
 
@@ -121,6 +130,7 @@ impl RenderOnce for Button {
                 FontWeight::MEDIUM
             })
             .text_color(hsla(fg))
+            .children(self.icon.map(|g| super::icon::Icon::new(g, fg).size(14.0)))
             .child(self.label);
         if let Some(bg) = bg {
             el = el.bg(bg);
@@ -129,7 +139,20 @@ impl RenderOnce for Button {
             el = el.border_1().border_color(b);
         }
         if let Some(keys) = self.shortcut {
-            el = el.child(super::badge::Kbd::new(t, keys));
+            el = if kind == ButtonKind::Primary {
+                // The design's keycap on the accent: white on a white wash.
+                el.child(
+                    div()
+                        .px(px(5.0))
+                        .rounded(px(4.0))
+                        .bg(gpui::hsla(0.0, 0.0, 1.0, 0.22))
+                        .font(t.fonts.mono.clone())
+                        .text_size(px(10.5))
+                        .child(keys),
+                )
+            } else {
+                el.child(super::badge::Kbd::new(t, keys))
+            };
         }
         if self.disabled {
             return el.opacity(0.45);

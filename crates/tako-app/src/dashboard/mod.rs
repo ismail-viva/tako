@@ -6,23 +6,24 @@
 //! tasks, a, c and x decide the selected task's oldest approval (see [`crate::needs`]).
 
 pub(crate) mod model;
+mod panel;
 
 use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, ClickEvent, Context, FontWeight, HighlightStyle, InteractiveElement as _,
-    IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
-    StyledText, div, px,
+    AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 
-use self::model::{ActivityRow, Model, NeedRow, SessionRow, TaskRow, Tone};
+use self::model::{GroupKind, Model, TaskRow, Tone};
 use crate::app::TakoApp;
-use crate::components::badge::StatusBadge;
+use crate::components::badge::{Kbd, StatusBadge};
 use crate::components::card::Card;
 use crate::components::feedback::StateView;
 use crate::components::hsla;
-use crate::components::icon::{Icon, path};
+use crate::components::icon::{Glyph, Icon, path};
+use crate::components::tooltip::Tooltip;
 use crate::shell::nav::Destination;
 use crate::theme::Theme;
 
@@ -89,43 +90,15 @@ impl TakoApp {
         let Some(m) = self.dashboard_model() else {
             return StateView::loading(&t, "Loading the dashboard…").into_any_element();
         };
-        let title = self
-            .current_project()
-            .map_or_else(|| "Dashboard".to_owned(), |p| p.name.clone());
         let selected = self.dashboard_selected(&m);
         let mut index = 0;
-        let mut list = div().flex().flex_col().gap(px(14.0));
+        let mut list = div().flex().flex_col();
         for g in &m.groups {
-            let mut rows = div().flex().flex_col().gap(px(2.0));
+            list = list.child(group_head(&t, g.kind, g.rows.len()));
             for row in &g.rows {
-                rows = rows.child(task_row(&t, row, index, selected == Some(index), cx));
+                list = list.child(self.task_row(row, index, selected == Some(index), cx));
                 index += 1;
             }
-            list = list.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.0))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .gap(px(6.0))
-                            .px(px(12.0))
-                            .pt(px(4.0))
-                            .text_size(px(t.sizes.small))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(hsla(t.c.fg2))
-                            .child(g.kind.name())
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(hsla(t.c.fg3))
-                                    .child(g.rows.len().to_string()),
-                            ),
-                    )
-                    .child(rows),
-            );
         }
         if m.groups.is_empty() {
             let (head, body) = if self.active_only {
@@ -138,7 +111,7 @@ impl TakoApp {
                     "No tasks yet",
                     crate::shell::actions::key(
                         "Add one with ⌘N or `tako task create`.",
-                        "Add one with Ctrl+N or `tako task create`.",
+                        "Add one with ⌃N or `tako task create`.",
                     ),
                 )
             };
@@ -154,130 +127,124 @@ impl TakoApp {
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .gap(px(18.0))
-            .p(px(22.0))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(10.0))
-                    .child(
-                        div()
-                            .text_size(px(18.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(title),
-                    )
-                    .child(div().flex_1())
-                    .child(
-                        div()
-                            .text_size(px(t.sizes.small))
-                            .text_color(hsla(t.c.fg3))
-                            .child(if self.active_only {
-                                "Active only · A shows all"
-                            } else {
-                                "All tasks · A shows active only"
-                            }),
-                    ),
-            )
+            .pt(px(20.0))
+            .px(px(22.0))
+            .pb(px(28.0))
             .child(div().flex().flex_row().gap(px(12.0)).children(cards))
-            .child(list)
+            .when(self.active_only, |d| d.child(active_chip(&t, cx)))
+            .child(div().mt(px(10.0)).child(list))
             .into_any_element()
     }
 
-    /// The side panel: Needs you, Live sessions and Activity; icons with counts when narrow.
-    pub(crate) fn dashboard_panel(&self, full: bool) -> AnyElement {
-        let t = Arc::clone(&self.theme);
-        let m = self.dashboard_model().unwrap_or_default();
-        if !full {
-            let icon = |d: &'static str, n: usize| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(2.0))
-                    .child(Icon::new(d, t.c.fg2))
-                    .child(
-                        div()
-                            .text_size(px(10.0))
-                            .text_color(hsla(t.c.fg3))
-                            .child(n.to_string()),
-                    )
-            };
-            return div()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(14.0))
-                .child(icon(path::INBOX, m.needs.len()))
-                .child(icon(path::SESSIONS, m.sessions.len()))
-                .child(icon(path::ACTIVITY, m.activity.len()))
-                .into_any_element();
-        }
-        let section =
-            |icon: &'static str, name: &str, n: usize, body: Vec<AnyElement>, empty: &str| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.0))
-                    .w_full()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(8.0))
-                            .text_size(px(t.sizes.small))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(hsla(t.c.fg2))
-                            .child(Icon::new(icon, t.c.fg2).size(14.0))
-                            .child(name.to_owned())
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(hsla(t.c.fg3))
-                                    .child(n.to_string()),
-                            ),
-                    )
-                    .when(body.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .text_size(px(t.sizes.small))
-                                .text_color(hsla(t.c.fg3))
-                                .child(empty.to_owned()),
-                        )
-                    })
-                    .children(body)
-            };
-        let needs = m.needs.iter().map(|n| need_card(&t, n)).collect();
-        let sessions = m.sessions.iter().map(|s| session_line(&t, s)).collect();
-        let activity = m.activity.iter().map(|a| activity_line(&t, a)).collect();
+    /// One task row: dot, key, title, meta, workspaces, agents, status and age.
+    fn task_row(
+        &self,
+        row: &TaskRow,
+        index: usize,
+        selected: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = &self.theme;
+        let chips = row.workspaces.iter().map(|w| {
+            let c = self.ws_color_of(w).unwrap_or(t.c.fg2);
+            ws_tag(t, w, c)
+        });
+        let avatars = row.agents.iter().take(4).enumerate().map(|(i, a)| {
+            div()
+                .when(i > 0, |d| d.ml(px(-5.0)))
+                .child(self.agent_avatar(a, 20.0))
+        });
         div()
+            .id(SharedString::from(format!("task-{}", row.id)))
             .flex()
-            .flex_col()
-            .gap(px(18.0))
-            .w_full()
-            .child(section(
-                path::INBOX,
-                "Needs you",
-                m.needs.len(),
-                needs,
-                "Nothing waiting on you",
-            ))
-            .child(section(
-                path::SESSIONS,
-                "Live sessions",
-                m.sessions.len(),
-                sessions,
-                "No agent is working",
-            ))
-            .child(section(
-                path::ACTIVITY,
-                "Activity",
-                m.activity.len(),
-                activity,
-                "Nothing yet",
-            ))
+            .flex_row()
+            .items_center()
+            .gap(px(10.0))
+            .min_h(px(36.0))
+            .px(px(12.0))
+            .rounded(px(7.0))
+            .cursor_pointer()
+            .hover(|d| d.bg(hsla(t.c.hover)))
+            .when(selected, |d| {
+                d.bg(hsla(t.c.accent_soft))
+                    .border_1()
+                    .border_color(hsla(t.c.accent_ring))
+            })
+            .on_click(cx.listener(move |app, e: &ClickEvent, _, cx| {
+                app.dash_sel = index;
+                cx.notify();
+                if e.click_count() > 1 {
+                    app.dashboard_open(cx);
+                }
+            }))
+            .child(
+                div()
+                    .size(px(8.0))
+                    .flex_none()
+                    .rounded_full()
+                    .bg(hsla(t.status_color(&row.status))),
+            )
+            .child(
+                div()
+                    .w(px(64.0))
+                    .flex_none()
+                    .font(t.fonts.mono.clone())
+                    .text_size(px(12.0))
+                    .text_color(hsla(t.c.fg2))
+                    .child(row.key.clone()),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(140.0))
+                    .truncate()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(row.title.clone()),
+            )
+            .child(
+                div()
+                    .w(px(190.0))
+                    .flex_shrink(1.0)
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(12.0))
+                    .text_color(hsla(t.c.fg2))
+                    .child(row.meta.clone()),
+            )
+            .child(
+                div()
+                    .w(px(62.0))
+                    .flex()
+                    .flex_row()
+                    .flex_none()
+                    .gap(px(4.0))
+                    .children(chips),
+            )
+            .child(
+                div()
+                    .w(px(74.0))
+                    .flex()
+                    .flex_row()
+                    .flex_none()
+                    .children(avatars),
+            )
+            .child(
+                div()
+                    .w(px(128.0))
+                    .flex_none()
+                    .flex()
+                    .child(StatusBadge::new(t, row.status.clone()).label(row.status_label.clone())),
+            )
+            .child(
+                div()
+                    .w(px(30.0))
+                    .flex_none()
+                    .flex()
+                    .justify_end()
+                    .text_size(px(12.0))
+                    .text_color(hsla(t.c.fg3))
+                    .child(row.age.clone()),
+            )
             .into_any_element()
     }
 }
@@ -288,6 +255,97 @@ fn tone(t: &Theme, tone: Tone) -> gpui::Rgba {
         Tone::Blue => t.c.blue,
         Tone::Plain => t.c.fg,
     }
+}
+
+/// The icon of each stat card, in order: Needs you, Active tasks, Live sessions, Queued.
+fn stat_icon(i: usize) -> Glyph {
+    match i {
+        0 => path::INBOX,
+        1 => path::ACTIVITY,
+        2 => path::SESSIONS,
+        _ => path::CLOCK,
+    }
+}
+
+/// The icon of a task group's heading.
+fn group_icon(kind: GroupKind) -> Glyph {
+    match kind {
+        GroupKind::NeedsYou => path::INBOX,
+        GroupKind::InProgress => path::PLAY,
+        GroupKind::Queued => path::CLOCK,
+        GroupKind::Done => path::CHECK,
+    }
+}
+
+/// A group heading (the design's `.ghead`): icon, name and count.
+fn group_head(t: &Theme, kind: GroupKind, n: usize) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .px(px(12.0))
+        .pt(px(14.0))
+        .pb(px(6.0))
+        .text_size(px(11.5))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(hsla(t.c.fg2))
+        .child(Icon::new(group_icon(kind), t.c.fg3).size(14.0))
+        .child(kind.name())
+        .child(
+            div()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(hsla(t.c.fg3))
+                .child(n.to_string()),
+        )
+}
+
+/// The small chip that says only active tasks show; a click (or A) shows all again.
+fn active_chip(t: &Arc<Theme>, cx: &mut Context<TakoApp>) -> impl IntoElement {
+    div().flex().flex_row().justify_end().mt(px(12.0)).child(
+        div()
+            .id("dash-active-only")
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(6.0))
+            .h(px(22.0))
+            .pl(px(8.0))
+            .pr(px(4.0))
+            .rounded(px(11.0))
+            .cursor_pointer()
+            .bg(hsla(t.c.accent_soft))
+            .border_1()
+            .border_color(hsla(t.c.accent_ring))
+            .text_size(px(11.5))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(hsla(t.c.accent_fg))
+            .hover(|d| d.bg(hsla(t.c.hover)))
+            .tooltip(Tooltip::text(t, "Show all tasks"))
+            .on_click(cx.listener(|app, _: &ClickEvent, _, cx| app.dashboard_toggle_active(cx)))
+            .child(Icon::new(path::FILTER, t.c.accent_fg).size(12.0))
+            .child("Active tasks only")
+            .child(Kbd::new(t, "A")),
+    )
+}
+
+/// A workspace code chip in its colour (the design's `.wchip`).
+fn ws_tag(t: &Theme, code: &str, c: gpui::Rgba) -> impl IntoElement {
+    let mut wash = hsla(c);
+    wash.a = 0.15;
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .h(px(18.0))
+        .px(px(6.0))
+        .rounded(px(4.0))
+        .bg(wash)
+        .font(t.fonts.mono.clone())
+        .text_size(px(11.0))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(hsla(c))
+        .child(code.to_owned())
 }
 
 fn stat_card(
@@ -304,7 +362,7 @@ fn stat_card(
         .flex()
         .flex_col()
         .min_w(px(150.0))
-        .rounded(px(t.radii.window))
+        .rounded(px(10.0))
         .when(pressed, |d| {
             d.border_1().border_color(hsla(t.c.accent_ring))
         })
@@ -322,8 +380,13 @@ fn stat_card(
                     .gap(px(2.0))
                     .child(
                         div()
-                            .text_size(px(t.sizes.small))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(6.0))
+                            .text_size(px(12.0))
                             .text_color(hsla(t.c.fg2))
+                            .child(Icon::new(stat_icon(i), t.c.fg3).size(14.0))
                             .child(s.label),
                     )
                     .child(
@@ -336,258 +399,11 @@ fn stat_card(
                     )
                     .child(
                         div()
-                            .text_size(px(t.sizes.small))
+                            .text_size(px(11.5))
                             .text_color(hsla(t.c.fg3))
                             .child(s.sub.clone()),
                     ),
             ),
-        )
-        .into_any_element()
-}
-
-fn chip(t: &Theme, text: &str) -> impl IntoElement {
-    div()
-        .flex_none()
-        .px(px(7.0))
-        .py(px(1.0))
-        .rounded(px(t.radii.chip))
-        .bg(hsla(t.c.raised2))
-        .border_1()
-        .border_color(hsla(t.c.line))
-        .text_size(px(11.0))
-        .text_color(hsla(t.c.fg2))
-        .child(text.to_owned())
-}
-
-/// An agent's initial in a circle (the full avatars come with the agent rows in 7.10).
-pub(crate) fn initial(t: &Theme, name: &str) -> gpui::Div {
-    let letter: String = name
-        .chars()
-        .next()
-        .map(|c| c.to_uppercase().collect())
-        .unwrap_or_default();
-    div()
-        .size(px(20.0))
-        .rounded_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .flex_none()
-        .bg(hsla(t.c.raised2))
-        .border_1()
-        .border_color(hsla(t.c.line))
-        .text_size(px(10.0))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(hsla(t.c.fg2))
-        .child(letter)
-}
-
-fn task_row(
-    t: &Arc<Theme>,
-    row: &TaskRow,
-    index: usize,
-    selected: bool,
-    cx: &mut Context<TakoApp>,
-) -> AnyElement {
-    let dot = match row.status.as_str() {
-        "done" => t.c.green,
-        "blocked" => t.c.red,
-        "clarifying" | "awaiting_approval" => t.c.orange,
-        "todo" | "backlog" => t.c.fg3,
-        _ => t.c.blue,
-    };
-    div()
-        .id(SharedString::from(format!("task-{}", row.id)))
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(10.0))
-        .min_h(px(36.0))
-        .px(px(12.0))
-        .rounded(px(t.radii.control))
-        .cursor_pointer()
-        .hover(|d| d.bg(hsla(t.c.hover)))
-        .when(selected, |d| {
-            d.bg(hsla(t.c.accent_soft))
-                .border_1()
-                .border_color(hsla(t.c.accent_ring))
-        })
-        .on_click(cx.listener(move |app, e: &ClickEvent, _, cx| {
-            app.dash_sel = index;
-            cx.notify();
-            if e.click_count() > 1 {
-                app.dashboard_open(cx);
-            }
-        }))
-        .child(div().size(px(7.0)).flex_none().rounded_full().bg(hsla(dot)))
-        .child(
-            div()
-                .w(px(64.0))
-                .flex_none()
-                .font(t.fonts.mono.clone())
-                .text_size(px(t.sizes.mono))
-                .text_color(hsla(t.c.fg3))
-                .child(row.key.clone()),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(160.0))
-                .truncate()
-                .child(row.title.clone()),
-        )
-        .child(
-            div()
-                .max_w(px(170.0))
-                .min_w_0()
-                .truncate()
-                .text_size(px(t.sizes.small))
-                .text_color(hsla(t.c.fg2))
-                .child(row.meta.clone()),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .flex_none()
-                .gap(px(4.0))
-                .children(row.workspaces.iter().map(|w| chip(t, w))),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .flex_none()
-                .gap(px(2.0))
-                .children(row.agents.iter().take(3).map(|a| initial(t, a))),
-        )
-        .child(
-            div()
-                .w(px(128.0))
-                .flex_none()
-                .flex()
-                .justify_end()
-                .child(StatusBadge::new(t, row.status.clone()).label(row.status_label.clone())),
-        )
-        .child(
-            div()
-                .w(px(32.0))
-                .flex_none()
-                .flex()
-                .justify_end()
-                .text_size(px(t.sizes.small))
-                .text_color(hsla(t.c.fg3))
-                .child(row.age.clone()),
-        )
-        .into_any_element()
-}
-
-fn need_card(t: &Arc<Theme>, n: &NeedRow) -> AnyElement {
-    let head = if n.task.is_empty() {
-        n.kind_label.to_owned()
-    } else {
-        format!("{} · {}", n.kind_label, n.task)
-    };
-    let from = if n.from.is_empty() {
-        n.age.clone()
-    } else {
-        format!("{} · {}", n.from, n.age)
-    };
-    Card::new(t)
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(3.0))
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(hsla(t.c.orange))
-                        .child(head),
-                )
-                .child(div().truncate().child(n.title.clone()))
-                .child(
-                    div()
-                        .text_size(px(t.sizes.small))
-                        .text_color(hsla(t.c.fg3))
-                        .child(from),
-                ),
-        )
-        .into_any_element()
-}
-
-fn session_line(t: &Arc<Theme>, s: &SessionRow) -> AnyElement {
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(9.0))
-        .w_full()
-        .px(px(10.0))
-        .py(px(7.0))
-        .rounded(px(t.radii.panel))
-        .bg(hsla(t.c.raised))
-        .border_1()
-        .border_color(hsla(t.c.line))
-        .child(initial(t, &s.handle))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .child(
-                    div()
-                        .truncate()
-                        .font(t.fonts.mono.clone())
-                        .text_size(px(t.sizes.mono))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(s.handle.clone()),
-                )
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(px(12.0))
-                        .text_color(hsla(t.c.fg2))
-                        .child(s.note.clone()),
-                ),
-        )
-        .child(StatusBadge::new(t, s.status.clone()))
-        .into_any_element()
-}
-
-fn activity_line(t: &Theme, a: &ActivityRow) -> AnyElement {
-    div()
-        .flex()
-        .flex_row()
-        .items_start()
-        .gap(px(8.0))
-        .w_full()
-        .text_size(px(12.0))
-        .child(initial(t, &a.who).size(px(18.0)))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .line_height(px(18.0))
-                .text_color(hsla(t.c.fg2))
-                .child(
-                    StyledText::new(format!("{} {}", a.who, a.text)).with_highlights([(
-                        0..a.who.len(),
-                        HighlightStyle {
-                            color: Some(hsla(t.c.fg)),
-                            font_weight: Some(FontWeight::MEDIUM),
-                            ..HighlightStyle::default()
-                        },
-                    )]),
-                ),
-        )
-        .child(
-            div()
-                .flex_none()
-                .text_color(hsla(t.c.fg3))
-                .child(a.age.clone()),
         )
         .into_any_element()
 }
@@ -659,5 +475,14 @@ mod tests {
         // On the detail, j is not the Dashboard's key.
         cx.simulate_keystrokes("j");
         view.read_with(cx, |app, _| assert_eq!(app.dash_sel, 1));
+
+        // A card's button for an approval the app doesn't hold opens Needs you.
+        view.update(cx, |app, cx| {
+            app.close_detail(cx);
+            app.dashboard_need_decide("missing", crate::needs::model::Act::Approve, cx);
+        });
+        view.read_with(cx, |app, _| {
+            assert_eq!(app.shell.destination, Destination::NeedsYou);
+        });
     }
 }

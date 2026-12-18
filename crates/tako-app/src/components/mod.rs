@@ -12,6 +12,7 @@ pub(crate) mod feedback;
 pub(crate) mod icon;
 pub(crate) mod input;
 pub(crate) mod list_row;
+pub(crate) mod look;
 pub(crate) mod menu;
 pub(crate) mod segmented;
 pub(crate) mod sheet;

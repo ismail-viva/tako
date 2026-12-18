@@ -55,14 +55,50 @@ pub(crate) struct ShellState {
     pub(crate) side_panel: PanelMode,
     /// The picked project's id; the first project when unset or gone.
     pub(crate) project: Option<String>,
+    /// Screens to go back to (the title bar's ‹), newest last.
+    #[serde(skip)]
+    pub(crate) back: Vec<Destination>,
+    /// Screens to go forward to (›), newest last.
+    #[serde(skip)]
+    pub(crate) forward: Vec<Destination>,
 }
+
+/// How many screens back the title bar remembers.
+const HISTORY: usize = 50;
 
 impl ShellState {
     /// Goes to `to`; answers whether anything changed.
     pub(crate) fn go(&mut self, to: Destination) -> bool {
         let changed = self.destination != to;
+        if changed {
+            self.back.push(self.destination);
+            if self.back.len() > HISTORY {
+                self.back.remove(0);
+            }
+            self.forward.clear();
+        }
         self.destination = to;
         changed
+    }
+
+    /// Goes back one screen; answers whether there was one.
+    pub(crate) fn go_back(&mut self) -> bool {
+        let Some(to) = self.back.pop() else {
+            return false;
+        };
+        self.forward.push(self.destination);
+        self.destination = to;
+        true
+    }
+
+    /// Goes forward one screen; answers whether there was one.
+    pub(crate) fn go_forward(&mut self) -> bool {
+        let Some(to) = self.forward.pop() else {
+            return false;
+        };
+        self.back.push(self.destination);
+        self.destination = to;
+        true
     }
 
     /// Cycles the sidebar; answers the new mode.
@@ -110,6 +146,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn back_and_forward_walk_the_screens_seen() {
+        let mut s = ShellState::default();
+        s.go(Destination::Tasks);
+        s.go(Destination::Projects);
+        assert!(s.go_back());
+        assert_eq!(s.destination, Destination::Tasks);
+        assert!(s.go_back());
+        assert_eq!(s.destination, Destination::Dashboard);
+        assert!(!s.go_back());
+        assert!(s.go_forward());
+        assert_eq!(s.destination, Destination::Tasks);
+        s.go(Destination::Agents);
+        assert!(!s.go_forward());
+    }
+
+    #[test]
     fn the_sidebar_cycles_full_icons_hidden() {
         let mut s = ShellState::default();
         assert_eq!(s.cycle_sidebar(), PanelMode::Icons);
@@ -137,6 +189,7 @@ mod tests {
             sidebar: PanelMode::Icons,
             side_panel: PanelMode::Hidden,
             project: Some("p1".into()),
+            ..ShellState::default()
         };
         s.save(&path).unwrap();
         assert_eq!(ShellState::load(&path), s);

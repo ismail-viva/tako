@@ -106,6 +106,8 @@ pub(crate) enum Kind {
     Theme,
     /// One of a fixed list (takod's choices), cycled.
     Choice(&'static [&'static str]),
+    /// A font installed on the system (or bundled), picked from a list.
+    Font,
 }
 
 /// A setting the screen edits; `default` is takod's schema default, as JSON.
@@ -140,7 +142,7 @@ const fn key(
 }
 
 /// General: Appearance.
-pub(crate) const APPEARANCE: [Key; 5] = [
+pub(crate) const APPEARANCE: [Key; 8] = [
     key(
         "ui.follow_system",
         "Match the system",
@@ -175,6 +177,31 @@ pub(crate) const APPEARANCE: [Key; 5] = [
         "Auto follows the system's accent, else the theme's own",
         Kind::Choice(&["auto", "indigo", "violet", "blue", "teal", "coral"]),
         "\"auto\"",
+    ),
+    key(
+        "ui.font",
+        "Interface font",
+        "System, or any font installed on this computer",
+        Kind::Font,
+        "\"System\"",
+    ),
+    key(
+        "ui.font_size",
+        "Interface size",
+        "Points; every screen scales with it",
+        Kind::Int {
+            min: 11,
+            max: 16,
+            by: 1,
+        },
+        "13",
+    ),
+    key(
+        "ui.font_mono",
+        "Code font",
+        "Keys, ids and handles; Tako bundles JetBrainsMono Nerd Font",
+        Kind::Font,
+        "\"JetBrainsMono Nerd Font\"",
     ),
 ];
 
@@ -311,8 +338,8 @@ pub(crate) const TERMINAL: [Key; 6] = [
         "terminal.font",
         "Font",
         "Used by every session pane",
-        Kind::Choice(&["SF Mono", "JetBrains Mono", "Berkeley Mono"]),
-        r#""SF Mono""#,
+        Kind::Font,
+        r#""JetBrainsMono Nerd Font""#,
     ),
     key(
         "terminal.font_size",

@@ -29,6 +29,14 @@ pub(crate) const ROLES: [(&str, &str); 4] = [
     ("reviewer", "Reviewer"),
 ];
 
+/// The workspace colours the cards offer (takod hands them out in this order too).
+pub(crate) const WS_COLOURS: [&str; 8] = [
+    "#3fcad8", "#c892ff", "#34d158", "#ffa424", "#64aeff", "#ff6259", "#f4769f", "#8e8e96",
+];
+
+/// Worktree modes a workspace card offers.
+pub(crate) const WORKTREE_MODES: [&str; 3] = ["own", "shared", "shared_aware"];
+
 /// What `verify.command` is when nothing sets it (tako-config's default).
 pub(crate) const DEFAULT_VERIFY: &str = "make test";
 

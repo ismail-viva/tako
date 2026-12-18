@@ -20,6 +20,7 @@ use self::model::{Field, NewTaskForm, PlanApproval};
 use crate::app::TakoApp;
 use crate::components::button::{Button, ButtonKind};
 use crate::components::hsla;
+use crate::components::icon::{Icon, path};
 use crate::components::segmented::Segmented;
 use crate::components::sheet::Sheet;
 use crate::connection::Request;
@@ -327,8 +328,13 @@ impl TakoApp {
             .on_dismiss(cancel.clone())
             .child(
                 div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(6.0))
                     .text_size(px(12.0))
-                    .text_color(hsla(t.c.fg2))
+                    .text_color(hsla(t.c.fg3))
+                    .child(Icon::new(path::ROBOT, t.c.fg3).size(13.0))
                     .child("The planner writes the title, scope and criteria"),
             )
             .child(text_box(
@@ -364,8 +370,9 @@ impl TakoApp {
                     },
                 )
                 .kind(ButtonKind::Primary)
+                .icon(path::PLUS)
                 .disabled(form.submitting)
-                .shortcut(key("⌘⏎", "Ctrl+⏎"))
+                .shortcut(key("⌘⏎", "⌃⏎"))
                 .on_click(create),
             );
         Some(
@@ -391,7 +398,7 @@ fn row(t: &Arc<Theme>, field: Field, focused: bool, control: AnyElement) -> impl
             div()
                 .w(px(110.0))
                 .flex_none()
-                .font_weight(FontWeight::MEDIUM)
+                .when(focused, |d| d.font_weight(FontWeight::MEDIUM))
                 .text_color(hsla(if focused { t.c.accent_fg } else { t.c.fg2 }))
                 .child(field.label()),
         )
@@ -417,20 +424,25 @@ pub(crate) fn chips(
         out = out.child(
             div()
                 .id(i)
+                .flex()
+                .items_center()
+                .h(px(24.0))
                 .px(px(9.0))
-                .py(px(3.0))
-                .rounded(px(t.radii.chip))
+                .rounded(px(12.0))
                 .border_1()
                 .border_color(hsla(if cursor {
-                    c.accent_ring
-                } else if on {
                     c.accent
+                } else if on {
+                    c.accent_ring
                 } else {
                     c.line2
                 }))
-                .bg(hsla(if on { c.accent_soft } else { c.content }))
-                .text_color(hsla(if on { c.accent_fg } else { c.fg2 }))
-                .hover(|s| s.text_color(hsla(c.fg)))
+                .bg(hsla(if on { c.accent_soft } else { c.raised2 }))
+                .text_size(px(12.0))
+                .text_color(hsla(if on { c.fg } else { c.fg2 }))
+                .when(!on, |d| {
+                    d.hover(|s| s.bg(hsla(c.hover)).text_color(hsla(c.fg)))
+                })
                 .cursor_pointer()
                 .on_click(pick)
                 .child(label),

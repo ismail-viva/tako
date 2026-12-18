@@ -6,6 +6,7 @@
 
 #[cfg(test)]
 mod bench;
+mod chrome;
 pub(crate) mod layout;
 pub(crate) mod model;
 pub(crate) mod sessions;
@@ -17,7 +18,7 @@ use std::rc::Rc;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Bounds, ClipboardItem, Context, ElementInputHandler, EntityInputHandler, Font,
-    FontWeight, Hsla, InteractiveElement as _, IntoElement, Keystroke, MouseButton, MouseDownEvent,
+    Hsla, InteractiveElement as _, IntoElement, Keystroke, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, ScrollEvent, SharedString,
     StrikethroughStyle, Styled as _, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window,
     anchored, canvas, deferred, div, fill, point, px, size,
@@ -721,7 +722,7 @@ impl TakoApp {
         let (copy, paste, all) = if cfg!(target_os = "macos") {
             ("⌘C", "⌘V", "⌘A")
         } else {
-            ("Ctrl+Shift+C", "Ctrl+Shift+V", "Ctrl+Shift+A")
+            ("⌃⇧C", "⌃⇧V", "⌃⇧A")
         };
         let selected = p.selection.is_some_and(|s| s.anchor != s.head);
         let mut acts: Vec<(MenuItem, MenuAct)> = Vec::new();
@@ -868,7 +869,7 @@ impl TakoApp {
         let t = std::sync::Arc::clone(&self.theme);
         let c = &t.c;
         let strip = self.session_strip(cx);
-        let bar = self.layout_bar(cx);
+        let bar = self.sessions_toolbar(cx);
         let Some(p) = self.sessions.cur() else {
             return div()
                 .flex()
@@ -881,26 +882,12 @@ impl TakoApp {
                         "No pane open",
                         crate::shell::actions::key(
                             "Pick a session above and press Enter, or open one from ⌘K.",
-                            "Pick a session above and press Enter, or open one from Ctrl+K.",
+                            "Pick a session above and press Enter, or open one from ⌃K.",
                         ),
                     ),
                 ))
                 .into_any_element();
         };
-        let mode = if p.watch_only {
-            "Watch only"
-        } else if p.watch || p.subscription.is_none() {
-            "Watching"
-        } else if p.insert {
-            "Typing"
-        } else {
-            "Attached"
-        };
-        let title = p
-            .term
-            .as_ref()
-            .and_then(|t| t.title.clone())
-            .unwrap_or_default();
         let hint = |keys: &str, what: &str| {
             div()
                 .flex()
@@ -924,7 +911,8 @@ impl TakoApp {
         let search_key = self
             .key_hint("terminal.search@terminal")
             .unwrap_or_else(|| "/".into());
-        let hints = if p.typing() {
+        let typing = p.typing();
+        let hints = if typing {
             div().flex().gap_3().child(hint(&leave_key, "stop typing"))
         } else {
             div()
@@ -940,55 +928,6 @@ impl TakoApp {
                     if p.watch { "stop watching" } else { "detach" },
                 ))
         };
-        let header = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_3()
-            .px_3()
-            .py_2()
-            .border_b_1()
-            .border_color(hsla(c.line))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .font(t.fonts.mono.clone())
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(p.handle.clone()),
-                    )
-                    .child(
-                        div()
-                            .px_2()
-                            .rounded(px(t.radii.chip))
-                            .bg(hsla(c.raised2))
-                            .text_size(px(t.sizes.small))
-                            .text_color(hsla(c.fg2))
-                            .child(mode),
-                    )
-                    .when(!p.status.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .text_size(px(t.sizes.small))
-                                .text_color(hsla(c.fg3))
-                                .child(crate::components::badge::status_label(&p.status)),
-                        )
-                    })
-                    .when(!title.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .truncate()
-                                .text_size(px(t.sizes.small))
-                                .text_color(hsla(c.fg3))
-                                .child(title),
-                        )
-                    }),
-            )
-            .child(hints.text_size(px(t.sizes.small)));
         let hits = p.hits();
         let search = p.search.clone().map(|q| {
             let count = if hits.is_empty() {
@@ -1054,25 +993,52 @@ impl TakoApp {
             None
         };
         let grid = self.panes_view(window, cx);
+        let (text, color) = footer.unwrap_or_default();
+        let stop_key = self.hint_or("session.stop@terminal", "s");
+        let resume_key = self.hint_or("session.resume@terminal", "r");
+        let restart_key = self.hint_or("session.restart@terminal", "R");
+        let actions = div()
+            .flex()
+            .gap_3()
+            .child(hint(&stop_key, "stop"))
+            .child(hint(&resume_key, "resume"))
+            .child(hint(&restart_key, "restart"));
         div()
             .flex()
             .flex_col()
             .size_full()
             .child(strip)
             .child(bar)
-            .child(header)
             .children(search)
-            .child(div().flex_1().min_h_0().child(grid))
-            .children(footer.map(|(text, color)| {
+            .child(
                 div()
-                    .px_3()
-                    .py_1()
+                    .flex_1()
+                    .min_h_0()
+                    .px(px(12.0))
+                    .pb(px(8.0))
+                    .child(grid),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .px(px(18.0))
+                    .py(px(6.0))
                     .border_t_1()
                     .border_color(hsla(c.line))
                     .text_size(px(t.sizes.small))
-                    .text_color(hsla(color))
-                    .child(text)
-            }))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(hsla(if text.is_empty() { c.fg3 } else { color }))
+                            .child(text),
+                    )
+                    .child(hints)
+                    .when(!typing, |d| d.child(actions)),
+            )
             .into_any_element()
     }
 

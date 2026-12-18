@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::components::icon::path;
+use crate::components::icon::{Glyph, path};
 
 /// One place in the app.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -100,7 +100,7 @@ impl Destination {
 
     /// The sidebar icon.
     #[must_use]
-    pub(crate) fn icon(self) -> &'static str {
+    pub(crate) fn icon(self) -> Glyph {
         match self {
             Self::Dashboard => path::DASHBOARD,
             Self::NeedsYou => path::INBOX,

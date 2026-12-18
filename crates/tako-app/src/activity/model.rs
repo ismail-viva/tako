@@ -230,6 +230,48 @@ pub(crate) fn groups(entries: &[FeedEntry], now: i64) -> Vec<Group> {
     }
     out
 }
+/// An action as a short label for its chip: `task.status_changed` reads `Status changed`.
+#[must_use]
+pub(crate) fn action_label(action: &str) -> String {
+    let verb = action.rsplit_once('.').map_or(action, |(_, v)| v);
+    let words = verb.replace('_', " ");
+    let mut chars = words.chars();
+    chars.next().map_or_else(String::new, |c| {
+        c.to_uppercase().chain(chars).collect::<String>()
+    })
+}
+
+/// The colour an action's chip takes, by theme token name, after the design's `.kd-*` and
+/// `.s-*` colours: red for failures, green for what finished well, else by the entity kind.
+#[must_use]
+pub(crate) fn action_tone(action: &str) -> &'static str {
+    let (kind, verb) = action.rsplit_once('.').unwrap_or(("", action));
+    let has = |words: &[&str]| words.iter().any(|w| verb.contains(w));
+    if has(&[
+        "fail", "error", "reject", "crash", "conflict", "denied", "expired",
+    ]) {
+        return "red";
+    }
+    if has(&[
+        "pass",
+        "approved",
+        "merged",
+        "done",
+        "complete",
+        "delivered",
+        "answered",
+    ]) {
+        return "green";
+    }
+    match kind {
+        "task" => "accent",
+        "session" => "blue",
+        "work_item" | "check_run" => "violet",
+        "approval" | "question" => "orange",
+        "message" => "violet",
+        _ => "gray",
+    }
+}
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -376,5 +418,16 @@ pub(crate) mod tests {
             .collect();
         assert_eq!(seqs, [100, 99, 98, 97, 96, 95, 94]);
         assert_eq!(bucket(-5), "Last 15 minutes", "a clock a little ahead");
+    }
+
+    #[test]
+    fn actions_read_as_coloured_chips() {
+        assert_eq!(action_label("task.status_changed"), "Status changed");
+        assert_eq!(action_label("created"), "Created");
+        assert_eq!(action_tone("task.status_changed"), "accent");
+        assert_eq!(action_tone("session.failed"), "red");
+        assert_eq!(action_tone("work_item.merged"), "green");
+        assert_eq!(action_tone("approval.created"), "orange");
+        assert_eq!(action_tone("setting.changed"), "gray");
     }
 }

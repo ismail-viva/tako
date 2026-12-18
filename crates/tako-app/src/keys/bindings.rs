@@ -254,7 +254,7 @@ impl Keymap {
         found.first().map(|b| self.show(&b.keys))
     }
 
-    /// Keys as the app shows them: `⌘K`, `␣ g t` on macOS, `Ctrl+K` elsewhere.
+    /// Keys as the app shows them: `⌘K`, `␣ g t` on macOS, `⌃K` elsewhere.
     #[must_use]
     pub(crate) fn show(&self, keys: &str) -> String {
         Shown {
@@ -314,9 +314,10 @@ impl fmt::Display for Shown<'_> {
                     ("alt", true) => "⌥",
                     ("shift", true) => "⇧",
                     ("ctrl", true) => "⌃",
-                    ("cmd" | "ctrl", false) => "Ctrl+",
-                    ("alt", false) => "Alt+",
-                    ("shift", false) => "Shift+",
+                    // Off macOS ⌘ is Ctrl, drawn the Mac way so every OS looks alike.
+                    ("cmd" | "ctrl", false) => "⌃",
+                    ("alt", false) => "⌥",
+                    ("shift", false) => "⇧",
                     (other, _) => other,
                 };
                 f.write_str(s)?;
@@ -431,8 +432,8 @@ mod tests {
         assert_eq!(show("cmd-,", true), "⌘,");
         assert_eq!(show("<leader> g t", true), "␣ g t");
         assert_eq!(show("<leader> T", true), "␣ T");
-        assert_eq!(show("cmd-k", false), "Ctrl+K");
-        assert_eq!(show("alt-cmd-b", false), "Alt+Ctrl+B");
+        assert_eq!(show("cmd-k", false), "⌃K");
+        assert_eq!(show("alt-cmd-b", false), "⌥⌃B");
         assert_eq!(show("cmd--", true), "⌘-");
         assert_eq!(
             platform_keys("alt-cmd-b"),

@@ -174,6 +174,30 @@ pub(crate) fn columns(line: &Line) -> Vec<(usize, char)> {
     out
 }
 
+/// The last `n` lines that hold text (scrollback above the screen), oldest first, trimmed at
+/// the end: a session card's mini preview.
+#[must_use]
+pub(crate) fn preview(term: &Term, n: usize) -> Vec<String> {
+    let mut out: Vec<String> = term
+        .scrollback
+        .iter()
+        .chain(term.lines.iter())
+        .rev()
+        .map(|l| {
+            l.spans
+                .iter()
+                .map(|s| s.text.as_str())
+                .collect::<String>()
+                .trim_end()
+                .to_owned()
+        })
+        .filter(|s| !s.is_empty())
+        .take(n)
+        .collect();
+    out.reverse();
+    out
+}
+
 /// A place in the terminal: a line of [`Term::total`] and a column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub(crate) struct Pos {
@@ -600,6 +624,15 @@ pub(crate) mod tests {
         assert_eq!(t.total(), 5);
         assert_eq!(t.top(0), 2);
         assert_eq!(t.top(9), 0);
+    }
+
+    #[test]
+    fn a_preview_takes_the_last_lines_with_text() {
+        let t = Term::new(screen(&["$ make test", "ok: 3 passed  ", "", ""], &["old"]));
+        assert_eq!(preview(&t, 3), ["old", "$ make test", "ok: 3 passed"]);
+        assert_eq!(preview(&t, 1), ["ok: 3 passed"]);
+        let empty = Term::new(screen(&["", ""], &[]));
+        assert!(preview(&empty, 3).is_empty());
     }
 
     #[test]

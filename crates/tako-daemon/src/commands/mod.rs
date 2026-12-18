@@ -693,6 +693,6 @@ mod tests {
         assert_eq!(message(&anyhow!("inner").context("outer")), "outer: inner");
     }
 
-    const PALETTE0: &str = "#4f8cff";
+    const PALETTE0: &str = "#3fcad8";
     use std::process::Command;
 }

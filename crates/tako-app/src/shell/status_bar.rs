@@ -1,0 +1,208 @@
+//! The status bar along the window's foot: the key mode, the keys that work here, then
+//! mouse support, the daemon's state, live sessions and the version.
+
+use gpui::{
+    AnyElement, Context, FontWeight, IntoElement, ParentElement as _, Styled as _, div, px, rgb,
+};
+
+use super::nav::Destination;
+use crate::app::TakoApp;
+use crate::components::badge::Kbd;
+use crate::components::hsla;
+use crate::components::icon::{Icon, path};
+use crate::store::Link;
+
+/// The bar's height.
+pub(crate) const HEIGHT: f32 = 28.0;
+
+/// The key mode the pill shows, and its colour.
+fn mode(app: &TakoApp) -> (&'static str, Option<u32>) {
+    if app.new_task.is_some() {
+        ("NEW TASK", Some(0x006B_55D0))
+    } else if app.palette.is_some() {
+        ("COMMAND", Some(0x006B_55D0))
+    } else if app.leader.is_some() {
+        ("LEADER", Some(0x00B0_6A00))
+    } else if app.term_typing() {
+        ("INSERT", Some(0x001F_8A3B))
+    } else {
+        ("NORMAL", None)
+    }
+}
+
+/// The keys that work where the person is, as the design lists them.
+fn hints(app: &TakoApp) -> &'static [(&'static str, &'static str)] {
+    if app.new_task.is_some() {
+        return &[("⌘⏎", "create"), ("esc", "cancel"), ("tab", "next field")];
+    }
+    if app.palette.is_some() {
+        return &[("↑ ↓", "move"), ("⏎", "run"), ("esc", "close")];
+    }
+    if app.on_detail() {
+        return &[
+            ("j k", "work item"),
+            ("⏎", "watch"),
+            ("tab", "sessions"),
+            ("r", "review"),
+            ("␣", "leader"),
+        ];
+    }
+    match app.shell.destination {
+        Destination::Dashboard => &[
+            ("j k", "task"),
+            ("⏎", "open"),
+            ("[ ]", "needs you"),
+            ("a", "approve"),
+            ("c", "changes"),
+            ("x", "deny"),
+            ("⌘K", "commands"),
+        ],
+        Destination::NeedsYou => &[
+            ("j k", "move"),
+            ("a", "approve"),
+            ("c", "changes"),
+            ("x", "reject"),
+            ("1–3", "pick"),
+        ],
+        Destination::Tasks if app.tasks.view == crate::tasks::model::View::List => &[
+            ("j k", "task"),
+            ("⏎", "open"),
+            ("v", "board"),
+            ("/", "filter"),
+            ("n", "new task"),
+        ],
+        Destination::Tasks => &[
+            ("h l", "column"),
+            ("j k", "card"),
+            ("⏎", "open"),
+            ("v", "list"),
+            ("/", "filter"),
+            ("drag", "move"),
+        ],
+        Destination::Sessions => &[
+            ("h l", "session"),
+            ("⏎", "attach or detach"),
+            ("o", "only this"),
+            ("/", "find"),
+            ("tab", "panes"),
+        ],
+        Destination::Activity => &[("j k", "event"), ("f", "kind"), ("⌘K", "commands")],
+        Destination::Usage => &[("⌘K", "commands")],
+        Destination::Projects => &[
+            ("j k", "project"),
+            ("a", "add project"),
+            ("w", "add workspace"),
+            ("⌘K", "commands"),
+        ],
+        Destination::Agents => &[
+            ("j k", "agent"),
+            ("1–5", "tab"),
+            ("h l", "character"),
+            ("c", "colour"),
+            ("n", "new agent"),
+        ],
+        Destination::Settings => &[("j k", "section"), ("␣", "leader"), ("⌘K", "commands")],
+    }
+}
+
+impl TakoApp {
+    pub(crate) fn status_bar(&self, _: &mut Context<Self>) -> AnyElement {
+        let t = &self.theme;
+        let c = &t.c;
+        let (label, fill) = mode(self);
+        let pill = div()
+            .px(px(7.0))
+            .py(px(1.0))
+            .rounded(px(4.0))
+            .bg(fill.map_or(hsla(c.accent), |f| rgb(f).into()))
+            .text_color(gpui::white())
+            .font(t.fonts.mono.clone())
+            .text_size(px(10.5))
+            .font_weight(FontWeight::BOLD)
+            .child(label);
+        let mut row = div()
+            .h(px(HEIGHT))
+            .flex_none()
+            .w_full()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(12.0))
+            .px(px(12.0))
+            .bg(hsla(c.win))
+            .border_t_1()
+            .border_color(hsla(c.line))
+            .text_size(px(11.5))
+            .text_color(hsla(c.fg2))
+            .child(pill);
+        let mac = cfg!(target_os = "macos");
+        for (keys, what) in hints(self) {
+            let keys = if mac {
+                (*keys).to_owned()
+            } else {
+                keys.replace('⌘', "⌃")
+            };
+            row = row.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(5.0))
+                    .flex_none()
+                    .child(Kbd::new(t, keys))
+                    .child(*what),
+            );
+        }
+        let (dot, daemon) = match &self.store.link {
+            Link::Live { .. } => (c.green, "daemon"),
+            Link::Connecting => (c.orange, "connecting"),
+            _ => (c.red, "daemon offline"),
+        };
+        let live = self
+            .store
+            .finder
+            .rows
+            .iter()
+            .filter(|r| {
+                matches!(
+                    r.status.as_str(),
+                    "starting" | "running" | "idle" | "waiting"
+                )
+            })
+            .count();
+        row.child(div().flex_1().min_w_0())
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(5.0))
+                    .flex_none()
+                    .child(Icon::new(path::MOUSE, c.fg3).size(13.0))
+                    .child("Mouse and keys"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(5.0))
+                    .flex_none()
+                    .child(div().size(px(7.0)).rounded_full().bg(hsla(dot)))
+                    .child(daemon),
+            )
+            .child(div().flex_none().child(if live == 1 {
+                "1 live session".to_owned()
+            } else {
+                format!("{live} live sessions")
+            }))
+            .child(
+                div()
+                    .flex_none()
+                    .font(t.fonts.mono.clone())
+                    .text_color(hsla(c.fg3))
+                    .child(format!("tako {}", env!("CARGO_PKG_VERSION"))),
+            )
+            .into_any_element()
+    }
+}

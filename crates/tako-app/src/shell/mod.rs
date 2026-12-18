@@ -6,9 +6,11 @@
 //! built (7.1).
 
 pub(crate) mod actions;
+pub(crate) mod chrome;
 pub(crate) mod nav;
 pub(crate) mod sidebar;
 pub(crate) mod state;
+pub(crate) mod status_bar;
 pub(crate) mod titlebar;
 
 use std::path::PathBuf;
@@ -75,6 +77,27 @@ impl TakoApp {
         self.activity_sync();
         self.usage_sync();
         cx.notify();
+    }
+
+    /// The title bar's ‹ and ›: the screen before or after this one.
+    pub(crate) fn go_history(&mut self, back: bool, cx: &mut Context<Self>) {
+        if back && self.on_detail() {
+            self.close_detail(cx);
+            return;
+        }
+        let moved = if back {
+            self.shell.go_back()
+        } else {
+            self.shell.go_forward()
+        };
+        if moved {
+            self.switcher_open = false;
+            self.detail = None;
+            self.save_shell();
+            self.activity_sync();
+            self.usage_sync();
+            cx.notify();
+        }
     }
 
     /// ⌘B.
@@ -181,14 +204,15 @@ impl TakoApp {
     ) -> impl IntoElement {
         let t = std::sync::Arc::clone(&self.theme);
         let to = self.shell.destination;
-        let side_panel = (to.has_side_panel() && self.shell.side_panel != PanelMode::Hidden)
+        let side_panel = (to.has_side_panel()
+            && !self.on_detail()
+            && self.shell.side_panel != PanelMode::Hidden)
             .then(|| self.side_panel(to).into_any_element());
         let column = div()
             .flex_1()
             .min_w_0()
             .flex()
             .flex_col()
-            .bg(hsla(t.c.content))
             .child(self.titlebar(window, cx))
             .children(banner)
             .child(
@@ -197,6 +221,7 @@ impl TakoApp {
                     .min_h_0()
                     .flex()
                     .flex_row()
+                    .bg(hsla(t.c.content))
                     .child(div().flex_1().min_w_0().child(main))
                     .children(side_panel),
             );
@@ -215,11 +240,11 @@ impl TakoApp {
             .track_focus(&self.focus)
             .relative()
             .flex()
-            .flex_row()
+            .flex_col()
             .size_full()
             .font(t.fonts.ui.clone())
             .text_size(px(t.sizes.ui))
-            .bg(hsla(t.c.content))
+            .when(!chrome::GLASS, |d| d.bg(hsla(t.c.content)))
             .text_color(hsla(t.c.fg))
             .on_action(
                 cx.listener(|app, _: &GoDashboard, _, cx| app.go(Destination::Dashboard, cx)),
@@ -388,10 +413,19 @@ impl TakoApp {
             .on_action(|_: &CloseWindow, window, _| window.remove_window());
         root = self.session_actions(root, cx);
         root = self.watch_actions(root, cx);
-        if self.shell.sidebar != PanelMode::Hidden {
-            root = root.child(self.sidebar(cx));
-        }
-        root = root.child(column);
+        let body = div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_row()
+            .when(self.shell.sidebar != PanelMode::Hidden, |d| {
+                d.child(self.sidebar(cx))
+            })
+            .child(column);
+        root = root
+            .child(body)
+            .child(self.status_bar(cx))
+            .children(chrome::resize_edges(window));
         if self.switcher_open {
             root = root.child(self.switcher(cx));
         }

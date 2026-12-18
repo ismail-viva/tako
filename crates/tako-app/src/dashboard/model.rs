@@ -91,7 +91,11 @@ pub(crate) struct Group {
 /// An approval card in the side panel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NeedRow {
-    /// The approval type (for the pill colour).
+    /// The approval's id.
+    pub(crate) id: String,
+    /// The approval type as stored (`plan`, `work`, `permission`...), for its buttons.
+    pub(crate) approval_type: String,
+    /// The approval's status colour key (for the pill colour).
     pub(crate) kind: String,
     /// The pill's words: `Review`, `Plan`, `Question`.
     pub(crate) kind_label: &'static str,
@@ -454,6 +458,8 @@ pub(crate) fn build(s: &Summary, project: Option<&str>, active_only: bool) -> Mo
     let needs = approvals
         .iter()
         .map(|a| NeedRow {
+            id: a.id.clone(),
+            approval_type: a.approval_type.clone(),
             kind: approval_status(&a.approval_type).into(),
             kind_label: approval_label(&a.approval_type),
             task: a.task_key.clone().unwrap_or_default(),
@@ -694,6 +700,7 @@ pub(crate) mod tests {
             ),
             ("Plan", "SHOP-1", "Nova", "2m")
         );
+        assert_eq!((n.id.as_str(), n.approval_type.as_str()), ("a1", "plan"));
         assert_eq!(m.sessions[1].note, "Not on a task");
         assert_eq!(m.activity.len(), 1, "Blog's entry is left out");
         assert_eq!(m.activity[0].who, "Nova");

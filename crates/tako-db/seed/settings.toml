@@ -40,7 +40,7 @@
 "transcript.retention_days" = 0
 "transcript.search" = true
 
-"terminal.font" = "SF Mono"
+"terminal.font" = "JetBrainsMono Nerd Font"
 "terminal.font_size" = 12
 "terminal.scrollback" = 10000
 "terminal.cursor" = "block"
@@ -52,7 +52,8 @@
 "ui.theme_dark" = "tako-dark"
 "ui.follow_system" = false
 "ui.accent" = "auto"
-"ui.font" = "SF Pro"
+"ui.font" = "System"
+"ui.font_mono" = "JetBrainsMono Nerd Font"
 "ui.font_size" = 13
 "ui.density" = "regular"
 "ui.sidebar" = "full"

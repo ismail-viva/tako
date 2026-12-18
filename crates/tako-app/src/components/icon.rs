@@ -1,50 +1,282 @@
-//! Line icons from the design: a 16 x 16 stroked SVG path in one colour.
+//! Icons: Material Design glyphs from the bundled Nerd Font, with an ASCII fallback when the
+//! font couldn't be loaded. The Tako mark is the one drawn icon (the design's octopus path).
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use gpui::{App, Image, ImageFormat, IntoElement, RenderOnce, Rgba, Styled as _, Window, img, px};
+use gpui::{
+    App, Image, ImageFormat, IntoElement, ParentElement as _, RenderOnce, Rgba, Styled as _,
+    Window, div, img, px,
+};
 
-/// The design's icon paths (its `ICON` and `IC` tables).
+use crate::components::hsla;
+
+/// The family name of the bundled font (JetBrains Mono, Nerd Font patched).
+pub(crate) const NERD_FAMILY: &str = "JetBrainsMono Nerd Font";
+
+/// Whether the bundled Nerd Font was loaded; icons fall back to ASCII when it wasn't.
+static NERD_LOADED: AtomicBool = AtomicBool::new(false);
+
+/// The bundled font files.
+const FONT_FILES: [&[u8]; 2] = [
+    include_bytes!("../../assets/fonts/JetBrainsMonoNerdFont-Regular.ttf"),
+    include_bytes!("../../assets/fonts/JetBrainsMonoNerdFont-Bold.ttf"),
+];
+
+/// Loads the bundled Nerd Font into GPUI's text system; on failure icons use ASCII.
+pub(crate) fn install_fonts(cx: &App) {
+    let fonts = FONT_FILES
+        .iter()
+        .map(|b| std::borrow::Cow::Borrowed(*b))
+        .collect();
+    match cx.text_system().add_fonts(fonts) {
+        Ok(()) => NERD_LOADED.store(true, Ordering::Relaxed),
+        Err(e) => tracing::warn!(%e, "can't load the bundled Nerd Font; icons fall back to ASCII"),
+    }
+}
+
+/// Whether Nerd Font glyphs can be drawn.
+#[must_use]
+pub(crate) fn nerd_loaded() -> bool {
+    NERD_LOADED.load(Ordering::Relaxed)
+}
+
+/// One icon: a Nerd Font glyph, its ASCII stand-in, and for the Tako mark a drawn path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct Glyph {
+    /// The Nerd Font code point.
+    pub(crate) nerd: char,
+    /// Shown when the font isn't there.
+    pub(crate) ascii: &'static str,
+    /// A 16 x 16 stroked SVG path, drawn instead of the glyph.
+    pub(crate) svg: Option<&'static str>,
+}
+
+const fn g(nerd: char, ascii: &'static str) -> Glyph {
+    Glyph {
+        nerd,
+        ascii,
+        svg: None,
+    }
+}
+
+/// The icon set (Material Design names in comments).
 pub(crate) mod path {
-    /// Dashboard: four squares.
-    pub(crate) const DASHBOARD: &str =
-        "M2.5 2.5h4.5v4.5h-4.5zM9 2.5h4.5v4.5H9zM2.5 9h4.5v4.5h-4.5zM9 9h4.5v4.5H9z";
-    /// Needs you: an inbox tray.
-    pub(crate) const INBOX: &str = "M2 9.5l1.6-5.8a1 1 0 0 1 1-.7h6.8a1 1 0 0 1 1 .7L14 9.5v3a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1zM2 9.5h3.5l1 1.5h3l1-1.5H14";
-    /// Tasks: board columns.
-    pub(crate) const TASKS: &str = "M2.5 2.5h3v11h-3zM6.5 2.5h3v7h-3zM10.5 2.5h3v9h-3z";
-    /// Sessions: a terminal.
-    pub(crate) const SESSIONS: &str = "M2.5 3h11a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM4.5 6.5l2 1.5-2 1.5M8 10h3";
-    /// Activity: a pulse.
-    pub(crate) const ACTIVITY: &str = "M1.5 8h3l1.5-4 3 8 1.5-4h4";
-    /// Usage: bars.
-    pub(crate) const USAGE: &str = "M2.5 13.5h11M4 11V8M7 11V4.5M10 11V6.5M13 11V9";
-    /// Projects: a folder.
-    pub(crate) const PROJECTS: &str =
-        "M1.8 4.2a1 1 0 0 1 1-1h3.4l1.4 1.6h5.6a1 1 0 0 1 1 1v6.4a1 1 0 0 1-1 1H2.8a1 1 0 0 1-1-1z";
-    /// Agents: a person with a plus.
-    pub(crate) const AGENTS: &str = "M5.5 6.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM1.8 12.5c0-2.2 1.6-3.5 3.7-3.5s3.7 1.3 3.7 3.5M11.5 4v4M9.5 6h4M10 13.5l1.5-2.5 1.5 2.5";
-    /// Settings: sliders.
-    pub(crate) const SETTINGS: &str = "M2 4.5h7.5M12.5 4.5H14M2 11.5h2M7 11.5h7M11 3v3M5.5 10v3";
-    /// Sidebar on the left.
-    pub(crate) const SIDE_LEFT: &str = "M2 3h12v10H2zM6 3v10";
-    /// Side panel on the right.
-    pub(crate) const SIDE_RIGHT: &str = "M2 3h12v10H2zM10 3v10";
-    /// Up and down chevrons (a switcher).
-    pub(crate) const UPDOWN: &str = "M3.5 6.5 8 2l4.5 4.5M3.5 9.5 8 14l4.5-4.5";
-    /// Back.
-    pub(crate) const BACK: &str = "M10 3 5 8l5 5";
-    /// Forward.
-    pub(crate) const FORWARD: &str = "m6 3 5 5-5 5";
-    /// Tako: the octopus in the project switcher.
-    pub(crate) const TAKO: &str = "M3.5 8a4.5 4.5 0 0 1 9 0v1.5M3.5 9.5c0 2-1 3-2 3.5M6 10c0 2-.5 3-1.2 3.6M10 10c0 2 .5 3 1.2 3.6M12.5 9.5c0 2 1 3 2 3.5";
-    /// Tick.
-    pub(crate) const CHECK: &str = "M3 8.5l3 3 7-7";
-    /// Search (the palette).
-    pub(crate) const SEARCH: &str = "M7 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10zM14 14l-3.5-3.5";
-    /// A command.
-    pub(crate) const COMMAND: &str = "M9 1.5 3.5 9H8l-1 5.5L12.5 7H8z";
+    use super::{Glyph, g};
+
+    /// Dashboard (view-dashboard-outline).
+    pub(crate) const DASHBOARD: Glyph = g('\u{f0a1d}', "#");
+    /// Needs you (inbox-outline).
+    pub(crate) const INBOX: Glyph = g('\u{f1274}', "!");
+    /// Tasks (view-column-outline).
+    pub(crate) const TASKS: Glyph = g('\u{f1487}', "=");
+    /// Sessions (console-line).
+    pub(crate) const SESSIONS: Glyph = g('\u{f07b7}', ">");
+    /// Watch (eye-outline).
+    pub(crate) const WATCH: Glyph = g('\u{f06d0}', "o");
+    /// Activity (pulse).
+    pub(crate) const ACTIVITY: Glyph = g('\u{f0430}', "~");
+    /// Usage (chart-box-outline).
+    pub(crate) const USAGE: Glyph = g('\u{f154e}', "%");
+    /// Projects (folder-outline).
+    pub(crate) const PROJECTS: Glyph = g('\u{f0256}', "/");
+    /// Agents (account-multiple-outline).
+    pub(crate) const AGENTS: Glyph = g('\u{f000f}', "@");
+    /// Settings (tune-variant).
+    pub(crate) const SETTINGS: Glyph = g('\u{f1542}', "*");
+    /// Sidebar on the left (dock-left).
+    pub(crate) const SIDE_LEFT: Glyph = g('\u{f10aa}', "[");
+    /// Side panel on the right (dock-right).
+    pub(crate) const SIDE_RIGHT: Glyph = g('\u{f10ab}', "]");
+    /// A switcher (unfold-more-horizontal).
+    pub(crate) const UPDOWN: Glyph = g('\u{f054f}', "^");
+    /// Back (chevron-left).
+    pub(crate) const BACK: Glyph = g('\u{f0141}', "<");
+    /// Forward (chevron-right).
+    pub(crate) const FORWARD: Glyph = g('\u{f0142}', ">");
+    /// Down (chevron-down).
+    pub(crate) const DOWN: Glyph = g('\u{f0140}', "v");
+    /// Up (chevron-up).
+    pub(crate) const UP: Glyph = g('\u{f0143}', "^");
+    /// Tako: the octopus in the project switcher (drawn).
+    pub(crate) const TAKO: Glyph = Glyph {
+        nerd: '\u{f0f01}',
+        ascii: "T",
+        svg: Some(
+            "M3.5 8a4.5 4.5 0 0 1 9 0v1.5M3.5 9.5c0 2-1 3-2 3.5M6 10c0 2-.5 3-1.2 3.6M10 10c0 2 .5 3 1.2 3.6M12.5 9.5c0 2 1 3 2 3.5",
+        ),
+    };
+    /// Tick (check).
+    pub(crate) const CHECK: Glyph = g('\u{f012c}', "v");
+    /// Search (magnify).
+    pub(crate) const SEARCH: Glyph = g('\u{f0349}', "?");
+    /// A command (lightning-bolt).
+    pub(crate) const COMMAND: Glyph = g('\u{f140b}', ">");
+    /// Add (plus).
+    pub(crate) const PLUS: Glyph = g('\u{f0415}', "+");
+    /// Remove (minus).
+    pub(crate) const MINUS: Glyph = g('\u{f0374}', "-");
+    /// Close (close).
+    pub(crate) const CLOSE: Glyph = g('\u{f0156}', "x");
+    /// Light/dark (theme-light-dark).
+    pub(crate) const THEME: Glyph = g('\u{f050e}', "*");
+    /// Night (weather-night).
+    pub(crate) const MOON: Glyph = g('\u{f0594}', "(");
+    /// Day (white-balance-sunny).
+    pub(crate) const SUN: Glyph = g('\u{f05a8}', "o");
+    /// Window: minimise.
+    pub(crate) const WIN_MIN: Glyph = g('\u{f05b0}', "_");
+    /// Window: zoom.
+    pub(crate) const WIN_MAX: Glyph = g('\u{f05af}', "+");
+    /// Window: close.
+    pub(crate) const WIN_CLOSE: Glyph = g('\u{f05ad}', "x");
+    /// Keyboard (keyboard-outline).
+    pub(crate) const KEYBOARD: Glyph = g('\u{f097b}', "k");
+    /// Mouse (mouse-variant).
+    pub(crate) const MOUSE: Glyph = g('\u{f037f}', "m");
+    /// Goal (bullseye).
+    pub(crate) const GOAL: Glyph = g('\u{f05dd}', "o");
+    /// Scope (shape-outline).
+    pub(crate) const SCOPE: Glyph = g('\u{f0832}', "[]");
+    /// Criteria (format-list-checks).
+    pub(crate) const CRITERIA: Glyph = g('\u{f0756}', "v");
+    /// Work items (format-list-checkbox).
+    pub(crate) const ITEMS: Glyph = g('\u{f096a}', "-");
+    /// Checks (progress-check).
+    pub(crate) const CHECKS: Glyph = g('\u{f0995}', "v");
+    /// Risks (alert-circle).
+    pub(crate) const RISK: Glyph = g('\u{f0028}', "!");
+    /// Warning (alert).
+    pub(crate) const ALERT: Glyph = g('\u{f0026}', "!");
+    /// Info (information).
+    pub(crate) const INFO: Glyph = g('\u{f02fc}', "i");
+    /// Timeline (history).
+    pub(crate) const HISTORY: Glyph = g('\u{f02da}', "~");
+    /// Time (clock-outline).
+    pub(crate) const CLOCK: Glyph = g('\u{f0150}', "t");
+    /// Branch (source-branch).
+    pub(crate) const BRANCH: Glyph = g('\u{f062c}', "y");
+    /// Commit (source-commit).
+    pub(crate) const COMMIT: Glyph = g('\u{f0718}', "o");
+    /// Merge (source-merge).
+    pub(crate) const MERGE: Glyph = g('\u{f062d}', "y");
+    /// Pull request (source-pull).
+    pub(crate) const PULL: Glyph = g('\u{f04c2}', "y");
+    /// Depends on (link-variant).
+    pub(crate) const LINK: Glyph = g('\u{f0339}', "&");
+    /// Agent (account).
+    pub(crate) const PERSON: Glyph = g('\u{f0004}', "@");
+    /// New agent (account-plus).
+    pub(crate) const PERSON_ADD: Glyph = g('\u{f0014}', "+");
+    /// Robot (robot).
+    pub(crate) const ROBOT: Glyph = g('\u{f06a9}', "@");
+    /// Model (head-cog = cube).
+    pub(crate) const MODEL: Glyph = g('\u{f01a6}', "#");
+    /// Rules (text-box-outline).
+    pub(crate) const RULES: Glyph = g('\u{f09ed}', "=");
+    /// Permissions (shield).
+    pub(crate) const SHIELD: Glyph = g('\u{f0498}', "!");
+    /// Key (key).
+    pub(crate) const KEY: Glyph = g('\u{f0306}', "k");
+    /// Folder plus.
+    pub(crate) const FOLDER_ADD: Glyph = g('\u{f0b9d}', "+");
+    /// Folder open.
+    pub(crate) const FOLDER_OPEN: Glyph = g('\u{f0770}', "/");
+    /// Play.
+    pub(crate) const PLAY: Glyph = g('\u{f040a}', ">");
+    /// Stop.
+    pub(crate) const STOP: Glyph = g('\u{f04db}', "#");
+    /// Pause.
+    pub(crate) const PAUSE: Glyph = g('\u{f03e4}', "=");
+    /// Refresh / resume.
+    pub(crate) const REFRESH: Glyph = g('\u{f0450}', "@");
+    /// Attach (gesture-tap).
+    pub(crate) const ATTACH: Glyph = g('\u{f0741}', ">");
+    /// Grid layout (view-grid).
+    pub(crate) const GRID: Glyph = g('\u{f0570}', "#");
+    /// Columns (view-split-vertical).
+    pub(crate) const COLUMNS: Glyph = g('\u{f0bcc}', "|");
+    /// Rows (view-split-horizontal).
+    pub(crate) const ROWS: Glyph = g('\u{f0bcb}', "=");
+    /// Main and stack (view-quilt = view-column).
+    pub(crate) const MAIN: Glyph = g('\u{f056d}', "[");
+    /// List (view-list).
+    pub(crate) const LIST: Glyph = g('\u{f0572}', "=");
+    /// Board (view-column).
+    pub(crate) const BOARD: Glyph = g('\u{f056d}', "#");
+    /// Equalize (equal).
+    pub(crate) const EQUAL: Glyph = g('\u{f01fc}', "=");
+    /// Zoom (fullscreen).
+    pub(crate) const ZOOM: Glyph = g('\u{f0293}', "+");
+    /// Follow (crosshairs-gps).
+    pub(crate) const FOLLOW: Glyph = g('\u{f01a4}', "o");
+    /// Filter.
+    pub(crate) const FILTER: Glyph = g('\u{f0232}', "y");
+    /// Sort.
+    pub(crate) const SORT: Glyph = g('\u{f04ba}', "s");
+    /// Edit (pencil).
+    pub(crate) const EDIT: Glyph = g('\u{f03eb}', "e");
+    /// Delete.
+    pub(crate) const DELETE: Glyph = g('\u{f01b4}', "x");
+    /// Archive.
+    pub(crate) const ARCHIVE: Glyph = g('\u{f003c}', "a");
+    /// More (dots-horizontal).
+    pub(crate) const MORE: Glyph = g('\u{f01d8}', "...");
+    /// Drag handle (drag-vertical).
+    pub(crate) const GRIP: Glyph = g('\u{f01dd}', ":");
+    /// Tokens and money (currency-usd).
+    pub(crate) const MONEY: Glyph = g('\u{f01c1}', "$");
+    /// Chart (chart-line).
+    pub(crate) const CHART: Glyph = g('\u{f012a}', "~");
+    /// Timer (timer-sand).
+    pub(crate) const TIMER: Glyph = g('\u{f051f}', "t");
+    /// Message (message-text).
+    pub(crate) const MESSAGE: Glyph = g('\u{f0369}', "m");
+    /// Bell.
+    pub(crate) const BELL: Glyph = g('\u{f009a}', "!");
+    /// Palette (palette).
+    pub(crate) const PALETTE: Glyph = g('\u{f03d8}', "*");
+    /// Font (format-font).
+    pub(crate) const FONT: Glyph = g('\u{f06d6}', "A");
+    /// Database.
+    pub(crate) const DATABASE: Glyph = g('\u{f01bc}', "d");
+    /// Server (the daemon).
+    pub(crate) const SERVER: Glyph = g('\u{f048b}', "d");
+    /// Lightbulb (ideas, plan).
+    pub(crate) const PLAN: Glyph = g('\u{f0335}', "*");
+    /// Test tube (testing).
+    pub(crate) const TEST: Glyph = g('\u{f0668}', "t");
+    /// Wrench (tools).
+    pub(crate) const TOOLS: Glyph = g('\u{f05b7}', "w");
+    /// Puzzle (capabilities).
+    pub(crate) const PUZZLE: Glyph = g('\u{f0431}', "p");
+    /// Layers (shared rule sets).
+    pub(crate) const LAYERS: Glyph = g('\u{f0328}', "=");
+    /// Tag.
+    pub(crate) const TAG: Glyph = g('\u{f04f9}', "#");
+    /// Flag (priority).
+    pub(crate) const FLAG: Glyph = g('\u{f023b}', "!");
+    /// Pin.
+    pub(crate) const PIN: Glyph = g('\u{f0403}', "^");
+    /// Document.
+    pub(crate) const DOC: Glyph = g('\u{f0219}', "d");
+    /// Rocket (launch).
+    pub(crate) const ROCKET: Glyph = g('\u{f14de}', "^");
+    /// Sitemap (reports to).
+    pub(crate) const TREE: Glyph = g('\u{f0645}', "|");
+    /// Monitor (system).
+    pub(crate) const MONITOR: Glyph = g('\u{f0379}', "[]");
+    /// Arrow right.
+    pub(crate) const ARROW_RIGHT: Glyph = g('\u{f0054}', "->");
+    /// Small filled circle.
+    pub(crate) const DOT: Glyph = g('\u{f09de}', "*");
+    /// Checkbox on.
+    pub(crate) const BOX_ON: Glyph = g('\u{f0132}', "[x]");
+    /// Checkbox off.
+    pub(crate) const BOX_OFF: Glyph = g('\u{f0131}', "[ ]");
+    /// Star.
+    pub(crate) const STAR: Glyph = g('\u{f04ce}', "*");
 }
 
 /// `#rrggbb` (alpha dropped: icons take the colour solid).
@@ -83,16 +315,16 @@ fn image(d: &'static str, color: Rgba) -> Arc<Image> {
 /// One icon.
 #[derive(IntoElement)]
 pub(crate) struct Icon {
-    d: &'static str,
+    glyph: Glyph,
     color: Rgba,
     size: f32,
 }
 
 impl Icon {
-    /// `d` (one of [`path`]) in `color`, 16 px.
-    pub(crate) fn new(d: &'static str, color: Rgba) -> Self {
+    /// `glyph` (one of [`path`]) in `color`, 16 px.
+    pub(crate) fn new(glyph: Glyph, color: Rgba) -> Self {
         Self {
-            d,
+            glyph,
             color,
             size: 16.0,
         }
@@ -106,11 +338,44 @@ impl Icon {
     }
 }
 
+/// The text an icon shows: the glyph when the font is there, else its ASCII stand-in.
+#[must_use]
+pub(crate) fn text_of(glyph: Glyph, nerd: bool) -> String {
+    if nerd {
+        glyph.nerd.to_string()
+    } else {
+        glyph.ascii.to_owned()
+    }
+}
+
 impl RenderOnce for Icon {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        img(image(self.d, self.color))
+        let box_ = div()
             .size(px(self.size))
             .flex_none()
+            .flex()
+            .items_center()
+            .justify_center();
+        if let Some(d) = self.glyph.svg {
+            return box_.child(img(image(d, self.color)).size(px(self.size)));
+        }
+        let nerd = nerd_loaded();
+        let text = text_of(self.glyph, nerd);
+        let size = if nerd || text.chars().count() == 1 {
+            self.size
+        } else {
+            self.size * 0.7
+        };
+        let label = div()
+            .text_color(hsla(self.color))
+            .text_size(px(size))
+            .line_height(px(self.size))
+            .child(text);
+        box_.child(if nerd {
+            label.font_family(NERD_FAMILY)
+        } else {
+            label
+        })
     }
 }
 
@@ -126,8 +391,15 @@ mod tests {
             b: 0.0,
             a: 1.0,
         };
-        let s = svg(path::CHECK, red);
+        let d = path::TAKO.svg.unwrap_or_default();
+        let s = svg(d, red);
         assert!(s.contains("stroke=\"#ff0000\""));
-        assert!(s.contains(path::CHECK));
+        assert!(s.contains(d));
+    }
+
+    #[test]
+    fn icons_fall_back_to_ascii_without_the_font() {
+        assert_eq!(text_of(path::SEARCH, false), "?");
+        assert_eq!(text_of(path::SEARCH, true), "\u{f0349}");
     }
 }

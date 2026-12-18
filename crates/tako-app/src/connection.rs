@@ -873,10 +873,21 @@ async fn read_look(client: &mut Client) -> Result<Look, ClientError> {
     if let Some(v) = setting(client, "ui.accent").await?.as_str() {
         v.clone_into(&mut native.accent);
     }
+    let mut text = crate::store::TextSettings::default();
+    if let Some(v) = setting(client, "ui.font").await?.as_str() {
+        v.clone_into(&mut text.ui);
+    }
+    if let Some(v) = setting(client, "ui.font_mono").await?.as_str() {
+        v.clone_into(&mut text.mono);
+    }
+    if let Some(v) = setting(client, "ui.font_size").await?.as_u64() {
+        text.size = u8::try_from(v.clamp(11, 16)).unwrap_or(13);
+    }
     Ok(Look {
         themes,
         choice,
         native,
+        text,
     })
 }
 

@@ -6,8 +6,8 @@ use std::path::PathBuf;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, px, relative,
+    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    Styled as _, div, px,
 };
 
 use super::layout::{self, Direction, Layout, Rect, Saved, SavedPane};
@@ -279,16 +279,13 @@ impl TakoApp {
                     .flex_row()
                     .items_center()
                     .gap(px(9.0))
-                    .child(crate::dashboard::initial(&t, &row.agent).size(px(28.0)))
+                    .child(self.agent_avatar(&row.handle, 26.0))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .truncate()
-                            .font(t.fonts.mono.clone())
-                            .text_size(px(t.sizes.mono))
                             .font_weight(FontWeight::MEDIUM)
-                            .child(row.handle.clone()),
+                            .child(crate::components::look::handle(self, &row.handle)),
                     )
                     .child(StatusBadge::new(&t, row.status.clone())),
             )
@@ -375,7 +372,7 @@ impl TakoApp {
         self.toast(text, cx);
     }
 
-    fn set_layout(&mut self, layout: Layout, cx: &mut Context<Self>) {
+    pub(crate) fn set_layout(&mut self, layout: Layout, cx: &mut Context<Self>) {
         self.sessions.layout = layout;
         self.sessions.zoom = false;
         self.sessions.save();
@@ -501,259 +498,6 @@ impl TakoApp {
         let root = act!(root, StopSession, |a, cx| a.session_stop(cx));
         let root = act!(root, ResumeSession, |a, cx| a.session_resume(cx));
         act!(root, RestartSession, |a, cx| a.session_restart(cx))
-    }
-
-    /// The strip: filter chips and a card per session, by task then agent.
-    pub(crate) fn session_strip(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let t = std::sync::Arc::clone(&self.theme);
-        let c = &t.c;
-        let all = &self.store.finder.rows;
-        let rows = self.session_rows();
-        let cursor = self.sessions.cursor.min(rows.len().saturating_sub(1));
-        let filter = self.sessions.filter;
-        let chips = Filter::ALL.iter().map(|f| {
-            let count = all.iter().filter(|r| f.passes(&r.status)).count();
-            let on = *f == filter;
-            div()
-                .px_2()
-                .rounded(px(t.radii.chip))
-                .when(on, |d| d.bg(hsla(c.raised2)).text_color(hsla(c.fg)))
-                .when(!on, |d| d.text_color(hsla(c.fg3)))
-                .child(format!("{} {count}", f.label()))
-        });
-        let cards: Vec<AnyElement> = rows
-            .iter()
-            .enumerate()
-            .map(|(i, r)| {
-                let open = self.sessions.find(&r.id).is_some();
-                let task = if r.task.is_empty() {
-                    r.task_key.clone()
-                } else {
-                    format!("{} · {}", r.task_key, r.task)
-                };
-                div()
-                    .id(("session-card", i))
-                    .flex_none()
-                    .w(px(220.0))
-                    .p_2()
-                    .gap_1()
-                    .flex()
-                    .flex_col()
-                    .rounded(px(t.radii.control))
-                    .border_1()
-                    .border_color(hsla(if i == cursor { c.accent } else { c.line }))
-                    .when(open, |d| d.bg(hsla(c.raised2)))
-                    .cursor_pointer()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |app, _, _, cx| {
-                            app.sessions.cursor = i;
-                            app.session_toggle(cx);
-                        }),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .truncate()
-                                    .font(t.fonts.mono.clone())
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(r.handle.clone()),
-                            )
-                            .child(StatusBadge::new(&t, r.status.clone())),
-                    )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(px(t.sizes.small))
-                            .text_color(hsla(c.fg2))
-                            .child(task),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(t.sizes.small))
-                            .text_color(hsla(c.fg3))
-                            .child(if open {
-                                format!("{} · open", r.agent)
-                            } else {
-                                r.agent.clone()
-                            }),
-                    )
-                    .into_any_element()
-            })
-            .collect();
-        let count = format!("{} of {} sessions", rows.len(), all.len());
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .px_3()
-            .py_2()
-            .border_b_1()
-            .border_color(hsla(c.line))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .text_size(px(t.sizes.small))
-                    .children(chips)
-                    .child(div().flex_1())
-                    .child(div().text_color(hsla(c.fg3)).child(count)),
-            )
-            .child(if cards.is_empty() {
-                div()
-                    .text_size(px(t.sizes.small))
-                    .text_color(hsla(c.fg3))
-                    .child(if all.is_empty() {
-                        "No sessions yet. They start with a task's agents."
-                    } else {
-                        "No sessions match this filter."
-                    })
-                    .into_any_element()
-            } else {
-                div()
-                    .id("session-strip")
-                    .track_scroll(&self.sessions.strip)
-                    .flex()
-                    .gap_2()
-                    .overflow_x_scroll()
-                    .children(cards)
-                    .into_any_element()
-            })
-            .into_any_element()
-    }
-
-    /// The layout bar: the layout segment, zoom and the session actions' keys.
-    pub(crate) fn layout_bar(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let t = std::sync::Arc::clone(&self.theme);
-        let c = &t.c;
-        let current = self.sessions.layout;
-        let zoom = self.sessions.zoom;
-        let hint = |id: &str, fallback: &str, what: &str| {
-            let keys = self.key_hint(id).unwrap_or_else(|| fallback.into());
-            div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .child(Kbd::new(&t, keys))
-                .child(div().text_color(hsla(c.fg3)).child(what.to_owned()))
-        };
-        let segment = Layout::ALL.iter().map(|l| {
-            let l = *l;
-            let on = l == current && !zoom;
-            div()
-                .id(("layout", l as usize))
-                .px_2()
-                .rounded(px(t.radii.chip))
-                .cursor_pointer()
-                .when(on, |d| d.bg(hsla(c.raised2)).text_color(hsla(c.fg)))
-                .when(!on, |d| d.text_color(hsla(c.fg3)))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |app, _, _, cx| app.set_layout(l, cx)),
-                )
-                .child(l.label())
-        });
-        div()
-            .flex()
-            .items_center()
-            .gap_3()
-            .px_3()
-            .py_1()
-            .border_b_1()
-            .border_color(hsla(c.line))
-            .text_size(px(t.sizes.small))
-            .child(div().flex().items_center().gap_1().children(segment))
-            .child(hint("layout.cycle@terminal", "L", "layout"))
-            .child(hint(
-                "pane.zoom@terminal",
-                "Z",
-                if zoom { "back to split" } else { "zoom" },
-            ))
-            .child(div().flex_1())
-            .child(hint("session.toggle@terminal", "↵", "open or close"))
-            .child(hint("session.stop@terminal", "s", "stop"))
-            .child(hint("session.resume@terminal", "r", "resume"))
-            .child(hint("session.restart@terminal", "R", "restart"))
-            .into_any_element()
-    }
-
-    /// The open panes in their layout, each with its title; the focused one is outlined.
-    pub(crate) fn panes_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let t = std::sync::Arc::clone(&self.theme);
-        let c = &t.c;
-        let rects = self.sessions.rects();
-        let many = self.sessions.panes.len() > 1;
-        let focus = self.sessions.focus;
-        let mut out = Vec::new();
-        for (i, r) in rects {
-            let grid = self.terminal_grid(i, window, cx);
-            let Some(p) = self.sessions.panes.get(i) else {
-                continue;
-            };
-            let status = self
-                .store
-                .finder
-                .rows
-                .iter()
-                .find(|row| row.id == p.session)
-                .map_or_else(|| p.status.clone(), |row| row.status.clone());
-            let title = many.then(|| {
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_2()
-                    .py(px(2.0))
-                    .text_size(px(t.sizes.small))
-                    .border_b_1()
-                    .border_color(hsla(c.line))
-                    .child(
-                        div()
-                            .font(t.fonts.mono.clone())
-                            .when(i == focus, |d| d.font_weight(FontWeight::SEMIBOLD))
-                            .child(p.handle.clone()),
-                    )
-                    .when(!status.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .text_color(hsla(c.fg3))
-                                .child(crate::components::badge::status_label(&status)),
-                        )
-                    })
-            });
-            out.push(
-                div()
-                    .absolute()
-                    .left(relative(r.x))
-                    .top(relative(r.y))
-                    .w(relative(r.w))
-                    .h(relative(r.h))
-                    .p(px(2.0))
-                    .child(
-                        div()
-                            .size_full()
-                            .flex()
-                            .flex_col()
-                            .overflow_hidden()
-                            .rounded(px(t.radii.chip))
-                            .border_1()
-                            .border_color(hsla(if many && i == focus { c.accent } else { c.line }))
-                            .children(title)
-                            .child(div().flex_1().min_h_0().child(grid)),
-                    ),
-            );
-        }
-        div()
-            .relative()
-            .size_full()
-            .children(out)
-            .into_any_element()
     }
 }
 

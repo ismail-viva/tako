@@ -20,13 +20,13 @@ use gpui::{
 use tako_proto::approval::ApprovalRow;
 
 use self::model::Act;
+use crate::agents::parts::ctitle;
 use crate::app::TakoApp;
-use crate::components::badge::StatusBadge;
+use crate::components::badge::{Kbd, StatusBadge};
 use crate::components::button::{Button, ButtonKind};
-use crate::components::card::Card;
 use crate::components::feedback::StateView;
-use crate::components::hsla;
-use crate::components::list_row::ListRow;
+use crate::components::icon::{Glyph, Icon, path};
+use crate::components::{hsla, wash};
 use crate::connection::Request;
 use crate::dashboard::model::{age, approval_status};
 use crate::shell::nav::Destination;
@@ -311,27 +311,16 @@ impl TakoApp {
                 ),
             |list, (i, r)| {
                 let id = r.id.clone();
-                let meta = [
-                    Some(model::label(&r.approval_type).to_owned()),
-                    r.task.clone(),
-                    (now > 0).then(|| age(now, r.created_at)),
-                ]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-                .join(" · ");
-                list.child(
-                    ListRow::new(&t, SharedString::from(format!("need-{i}")), r.title.clone())
-                        .detail(meta)
-                        .leading(
-                            StatusBadge::new(&t, approval_status(&r.approval_type))
-                                .label(model::label(&r.approval_type)),
-                        )
-                        .selected(i == at)
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            app.needs_select(Some(id.clone()), cx);
-                        })),
-                )
+                let meta = if now > 0 {
+                    age(now, r.created_at)
+                } else {
+                    String::new()
+                };
+                list.child(need_row(&t, i, r, i == at, &meta).on_click(cx.listener(
+                    move |app, _, _, cx| {
+                        app.needs_select(Some(id.clone()), cx);
+                    },
+                )))
             },
         );
         let detail = selected.map(|(_, r)| self.needs_detail(&t, r, cx));
@@ -358,7 +347,7 @@ impl TakoApp {
             .flex_row()
             .items_center()
             .gap(px(8.0))
-            .text_size(px(t.sizes.small))
+            .text_size(px(12.0))
             .text_color(hsla(t.c.fg2))
             .child(
                 StatusBadge::new(t, approval_status(&r.approval_type))
@@ -370,10 +359,19 @@ impl TakoApp {
                     .map(|k| div().font(t.fonts.mono.clone()).child(k)),
             )
             .children(task_title.map(|x| div().child(format!("· {x}"))));
-        let from = r
-            .session
-            .clone()
-            .map_or_else(|| "Asked by Tako".to_owned(), |s| format!("Asked by {s}"));
+        let from = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(6.0))
+            .text_size(px(12.0))
+            .text_color(hsla(t.c.fg2))
+            .children(r.session.as_deref().map(|s| self.agent_avatar(s, 18.0)))
+            .child(
+                r.session
+                    .clone()
+                    .map_or_else(|| "Asked by Tako".to_owned(), |s| format!("Asked by {s}")),
+            );
         let options = r.options.iter().enumerate().map(|(i, o)| {
             let n = i + 1;
             let picked = self.needs.note == *o;
@@ -381,13 +379,18 @@ impl TakoApp {
                 .id(SharedString::from(format!("need-option-{n}")))
                 .flex()
                 .flex_row()
-                .gap(px(8.0))
+                .items_center()
+                .gap(px(10.0))
                 .px(px(12.0))
-                .py(px(8.0))
-                .rounded(px(8.0))
+                .py(px(10.0))
+                .rounded(px(t.radii.control))
                 .bg(hsla(if picked { t.c.sel } else { t.c.raised }))
-                .child(div().text_color(hsla(t.c.fg3)).child(n.to_string()))
-                .child(div().child(o.clone()))
+                .border_1()
+                .border_color(hsla(if picked { t.c.accent_ring } else { t.c.line2 }))
+                .when(!picked, |e| e.hover(|s| s.bg(hsla(t.c.hover))))
+                .cursor_pointer()
+                .child(Kbd::new(t, n.to_string()))
+                .child(div().flex_1().child(o.clone()))
                 .on_click(cx.listener(move |app, _, _, cx| app.needs_pick(n, cx)))
         });
         let body = div()
@@ -403,21 +406,28 @@ impl TakoApp {
             .child(head)
             .child(
                 div()
-                    .text_size(px(t.sizes.ui * 1.5))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .mt(px(2.0))
+                    .text_size(px(20.0))
+                    .font_weight(FontWeight(650.0))
+                    .text_color(hsla(t.c.fg))
                     .child(r.title.clone()),
             )
-            .child(
+            .child(from)
+            .children(r.body.clone().map(|text| {
                 div()
-                    .text_size(px(t.sizes.small))
-                    .text_color(hsla(t.c.fg2))
-                    .child(from),
-            )
-            .children(
-                r.body
-                    .clone()
-                    .map(|text| Card::new(t).child(div().whitespace_normal().child(text))),
-            )
+                    .mt(px(6.0))
+                    .px(px(16.0))
+                    .py(px(14.0))
+                    .rounded(px(t.radii.window))
+                    .bg(hsla(t.c.raised))
+                    .border_1()
+                    .border_color(hsla(t.c.line))
+                    .whitespace_normal()
+                    .child(text)
+            }))
+            .when(!r.options.is_empty(), |e| {
+                e.child(ctitle(t, path::MESSAGE, "Answer", "", ""))
+            })
             .children(options);
         let note = div()
             .id("needs-note")
@@ -525,6 +535,89 @@ impl TakoApp {
             .child(footer)
             .into_any_element()
     }
+}
+
+/// The icon for an approval type (the design's inbox row tiles).
+fn type_icon(kind: &str) -> Glyph {
+    match kind {
+        "clarification" => path::MESSAGE,
+        "plan" => path::PLAN,
+        "work" => path::CHECKS,
+        "merge" => path::MERGE,
+        "permission" => path::SHIELD,
+        "blocker" => path::ALERT,
+        "failure" => path::RISK,
+        "delivered" => path::ROCKET,
+        _ => path::INBOX,
+    }
+}
+
+/// One row of the list: a status-tinted icon tile, then the type, task and age over the title.
+fn need_row(
+    t: &Arc<Theme>,
+    i: usize,
+    r: &ApprovalRow,
+    on: bool,
+    age: &str,
+) -> gpui::Stateful<gpui::Div> {
+    let c = &t.c;
+    let col = t.status_color(approval_status(&r.approval_type));
+    div()
+        .id(SharedString::from(format!("need-{i}")))
+        .flex()
+        .flex_row()
+        .items_start()
+        .gap(px(11.0))
+        .px(px(12.0))
+        .py(px(10.0))
+        .mb(px(2.0))
+        .rounded(px(t.radii.control))
+        .when(on, |e| e.bg(hsla(c.accent_soft)))
+        .when(!on, |e| e.hover(|s| s.bg(hsla(c.hover))))
+        .cursor_pointer()
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(26.0))
+                .rounded(px(7.0))
+                .bg(wash(col, 0.15))
+                .child(Icon::new(type_icon(&r.approval_type), col).size(14.0)),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .gap(px(2.0))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(6.0))
+                        .text_size(px(11.5))
+                        .text_color(hsla(c.fg2))
+                        .child(model::label(&r.approval_type))
+                        .children(
+                            r.task
+                                .clone()
+                                .map(|k| div().font(t.fonts.mono.clone()).child(k)),
+                        )
+                        .child(div().flex_1())
+                        .child(age.to_owned()),
+                )
+                .child(
+                    div()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(hsla(if on { c.accent_fg } else { c.fg }))
+                        .line_height(gpui::relative(1.3))
+                        .child(r.title.clone()),
+                ),
+        )
 }
 
 #[cfg(test)]

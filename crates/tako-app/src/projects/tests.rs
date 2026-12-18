@@ -138,3 +138,58 @@ fn projects_are_set_up_from_the_keys(cx: &mut TestAppContext) {
         Request::Setup(SetupCall::ArchiveProject(IdParams { id: "p1".into() }))
     );
 }
+
+/// Name, description and verify command are edited in place; picking another project drops the
+/// edit.
+#[gpui::test]
+fn fields_are_edited_in_place(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (tx, rx) = unbounded();
+    let (control, mut asked) = Control::for_test();
+    let (view, cx) = cx.add_window_view(move |window, cx| {
+        let mut app = TakoApp::new(rx, None, window, cx);
+        app.control = Some(control);
+        app
+    });
+    tx.unbounded_send(Update::Connected {
+        daemon_version: "0.1.0".into(),
+        counts: tako_proto::setup::Counts::default(),
+    })
+    .unwrap();
+    tx.unbounded_send(Update::Setup(Box::new(setup(dir.path()))))
+        .unwrap();
+    cx.run_until_parked();
+    view.update(cx, |app, cx| app.go(Destination::Projects, cx));
+    cx.run_until_parked();
+
+    // e edits the name in place; tab moves to the description.
+    cx.simulate_keystrokes("e space 2 tab N e w enter");
+    let Request::Setup(SetupCall::UpdateProject(p)) = asked.try_recv().unwrap() else {
+        panic!("not an update");
+    };
+    assert_eq!(p.fields["name"], "Shop 2");
+    assert_eq!(p.fields["description"], "New");
+    tx.unbounded_send(Update::SetupDone(Ok("Shop 2 saved".into())))
+        .unwrap();
+    cx.run_until_parked();
+
+    // v edits the picked workspace's verify command.
+    cx.simulate_keystrokes("v backspace backspace backspace backspace c h e c k enter");
+    let Request::Setup(SetupCall::SetSetting(p)) = asked.try_recv().unwrap() else {
+        panic!("not a setting");
+    };
+    assert_eq!(p.key, "verify.command");
+    assert_eq!(p.scope_id.as_deref(), Some("w1"));
+    assert_eq!(p.value, json!("make check"));
+    tx.unbounded_send(Update::SetupDone(Ok("saved".into())))
+        .unwrap();
+    cx.run_until_parked();
+
+    // An open edit is dropped when another project is picked.
+    view.update(cx, |app, cx| {
+        app.projects_edit(Field::Description, cx);
+        assert!(app.projects_ui.form.is_some());
+        app.projects_pick("p2");
+        assert!(app.projects_ui.form.is_none());
+    });
+}

@@ -32,6 +32,16 @@ pub(crate) fn role_look(role: &str) -> &'static str {
     }
 }
 
+/// The design's reasoning efforts (shown, not stored: takod has no field for them yet).
+pub(crate) const EFFORTS: [&str; 3] = ["low", "medium", "high"];
+
+/// The design's permission modes (shown, not stored: takod has no field for them yet).
+pub(crate) const PERM_MODES: [&str; 3] = [
+    "Ask each time",
+    "Auto-approve edits",
+    "Full auto in worktree",
+];
+
 /// The worktree modes.
 pub(crate) const WORKTREES: [&str; 3] = ["own", "shared", "shared_aware"];
 

@@ -1,7 +1,7 @@
 //! The ⌘K command palette: every registered command, then tasks, sessions and agents, narrowed
 //! by a fuzzy search as you type.
 
-use crate::components::icon::path;
+use crate::components::icon::{Glyph, path};
 use crate::shell::nav::Destination;
 use crate::store::Finder;
 
@@ -31,7 +31,7 @@ pub(crate) struct Item {
     /// Its key hint, if bound.
     pub(crate) keys: Option<String>,
     /// Its icon path.
-    pub(crate) icon: &'static str,
+    pub(crate) icon: crate::components::icon::Glyph,
     /// What picking it does.
     pub(crate) run: Run,
 }
@@ -57,7 +57,7 @@ pub(crate) fn items(map: &Keymap, finder: &Finder, context: Option<&str>) -> Vec
             label: c.title.to_owned(),
             hint: String::new(),
             keys: map.hint(&c.id()),
-            icon: c.destination.map_or(path::COMMAND, Destination::icon),
+            icon: command_icon(c),
             run: Run::Command(c),
         })
         .collect();
@@ -83,6 +83,77 @@ pub(crate) fn items(map: &Keymap, finder: &Finder, context: Option<&str>) -> Vec
 }
 
 /// The rows matching `query`, best first; all rows for an empty query.
+/// A command's icon, after the design's palette: the screen it goes to, else one for what it does,
+/// else one for its group.
+#[must_use]
+pub(crate) fn command_icon(c: &Command) -> Glyph {
+    if let Some(d) = c.destination {
+        return d.icon();
+    }
+    if c.arg == Some(("screen", "watch")) {
+        return path::WATCH;
+    }
+    let by_id = match c.command {
+        "task.new" => Some(path::PLUS),
+        "task.open" | "approval.open" | "watch.open_file" => Some(path::ARROW_RIGHT),
+        "task.priority_up" | "task.queue_up" | "list.prev" | "board.column_prev" => Some(path::UP),
+        "task.priority_down" | "task.queue_down" | "list.next" | "board.column_next" => {
+            Some(path::DOWN)
+        }
+        "approval.approve" => Some(path::CHECK),
+        "approval.deny" => Some(path::CLOSE),
+        "approval.request_changes" | "approval.note" => Some(path::EDIT),
+        "palette.open" => Some(path::COMMAND),
+        "approval.pick_option" => Some(path::CHECKS),
+        "terminal.leave" => Some(path::BACK),
+        "session.toggle" => Some(path::SESSIONS),
+        "pane.focus" => Some(path::COLUMNS),
+        "watch.next_tab" => Some(path::FORWARD),
+        "leader.open" | "keys.show" => Some(path::KEYBOARD),
+        "sidebar.cycle" => Some(path::SIDE_LEFT),
+        "inspector.cycle" => Some(path::SIDE_RIGHT),
+        "project.switch" => Some(path::PROJECTS),
+        "daemon.start" => Some(path::SERVER),
+        "app.about" => Some(path::INFO),
+        "app.quit" | "window.close" => Some(path::WIN_CLOSE),
+        "window.minimize" => Some(path::WIN_MIN),
+        "window.zoom" => Some(path::WIN_MAX),
+        "app.hide" | "app.hide_others" | "app.show_all" => Some(path::MONITOR),
+        "board.toggle_view" | "watch.toggle_view" => Some(path::BOARD),
+        "layout.cycle" => Some(path::GRID),
+        "pane.zoom" => Some(path::ZOOM),
+        "pane.move" => Some(path::GRIP),
+        "pane.read_only" => Some(path::SHIELD),
+        "pane.detach" => Some(path::LINK),
+        "session.stop" => Some(path::STOP),
+        "session.restart" | "session.resume" => Some(path::REFRESH),
+        "session.watch" | "watch.follow_live" => Some(path::WATCH),
+        "session.attach" | "session.shell" | "terminal.insert" => Some(path::SESSIONS),
+        "terminal.copy" | "watch.copy_entry" => Some(path::DOC),
+        "terminal.paste" => Some(path::ATTACH),
+        "terminal.search" | "watch.search" => Some(path::SEARCH),
+        "watch.toggle_fold" => Some(path::LAYERS),
+        "worktree.editor" => Some(path::EDIT),
+        "worktree.reveal" => Some(path::FOLDER_OPEN),
+        _ => None,
+    };
+    by_id.unwrap_or_else(|| {
+        let verb = c.command.rsplit('.').next().unwrap_or(c.command);
+        if verb.contains("filter") || verb.contains("only") || verb.contains("kinds") {
+            return path::FILTER;
+        }
+        if verb.contains("sort") {
+            return path::SORT;
+        }
+        match c.group {
+            "Tasks" => path::TASKS,
+            "View" => path::COLUMNS,
+            "Window" | "App" => path::MONITOR,
+            _ => path::COMMAND,
+        }
+    })
+}
+
 #[must_use]
 pub(crate) fn filter(items: Vec<Item>, query: &str) -> Vec<Item> {
     let q = query.trim().to_lowercase();
@@ -149,6 +220,30 @@ mod tests {
             .find(|i| i.label == "Open the command palette")
             .unwrap();
         assert_eq!(palette.keys, Some(map.show("cmd-k")));
+    }
+
+    #[test]
+    fn commands_get_icons_by_what_they_do() {
+        let icon = |id: &str| {
+            COMMANDS
+                .iter()
+                .find(|c| c.id() == id)
+                .map(command_icon)
+                .unwrap()
+        };
+        assert_eq!(icon("task.new"), path::PLUS);
+        assert_eq!(icon("approval.approve"), path::CHECK);
+        assert_eq!(icon("sidebar.cycle"), path::SIDE_LEFT);
+        assert_eq!(icon("nav.go:tasks"), path::TASKS);
+        let generic = COMMANDS
+            .iter()
+            .filter(|c| command_icon(c) == path::COMMAND)
+            .map(|c| c.id())
+            .collect::<Vec<_>>();
+        assert!(
+            generic.len() <= 2,
+            "commands with the generic icon: {generic:?}"
+        );
     }
 
     #[test]

@@ -213,7 +213,7 @@ defs! {
     "watch.dim_thinking", Bool, "true", Global, "Dim thinking";
     "transcript.retention_days", Int { min: 0, max: 365 }, "0", Project, "Days to keep bodies of archived tasks; 0 keeps them";
     "transcript.search", Bool, "true", Global, "Full-text search over summaries and bodies";
-    "terminal.font", Choice(&["SF Mono", "JetBrains Mono", "Berkeley Mono"]), r#""SF Mono""#, Global, "Terminal font";
+    "terminal.font", Choice(ANY_NAME), r#""JetBrainsMono Nerd Font""#, Global, "Terminal font: any installed font; Tako bundles JetBrainsMono Nerd Font";
     "terminal.font_size", Int { min: 10, max: 18 }, "12", Global, "Terminal font size in points";
     "terminal.scrollback", Int { min: 1000, max: 100_000 }, "10000", Global, "Lines kept per session";
     "terminal.cursor", Choice(&["block", "bar", "underline"]), r#""block""#, Global, "Cursor shape";
@@ -224,7 +224,8 @@ defs! {
     "ui.theme_dark", Choice(ANY_NAME), r#""tako-dark""#, Global, "Dark theme when following the system";
     "ui.follow_system", Bool, "false", Global, "Light theme by day, dark theme at night";
     "ui.accent", Choice(&["auto", "indigo", "violet", "blue", "teal", "coral"]), r#""auto""#, Global, "Accent colour; auto follows the system's accent, else the theme's own";
-    "ui.font", Choice(&["SF Pro", "Inter", "IBM Plex Sans"]), r#""SF Pro""#, Global, "Interface font";
+    "ui.font", Choice(ANY_NAME), r#""System""#, Global, "Interface font: System or any installed font";
+    "ui.font_mono", Choice(ANY_NAME), r#""JetBrainsMono Nerd Font""#, Global, "Font for keys, ids and code: any installed font; Tako bundles JetBrainsMono Nerd Font";
     "ui.font_size", Int { min: 11, max: 16 }, "13", Global, "Interface size in points";
     "ui.density", Choice(&["compact", "regular", "roomy"]), r#""regular""#, Global, "How tall lists and boards are";
     "ui.sidebar", Choice(&["full", "icons", "hidden"]), r#""full""#, Global, "Sidebar: full, icons only, or hidden";

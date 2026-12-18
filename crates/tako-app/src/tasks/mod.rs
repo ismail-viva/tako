@@ -18,25 +18,36 @@ use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, FontWeight, InteractiveElement as _,
     IntoElement, Keystroke, ParentElement as _, Pixels, Point, Render, ScrollStrategy,
     SharedString, StatefulInteractiveElement as _, Styled as _, UniformListScrollHandle, Window,
-    div, px, uniform_list,
+    anchored, deferred, div, px, uniform_list,
 };
 use tako_proto::setup::{TaskPriorityParams, TaskQueueMoveParams};
 
 use self::model::{Card, Filters, Item, Model, Sort, View};
 use crate::app::TakoApp;
 use crate::components::badge::{Kbd, PriorityBadge, StatusBadge};
+use crate::components::button::{Button, ButtonKind};
 use crate::components::feedback::StateView;
-use crate::components::segmented::Segmented;
+use crate::components::icon::{Glyph, Icon, path};
+use crate::components::menu::{Menu, MenuItem};
 use crate::components::{hsla, wash};
 use crate::connection::Request;
 use crate::theme::Theme;
 
 /// A board card's height, gap included (the board's lists are uniform).
-const CARD_H: f32 = 92.0;
+const CARD_H: f32 = 112.0;
 /// A list line's height.
-const ROW_H: f32 = 34.0;
+const ROW_H: f32 = 36.0;
+/// The list's column widths (the design's `.lhead`) and the gap between them.
+const LIST_GAP: f32 = 10.0;
+const LIST_KEY: f32 = 64.0;
+const LIST_STAGE: f32 = 150.0;
+const LIST_WHERE: f32 = 62.0;
+const LIST_AGENTS: f32 = 84.0;
+const LIST_PRIO: f32 = 40.0;
+const LIST_NOTE: f32 = 190.0;
+const LIST_AGE: f32 = 34.0;
 /// A board column's width.
-const COLUMN_W: f32 = 264.0;
+const COLUMN_W: f32 = 262.0;
 
 /// The screen's state: what is shown and what is selected.
 #[derive(Debug, Default)]
@@ -49,6 +60,8 @@ pub(crate) struct TasksState {
     pub(crate) filters: Filters,
     /// Typing a filter (/): plain keys go to the query.
     pub(crate) typing: bool,
+    /// The toolbar's Filters menu is open.
+    pub(crate) filters_open: bool,
     /// The board's selected column.
     pub(crate) col: usize,
     /// The selected card in that column.
@@ -377,7 +390,7 @@ impl TakoApp {
             let (head, text) = if self.tasks.filters == Filters::default() {
                 (
                     "No tasks yet",
-                    crate::shell::actions::key("Press ⌘N to add one.", "Press Ctrl+N to add one."),
+                    crate::shell::actions::key("Press ⌘N to add one.", "Press ⌃N to add one."),
                 )
             } else {
                 (
@@ -402,153 +415,243 @@ impl TakoApp {
             .into_any_element()
     }
 
+    /// The one toolbar (the design's): Board/List, the filter box, Active only, a Filters menu
+    /// for the rest, the count and New task.
     fn toolbar(&self, t: &Arc<Theme>, m: &Model, cx: &mut Context<Self>) -> impl IntoElement {
         let f = &self.tasks.filters;
-        let view = Segmented::new(
-            t,
-            "tasks-view",
-            ["Board", "List"],
-            usize::from(self.tasks.view == View::List),
-        )
-        .on_select({
-            let this = cx.entity().downgrade();
-            move |i, _, cx| {
-                let _gone = this.update(cx, |app, cx| {
-                    app.tasks.view = if i == 0 { View::Board } else { View::List };
+        let new_task = Button::new(t, "tasks-new", "New task")
+            .kind(ButtonKind::Primary)
+            .icon(path::PLUS)
+            .shortcut(self.key_hint("task.new").unwrap_or_else(|| "n".to_owned()))
+            .on_click(|_, window, cx| {
+                window.dispatch_action(Box::new(crate::shell::actions::NewTask), cx);
+            });
+        let active = chip(t, "active", None, "Active only".to_owned(), f.active_only)
+            .child(Kbd::new(
+                t,
+                self.key_hint("filter.active_only")
+                    .unwrap_or_else(|| "A".to_owned()),
+            ))
+            .on_click(cx.listener(|app, _: &ClickEvent, _, cx| app.tasks_toggle_active(cx)));
+        div()
+            .flex()
+            .flex_row()
+            .flex_none()
+            .items_center()
+            .gap(px(8.0))
+            .px(px(20.0))
+            .py(px(12.0))
+            .border_b_1()
+            .border_color(hsla(t.c.line))
+            .child(self.view_switch(t, cx))
+            .child(Kbd::new(
+                t,
+                self.key_hint("board.toggle_view")
+                    .unwrap_or_else(|| "v".to_owned()),
+            ))
+            .child(div().ml(px(6.0)).child(self.filter_box(t, cx)))
+            .child(active)
+            .child(self.filters_button(t, m, cx))
+            .child(div().flex_1())
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(px(t.sizes.small))
+                    .text_color(hsla(t.c.fg3))
+                    .child(format!("{} tasks · {} active", m.shown, m.active)),
+            )
+            .child(new_task)
+    }
+
+    /// Board or List, each with its icon (the design's `.seg`).
+    fn view_switch(&self, t: &Arc<Theme>, cx: &mut Context<Self>) -> impl IntoElement {
+        let options = [
+            (View::Board, path::BOARD, "Board"),
+            (View::List, path::LIST, "List"),
+        ];
+        let segs = options.into_iter().map(|(view, glyph, label)| {
+            let on = self.tasks.view == view;
+            let fg = if on { t.c.fg } else { t.c.fg2 };
+            div()
+                .id(SharedString::from(format!("tasks-view-{label}")))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(5.0))
+                .h(px(22.0))
+                .px(px(10.0))
+                .rounded(px(5.0))
+                .text_size(px(12.0))
+                .text_color(hsla(fg))
+                .child(Icon::new(glyph, fg).size(13.0))
+                .child(label)
+                .map(|d| {
+                    if on {
+                        d.bg(hsla(t.c.content)).shadow_sm()
+                    } else {
+                        d.hover(|d| d.text_color(hsla(t.c.fg)))
+                    }
+                })
+                .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
+                    app.tasks.view = view;
                     cx.notify();
-                });
-            }
+                }))
         });
-        let query = if f.query.is_empty() && !self.tasks.typing {
+        div()
+            .flex()
+            .flex_row()
+            .flex_none()
+            .p(px(2.0))
+            .gap(px(2.0))
+            .rounded(px(7.0))
+            .bg(hsla(t.c.raised2))
+            .border_1()
+            .border_color(hsla(t.c.line2))
+            .children(segs)
+    }
+
+    /// The filter box (the design's `.srch`, 230 px).
+    fn filter_box(&self, t: &Arc<Theme>, cx: &mut Context<Self>) -> impl IntoElement {
+        let f = &self.tasks.filters;
+        let typing = self.tasks.typing;
+        let query = if f.query.is_empty() && !typing {
             "Filter by key, title or note".to_owned()
-        } else if self.tasks.typing {
+        } else if typing {
             format!("{}▏", f.query)
         } else {
             f.query.clone()
         };
-        let filter_box = div()
+        div()
             .id("tasks-filter")
             .flex()
             .flex_row()
+            .flex_none()
             .items_center()
-            .gap(px(8.0))
+            .gap(px(7.0))
             .h(px(28.0))
-            .w(px(240.0))
-            .px(px(10.0))
-            .rounded(px(t.radii.control))
+            .w(px(230.0))
+            .pl(px(9.0))
+            .pr(px(6.0))
+            .rounded(px(7.0))
+            .bg(hsla(t.c.raised2))
             .border_1()
-            .border_color(hsla(if self.tasks.typing {
-                t.c.accent_ring
-            } else {
-                t.c.line2
-            }))
+            .border_color(hsla(if typing { t.c.accent_ring } else { t.c.line2 }))
             .cursor_text()
             .on_click(cx.listener(|app, _: &ClickEvent, _, cx| app.tasks_start_filter(cx)))
+            .child(Icon::new(path::SEARCH, t.c.fg2).size(13.0))
             .child(
                 div()
                     .flex_1()
+                    .min_w_0()
                     .truncate()
-                    .text_size(px(t.sizes.small))
-                    .text_color(hsla(if f.query.is_empty() && !self.tasks.typing {
+                    .text_size(px(12.0))
+                    .text_color(hsla(if f.query.is_empty() && !typing {
                         t.c.fg3
                     } else {
                         t.c.fg
                     }))
                     .child(query),
             )
-            .child(Kbd::new(t, "/"));
+            .child(Kbd::new(t, "/"))
+    }
+
+    /// The Filters chip and, while open, its menu: project, priority, agent, mode and sort,
+    /// each cycled by a click, and Reset.
+    fn filters_button(&self, t: &Arc<Theme>, m: &Model, cx: &mut Context<Self>) -> AnyElement {
+        let f = &self.tasks.filters;
+        let sort = self.tasks.sort;
+        let set = model::filters_set(f, sort);
+        let label = if set == 0 {
+            "Filters".to_owned()
+        } else {
+            format!("Filters · {set}")
+        };
+        let button = chip(
+            t,
+            "filters",
+            Some(path::FILTER),
+            label,
+            set > 0 || self.tasks.filters_open,
+        )
+        .child(Icon::new(path::DOWN, t.c.fg3).size(11.0))
+        .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
+            app.tasks.filters_open = !app.tasks.filters_open;
+            cx.notify();
+        }));
+        let mut wrap = div().relative().flex_none().child(button);
+        if self.tasks.filters_open {
+            wrap = wrap.child(self.filters_menu(t, m, cx));
+        }
+        wrap.into_any_element()
+    }
+
+    fn filters_menu(&self, t: &Arc<Theme>, m: &Model, cx: &mut Context<Self>) -> impl IntoElement {
+        let f = &self.tasks.filters;
+        let items = vec![
+            MenuItem::with_shortcut(
+                "Project",
+                if f.all_projects {
+                    "All projects"
+                } else {
+                    "This project"
+                },
+            ),
+            MenuItem::with_shortcut(
+                "Priority",
+                f.priority
+                    .map_or_else(|| "Any".to_owned(), |p| format!("P{p}")),
+            ),
+            MenuItem::with_shortcut("Agent", f.agent.clone().unwrap_or_else(|| "Any".to_owned())),
+            MenuItem::with_shortcut("Mode", f.mode.clone().unwrap_or_else(|| "Any".to_owned())),
+            MenuItem::with_shortcut("Sort", self.tasks.sort.label()),
+            MenuItem::Separator,
+            MenuItem::action("Reset filters"),
+        ];
         let agents = m.agents.clone();
         let modes = m.modes.clone();
-        let chips = [
-            (
-                "project",
-                if f.all_projects {
-                    "All projects".to_owned()
-                } else {
-                    "This project".to_owned()
-                },
-                f.all_projects,
-            ),
-            (
-                "priority",
-                f.priority
-                    .map_or_else(|| "Any priority".to_owned(), |p| format!("P{p}")),
-                f.priority.is_some(),
-            ),
-            (
-                "agent",
-                f.agent.clone().unwrap_or_else(|| "Any agent".to_owned()),
-                f.agent.is_some(),
-            ),
-            (
-                "mode",
-                f.mode.clone().unwrap_or_else(|| "Any mode".to_owned()),
-                f.mode.is_some(),
-            ),
-            ("active", "Active only".to_owned(), f.active_only),
-            (
-                "sort",
-                format!("Sort: {}", self.tasks.sort.label()),
-                self.tasks.sort != Sort::Stage,
-            ),
-        ];
-        let chips = chips.into_iter().map(|(id, label, on)| {
-            let agents = agents.clone();
-            let modes = modes.clone();
-            chip(t, id, label, on).on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
+        let this = cx.entity().downgrade();
+        let menu = Menu::new(t, items).on_pick(move |i, _, cx| {
+            let (agents, modes) = (agents.clone(), modes.clone());
+            let _gone = this.update(cx, |app, cx| {
                 let f = &mut app.tasks.filters;
-                match id {
-                    "project" => f.all_projects = !f.all_projects,
-                    "priority" => f.priority = model::cycle_priority(f.priority),
-                    "agent" => f.agent = model::cycle(f.agent.as_ref(), &agents),
-                    "mode" => f.mode = model::cycle(f.mode.as_ref(), &modes),
-                    "active" => f.active_only = !f.active_only,
-                    _ => app.tasks.sort = app.tasks.sort.next(),
+                match i {
+                    0 => f.all_projects = !f.all_projects,
+                    1 => f.priority = model::cycle_priority(f.priority),
+                    2 => f.agent = model::cycle(f.agent.as_ref(), &agents),
+                    3 => f.mode = model::cycle(f.mode.as_ref(), &modes),
+                    4 => app.tasks.sort = app.tasks.sort.next(),
+                    _ => {
+                        let query = std::mem::take(&mut f.query);
+                        let active_only = f.active_only;
+                        *f = Filters {
+                            query,
+                            active_only,
+                            ..Filters::default()
+                        };
+                        app.tasks.sort = Sort::default();
+                        app.tasks.filters_open = false;
+                    }
                 }
                 app.reset_selection();
                 cx.notify();
-            }))
+            });
         });
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(10.0))
-            .px(px(22.0))
-            .pt(px(18.0))
-            .pb(px(12.0))
-            .border_b_1()
-            .border_color(hsla(t.c.line))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(10.0))
-                    .child(
-                        div()
-                            .text_size(px(18.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("Tasks"),
-                    )
-                    .child(view)
-                    .child(Kbd::new(t, "v"))
-                    .child(filter_box)
-                    .child(div().flex_1())
-                    .child(
-                        div()
-                            .text_size(px(t.sizes.small))
-                            .text_color(hsla(t.c.fg3))
-                            .child(format!("{} tasks · {} active", m.shown, m.active)),
-                    ),
+        div().absolute().top(px(30.0)).left_0().child(
+            deferred(
+                anchored().snap_to_window().child(
+                    div()
+                        .id("tasks-filters-menu")
+                        .occlude()
+                        .min_w(px(220.0))
+                        .on_mouse_down_out(cx.listener(|app, _, _, cx| {
+                            app.tasks.filters_open = false;
+                            cx.notify();
+                        }))
+                        .child(menu),
+                ),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .gap(px(6.0))
-                    .children(chips),
-            )
+            .with_priority(1),
+        )
     }
 
     fn board(
@@ -564,8 +667,10 @@ impl TakoApp {
             .overflow_x_scroll()
             .flex()
             .flex_row()
-            .gap(px(12.0))
-            .p(px(16.0));
+            .gap(px(10.0))
+            .pt(px(14.0))
+            .px(px(20.0))
+            .pb(px(16.0));
         for (ci, col) in m.columns.iter().enumerate() {
             let scroll = self
                 .tasks
@@ -600,7 +705,7 @@ impl TakoApp {
                 uniform_list(
                     SharedString::from(format!("column-{}", col.id)),
                     n,
-                    cx.processor(move |_, range: std::ops::Range<usize>, _, cx| {
+                    cx.processor(move |app, range: std::ops::Range<usize>, _, cx| {
                         let Some(col) = m.columns.get(ci) else {
                             return Vec::new();
                         };
@@ -611,13 +716,14 @@ impl TakoApp {
                             .zip(range)
                             .map(|(c, i)| {
                                 let on = selected.as_deref() == Some(c.id.as_str());
-                                board_card(&theme, c, ci, i, on, queue, cx)
+                                board_card(app, &theme, c, (ci, i), on, queue, cx)
                             })
                             .collect()
                     }),
                 )
                 .track_scroll(&scroll)
                 .flex_1()
+                .pt(px(2.0))
                 .into_any_element()
             };
             let mut column = div()
@@ -631,33 +737,7 @@ impl TakoApp {
                 .bg(wash(t.c.raised2, 0.55))
                 .border_1()
                 .border_color(hsla(if current { t.c.line2 } else { t.c.line }))
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(6.0))
-                        .px(px(12.0))
-                        .py(px(10.0))
-                        .child(
-                            div()
-                                .size(px(8.0))
-                                .rounded_full()
-                                .bg(hsla(t.status_color(col.id))),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(t.sizes.small))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(col.label),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(t.sizes.small))
-                                .text_color(hsla(t.c.fg3))
-                                .child(n.to_string()),
-                        ),
-                )
+                .child(column_head(t, col.id, col.label, n))
                 .child(div().flex_1().min_h_0().flex().flex_col().child(cards));
             if queue {
                 let wash = t.c.accent_soft;
@@ -682,28 +762,32 @@ impl TakoApp {
         let header = div()
             .flex()
             .flex_row()
+            .flex_none()
             .items_center()
-            .gap(px(10.0))
-            .h(px(28.0))
-            .px(px(22.0))
-            .text_size(px(t.sizes.small))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(hsla(t.c.fg3))
-            .child(div().w(px(88.0)).child("Key"))
-            .child(div().flex_1().child("Title"))
-            .child(div().w(px(130.0)).child("Stage"))
-            .child(div().w(px(90.0)).child("Where"))
-            .child(div().w(px(110.0)).child("Agents"))
-            .child(div().w(px(34.0)).child("Prio"))
-            .child(div().w(px(170.0)).child("Note"))
-            .child(div().w(px(40.0)).child("Age"));
+            .gap(px(LIST_GAP))
+            .mx(px(20.0))
+            .px(px(12.0))
+            .pt(px(14.0))
+            .pb(px(6.0))
+            .text_size(px(11.5))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(hsla(t.c.fg2))
+            .child(div().w(px(18.0)).flex_none())
+            .child(cell(LIST_KEY).child("Key"))
+            .child(div().flex_1().min_w_0().child("Title"))
+            .child(cell(LIST_STAGE).child("Stage"))
+            .child(cell(LIST_WHERE).child("Where"))
+            .child(cell(LIST_AGENTS).child("Agents"))
+            .child(cell(LIST_PRIO).child("Prio"))
+            .child(cell(LIST_NOTE).child("Note"))
+            .child(cell(LIST_AGE).flex().justify_end().child("Age"));
         let m2 = Rc::clone(m);
         let selected = selected.map(ToOwned::to_owned);
         let theme = Arc::clone(t);
         let lines = uniform_list(
             "tasks-list",
             m.items.len(),
-            cx.processor(move |_, range: std::ops::Range<usize>, _, cx| {
+            cx.processor(move |app, range: std::ops::Range<usize>, _, cx| {
                 range
                     .filter_map(|i| {
                         Some(match m2.items.get(i)? {
@@ -711,7 +795,7 @@ impl TakoApp {
                             Item::Row(r) => {
                                 let c = m2.rows.get(*r)?;
                                 let on = selected.as_deref() == Some(c.id.as_str());
-                                list_row(&theme, c, i, on, cx)
+                                list_row(app, &theme, c, i, on, cx)
                             }
                         })
                     })
@@ -763,11 +847,21 @@ fn next_row(items: &[Item], at: usize, by: isize) -> Option<usize> {
     rows.get(pos).copied()
 }
 
-fn chip(t: &Theme, id: &'static str, label: String, on: bool) -> gpui::Stateful<gpui::Div> {
+/// A toolbar chip (the design's `.chip`), with an optional icon before its label.
+fn chip(
+    t: &Theme,
+    id: &'static str,
+    icon: Option<Glyph>,
+    label: String,
+    on: bool,
+) -> gpui::Stateful<gpui::Div> {
+    let fg = if on { t.c.fg } else { t.c.fg2 };
     div()
         .id(SharedString::from(format!("tasks-chip-{id}")))
         .flex()
+        .flex_none()
         .items_center()
+        .gap(px(6.0))
         .h(px(24.0))
         .px(px(9.0))
         .rounded(px(12.0))
@@ -786,6 +880,7 @@ fn chip(t: &Theme, id: &'static str, label: String, on: bool) -> gpui::Stateful<
                     .hover(|d| d.bg(hsla(t.c.hover)))
             }
         })
+        .children(icon.map(|g| Icon::new(g, fg).size(12.0)))
         .child(label)
 }
 
@@ -798,11 +893,12 @@ fn heading(t: &Theme, ci: usize, n: usize) -> impl IntoElement {
         .flex()
         .flex_row()
         .items_end()
-        .gap(px(6.0))
+        .gap(px(8.0))
         .h(px(ROW_H))
-        .px(px(22.0))
+        .mx(px(20.0))
+        .px(px(12.0))
         .pb(px(6.0))
-        .text_size(px(t.sizes.small))
+        .text_size(px(11.5))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(hsla(t.c.fg2))
         .child(
@@ -819,6 +915,70 @@ fn heading(t: &Theme, ci: usize, n: usize) -> impl IntoElement {
                 .text_color(hsla(t.c.fg3))
                 .child(n.to_string()),
         )
+}
+
+/// A board column's heading (the design's `.khead`): status dot, name and count.
+fn column_head(t: &Theme, id: &str, label: &'static str, n: usize) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_row()
+        .flex_none()
+        .items_center()
+        .gap(px(7.0))
+        .px(px(12.0))
+        .pt(px(10.0))
+        .pb(px(8.0))
+        .text_size(px(12.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(
+            div()
+                .size(px(7.0))
+                .rounded_full()
+                .bg(hsla(t.status_color(id))),
+        )
+        .child(label)
+        .child(
+            div()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(hsla(t.c.fg3))
+                .child(n.to_string()),
+        )
+}
+
+/// A fixed-width list cell.
+fn cell(w: f32) -> gpui::Div {
+    div().w(px(w)).flex_none().min_w_0().overflow_hidden()
+}
+
+/// A workspace's code as a chip in its colour (the design's `.wchip`).
+fn ws_chip(app: &TakoApp, t: &Theme, code: &str) -> AnyElement {
+    let c = app.ws_color_of(code).unwrap_or(t.c.fg2);
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .h(px(18.0))
+        .px(px(6.0))
+        .rounded(px(4.0))
+        .bg(wash(c, 0.15))
+        .font(t.fonts.mono.clone())
+        .text_size(px(11.0))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(hsla(c))
+        .child(code.to_owned())
+        .into_any_element()
+}
+
+/// Agents' avatars, overlapping (the design's `.avs`), at most `max`.
+fn avatars(app: &TakoApp, names: &[String], max: usize) -> gpui::Div {
+    div().flex().flex_row().flex_none().items_center().children(
+        names.iter().take(max).enumerate().map(|(i, name)| {
+            div()
+                .flex_none()
+                .when(i > 0, |d| d.ml(px(-5.0)))
+                .child(app.agent_avatar(name, 16.0))
+        }),
+    )
 }
 
 fn select<T: 'static>(
@@ -848,83 +1008,97 @@ fn drag_ghost(
 }
 
 fn board_card(
+    app: &TakoApp,
     t: &Arc<Theme>,
     c: &Card,
-    ci: usize,
-    i: usize,
+    (ci, i): (usize, usize),
     selected: bool,
     queue: bool,
     cx: &mut Context<TakoApp>,
 ) -> AnyElement {
     let target = c.id.clone();
+    let title = div()
+        .flex_1()
+        .min_h_0()
+        .overflow_hidden()
+        .text_size(px(12.5))
+        .line_height(px(17.0))
+        .font_weight(FontWeight::MEDIUM)
+        .map(|d| {
+            if c.progress.is_some() {
+                d.truncate()
+            } else {
+                d.line_clamp(2)
+            }
+        })
+        .child(c.title.clone());
     let inner = div()
         .size_full()
-        .p(px(10.0))
+        .pt(px(9.0))
+        .px(px(10.0))
+        .pb(px(10.0))
         .flex()
         .flex_col()
-        .gap(px(5.0))
-        .rounded(px(t.radii.panel))
+        .gap(px(7.0))
+        .rounded(px(8.0))
         .bg(hsla(t.c.content))
         .border_1()
-        .border_color(hsla(if selected { t.c.accent_ring } else { t.c.line }))
-        .hover(|d| d.border_color(hsla(t.c.line2)))
+        .shadow_sm()
+        .border_color(hsla(if selected { t.c.accent_fg } else { t.c.line2 }))
+        .when(selected, |d| d.border_2())
+        .hover(|d| d.shadow_md())
         .child(
             div()
                 .flex()
                 .flex_row()
+                .flex_none()
                 .items_center()
                 .gap(px(6.0))
+                .h(px(18.0))
                 .child(
                     div()
                         .font(t.fonts.mono.clone())
-                        .text_size(px(11.0))
+                        .text_size(px(11.5))
                         .text_color(hsla(t.c.fg3))
                         .child(c.key.clone()),
                 )
                 .child(PriorityBadge::new(t, u8::try_from(c.priority).unwrap_or(4)))
-                .children(c.workspaces.iter().take(2).map(|w| tag(t, w)))
                 .child(div().flex_1())
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .text_color(hsla(t.c.fg3))
-                        .child(c.age.clone()),
-                ),
+                .children(c.workspaces.iter().take(3).map(|w| ws_chip(app, t, w))),
         )
-        .child(
-            div()
-                .truncate()
-                .text_size(px(13.0))
-                .font_weight(FontWeight::MEDIUM)
-                .child(c.title.clone()),
-        )
+        .child(title)
+        .children(c.progress.map(|p| progress(t, p)))
         .child(
             div()
                 .flex()
                 .flex_row()
+                .flex_none()
                 .items_center()
-                .gap(px(6.0))
-                .children(c.progress.map(|p| progress(t, p)))
+                .gap(px(8.0))
+                .h(px(20.0))
+                .child(avatars(app, &c.agents, 4))
                 .child(
                     div()
                         .flex_1()
+                        .min_w_0()
                         .truncate()
-                        .text_size(px(11.0))
+                        .text_size(px(11.5))
                         .text_color(hsla(t.c.fg2))
                         .child(c.meta.clone()),
                 )
-                .children(
-                    c.agents
-                        .iter()
-                        .take(3)
-                        .map(|a| crate::dashboard::initial(t, a)),
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(px(11.0))
+                        .text_color(hsla(t.c.fg3))
+                        .child(c.age.clone()),
                 ),
         );
     let mut card = div()
         .id(SharedString::from(format!("card-{}", c.id)))
         .h(px(CARD_H))
-        .px(px(6.0))
-        .pb(px(6.0))
+        .px(px(4.0))
+        .pb(px(8.0))
         .cursor_pointer()
         .on_click(cx.listener(select::<ClickEvent>(i, Some(ci))))
         .child(inner);
@@ -949,82 +1123,101 @@ fn board_card(
 }
 
 fn list_row(
+    app: &TakoApp,
     t: &Arc<Theme>,
     c: &Card,
     line: usize,
     selected: bool,
     cx: &mut Context<TakoApp>,
 ) -> AnyElement {
-    let small = |text: String, w: f32, col| {
-        div()
-            .w(px(w))
-            .flex_none()
-            .truncate()
-            .text_size(px(t.sizes.small))
-            .text_color(hsla(col))
-            .child(text)
-    };
-    div()
-        .id(SharedString::from(format!("row-{}", c.id)))
+    let dim = |w: f32, col| cell(w).truncate().text_size(px(12.0)).text_color(hsla(col));
+    let row = div()
+        .w_full()
+        .h_full()
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(10.0))
-        .h(px(ROW_H))
-        .px(px(22.0))
-        .cursor_pointer()
+        .gap(px(LIST_GAP))
+        .px(px(12.0))
+        .rounded(px(7.0))
         .hover(|d| d.bg(hsla(t.c.hover)))
-        .when(selected, |d| d.bg(hsla(t.c.accent_soft)))
-        .on_click(cx.listener(select::<ClickEvent>(line, None)))
+        .when(selected, |d| {
+            d.bg(hsla(t.c.accent_soft))
+                .border_1()
+                .border_color(hsla(t.c.accent_ring))
+        })
         .child(
-            div()
-                .w(px(88.0))
-                .flex_none()
+            div().w(px(18.0)).flex_none().flex().justify_center().child(
+                div()
+                    .size(px(7.0))
+                    .rounded_full()
+                    .bg(hsla(t.status_color(&c.status))),
+            ),
+        )
+        .child(
+            cell(LIST_KEY)
                 .font(t.fonts.mono.clone())
-                .text_size(px(11.0))
-                .text_color(hsla(t.c.fg3))
+                .text_size(px(12.0))
+                .text_color(hsla(t.c.fg2))
                 .child(c.key.clone()),
         )
-        .child(div().flex_1().min_w_0().truncate().child(c.title.clone()))
         .child(
             div()
-                .w(px(130.0))
-                .flex_none()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .font_weight(FontWeight::MEDIUM)
+                .child(c.title.clone()),
+        )
+        .child(
+            cell(LIST_STAGE)
                 .child(StatusBadge::new(t, c.status.clone()).label(c.status_label.clone())),
         )
-        .child(small(c.workspaces.join(" "), 90.0, t.c.fg2))
-        .child(small(c.agents.join(", "), 110.0, t.c.fg2))
         .child(
-            div()
-                .w(px(34.0))
-                .flex_none()
-                .child(PriorityBadge::new(t, u8::try_from(c.priority).unwrap_or(4))),
+            cell(LIST_WHERE)
+                .flex()
+                .flex_row()
+                .gap(px(4.0))
+                .children(c.workspaces.iter().take(2).map(|w| ws_chip(app, t, w))),
         )
-        .child(small(c.meta.clone(), 170.0, t.c.fg2))
-        .child(small(c.age.clone(), 40.0, t.c.fg3))
+        .child(cell(LIST_AGENTS).child(avatars(app, &c.agents, 4)))
+        .child(cell(LIST_PRIO).child(PriorityBadge::new(t, u8::try_from(c.priority).unwrap_or(4))))
+        .child(dim(LIST_NOTE, t.c.fg2).child(c.meta.clone()))
+        .child(
+            dim(LIST_AGE, t.c.fg3)
+                .flex()
+                .justify_end()
+                .child(c.age.clone()),
+        );
+    div()
+        .id(SharedString::from(format!("row-{}", c.id)))
+        .w_full()
+        .h(px(ROW_H))
+        .px(px(20.0))
+        .cursor_pointer()
+        .on_click(cx.listener(select::<ClickEvent>(line, None)))
+        .child(row)
         .into_any_element()
 }
 
-fn tag(t: &Theme, text: &str) -> impl IntoElement {
-    div()
-        .px(px(4.0))
-        .rounded(px(t.radii.chip))
-        .border_1()
-        .border_color(hsla(t.c.line2))
-        .text_size(px(10.0))
-        .text_color(hsla(t.c.fg2))
-        .child(text.to_owned())
-}
-
+/// Work items done, as a thin full-width bar (the design's `.kprog`).
 fn progress(t: &Theme, percent: u32) -> impl IntoElement {
     #[allow(clippy::cast_precision_loss)]
-    let w = 40.0 * percent.min(100) as f32 / 100.0;
+    let share = percent.min(100) as f32 / 100.0;
     div()
-        .w(px(40.0))
-        .h(px(4.0))
+        .w_full()
+        .flex_none()
+        .h(px(3.0))
         .rounded(px(2.0))
-        .bg(hsla(t.c.line2))
-        .child(div().w(px(w)).h_full().rounded(px(2.0)).bg(hsla(t.c.blue)))
+        .bg(hsla(t.c.raised2))
+        .overflow_hidden()
+        .child(
+            div()
+                .w(gpui::relative(share))
+                .h_full()
+                .rounded(px(2.0))
+                .bg(hsla(t.c.accent)),
+        )
 }
 
 #[cfg(test)]

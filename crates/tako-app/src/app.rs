@@ -174,6 +174,7 @@ pub(crate) fn run(started: Instant, first_frame: bool, link: Option<DeepLink>) {
             }
         };
         cx.set_app_identity("dev.tako.app", "Tako");
+        crate::components::icon::install_fonts(cx);
         let native = (!first_frame).then(crate::platform::native);
         if let Some(native) = native
             && crate::platform::may_register()
@@ -212,6 +213,16 @@ pub(crate) fn run(started: Instant, first_frame: bool, link: Option<DeepLink>) {
                 traffic_light_position: Some(point(px(18.0), px(18.0))),
             }),
             app_id: Some("tako".into()),
+            // Glass behind the sidebar and title bar where the OS can blur; Linux draws its
+            // own frame so the window looks the same as on macOS.
+            window_background: if cfg!(target_os = "macos") {
+                gpui::WindowBackgroundAppearance::Blurred
+            } else if cfg!(target_os = "windows") {
+                gpui::WindowBackgroundAppearance::MicaBackdrop
+            } else {
+                gpui::WindowBackgroundAppearance::Opaque
+            },
+            window_decorations: Some(gpui::WindowDecorations::Client),
             ..Default::default()
         };
         let opened = cx.open_window(options, move |window, cx| {
@@ -548,6 +559,17 @@ impl TakoApp {
             "auto" => self.prefs.accent,
             name => crate::platform::named_accent(name),
         };
+        let text = self
+            .store
+            .look
+            .as_ref()
+            .map(|l| l.text.clone())
+            .unwrap_or_default();
+        let theme = Arc::new((*theme).clone().with_text(
+            &text.ui,
+            &text.mono,
+            f32::from(text.size),
+        ));
         let theme = match accent {
             Some(accent) => {
                 let mut t = (*theme).clone();
@@ -932,6 +954,7 @@ mod tests {
                 accent: "coral".into(),
                 ..Default::default()
             },
+            text: crate::store::TextSettings::default(),
         }))
         .unwrap();
         cx.run_until_parked();

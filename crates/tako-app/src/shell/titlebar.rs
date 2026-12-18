@@ -7,11 +7,12 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
-use super::actions::{CycleSidePanel, CycleSidebar, OpenPalette};
+use super::actions::{CycleSidePanel, CycleSidebar, NewTask, OpenPalette};
 use super::sidebar::TOP;
 use super::state::PanelMode;
 use crate::app::TakoApp;
 use crate::components::badge::Kbd;
+use crate::components::button::{Button, ButtonKind};
 use crate::components::hsla;
 use crate::components::icon::{Icon, path};
 use crate::components::tooltip::Tooltip;
@@ -28,11 +29,22 @@ impl TakoApp {
             .subtitle(self.current_project().map(|p| p.name.as_str()))
     }
 
-    pub(crate) fn titlebar(&self, _: &mut Window, _: &mut Context<Self>) -> AnyElement {
+    /// The title and its subtitle: the task on a task's detail, else the screen.
+    fn title_text(&self) -> (String, String) {
+        if self.on_detail()
+            && let Some(Ok(m)) = self.detail_model()
+        {
+            return (m.title, format!("{} · {}", m.key, self.breadcrumb()));
+        }
+        (self.shell.destination.label().to_owned(), self.breadcrumb())
+    }
+
+    pub(crate) fn titlebar(&self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let t = &self.theme;
         let to = self.shell.destination;
+        let (title, subtitle) = self.title_text();
         let hidden = self.shell.sidebar == PanelMode::Hidden;
-        let button = |id: &'static str, d: &'static str, on: bool| {
+        let button = |id: &'static str, d: crate::components::icon::Glyph, on: bool| {
             div()
                 .id(id)
                 .w(px(30.0))
@@ -45,8 +57,14 @@ impl TakoApp {
                 .hover(|s| s.bg(hsla(t.c.hover)))
                 .child(Icon::new(d, if on { t.c.accent_fg } else { t.c.fg2 }))
         };
-        div()
-            .id("titlebar")
+        let (can_back, can_forward) = (
+            !self.shell.back.is_empty() || self.on_detail(),
+            !self.shell.forward.is_empty(),
+        );
+        let lights = hidden
+            .then(|| super::chrome::traffic_lights("titlebar-lights"))
+            .flatten();
+        super::chrome::drag(div().id("titlebar"))
             .h(px(TOP))
             .flex_none()
             .flex()
@@ -59,7 +77,10 @@ impl TakoApp {
                 18.0
             }))
             .pr(px(14.0))
-            .window_control_area(gpui::WindowControlArea::Drag)
+            .bg(super::chrome::glass(t.c.win, 0.72))
+            .border_b_1()
+            .border_color(hsla(t.c.line))
+            .children(lights.map(|l| div().mr(px(6.0)).child(l)))
             .child(
                 button("titlebar-sidebar", path::SIDE_LEFT, false)
                     .tooltip(Tooltip::with_shortcut(
@@ -68,6 +89,23 @@ impl TakoApp {
                         self.key_hint("sidebar.cycle"),
                     ))
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(CycleSidebar), cx)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .child(
+                        button("titlebar-back", path::BACK, false)
+                            .when(!can_back, |d| d.opacity(0.5))
+                            .tooltip(Tooltip::text(t, "Back"))
+                            .on_click(cx.listener(|app, _, _, cx| app.go_history(true, cx))),
+                    )
+                    .child(
+                        button("titlebar-forward", path::FORWARD, false)
+                            .when(!can_forward, |d| d.opacity(0.5))
+                            .tooltip(Tooltip::text(t, "Forward"))
+                            .on_click(cx.listener(|app, _, _, cx| app.go_history(false, cx))),
+                    ),
             )
             .child(
                 div()
@@ -89,7 +127,8 @@ impl TakoApp {
                         div()
                             .text_size(px(13.0))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(to.label()),
+                            .truncate()
+                            .child(title),
                     )
                     .child(
                         div()
@@ -97,7 +136,7 @@ impl TakoApp {
                             .truncate()
                             .text_size(px(11.0))
                             .text_color(hsla(t.c.fg2))
-                            .child(self.breadcrumb()),
+                            .child(subtitle),
                     ),
             )
             .child(div().flex_1())
@@ -128,6 +167,14 @@ impl TakoApp {
                     .child(div().flex_1().child("Search or run a command"))
                     .children(self.key_hint("palette.open").map(|k| Kbd::new(t, k))),
             )
+            .child(
+                button("titlebar-theme", path::PALETTE, false)
+                    .tooltip(Tooltip::text(
+                        t,
+                        format!("Theme: {} · click to pick", t.name),
+                    ))
+                    .on_click(cx.listener(|app, _, _, cx| app.open_themes(cx))),
+            )
             .when(to.has_side_panel(), |d| {
                 d.child(
                     button(
@@ -145,6 +192,13 @@ impl TakoApp {
                     }),
                 )
             })
+            .child(
+                Button::new(t, "titlebar-new-task", "New task")
+                    .kind(ButtonKind::Primary)
+                    .icon(path::PLUS)
+                    .when_some(self.key_hint("task.new"), Button::shortcut)
+                    .on_click(|_, window, cx| window.dispatch_action(Box::new(NewTask), cx)),
+            )
             .into_any_element()
     }
 }

@@ -42,6 +42,30 @@ pub(crate) struct Look {
     pub(crate) choice: Choice,
     /// The settings the platform integration applies.
     pub(crate) native: NativeSettings,
+    /// `ui.font`, `ui.font_mono` and `ui.font_size`.
+    pub(crate) text: TextSettings,
+}
+
+/// The interface font, the code font and the interface size.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TextSettings {
+    /// `System` or an installed family.
+    pub(crate) ui: String,
+    /// The bundled Nerd Font or an installed family.
+    pub(crate) mono: String,
+    /// Points, 11 to 16.
+    pub(crate) size: u8,
+}
+
+impl Default for TextSettings {
+    /// The settings' seeded defaults.
+    fn default() -> Self {
+        Self {
+            ui: "System".into(),
+            mono: crate::components::icon::NERD_FAMILY.into(),
+            size: 13,
+        }
+    }
 }
 
 /// The settings [`crate::platform`] applies: `ui.launch_at_login`, `ui.menu_bar` and
@@ -576,6 +600,7 @@ mod tests {
             themes: vec![serde_json::json!({"name": "x"})],
             choice: Choice::default(),
             native: NativeSettings::default(),
+            text: TextSettings::default(),
         };
         assert!(store.apply(Update::Look(look.clone())));
         assert!(!store.apply(Update::Look(look.clone())));

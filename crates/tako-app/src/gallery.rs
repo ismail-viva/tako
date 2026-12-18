@@ -41,6 +41,7 @@ const STATUSES: &[&str] = &[
 /// Opens the gallery as the only window.
 pub(crate) fn run() {
     gpui_platform::application().run(|cx: &mut App| {
+        crate::components::icon::install_fonts(cx);
         let options = WindowOptions {
             titlebar: Some(TitlebarOptions {
                 title: Some("Tako component gallery".into()),

@@ -24,6 +24,7 @@ use tako_proto::setup::{Feed, FeedParams};
 use self::model::{Actor, Choice, Filters, KINDS, Row, Target};
 use crate::app::TakoApp;
 use crate::components::feedback::StateView;
+use crate::components::icon::{Icon, path};
 use crate::components::segmented::Segmented;
 use crate::components::{hsla, wash};
 use crate::connection::Request;
@@ -390,7 +391,12 @@ impl TakoApp {
             for row in g.rows {
                 let on = Some(row.seq) == selected;
                 let seq = row.seq;
-                list = list.child(event_row(t, &row, on).on_click(cx.listener(
+                let avatar = if row.actor == Actor::Agent {
+                    self.agent_avatar(&row.who, 20.0).into_any_element()
+                } else {
+                    badge_avatar(t, row.actor)
+                };
+                list = list.child(event_row(t, &row, avatar, on).on_click(cx.listener(
                     move |app, e: &gpui::ClickEvent, _, cx| {
                         app.activity.selected = Some(seq);
                         cx.notify();
@@ -528,18 +534,41 @@ fn group_heading(t: &Theme, label: &'static str, first: bool) -> impl IntoElemen
         .child(div().flex_1().h(px(1.0)).bg(hsla(t.c.line)))
 }
 
-fn avatar(t: &Theme, row: &Row) -> impl IntoElement {
-    let (bg, fg) = match row.actor {
-        Actor::You => (wash(t.c.accent, 0.18), hsla(t.c.accent)),
-        Actor::Agent => (hsla(t.c.raised), hsla(t.c.fg2)),
-        Actor::Tako => (wash(t.c.gray, 0.18), hsla(t.c.fg3)),
+/// The design's `.kd` chip: the action in words, tinted by what it did.
+fn action_chip(t: &Theme, action: &str) -> impl IntoElement {
+    let c = match model::action_tone(action) {
+        "red" => t.c.red,
+        "green" => t.c.green,
+        "accent" => t.c.accent_fg,
+        "blue" => t.c.blue,
+        "violet" => t.c.violet,
+        "orange" => t.c.orange,
+        _ => t.c.gray,
     };
-    let letter: String = row
-        .who
-        .chars()
-        .next()
-        .map(|c| c.to_uppercase().collect())
-        .unwrap_or_default();
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(5.0))
+        .h(px(18.0))
+        .px(px(6.0))
+        .max_w_full()
+        .overflow_hidden()
+        .rounded(px(4.0))
+        .bg(wash(c, 0.14))
+        .text_color(hsla(c))
+        .text_size(px(10.5))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(div().size(px(5.0)).flex_none().rounded_full().bg(hsla(c)))
+        .child(div().truncate().child(model::action_label(action)))
+}
+
+/// You and takod as ringed circles with an icon; agents get their own avatar (see the caller).
+fn badge_avatar(t: &Theme, actor: Actor) -> AnyElement {
+    let (c, glyph) = match actor {
+        Actor::You => (t.c.accent, path::PERSON),
+        _ => (t.c.gray, path::TAKO),
+    };
     div()
         .size(px(20.0))
         .flex_none()
@@ -547,16 +576,14 @@ fn avatar(t: &Theme, row: &Row) -> impl IntoElement {
         .flex()
         .items_center()
         .justify_center()
-        .bg(bg)
+        .bg(wash(c, 0.18))
         .border_1()
-        .border_color(hsla(t.c.line2))
-        .text_size(px(10.0))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(fg)
-        .child(letter)
+        .border_color(wash(c, 0.55))
+        .child(Icon::new(glyph, c).size(12.0))
+        .into_any_element()
 }
 
-fn event_row(t: &Theme, row: &Row, on: bool) -> gpui::Stateful<gpui::Div> {
+fn event_row(t: &Theme, row: &Row, avatar: AnyElement, on: bool) -> gpui::Stateful<gpui::Div> {
     let mono = t.fonts.mono.clone();
     let opens = !matches!(row.target, Target::Nothing(_));
     div()
@@ -601,20 +628,18 @@ fn event_row(t: &Theme, row: &Row, on: bool) -> gpui::Stateful<gpui::Div> {
                         .flex()
                         .flex_row()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap(px(7.0))
                         .overflow_hidden()
-                        .child(avatar(t, row))
+                        .child(avatar)
                         .child(div().truncate().child(row.who.clone())),
                 )
                 .child(
                     div()
                         .w(px(ACTION_W))
                         .flex_none()
-                        .truncate()
-                        .font(mono.clone())
-                        .text_size(px(11.5))
-                        .text_color(hsla(t.c.fg2))
-                        .child(row.action.clone()),
+                        .flex()
+                        .flex_row()
+                        .child(action_chip(t, &row.action)),
                 )
                 .child(div().flex_1().min_w_0().truncate().child(row.text.clone()))
                 .child(

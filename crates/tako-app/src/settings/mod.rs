@@ -28,6 +28,7 @@ use crate::components::badge::Kbd;
 use crate::components::button::{Button, ButtonKind};
 use crate::components::feedback::StateView;
 use crate::components::hsla;
+use crate::components::icon::{Glyph, Icon, path};
 use crate::components::segmented::Segmented;
 use crate::components::sheet::Sheet;
 use crate::components::toggle::Toggle;
@@ -70,6 +71,27 @@ pub(crate) struct SettingsState {
     preview: Option<(String, Result<Preview, String>)>,
     /// The window's app, for click handlers.
     weak: Option<gpui::WeakEntity<TakoApp>>,
+    /// The font setting whose list is open.
+    pub(crate) font_picker: Option<&'static str>,
+    /// Fonts installed on this computer (and the bundled one), read once.
+    fonts: Vec<String>,
+}
+
+/// The choices a font setting offers: `System` for the interface font, the bundled Nerd
+/// Font, then every family the system has.
+#[must_use]
+pub(crate) fn font_choices(key: &str, installed: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    if key == "ui.font" {
+        out.push("System".to_owned());
+    }
+    out.push(crate::components::icon::NERD_FAMILY.to_owned());
+    for f in installed {
+        if !f.starts_with('.') && !out.contains(f) {
+            out.push(f.clone());
+        }
+    }
+    out
 }
 
 impl TakoApp {
@@ -170,6 +192,15 @@ impl TakoApp {
             ))),
             Kind::Theme => {
                 let names = self.theme_names();
+                let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+                Some(json!(model::cycle(
+                    &refs,
+                    now.as_str().unwrap_or_default(),
+                    back
+                )))
+            }
+            Kind::Font => {
+                let names = font_choices(key.key, &self.settings_ui.fonts);
                 let refs: Vec<&str> = names.iter().map(String::as_str).collect();
                 Some(json!(model::cycle(
                     &refs,
@@ -551,6 +582,12 @@ impl TakoApp {
         }
     }
 
+    /// The title bar's theme button: Settings, on Themes.
+    pub(crate) fn open_themes(&mut self, cx: &mut Context<Self>) {
+        self.settings_go(model::THEMES);
+        self.go(crate::shell::nav::Destination::Settings, cx);
+    }
+
     /// Shows section `at` from its top.
     fn settings_go(&mut self, at: usize) {
         self.settings_ui.section = at.min(SECTIONS.len() - 1);
@@ -587,6 +624,12 @@ impl TakoApp {
     /// The Settings screen.
     pub(crate) fn settings_view(&mut self, cx: &mut Context<Self>) -> AnyElement {
         self.settings_ui.weak = Some(cx.entity().downgrade());
+        if self.settings_ui.fonts.is_empty() {
+            let mut names = cx.text_system().all_font_names();
+            names.sort_by_key(|n| n.to_lowercase());
+            names.dedup();
+            self.settings_ui.fonts = names;
+        }
         self.settings_ask_preview();
         let t = Arc::clone(&self.theme);
         let c = &t.c;
@@ -606,33 +649,27 @@ impl TakoApp {
             (Some(_), _) => self.settings_keys_view(&t, at),
         };
         let scope = (at == 1).then(|| self.settings_scope_view(&t));
-        let header = div()
-            .flex()
-            .flex_row()
-            .items_start()
-            .gap(px(16.0))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(4.0))
-                    .child(
-                        div()
-                            .text_size(px(20.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(hsla(c.fg))
-                            .child(section.name),
-                    )
-                    .child(
-                        div()
-                            .text_color(hsla(c.fg2))
-                            .max_w(px(620.0))
-                            .child(section.desc),
-                    ),
-            )
-            .children(scope);
+        let header = div().flex().flex_row().items_end().gap(px(16.0)).child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .gap(px(4.0))
+                .child(
+                    div()
+                        .text_size(px(20.0))
+                        .font_weight(FontWeight(650.0))
+                        .text_color(hsla(c.fg))
+                        .child(section.name),
+                )
+                .child(
+                    div()
+                        .text_color(hsla(c.fg2))
+                        .max_w(px(620.0))
+                        .child(section.desc),
+                ),
+        );
         div()
             .relative()
             .size_full()
@@ -656,6 +693,7 @@ impl TakoApp {
                             .px(px(28.0))
                             .py(px(22.0))
                             .child(header)
+                            .children(scope)
                             .child(body),
                     ),
             )
@@ -684,6 +722,9 @@ impl TakoApp {
                     .cursor_pointer()
                     .on_click(pick)
                     .child(
+                        Icon::new(section_icon(i), if on { c.accent_fg } else { c.fg2 }).size(16.0),
+                    )
+                    .child(
                         div()
                             .flex_1()
                             .font_weight(if on {
@@ -706,7 +747,7 @@ impl TakoApp {
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(220.0))
+            .w(px(210.0))
             .h_full()
             .bg(hsla(c.win))
             .border_r_1()
@@ -733,17 +774,37 @@ impl TakoApp {
             .into_any_element()
     }
 
+    /// The design's scope card: `Editing  [Global | This project]`, and where a value comes from.
     fn settings_scope_view(&self, t: &Arc<Theme>) -> AnyElement {
-        let project = self
-            .current_project()
-            .map_or_else(|| "Project".to_owned(), |p| p.name.clone());
+        let project = self.current_project().map_or_else(
+            || "This project".to_owned(),
+            |p| format!("This project · {}", p.name),
+        );
         let weak = self.settings_ui.weak.clone();
+        let lookup = if self.settings_ui.for_project {
+            "A project value overrides the global one."
+        } else {
+            "Projects inherit these unless they override them."
+        };
         div()
             .flex()
             .flex_row()
+            .flex_wrap()
             .items_center()
-            .gap(px(8.0))
-            .child(Kbd::new(t, "g"))
+            .gap(px(10.0))
+            .px(px(10.0))
+            .py(px(8.0))
+            .rounded(px(t.radii.window))
+            .bg(hsla(t.c.raised))
+            .border_1()
+            .border_color(hsla(t.c.line))
+            .child(
+                div()
+                    .pl(px(4.0))
+                    .text_size(px(12.0))
+                    .text_color(hsla(t.c.fg2))
+                    .child("Editing"),
+            )
             .child(
                 Segmented::new(
                     t,
@@ -759,6 +820,14 @@ impl TakoApp {
                         });
                     }
                 }),
+            )
+            .child(Kbd::new(t, "g"))
+            .child(
+                div()
+                    .ml_auto()
+                    .text_size(px(11.5))
+                    .text_color(hsla(t.c.fg3))
+                    .child(lookup),
             )
             .into_any_element()
     }
@@ -887,7 +956,56 @@ impl TakoApp {
                     )
                     .into_any_element()
             }
+            Kind::Font => {
+                let now = value.as_str().unwrap_or_default().to_owned();
+                let which = k.key;
+                let open = self.settings_click(move |app, cx| {
+                    app.settings_ui.font_picker = if app.settings_ui.font_picker == Some(which) {
+                        None
+                    } else {
+                        Some(which)
+                    };
+                    cx.notify();
+                });
+                let family = if now == "System" {
+                    self.theme.fonts.ui.clone()
+                } else {
+                    gpui::font(now.clone())
+                };
+                div()
+                    .id(("settings-font", index))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .px(px(10.0))
+                    .py(px(4.0))
+                    .max_w(px(260.0))
+                    .rounded(px(t.radii.input))
+                    .bg(hsla(c.raised2))
+                    .border_1()
+                    .border_color(hsla(c.line))
+                    .hover(|s| s.bg(hsla(c.hover)))
+                    .cursor_pointer()
+                    .on_click(open)
+                    .child(
+                        div()
+                            .truncate()
+                            .font(family)
+                            .text_color(hsla(c.fg))
+                            .child(now),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(10.0))
+                            .text_color(hsla(c.fg3))
+                            .child("⌃⌄"),
+                    )
+                    .into_any_element()
+            }
         };
+        let picker = (k.kind == Kind::Font && self.settings_ui.font_picker == Some(k.key))
+            .then(|| self.font_list(t, k, value.as_str().unwrap_or_default()));
         div()
             .rounded(px(t.radii.control))
             .when(focused, |d| {
@@ -897,6 +1015,7 @@ impl TakoApp {
                     .ml(px(-12.0))
             })
             .child(key_row(t, k, note, control, last))
+            .children(picker)
             .into_any_element()
     }
 
@@ -1560,6 +1679,66 @@ fn code_block(t: &Arc<Theme>, text: &str) -> AnyElement {
 }
 
 /// A value that moves on to the next choice when clicked (a popup button, macOS style).
+impl TakoApp {
+    /// The open font list under a font row: each name set in its own font.
+    fn font_list(&self, t: &Arc<Theme>, k: &Key, now: &str) -> AnyElement {
+        let c = &t.c;
+        let key_copy = *k;
+        let mut list = div()
+            .id(gpui::SharedString::from(format!("font-list-{}", k.key)))
+            .flex()
+            .flex_col()
+            .max_h(px(260.0))
+            .overflow_y_scroll()
+            .mx(px(12.0))
+            .mb(px(10.0))
+            .p(px(4.0))
+            .rounded(px(t.radii.panel))
+            .bg(hsla(c.raised2))
+            .border_1()
+            .border_color(hsla(c.line2));
+        for (i, name) in font_choices(k.key, &self.settings_ui.fonts)
+            .into_iter()
+            .enumerate()
+        {
+            let on = name == now;
+            let pick = name.clone();
+            let click = self.settings_click(move |app, cx| {
+                app.settings_ui.font_picker = None;
+                app.settings_write(&key_copy, json!(pick.clone()), cx);
+            });
+            let family = if name == "System" {
+                t.fonts.ui.clone()
+            } else {
+                gpui::font(name.clone())
+            };
+            list = list.child(
+                div()
+                    .id(("font", i))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .px(px(8.0))
+                    .py(px(4.0))
+                    .rounded(px(t.radii.control))
+                    .cursor_pointer()
+                    .when(on, |d| d.bg(hsla(c.accent_soft)))
+                    .hover(|s| s.bg(hsla(c.hover)))
+                    .on_click(click)
+                    .child(div().flex_1().truncate().font(family).child(name))
+                    .when(on, |d| {
+                        d.child(crate::components::icon::Icon::new(
+                            crate::components::icon::path::CHECK,
+                            c.accent_fg,
+                        ))
+                    }),
+            );
+        }
+        list.into_any_element()
+    }
+}
+
 pub(crate) fn choice_pill(
     t: &Arc<Theme>,
     id: impl Into<gpui::ElementId>,
@@ -1590,4 +1769,21 @@ pub(crate) fn choice_pill(
                 .child("⌃⌄"),
         )
         .into_any_element()
+}
+
+/// Each section's icon in the side list, after the design's `SET_SECTIONS`.
+fn section_icon(i: usize) -> Glyph {
+    const ICONS: [Glyph; 10] = [
+        path::SETTINGS,
+        path::ROCKET,
+        path::REFRESH,
+        path::DOC,
+        path::SESSIONS,
+        path::HISTORY,
+        path::WATCH,
+        path::KEYBOARD,
+        path::THEME,
+        path::DATABASE,
+    ];
+    ICONS.get(i).copied().unwrap_or(path::SETTINGS)
 }

@@ -286,7 +286,7 @@ fn font(family: String, fallbacks: &[&str]) -> Font {
 }
 
 fn is_sf(name: &str) -> bool {
-    name.starts_with("SF ") || name.is_empty()
+    name.starts_with("SF ") || name.is_empty() || name == "System"
 }
 
 /// SF Pro is the system font on macOS; elsewhere use the platform's own UI font.
@@ -314,27 +314,26 @@ fn ui_fallbacks() -> &'static [&'static str] {
     }
 }
 
+/// The bundled Nerd Font on every OS, so keys, ids and icons look the same everywhere; any
+/// other installed family when the user picks one.
 fn mono_family(name: &str) -> String {
     if !is_sf(name) {
         return name.to_owned();
     }
-    if cfg!(target_os = "macos") {
-        "SF Mono"
-    } else if cfg!(windows) {
-        "Cascadia Mono"
-    } else {
-        "JetBrains Mono"
-    }
-    .to_owned()
+    crate::components::icon::NERD_FAMILY.to_owned()
 }
 
 fn mono_fallbacks() -> &'static [&'static str] {
     if cfg!(target_os = "macos") {
-        &["Menlo", "Monaco"]
+        &["JetBrainsMono Nerd Font", "SF Mono", "Menlo"]
     } else if cfg!(windows) {
-        &["Consolas", "Courier New"]
+        &["JetBrainsMono Nerd Font", "Cascadia Mono", "Consolas"]
     } else {
-        &["DejaVu Sans Mono", "Noto Sans Mono", "Liberation Mono"]
+        &[
+            "JetBrainsMono Nerd Font",
+            "DejaVu Sans Mono",
+            "Noto Sans Mono",
+        ]
     }
 }
 
@@ -457,6 +456,20 @@ impl Theme {
             sizes: t.sizes,
             radii: t.radii,
         })
+    }
+
+    /// The theme with the user's fonts and interface size (`ui.font`, `ui.font_mono`,
+    /// `ui.font_size`); sizes scale from the design's 13 pt body.
+    #[must_use]
+    pub(crate) fn with_text(mut self, ui: &str, mono: &str, size: f32) -> Self {
+        self.fonts = Fonts::for_platform(ui, mono);
+        let scale = size.clamp(11.0, 16.0) / 13.0;
+        self.sizes = Sizes {
+            ui: 13.0 * scale,
+            small: 11.5 * scale,
+            mono: 12.0 * scale,
+        };
+        self
     }
 
     /// Whether the theme is dark.

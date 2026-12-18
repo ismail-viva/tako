@@ -390,6 +390,22 @@ pub(crate) fn cycle(current: Option<&String>, options: &[String]) -> Option<Stri
     }
 }
 
+/// How many of the Filters menu's settings (project, priority, agent, mode, sort) differ from
+/// the defaults, for the toolbar's `Filters · 2`.
+#[must_use]
+pub(crate) fn filters_set(f: &Filters, sort: Sort) -> usize {
+    [
+        f.all_projects,
+        f.priority.is_some(),
+        f.agent.is_some(),
+        f.mode.is_some(),
+        sort != Sort::Stage,
+    ]
+    .into_iter()
+    .filter(|on| *on)
+    .count()
+}
+
 /// The next priority filter: none, P0 to P4, none.
 #[must_use]
 pub(crate) fn cycle_priority(current: Option<u32>) -> Option<u32> {
@@ -745,5 +761,21 @@ pub(crate) mod tests {
                 "{n} tasks took {best:?} (budget {budget_ms} ms)"
             );
         }
+    }
+
+    #[test]
+    fn filters_menu_counts_what_differs_from_the_defaults() {
+        let mut f = Filters::default();
+        assert_eq!(filters_set(&f, Sort::Stage), 0);
+        f.query = "shop".to_owned();
+        f.active_only = true;
+        assert_eq!(
+            filters_set(&f, Sort::Stage),
+            0,
+            "the toolbar shows these itself"
+        );
+        f.all_projects = true;
+        f.agent = Some("Nova".to_owned());
+        assert_eq!(filters_set(&f, Sort::Recent), 3);
     }
 }

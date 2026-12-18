@@ -20,7 +20,7 @@ use crate::rpc::Shared;
 
 /// Workspace colours, handed out in order so a project's workspaces differ.
 const PALETTE: &[&str] = &[
-    "#4f8cff", "#f5a524", "#17c964", "#f31260", "#9353d3", "#06b7db", "#ff7a45", "#a3a3a3",
+    "#3fcad8", "#c892ff", "#34d158", "#ffa424", "#64aeff", "#ff6259", "#f4769f", "#8e8e96",
 ];
 
 const ADD: &[&str] = &[
