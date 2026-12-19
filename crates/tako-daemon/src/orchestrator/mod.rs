@@ -3,10 +3,11 @@
 
 pub(crate) mod assign;
 pub(crate) mod delivery;
-// The scheduler (step 10.5) is the first caller of `start` outside tests.
+// `reassign`, `skip` and parts of `Started` wait for the Runs tab (step 11.4).
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod executor;
 pub(crate) mod health;
 pub(crate) mod intake;
 pub(crate) mod qa;
 pub(crate) mod queue;
+pub(crate) mod scheduler;

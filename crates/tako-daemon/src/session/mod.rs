@@ -61,6 +61,7 @@ pub(crate) mod tests {
     mod qa;
     mod queue;
     mod recovery;
+    mod scheduler;
     mod scope;
     mod settings;
     mod stage;

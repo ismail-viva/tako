@@ -504,7 +504,10 @@ fn a_version_7_database_puts_running_tasks_on_the_legacy_workflow() {
         (f, waiting, twins)
     };
     let c = tako_db::open(&path).unwrap();
-    assert_eq!(migrate::current_version(&c).unwrap(), 8);
+    assert_eq!(
+        migrate::current_version(&c).unwrap(),
+        migrate::latest_version()
+    );
 
     let runs: Vec<Record<ExecutionRun>> = repo::list(&c).unwrap();
     assert_eq!(runs.len(), 1);

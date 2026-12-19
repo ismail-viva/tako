@@ -2,19 +2,19 @@
 
 Plan: docs/PLAN.md  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
 
-Overall: 54 of 57 steps (95%) · Phase 7: App screens, 14 of 14 done · Phase 8: Hardening and release, 3 of 6 done · Multi-workspace flow (phases 9 to 13): 9 of 24 done
+Overall: 54 of 57 steps (95%) · Phase 7: App screens, 14 of 14 done · Phase 8: Hardening and release, 3 of 6 done · Multi-workspace flow (phases 9 to 13): 10 of 24 done
 
 ## Current
 
-Step: 10.5 Scheduler
+Step: 10.6 Parent orchestration
 Status: not started
 Branch: main (Ismail: push everything to main)
 
 Plan for phases 9 to 13: the Claude Doc "Tako multi-workspace flow plan" (not in the repo, which is public). Ismail chose to build this flow before 8.4 Security pass and the last release steps (8.4 to 8.6 wait for his fixes). Local note: the gate runs on Rust 1.97 with RUSTC_BOOTSTRAP=1 and rust-version lowered locally (not committed).
 
-Next action: run step 10.5 when Ismail says so (the build thread runs phase 9 in one go). Prompt:
+Next action: run step 10.6 (the build thread runs phase 10 in one go). Prompt:
 
-> Tako step 10.5 Scheduler. Read CLAUDE.md, PROGRESS.md and step 10.5 in the Claude Doc "Tako multi-workspace flow plan"; read only what the step needs. Replace orchestrator/queue.rs for new-flow tasks with a central scheduler: list Ready tasks by priority then age, open run 1 with one track per workspace (workflow resolved and snapshotted), start stages whose inputs are met through orchestrator::executor, call executor::expire on its tick; check the global limit, agent max_concurrent_sessions, one active stage per track, workspace locks, workspace and task dependencies; claim idempotently. Legacy-flow tasks keep the old queue. Done when two tasks with two workspaces each run in parallel within limits. Gate: cargo xtask ci, push to main once, wait for main CI green on Linux, Windows and macOS (skip macOS only if queued or paused). Update PROGRESS.md, report in about 10 lines. Work quickly at medium effort.
+> Tako step 10.6 Parent orchestration. Read CLAUDE.md, PROGRESS.md and step 10.6 in the Claude Doc "Tako multi-workspace flow plan"; read only what the step needs. For workflow-engine tasks: task progress as the weighted sum of its tracks (stages done / required), join parallel-group members before a group's track moves on (the scheduler starts members one at a time), an optional parent integration stage once every track reaches its last stage, and lifecycle updates from tracks (all tracks done -> the run succeeds and the task enters delivery; a blocked track already blocks the task). Done when a two-workspace task moves Ready -> In Progress -> delivery correctly. Gate: cargo xtask ci, push to main once, wait for main CI green on Linux, Windows and macOS (skip macOS only if queued or paused). Update PROGRESS.md. Work quickly at medium effort.
 
 ## Log
 
@@ -23,6 +23,10 @@ Next action: run step 10.5 when Ismail says so (the build thread runs phase 9 in
 Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
+
+### 10.5 Scheduler - 2026-12-19 - see the step report for the commit - no tag
+Verified: cargo xtask ci green locally except the tako-app and stack-spike test binaries (this container lacks libxkbcommon to link them; CI runs them). New takod tests (session/tests/scheduler.rs): two Ready workflow tasks with Backend and Frontend each start Build on all 4 tracks in one pass (one session per task + workspace + agent, both tasks Ready -> In Progress with a transition row, one run and one track per workspace), a second pass starts nothing (one active stage per track) and a stale claim is refused; after Build passes, Test goes to the tester in its own session; nova's max_concurrent_sessions 3 holds the fourth Build; automation.max_active_stages 2 holds the third; a shared worktree locks its workspace to one task; a workspace waits for the one it depends on and a task for its task dependency; legacy tasks get no run, and the status mirror no longer touches workflow tasks.
+Notes: Migration 0009 adds task.engine ('legacy' default, 'workflow'); the old queue admits legacy tasks only and the status -> lifecycle trigger follows legacy tasks only. New global setting automation.max_active_stages (1 to 100, default 8). `orchestrator::scheduler` runs at the end of every queue tick (and on stage.* and run.opened events): open_runs (next run, one track per task workspace on the resolver's version, snapshotted at open), executor::expire, picks (priority then age; global limit, agent sessions, one active stage per track, shared-worktree lock, workspace dependency; manual stages wait), then per pick open the scope session (git branch and checkout, Registry::open) or resume it, and claim through executor::start inside one write (Ready -> In Progress on the first stage). Stage agent: the open assignment whose role matches the stage's role, else the lead, else the first. A parallel group's members start one at a time; the join is 10.6. Nothing creates workflow-engine tasks yet (intake 10.8 sets engine).
 
 ### 10.4 Transitions and loops - 2026-12-19 - see the step report for the commit - no tag
 Verified: cargo xtask ci green. New takod tests (session/tests/stage.rs): Test fail, Fix, Test passes on the second attempt in one run with every attempt kept (build 1 passed, test 1 failed, fix 1 passed, test 2 passed; track done); a used-up loop (Fix to Test with max_attempts 1) blocks the track and moves the task to Blocked from In Progress with a block transition row; retries come before the fail path (max_retries 1: attempt 2, then blocked); a running attempt past its deadline times out on `expire`, stays in the history and the retry is attempt 2; reassign cancels the attempt and the new agent runs attempt 2 in its own session; skip records a skipped attempt of an optional stage and moves on, and refuses a required one; a named result takes its branch.

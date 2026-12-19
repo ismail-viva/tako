@@ -191,6 +191,7 @@ defs! {
     "automation.auto_merge", Bool, "false", Project, "Merge without your approval when every required check passes";
     "automation.required_checks", List(CHECKS), r#"["test","review"]"#, Project, "Checks that must pass before approval";
     "automation.max_parallel_tasks", Int { min: 1, max: 50 }, "2", Project, "Tasks running at once per project";
+    "automation.max_active_stages", Int { min: 1, max: 100 }, "8", Global, "Workflow stages running at once across all projects";
     "automation.max_retries", Int { min: 0, max: 10 }, "2", Project, "Retries of a work item before reassigning";
     "automation.max_qa_iterations", Int { min: 1, max: 50 }, "5", Project, "QA cycles before the task is blocked";
     "automation.stall_minutes", Int { min: 1, max: 1440 }, "20", Project, "No progress for this long counts as stalled";

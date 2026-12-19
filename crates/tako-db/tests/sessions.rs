@@ -538,8 +538,8 @@ fn activity_entry(seq: i64) -> ActivityLog {
 fn all_43_tables_exist_strict_with_their_triggers() {
     let db = db();
     let c = &db.conn;
-    assert_eq!(migrate::latest_version(), 8);
-    assert_eq!(migrate::current_version(c).unwrap(), 8);
+    assert_eq!(migrate::latest_version(), 9);
+    assert_eq!(migrate::current_version(c).unwrap(), 9);
     let mut stmt = c
         .prepare(
             "SELECT name FROM pragma_table_list \
@@ -1344,7 +1344,10 @@ fn a_version_2_database_upgrades() {
         .unwrap();
     }
     let conn = tako_db::open(&path).unwrap();
-    assert_eq!(migrate::current_version(&conn).unwrap(), 8);
+    assert_eq!(
+        migrate::current_version(&conn).unwrap(),
+        migrate::latest_version()
+    );
     let notes = repo::list::<TaskNote>(&conn).unwrap();
     assert_eq!(notes.len(), 1);
     assert_eq!(notes[0].data.session_id, None);

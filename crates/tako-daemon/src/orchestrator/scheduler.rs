@@ -1,0 +1,606 @@
+//! Step 10.5, the scheduler: runs tasks on the workflow engine (`task.engine = 'workflow'`);
+//! legacy tasks keep [`super::queue`] and the old pipeline.
+//!
+//! Each pass, in order:
+//! 1. [`open_runs`]: every Ready task whose task dependencies are done and that has no running
+//!    run gets the next run with one track per task workspace, on the workflow version the
+//!    resolver picks for that workspace (snapshotted on the track).
+//! 2. [`executor::expire`] times out attempts past their deadline.
+//! 3. [`picks`] lists the stage each waiting track is on, highest priority then oldest task
+//!    first, within the limits in this order: the global `automation.max_active_stages`, the
+//!    agent's `max_concurrent_sessions` (a stage that reuses its scope's live session needs no
+//!    new one), one active stage per track, the workspace lock (only one task at a time in a
+//!    workspace's shared worktree), and the track's workspace dependency (the track it depends
+//!    on is done). A manual stage waits for a person.
+//! 4. Each pick's session is opened (or resumed) outside the database lock, then [`claim`]
+//!    starts the stage through [`executor::start`], whose insert is the claim: a start that
+//!    raced another (or a restart) is refused and skipped. The first stage moves the task
+//!    Ready → In Progress.
+//!
+//! A track on a parallel group starts its members one at a time (one active stage per track);
+//! joining the group's members is left to parent orchestration (10.6).
+
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::sync::Arc;
+
+use anyhow::{Result, anyhow};
+use rusqlite::{Connection, OptionalExtension as _, params};
+use serde_json::json;
+use tako_config::lookup::{self, Context};
+use tako_core::UnixMs;
+use tako_core::ids::{
+    AgentId, AssignmentId, ExecutionRunId, ProjectId, TaskId, TaskTransitionId, TaskWorkspaceId,
+    WorkspaceExecutionId, WorkspaceId,
+};
+use tako_core::machine::Guards;
+use tako_core::machine::lifecycle::{self, LifecycleEvent};
+use tako_core::status::{
+    EntityType, LifecycleState, RunStatus, TrackStatus, TransitionActor, WorktreeMode,
+};
+use tako_core::workflow::{ExecutionMode, Stage};
+use tako_db::repo;
+use tako_db::repo::execution::{ExecutionRun, WorkspaceExecution};
+use tako_db::repo::task_flow::{self, TaskTransition};
+use tako_git::worktree::{self, Layout, TaskRepo};
+use tracing::{info, warn};
+
+use super::executor;
+use crate::command::{self, Actor, Change};
+use crate::lifecycle::{now, random_u128};
+use crate::session::actor::Registry;
+use crate::session::lifecycle::{LIVE, NewSession};
+use crate::session::recovery;
+use crate::session::scope::{self, Scope};
+
+const DAEMON: Actor = Actor::daemon();
+const COLS: u16 = 120;
+const ROWS: u16 = 40;
+
+/// The SQL list of open attempt statuses (an active stage).
+const OPEN: &str = "'pending', 'running', 'waiting'";
+
+/// One stage to start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Pick {
+    pub(crate) track: WorkspaceExecutionId,
+    pub(crate) stage: String,
+    pub(crate) agent: AgentId,
+    pub(crate) assignment: AssignmentId,
+    pub(crate) project: ProjectId,
+    pub(crate) task: TaskId,
+    pub(crate) task_key: String,
+    pub(crate) task_workspace: TaskWorkspaceId,
+    pub(crate) workspace: WorkspaceId,
+    /// The workspace's short code and repository path.
+    pub(crate) short: String,
+    pub(crate) repo: String,
+    pub(crate) branch: String,
+    pub(crate) base_commit: String,
+    pub(crate) mode: WorktreeMode,
+    pub(crate) agent_code: String,
+    /// The scope's live session already exists (no new session, no new checkout).
+    pub(crate) reuse: bool,
+}
+
+fn global_int(c: &Connection, key: &str) -> Result<i64> {
+    Ok(lookup::get(c, key, Context::default())?
+        .value
+        .as_i64()
+        .unwrap_or(0))
+}
+
+/// Opens the next run, with one track per task workspace, for every Ready workflow task whose
+/// task dependencies are done and that has no running run. Answers the tasks.
+///
+/// # Errors
+///
+/// A database error, or a task workspace no workflow resolves for.
+pub(crate) fn open_runs(c: &Connection, at: UnixMs) -> Result<(Vec<TaskId>, Vec<Change>)> {
+    let ids: Vec<(String, String)> = {
+        let mut stmt = c.prepare(
+            "SELECT t.id, t.project_id FROM task t
+             WHERE t.engine = 'workflow' AND t.lifecycle_state = 'ready'
+               AND NOT EXISTS (SELECT 1 FROM execution_run r
+                               WHERE r.task_id = t.id AND r.status = 'running')
+               AND EXISTS (SELECT 1 FROM task_workspace tw WHERE tw.task_id = t.id)
+               AND NOT EXISTS (
+                 SELECT 1 FROM task_dependency d JOIN task dt ON dt.id = d.depends_on_task_id
+                 WHERE d.task_id = t.id AND dt.lifecycle_state <> 'done'
+                   AND NOT (dt.lifecycle_state = 'archived' AND dt.completed_at IS NOT NULL))
+             ORDER BY t.priority, t.created_at, t.rowid",
+        )?;
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?
+    };
+    let (mut opened, mut changes) = (Vec::new(), Vec::new());
+    for (task, project) in ids {
+        let task: TaskId = task.parse()?;
+        let run_no: u32 = c.query_row(
+            "SELECT ifnull(max(run_no), 0) + 1 FROM execution_run WHERE task_id = ?1",
+            [task.to_string()],
+            |r| r.get(0),
+        )?;
+        let run = ExecutionRunId::from_parts(at, random_u128());
+        repo::insert(
+            c,
+            run,
+            &ExecutionRun {
+                task_id: task,
+                run_no,
+                status: RunStatus::Running,
+                reason: Some(if run_no == 1 { "first run" } else { "re-run" }.to_owned()),
+                started_at: None,
+                finished_at: None,
+            },
+        )?;
+        let tws: Vec<String> = {
+            let mut stmt =
+                c.prepare("SELECT id FROM task_workspace WHERE task_id = ?1 ORDER BY rowid")?;
+            stmt.query_map([task.to_string()], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?
+        };
+        for tw in tws {
+            let tw: TaskWorkspaceId = tw.parse()?;
+            let resolved = tako_db::resolve::resolve(c, tw)?
+                .ok_or_else(|| anyhow!("no workflow resolves for task workspace {tw}"))?;
+            repo::insert(
+                c,
+                WorkspaceExecutionId::from_parts(at, random_u128()),
+                &WorkspaceExecution {
+                    run_id: run,
+                    task_workspace_id: tw,
+                    workflow_version_id: resolved.version_id,
+                    resolved_from: resolved.level,
+                    status: TrackStatus::Pending,
+                    progress: 0,
+                    current_stage_key: None,
+                    started_at: None,
+                    finished_at: None,
+                },
+            )?;
+        }
+        changes.push(Change {
+            project_id: Some(project.parse()?),
+            entity_type: EntityType::Task,
+            entity_id: task.to_string(),
+            action: "run.opened",
+            data: Some(json!({ "run": run.to_string(), "run_no": run_no })),
+        });
+        opened.push(task);
+    }
+    Ok((opened, changes))
+}
+
+/// A waiting track, as [`picks`] reads it.
+struct Waiting {
+    track: WorkspaceExecutionId,
+    current: Option<String>,
+    project: ProjectId,
+    task: TaskId,
+    task_key: String,
+    tw: TaskWorkspaceId,
+    workspace: WorkspaceId,
+    short: String,
+    repo: String,
+    branch: String,
+    base_commit: String,
+    mode: WorktreeMode,
+    depends_on: Option<String>,
+    run: String,
+}
+
+fn waiting(c: &Connection) -> Result<Vec<Waiting>> {
+    let mut stmt = c.prepare(&format!(
+        "SELECT we.id, we.current_stage_key, t.project_id, t.id, t.key, tw.id, w.id,
+                w.short_code, w.path, tw.branch, tw.base_commit, tw.worktree_mode,
+                tw.depends_on_task_workspace_id, we.run_id
+         FROM workspace_execution we
+         JOIN execution_run er ON er.id = we.run_id AND er.status = 'running'
+         JOIN task_workspace tw ON tw.id = we.task_workspace_id
+         JOIN workspace w ON w.id = tw.workspace_id
+         JOIN task t ON t.id = tw.task_id
+         WHERE t.engine = 'workflow' AND t.lifecycle_state IN ('ready', 'in_progress')
+           AND we.status IN ('pending', 'running')
+           AND NOT EXISTS (SELECT 1 FROM stage_execution s
+                           WHERE s.workspace_execution_id = we.id AND s.status IN ({OPEN}))
+         ORDER BY t.priority, t.created_at, t.rowid, tw.rowid"
+    ))?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, Option<String>>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, String>(5)?,
+                r.get::<_, String>(6)?,
+                (
+                    r.get::<_, String>(7)?,
+                    r.get::<_, String>(8)?,
+                    r.get::<_, String>(9)?,
+                    r.get::<_, String>(10)?,
+                    r.get::<_, String>(11)?,
+                    r.get::<_, Option<String>>(12)?,
+                    r.get::<_, String>(13)?,
+                ),
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    rows.into_iter()
+        .map(
+            |(
+                track,
+                current,
+                project,
+                task,
+                task_key,
+                tw,
+                ws,
+                (short, repo, b, base, m, dep, run),
+            )| {
+                Ok(Waiting {
+                    track: track.parse()?,
+                    current,
+                    project: project.parse()?,
+                    task: task.parse()?,
+                    task_key,
+                    tw: tw.parse()?,
+                    workspace: ws.parse()?,
+                    short,
+                    repo,
+                    branch: b,
+                    base_commit: base,
+                    mode: m.parse()?,
+                    depends_on: dep,
+                    run,
+                })
+            },
+        )
+        .collect()
+}
+
+/// The stage a track starts next: the first node for a new track, else the node it waits on;
+/// in a parallel group, the first member without a passed attempt. `None` when it has none.
+fn next_stage(c: &Connection, w: &Waiting) -> Result<Option<Stage>> {
+    let (_, graph) = executor::track_graph(c, w.track)?;
+    let node = match &w.current {
+        Some(n) => n.clone(),
+        None => match graph.nodes().into_iter().next() {
+            Some(n) => n,
+            None => return Ok(None),
+        },
+    };
+    let members: Vec<String> = match graph.parallel.iter().find(|g| g.key == node) {
+        Some(g) => g.stages.clone(),
+        None => vec![node],
+    };
+    for key in members {
+        let passed: bool = c.query_row(
+            "SELECT EXISTS (SELECT 1 FROM stage_execution WHERE workspace_execution_id = ?1
+                AND stage_key = ?2 AND status IN ('passed', 'skipped')
+                AND attempt = (SELECT max(attempt) FROM stage_execution
+                               WHERE workspace_execution_id = ?1 AND stage_key = ?2))",
+            params![w.track.to_string(), key],
+            |r| r.get(0),
+        )?;
+        // A group member that passed is done; a lone node is only waited on when it must run.
+        if passed && graph.group_of(&key).is_some() {
+            continue;
+        }
+        return Ok(graph.stages.iter().find(|s| s.key == key).cloned());
+    }
+    Ok(None)
+}
+
+/// The open assignment of the track's task workspace that runs a stage for `role`: the one
+/// with that role, else the lead, else the first.
+fn agent_for(
+    c: &Connection,
+    tw: TaskWorkspaceId,
+    role: Option<&str>,
+) -> Result<Option<(AssignmentId, AgentId, String)>> {
+    let row: Option<(String, String, String)> = c
+        .query_row(
+            "SELECT twa.id, twa.agent_id, a.code_name FROM task_workspace_agent twa
+             JOIN agent a ON a.id = twa.agent_id
+             WHERE twa.task_workspace_id = ?1 AND twa.unassigned_at IS NULL
+               AND a.status = 'active'
+             ORDER BY (twa.role = ?2) DESC, twa.is_lead DESC, (twa.role = 'lead') DESC,
+                      twa.rowid
+             LIMIT 1",
+            params![tw.to_string(), role.unwrap_or("")],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    row.map(|(a, g, code)| Ok((a.parse()?, g.parse()?, code)))
+        .transpose()
+}
+
+fn live_sql() -> String {
+    LIVE.iter()
+        .map(|s| format!("'{}'", s.as_str()))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The stages to start now, within every limit (see the module docs), in priority order.
+///
+/// # Errors
+///
+/// A database error, or a bad snapshotted graph.
+pub(crate) fn picks(c: &Connection) -> Result<Vec<Pick>> {
+    let max = global_int(c, "automation.max_active_stages")?;
+    let mut active: i64 = c.query_row(
+        &format!(
+            "SELECT count(*) FROM stage_execution s
+             JOIN workspace_execution we ON we.id = s.workspace_execution_id
+             JOIN execution_run er ON er.id = we.run_id AND er.status = 'running'
+             WHERE s.status IN ({OPEN})"
+        ),
+        [],
+        |r| r.get(0),
+    )?;
+    // Agents' live sessions and their limits.
+    let mut load: HashMap<String, i64> = {
+        let mut stmt = c.prepare(&format!(
+            "SELECT agent_id, count(*) FROM agent_session WHERE status IN ({}) GROUP BY agent_id",
+            live_sql()
+        ))?;
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?
+    };
+    // Workspaces whose shared worktree a task is busy in, with that task.
+    let mut locked: HashMap<String, String> = {
+        let mut stmt = c.prepare(&format!(
+            "SELECT DISTINCT tw.workspace_id, tw.task_id FROM stage_execution s
+             JOIN workspace_execution we ON we.id = s.workspace_execution_id
+             JOIN task_workspace tw ON tw.id = we.task_workspace_id
+             WHERE s.status IN ({OPEN}) AND tw.worktree_mode <> 'own'"
+        ))?;
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?
+    };
+    let mut picks = Vec::new();
+    let mut scopes: HashSet<Scope> = HashSet::new();
+    for w in waiting(c)? {
+        if active >= max {
+            break;
+        }
+        // The workspace dependency: the track it depends on, in this run, is done.
+        if let Some(dep) = &w.depends_on {
+            let done: bool = c.query_row(
+                "SELECT EXISTS (SELECT 1 FROM workspace_execution
+                                WHERE run_id = ?1 AND task_workspace_id = ?2 AND status = 'done')",
+                params![w.run, dep],
+                |r| r.get(0),
+            )?;
+            if !done {
+                continue;
+            }
+        }
+        if w.mode != WorktreeMode::Own
+            && locked
+                .get(&w.workspace.to_string())
+                .is_some_and(|t| *t != w.task.to_string())
+        {
+            continue;
+        }
+        let Some(stage) = next_stage(c, &w)? else {
+            continue;
+        };
+        if stage.mode == ExecutionMode::Manual {
+            continue;
+        }
+        let Some((assignment, agent, agent_code)) = agent_for(c, w.tw, stage.role.as_deref())?
+        else {
+            continue;
+        };
+        let scope = Scope {
+            task_id: w.task,
+            task_workspace_id: w.tw,
+            agent_id: agent,
+        };
+        let reuse = scope::live(c, scope)?.is_some() || scopes.contains(&scope);
+        if !reuse {
+            let limit: i64 = c.query_row(
+                "SELECT max_concurrent_sessions FROM agent WHERE id = ?1",
+                [agent.to_string()],
+                |r| r.get(0),
+            )?;
+            let used = load.entry(agent.to_string()).or_insert(0);
+            if *used >= limit {
+                continue;
+            }
+            *used += 1;
+            scopes.insert(scope);
+        }
+        if w.mode != WorktreeMode::Own {
+            locked.insert(w.workspace.to_string(), w.task.to_string());
+        }
+        active += 1;
+        picks.push(Pick {
+            track: w.track,
+            stage: stage.key,
+            agent,
+            assignment,
+            project: w.project,
+            task: w.task,
+            task_key: w.task_key,
+            task_workspace: w.tw,
+            workspace: w.workspace,
+            short: w.short,
+            repo: w.repo,
+            branch: w.branch,
+            base_commit: w.base_commit,
+            mode: w.mode,
+            agent_code,
+            reuse,
+        });
+    }
+    Ok(picks)
+}
+
+/// The session a pick runs in, at `path` on `branch`.
+pub(crate) fn session_for(p: &Pick, path: String, branch: String) -> NewSession {
+    NewSession {
+        assignment_id: Some(p.assignment),
+        project_id: p.project,
+        agent_id: p.agent,
+        task_id: Some(p.task),
+        task_workspace_id: Some(p.task_workspace),
+        handle: format!("{}@{}.{}", p.agent_code, p.task_key, p.short),
+        worktree_mode: p.mode,
+        worktree_path: path,
+        branch,
+        cols: COLS,
+        rows: ROWS,
+        token_hash: String::new(),
+    }
+}
+
+/// Starts `p`'s stage in the session `new` describes; the first stage of a task moves it Ready
+/// → In Progress and stamps the run. `Ok(false)` when the stage was already started (a racing
+/// pass or a restart).
+///
+/// # Errors
+///
+/// A database error, or a stage the executor refuses for another reason.
+pub(crate) fn claim(
+    c: &Connection,
+    p: &Pick,
+    new: &NewSession,
+    at: UnixMs,
+) -> Result<(bool, Vec<Change>)> {
+    // Checked again inside the write: the pick was read before the session opened.
+    let open: bool = c.query_row(
+        &format!(
+            "SELECT EXISTS (SELECT 1 FROM stage_execution
+                            WHERE workspace_execution_id = ?1 AND status IN ({OPEN}))"
+        ),
+        [p.track.to_string()],
+        |r| r.get(0),
+    )?;
+    if open {
+        return Ok((false, Vec::new()));
+    }
+    let (_, mut changes) = executor::start(c, p.track, &p.stage, p.agent, new, at)?;
+    c.execute(
+        "UPDATE execution_run SET started_at = ifnull(started_at, ?2)
+         WHERE id = (SELECT run_id FROM workspace_execution WHERE id = ?1)",
+        params![p.track.to_string(), at.as_millis()],
+    )?;
+    if let Some(mut flow) = task_flow::flow(c, p.task)?
+        && flow.lifecycle_state == LifecycleState::Ready
+    {
+        let guards = Guards {
+            dependencies_done: true,
+            ..Guards::default()
+        };
+        let to = lifecycle::transition(flow.lifecycle_state, LifecycleEvent::Start, &guards)
+            .map_err(|e| anyhow!("{e}"))?;
+        flow.lifecycle_state = to;
+        task_flow::set_flow(c, p.task, &flow)?;
+        repo::insert(
+            c,
+            TaskTransitionId::from_parts(at, random_u128()),
+            &TaskTransition {
+                task_id: p.task,
+                from_state: Some(LifecycleState::Ready),
+                to_state: to,
+                event: LifecycleEvent::Start.as_str().to_owned(),
+                actor_kind: TransitionActor::Scheduler,
+                actor_id: None,
+                reason: Some(format!("{} started", p.stage)),
+            },
+        )?;
+        c.execute(
+            "UPDATE task SET started_at = ifnull(started_at, ?2) WHERE id = ?1",
+            params![p.task.to_string(), at.as_millis()],
+        )?;
+        changes.push(Change {
+            project_id: Some(p.project),
+            entity_type: EntityType::Task,
+            entity_id: p.task.to_string(),
+            action: "task.lifecycle_changed",
+            data: Some(json!({ "from": "ready", "to": to.as_str(), "reason": "scheduler" })),
+        });
+    }
+    Ok((true, changes))
+}
+
+/// Makes the branch and checkout for a pick whose scope has no session, outside the lock.
+fn checkout(layout: &Layout, p: &Pick) -> Result<(String, String)> {
+    let repo = Path::new(&p.repo);
+    tako_git::branch::create(repo, &p.branch, &p.base_commit)?;
+    let c = worktree::prepare(
+        layout,
+        TaskRepo {
+            repo,
+            workspace: &p.short,
+            key: &p.task_key,
+            task_branch: &p.branch,
+        },
+        p.mode,
+        &p.agent_code,
+    )?;
+    Ok((c.path.display().to_string(), c.branch))
+}
+
+/// Opens or resumes the pick's session, then claims its stage.
+fn launch(registry: &Arc<Registry>, layout: &Layout, p: &Pick) -> Result<bool> {
+    let scope = Scope {
+        task_id: p.task,
+        task_workspace_id: p.task_workspace,
+        agent_id: p.agent,
+    };
+    let live = scope::live(&command::lock(registry.db()), scope)?;
+    let new = match live {
+        Some(s) => {
+            if !crate::session::lifecycle::is_live(s.data.status) {
+                recovery::resume(registry, s.id, true)?;
+            }
+            session_for(p, s.data.worktree_path.clone(), s.data.branch.clone())
+        }
+        None => {
+            let (path, branch) = checkout(layout, p)?;
+            let new = session_for(p, path, branch);
+            registry.open(new.clone())?;
+            new
+        }
+    };
+    command::run(registry.db(), registry.events(), &DAEMON, |c| {
+        claim(c, p, &new, now())
+    })
+}
+
+/// One scheduler pass (see the module docs).
+pub(crate) fn pass(registry: &Arc<Registry>, layout: &Layout) {
+    match command::run(registry.db(), registry.events(), &DAEMON, |c| {
+        open_runs(c, now())
+    }) {
+        Ok(opened) if !opened.is_empty() => info!(tasks = opened.len(), "runs opened"),
+        Ok(_) => {}
+        Err(e) => warn!("scheduler: opening runs failed: {e:#}"),
+    }
+    if let Err(e) = command::run(registry.db(), registry.events(), &DAEMON, |c| {
+        executor::expire(c, now())
+    }) {
+        warn!("scheduler: timing out stages failed: {e:#}");
+    }
+    let picks = match picks(&command::lock(registry.db())) {
+        Ok(p) => p,
+        Err(e) => {
+            warn!("scheduler: listing stages failed: {e:#}");
+            return;
+        }
+    };
+    for p in picks {
+        match launch(registry, layout, &p) {
+            Ok(true) => info!(task = %p.task_key, stage = %p.stage, "stage started"),
+            Ok(false) => {}
+            Err(e) => warn!(task = %p.task_key, stage = %p.stage, "starting a stage failed: {e:#}"),
+        }
+    }
+}

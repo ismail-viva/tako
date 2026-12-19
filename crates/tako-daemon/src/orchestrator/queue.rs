@@ -74,7 +74,8 @@ pub(crate) fn due(conn: &Connection, project: ProjectId) -> Result<Vec<TaskId>> 
     }
     let mut stmt = conn.prepare(
         "SELECT t.id FROM task t
-         WHERE t.project_id = ?1 AND t.status = 'todo' AND t.queued_at IS NOT NULL
+         WHERE t.project_id = ?1 AND t.engine = 'legacy' AND t.status = 'todo'
+           AND t.queued_at IS NOT NULL
            AND NOT EXISTS (
              SELECT 1 FROM task_dependency d JOIN task dt ON dt.id = d.depends_on_task_id
              WHERE d.task_id = t.id
@@ -119,7 +120,7 @@ pub(crate) fn admit(conn: &Connection) -> Result<(Vec<TaskId>, Vec<Change>)> {
 }
 
 /// One pass: admit due tasks, look after the health of running work, move tasks through QA and
-/// delivery, then move every planned task on.
+/// delivery, move every planned task on, then run the workflow engine's scheduler.
 fn tick(registry: &Arc<Registry>, layout: &Layout) {
     match command::run(registry.db(), registry.events(), &DAEMON, admit) {
         Ok(planned) if !planned.is_empty() => info!(tasks = planned.len(), "planning started"),
@@ -130,6 +131,7 @@ fn tick(registry: &Arc<Registry>, layout: &Layout) {
     super::qa::pass(registry);
     super::delivery::pass(registry, layout);
     super::assign::advance(registry, layout);
+    super::scheduler::pass(registry, layout);
 }
 
 /// Whether `action` may let a queued or planned task move, or change running work (a setting
@@ -142,6 +144,9 @@ fn wakes(action: &str) -> bool {
         || action.starts_with("check_run.")
         // A changed limit (automation.max_parallel_tasks, plan approval, ...) applies at once.
         || action == "setting.changed"
+        // The scheduler starts the next stage when one ends or a run opens.
+        || action.starts_with("stage.")
+        || action == "run.opened"
 }
 
 /// Runs the queue now, whenever a task, approval, session or work item status changes, and

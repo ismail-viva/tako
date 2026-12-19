@@ -64,6 +64,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "execution",
         sql: include_str!("../migrations/0008_execution.sql"),
     },
+    Migration {
+        version: 9,
+        name: "task_engine",
+        sql: include_str!("../migrations/0009_task_engine.sql"),
+    },
 ];
 
 /// The current time in unix ms, as SQL.

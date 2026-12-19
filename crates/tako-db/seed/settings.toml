@@ -9,6 +9,7 @@
 "automation.auto_merge" = false
 "automation.required_checks" = ["test", "review"]
 "automation.max_parallel_tasks" = 2
+"automation.max_active_stages" = 8
 "automation.max_retries" = 2
 "automation.max_qa_iterations" = 5
 "automation.stall_minutes" = 20
