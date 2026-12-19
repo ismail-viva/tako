@@ -2,19 +2,19 @@
 
 Plan: docs/PLAN.md  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
 
-Overall: 54 of 57 steps (95%) · Phase 7: App screens, 14 of 14 done · Phase 8: Hardening and release, 3 of 6 done · Multi-workspace flow (phases 9 to 13): 6 of 24 done
+Overall: 54 of 57 steps (95%) · Phase 7: App screens, 14 of 14 done · Phase 8: Hardening and release, 3 of 6 done · Multi-workspace flow (phases 9 to 13): 7 of 24 done
 
 ## Current
 
-Step: 10.2 Session scoping
+Step: 10.3 Stage executor
 Status: not started
 Branch: main (Ismail: push everything to main)
 
 Plan for phases 9 to 13: the Claude Doc "Tako multi-workspace flow plan" (not in the repo, which is public). Ismail chose to build this flow before 8.4 Security pass and the last release steps (8.4 to 8.6 wait for his fixes). Local note: the gate runs on Rust 1.97 with RUSTC_BOOTSTRAP=1 and rust-version lowered locally (not committed).
 
-Next action: run step 10.2 when Ismail says so (the build thread runs phase 9 in one go). Prompt:
+Next action: run step 10.3 when Ismail says so (the build thread runs phase 9 in one go). Prompt:
 
-> Tako step 10.2 Session scoping. Read CLAUDE.md, PROGRESS.md and step 10.2 in the Claude Doc "Tako multi-workspace flow plan"; read only what the step needs. Add lookup-or-create of the live session by task + workspace + agent in one transaction (against agent_session_live_scope), and resume after /clear or a crash with the adapter's resume command or a handoff summary. Done when the spec's 5 session rules pass as tests with two parallel stages. Gate: cargo xtask ci, push to main once, wait for main CI green on Linux, Windows and macOS (skip macOS only if queued or paused). Update PROGRESS.md, report in about 10 lines. Work quickly at medium effort.
+> Tako step 10.3 Stage executor. Read CLAUDE.md, PROGRESS.md and step 10.3 in the Claude Doc "Tako multi-workspace flow plan"; read only what the step needs. Start a stage in its task + workspace + agent session (session::scope), paste the stage prompt with its inputs, add tako stage done/fail with outputs, artifacts and a result, and write handoffs between agents. Done when a fake-agent Build then Test run finishes in one session. Gate: cargo xtask ci, push to main once, wait for main CI green on Linux, Windows and macOS (skip macOS only if queued or paused). Update PROGRESS.md, report in about 10 lines. Work quickly at medium effort.
 
 ## Log
 
@@ -23,6 +23,10 @@ Next action: run step 10.2 when Ismail says so (the build thread runs phase 9 in
 Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
+
+### 10.2 Session scoping - 2026-12-19 - see the step report for the commit - no tag
+Verified: cargo xtask ci green. New takod tests (session/tests/scope.rs): the spec's five rules on two tasks with Backend and Frontend and two agents (Build and Test share nova's session, rex's review gets its own, Frontend gets separate sessions for the same agents, another task gets its own, Fix returning to nova reuses nova's Backend session; five sessions in all); a crashed (failed, not closed) session comes back for resume; after /clear the next stage gets a new session with the cleared one as `previous` for the handoff; a stage without a task workspace is refused; two stages on two connections racing for one scope end in one session, created once.
+Notes: takod `session::scope::lookup_or_create(conn, new, at)` runs in the caller's write transaction: it returns the scope's live session (`Reuse`, with `resume` when it has no process) or creates one (`Created`, with the scope's last closed session as `previous` and its activity changes). The unique index from 9.5 backs it: a racing twin insert is refused and the loser takes the winner's session. Role no longer splits sessions. The resume itself (adapter resume command, or a fresh start with the previous session's recap as the handoff) is done by the executor in 10.3, which is also the first non-test caller (the module allows dead code outside tests until then).
 
 ### 10.1 Workflow resolver - 2026-12-19 - see the step report for the commit - no tag
 Verified: cargo xtask ci green. New tako-db tests (tests/resolve.rs): each of the 7 levels wins over the ones below it, checked in turn on a two-workspace task (generic fallback, type default, project, workspace, project-for-workspace, source default then source mapping for the type, task override), with Frontend resolving on its own; a task without a type skips the typed levels; draft-only, archived and retired workflows are passed over; overrides are private copies: the first makes a task-scope definition with version 1, later edits add versions to it, an override pointing at a shared definition is copied, every shared definition and version is byte-for-byte the same afterwards, and clearing the override goes back to the inherited level.
