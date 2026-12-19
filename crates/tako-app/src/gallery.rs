@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _,
@@ -13,11 +14,13 @@ use crate::components::avatar::{self, Avatar};
 use crate::components::badge::{CountBadge, Kbd, PriorityBadge, StatusBadge};
 use crate::components::button::{Button, ButtonKind};
 use crate::components::card::Card;
+use crate::components::confirm::ConfirmDialog;
 use crate::components::feedback::{Banner, StateView};
 use crate::components::hsla;
 use crate::components::input::{InputKind, TextInput};
 use crate::components::list_row::ListRow;
 use crate::components::menu::{Menu, MenuItem};
+use crate::components::origin::{Origin, OriginChip};
 use crate::components::segmented::Segmented;
 use crate::components::split::{Axis, SplitPane};
 use crate::components::toast::{Toast, ToastKind};
@@ -357,6 +360,67 @@ impl Gallery {
                     .child(Toast::new(t, ToastKind::Error, "Merge failed")),
             );
 
+        let ws = |code: &str| match code {
+            "BE" => t.c.be,
+            "FE" => t.c.fe,
+            "PAY" => t.c.orange,
+            _ => t.c.violet,
+        };
+        let task_cards = row().items_start().gap(px(10.0)).children(
+            crate::tasks::card::samples()
+                .into_iter()
+                .enumerate()
+                .map(|(i, c)| {
+                    let avatars = div()
+                        .flex()
+                        .flex_row()
+                        .children(c.agents.iter().enumerate().map(|(j, a)| {
+                            div().when(j > 0, |d| d.ml(px(-5.0))).child(
+                                Avatar::new(a, "developer", ["teal", "violet"][j % 2]).size(16.0),
+                            )
+                        }))
+                        .into_any_element();
+                    div()
+                        .w(px(crate::tasks::COLUMN_W - 24.0))
+                        .h(px(crate::tasks::CARD_H - 8.0))
+                        .child(crate::tasks::card::card_face(t, &c, i == 3, &ws, avatars))
+                }),
+        );
+        let origins = row()
+            .child(OriginChip::new(
+                t,
+                "origin-inherited",
+                Origin::Inherited("workspace".into()),
+            ))
+            .child(OriginChip::new(
+                t,
+                "origin-ai",
+                Origin::Ai(Some("The task touches login UI and the auth API".into())),
+            ))
+            .child(OriginChip::new(t, "origin-override", Origin::Override).on_reset(|_, _| {}));
+        let confirm = row()
+            .items_start()
+            .gap(px(16.0))
+            .child(
+                ConfirmDialog::new(
+                    t,
+                    "Archive Shop?",
+                    "Its tasks leave the board and agents stop picking up its work.",
+                    "Archive project",
+                )
+                .inline(),
+            )
+            .child(
+                ConfirmDialog::new(
+                    t,
+                    "Publish TDD v4?",
+                    "New runs use it; running tasks keep the version they started with.",
+                    "Publish",
+                )
+                .safe()
+                .inline(),
+            );
+
         let card = Card::new(t).title("Card").child(
             div()
                 .text_size(px(t.sizes.ui))
@@ -438,6 +502,12 @@ impl Gallery {
             .child(rows)
             .child(section("Menus, tooltips and toasts"))
             .child(popovers)
+            .child(section("Task cards"))
+            .child(task_cards)
+            .child(section("Setting origin"))
+            .child(origins)
+            .child(section("Confirmation popup"))
+            .child(confirm)
             .child(section("Cards"))
             .child(div().w(px(360.0)).child(card))
             .child(section("Split panes"))

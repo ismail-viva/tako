@@ -60,8 +60,6 @@ pub(crate) struct SettingsState {
     pub(crate) recording: Option<String>,
     /// takod's status was asked for on this visit.
     daemon_asked: bool,
-    /// The backup a second Restore press restores.
-    confirm_restore: Option<String>,
     /// The open form.
     pub(crate) form: Option<Form>,
     /// The body last sent for a preview.
@@ -575,7 +573,6 @@ impl TakoApp {
                     _ => 0,
                 };
                 self.settings_ui.row = step(self.settings_ui.row, n);
-                self.settings_ui.confirm_restore = None;
             }
             s => self.settings_ui.row = step(self.settings_ui.row, model::keys(s).len()),
         }
@@ -592,7 +589,6 @@ impl TakoApp {
         self.settings_ui.section = at.min(SECTIONS.len() - 1);
         self.settings_ui.row = 0;
         self.settings_ui.recording = None;
-        self.settings_ui.confirm_restore = None;
         if at == model::DATA {
             self.settings_ui.daemon_asked = false;
         }

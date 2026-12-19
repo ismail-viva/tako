@@ -372,4 +372,79 @@ mod tests {
         assert!(reorder(q.clone(), "x", None).is_err());
         assert!(reorder(q, "a", Some("x")).is_err());
     }
+
+    #[test]
+    fn the_board_carries_type_lifecycle_tracks_and_flags() {
+        let f = crate::command::tests::fx();
+        let c = f.db.lock().unwrap();
+        let p = f.project.to_string();
+        let t = f.task.to_string();
+        let version: String = c
+            .query_row("SELECT id FROM workflow_version LIMIT 1", [], |r| r.get(0))
+            .unwrap();
+        let mode: String = c
+            .query_row("SELECT id FROM work_mode LIMIT 1", [], |r| r.get(0))
+            .unwrap();
+        c.execute_batch(&format!(
+            "INSERT INTO workspace (id, project_id, name, short_code, color, description, path, default_branch)
+               VALUES ('W1', '{p}', 'Backend', 'BE', '#336699', 'APIs', '/tmp/be', 'main'),
+                      ('W2', '{p}', 'Frontend', 'FE', '#993366', 'UI', '/tmp/fe', 'main');
+             INSERT INTO task_workspace (id, task_id, workspace_id, branch, base_commit, worktree_mode)
+               VALUES ('TW1', '{t}', 'W1', 'b', 'c', 'shared'), ('TW2', '{t}', 'W2', 'b', 'c', 'shared');
+             INSERT INTO task (id, project_id, key, title, status, priority, work_mode_id, branch_name)
+               VALUES ('01HZZZZZZZZZZZZZZZZZZZZZ09', '{p}', 'SHOP-2', 'other', 'backlog', 2, '{mode}', 'b9');
+             UPDATE task SET status = 'todo' WHERE key = 'SHOP-2';
+             INSERT INTO task_dependency (id, task_id, depends_on_task_id)
+               VALUES ('D1', '{t}', '01HZZZZZZZZZZZZZZZZZZZZZ09');
+             UPDATE task SET engine = 'workflow', lifecycle_state = 'in_progress', progress = 40,
+               labels_json = '[\"auth\"]',
+               task_type_id = (SELECT id FROM task_type WHERE code = 'feature' AND project_id IS NULL)
+               WHERE id = '{t}';
+             INSERT INTO intake_decision (id, task_id, field, value_json, decided_by)
+               VALUES ('I1', '{t}', 'type', '\"feature\"', 'agent');
+             INSERT INTO execution_run (id, task_id, run_no, status) VALUES ('R1', '{t}', 1, 'failed');
+             INSERT INTO execution_run (id, task_id, run_no) VALUES ('R2', '{t}', 2);
+             INSERT INTO workspace_execution (id, run_id, task_workspace_id, workflow_version_id, resolved_from, status, progress, current_stage_key)
+               VALUES ('E0', 'R1', 'TW1', '{version}', 'global', 'failed', 10, 'build'),
+                      ('E1', 'R2', 'TW1', '{version}', 'global', 'running', 60, 'test'),
+                      ('E2', 'R2', 'TW2', '{version}', 'global', 'pending', 0, NULL);"
+        ))
+        .unwrap();
+        let b = board(&c).unwrap();
+        let task = b.tasks.iter().find(|x| x.id == t).unwrap();
+        assert_eq!(task.lifecycle, "in_progress");
+        assert_eq!(task.engine, "workflow");
+        assert_eq!(task.progress, 40);
+        assert_eq!(task.labels, ["auth"]);
+        assert_eq!(task.task_type.as_ref().unwrap().code, "feature");
+        assert!(task.ai);
+        assert!(task.waiting);
+        let tracks: Vec<_> = task
+            .tracks
+            .iter()
+            .map(|x| {
+                (
+                    x.workspace.as_str(),
+                    x.stage.as_str(),
+                    x.progress,
+                    x.status.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            tracks,
+            [("BE", "test", 60, "running"), ("FE", "", 0, "pending")]
+        );
+        let other = b.tasks.iter().find(|x| x.key == "SHOP-2").unwrap();
+        assert_eq!(other.lifecycle, "ready");
+        assert!(other.tracks.is_empty() && !other.ai && !other.waiting);
+        // An archived task leaves the board a week later.
+        c.execute_batch(
+            "UPDATE task SET status = 'archived' WHERE key = 'SHOP-2';
+             UPDATE task SET updated_at = 1 WHERE key = 'SHOP-2';",
+        )
+        .unwrap();
+        let b = board(&c).unwrap();
+        assert!(b.tasks.iter().all(|x| x.key != "SHOP-2"));
+    }
 }

@@ -429,6 +429,62 @@ pub struct SummaryTask {
     /// When it was made, Unix ms.
     #[serde(default)]
     pub created_at: i64,
+    /// Its board column: the lifecycle state (`inbox`, `ready`...); empty from an older takod.
+    #[serde(default)]
+    pub lifecycle: String,
+    /// The Backlog "Needs answer" badge.
+    #[serde(default)]
+    pub needs_answer: bool,
+    /// `legacy` or `workflow`.
+    #[serde(default)]
+    pub engine: String,
+    /// Its task type, when it has one.
+    #[serde(default)]
+    pub task_type: Option<SummaryType>,
+    /// Percent of required workflow stages done (workflow tasks).
+    #[serde(default)]
+    pub progress: u32,
+    /// Intake (an agent) decided some of it.
+    #[serde(default)]
+    pub ai: bool,
+    /// It waits for a task that isn't done.
+    #[serde(default)]
+    pub waiting: bool,
+    /// Its labels.
+    #[serde(default)]
+    pub labels: Vec<String>,
+    /// The name of the source it came from.
+    #[serde(default)]
+    pub source: Option<String>,
+    /// Its workspace tracks in the newest run (workflow tasks), in workspace order.
+    #[serde(default)]
+    pub tracks: Vec<SummaryTrack>,
+}
+
+/// A task type's look on a card.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SummaryType {
+    /// `feature`.
+    pub code: String,
+    /// `Feature`.
+    pub name: String,
+    /// Its icon name (`sparkles`).
+    pub icon: String,
+    /// `#RRGGBB`.
+    pub color: String,
+}
+
+/// One workspace's track on a card.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SummaryTrack {
+    /// The workspace's short code.
+    pub workspace: String,
+    /// The stage it is on (its key), or empty.
+    pub stage: String,
+    /// Percent of its required stages done.
+    pub progress: u32,
+    /// `pending`, `running`, `succeeded`, `failed`...
+    pub status: String,
 }
 
 /// [`TaskBoard`]'s answer: every task the Tasks screen shows, in queue order (priority, then

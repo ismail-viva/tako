@@ -14,6 +14,7 @@ mod app;
     reason = "the kit's API is for the screens from step 6.3 on"
 )]
 mod components;
+mod confirm;
 mod connection;
 mod dashboard;
 mod detail;

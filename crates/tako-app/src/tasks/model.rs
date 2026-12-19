@@ -1,8 +1,12 @@
-//! The Tasks screen's view model (step 7.3): the board's columns and the list's rows, built
-//! from takod's [`Board`] with the filters (project, priority, agent, mode, text, active only)
-//! and the list's sort. Pure, so filtering, sorting and the queue moves are tested without a
+//! The Tasks screen's view model (steps 7.3 and 11.1): the board's eight lifecycle columns and
+//! the list's rows, built from takod's [`Board`] with the filters (project, type, workspace,
+//! priority, label, source, agent, text, active only) and the list's sort. Pure, so filtering, sorting and the queue moves are tested without a
 //! window.
 
+use std::collections::BTreeSet;
+
+use tako_core::machine::lifecycle::{LifecycleState, from_legacy};
+use tako_core::status::TaskStatus;
 use tako_proto::setup::{Board, SummaryTask};
 
 use crate::components::badge::status_label;
@@ -65,53 +69,112 @@ pub(crate) struct Filters {
     pub(crate) priority: Option<u32>,
     /// Only tasks with this agent on them.
     pub(crate) agent: Option<String>,
-    /// Only tasks in this work mode.
-    pub(crate) mode: Option<String>,
+    /// Only tasks of this type (its name).
+    pub(crate) task_type: Option<String>,
+    /// Only tasks on this workspace (its short code).
+    pub(crate) workspace: Option<String>,
+    /// Only tasks with this label.
+    pub(crate) label: Option<String>,
+    /// Only tasks from this source (its name).
+    pub(crate) source: Option<String>,
     /// Only tasks whose key, title or line holds this (any case).
     pub(crate) query: String,
     /// Only tasks agents are on or that wait on you.
     pub(crate) active_only: bool,
 }
 
-/// The board's columns: id, heading, and the statuses each holds, in the order tasks move.
-pub(crate) const COLUMNS: &[(&str, &str, &[&str])] = &[
-    ("backlog", "Backlog", &["backlog"]),
-    ("clarifying", "Clarifying", &["clarifying"]),
-    ("todo", "Queued", &["todo"]),
-    ("planned", "Planned", &["planned"]),
-    (
-        "in_progress",
-        "In progress",
-        &["in_progress", "testing", "in_review", "merging"],
-    ),
-    (
-        "awaiting_approval",
-        "Awaiting approval",
-        &["awaiting_approval"],
-    ),
-    ("blocked", "Blocked", &["blocked"]),
-    ("done", "Done", &["done"]),
+/// The board's columns, one per lifecycle state, in the order tasks move: id and heading.
+/// Workflow stages never become columns; they show on the cards.
+pub(crate) const COLUMNS: &[(&str, &str)] = &[
+    ("inbox", "Inbox"),
+    ("backlog", "Backlog"),
+    ("ready", "Ready"),
+    ("in_progress", "In Progress"),
+    ("awaiting_approval", "Awaiting Approval"),
+    ("blocked", "Blocked"),
+    ("done", "Done"),
+    ("archived", "Archived"),
 ];
 
-/// Statuses that count as active (A).
-const ACTIVE: &[&str] = &[
-    "clarifying",
-    "planned",
-    "in_progress",
-    "testing",
-    "in_review",
-    "awaiting_approval",
-    "merging",
-    "blocked",
-];
-
-/// The column a status sits in.
+/// A task's lifecycle state: takod's, or for an older takod the one its status maps to.
 #[must_use]
-pub(crate) fn column_of(status: &str) -> usize {
+pub(crate) fn lifecycle_of(t: &SummaryTask) -> String {
+    if !t.lifecycle.is_empty() {
+        return t.lifecycle.clone();
+    }
+    t.status
+        .parse::<TaskStatus>()
+        .map_or(LifecycleState::Inbox, from_legacy)
+        .as_str()
+        .to_owned()
+}
+
+/// Whether a task counts as active (A): agents are on it, or it waits on you.
+fn is_active(lifecycle: &str, needs_answer: bool) -> bool {
+    needs_answer || matches!(lifecycle, "in_progress" | "awaiting_approval" | "blocked")
+}
+
+/// The column a lifecycle state sits in.
+#[must_use]
+pub(crate) fn column_of(lifecycle: &str) -> usize {
     COLUMNS
         .iter()
-        .position(|(_, _, s)| s.contains(&status))
+        .position(|(id, _)| *id == lifecycle)
         .unwrap_or(0)
+}
+
+/// A task type's look on a card.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TypeLook {
+    /// `Feature`.
+    pub(crate) name: String,
+    /// Its icon name (`sparkles`).
+    pub(crate) icon: String,
+    /// `#RRGGBB`.
+    pub(crate) color: String,
+}
+
+/// A workspace track on a card.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Track {
+    /// The workspace's short code.
+    pub(crate) workspace: String,
+    /// The stage it is on, in words (`Build`), or what it waits for.
+    pub(crate) stage: String,
+    /// Percent of its required stages done.
+    pub(crate) progress: u32,
+    /// `pending`, `running`, `waiting`, `blocked`, `done`, `failed`, `cancelled`.
+    pub(crate) status: String,
+}
+
+/// A stage key in words: `generate_tests` is `Generate tests`.
+#[must_use]
+pub(crate) fn stage_words(key: &str) -> String {
+    let mut out = key.replace(['_', '-'], " ");
+    if let Some(first) = out.get(..1) {
+        let up = first.to_uppercase();
+        out.replace_range(..1, &up);
+    }
+    out
+}
+
+fn track(t: &tako_proto::setup::SummaryTrack) -> Track {
+    let stage = if t.stage.is_empty() {
+        match t.status.as_str() {
+            "done" => "Done".to_owned(),
+            "failed" => "Failed".to_owned(),
+            "cancelled" => "Cancelled".to_owned(),
+            _ => "Waiting".to_owned(),
+        }
+    } else {
+        stage_words(&t.stage)
+    };
+    Track {
+        workspace: t.workspace.clone(),
+        stage,
+        progress: t.progress.min(100),
+        status: t.status.clone(),
+    }
 }
 
 /// A task card or list row.
@@ -129,6 +192,22 @@ pub(crate) struct Card {
     pub(crate) status: String,
     /// The pill's words.
     pub(crate) status_label: String,
+    /// Its lifecycle state, which picks its column.
+    pub(crate) lifecycle: String,
+    /// Its type, when it has one.
+    pub(crate) task_type: Option<TypeLook>,
+    /// Its workspace tracks (workflow tasks), else none.
+    pub(crate) tracks: Vec<Track>,
+    /// Intake (an agent) decided some of it: the AI badge.
+    pub(crate) ai: bool,
+    /// It waits for a task that isn't done: the lock.
+    pub(crate) waiting: bool,
+    /// The Backlog "Needs answer" badge.
+    pub(crate) needs_answer: bool,
+    /// Its labels.
+    pub(crate) labels: Vec<String>,
+    /// The source it came from.
+    pub(crate) source: Option<String>,
     /// 0 (urgent) to 4.
     pub(crate) priority: u32,
     /// Workspace short codes.
@@ -141,7 +220,8 @@ pub(crate) struct Card {
     pub(crate) meta: String,
     /// Since the last change: `4m`.
     pub(crate) age: String,
-    /// Work items done, in percent, while some but not all are.
+    /// Overall progress in percent: the workflow's, or work items done while some but not all
+    /// are.
     pub(crate) progress: Option<u32>,
     /// In its project's queue (todo with a queue time), so it can be moved there.
     pub(crate) queued: bool,
@@ -151,9 +231,9 @@ pub(crate) struct Card {
 /// A board column.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Column {
-    /// The status it is named for (`todo`).
+    /// The lifecycle state it is named for (`ready`).
     pub(crate) id: &'static str,
-    /// `Queued`.
+    /// `Ready`.
     pub(crate) label: &'static str,
     /// Its cards, in queue order.
     pub(crate) cards: Vec<Card>,
@@ -183,8 +263,14 @@ pub(crate) struct Model {
     pub(crate) active: usize,
     /// Agent names on tasks in scope, for the agent filter.
     pub(crate) agents: Vec<String>,
-    /// Work modes of tasks in scope, for the mode filter.
-    pub(crate) modes: Vec<String>,
+    /// Task type names in scope, for the type filter.
+    pub(crate) types: Vec<String>,
+    /// Workspace codes in scope, for the workspace filter.
+    pub(crate) workspaces: Vec<String>,
+    /// Labels in scope, for the label filter.
+    pub(crate) labels: Vec<String>,
+    /// Source names in scope, for the source filter.
+    pub(crate) sources: Vec<String>,
 }
 
 impl Model {
@@ -199,6 +285,9 @@ impl Model {
 }
 
 fn line(t: &SummaryTask, queued: bool) -> String {
+    if t.needs_answer {
+        return "needs your answer".to_owned();
+    }
     if t.pending > 0 {
         return if t.pending == 1 {
             "1 waiting on you".to_owned()
@@ -209,23 +298,54 @@ fn line(t: &SummaryTask, queued: bool) -> String {
     if t.items_total > 0 {
         return format!("{} of {} items done", t.items_done, t.items_total);
     }
+    let kind = t
+        .task_type
+        .as_ref()
+        .map_or(t.mode.as_str(), |ty| ty.name.as_str());
     if queued {
-        return format!("queued · {}", t.mode);
+        return format!("queued · {kind}");
     }
-    t.mode.clone()
+    if let Some(source) = &t.source {
+        return format!("{kind} · {source}");
+    }
+    kind.to_owned()
 }
 
 fn card(t: &SummaryTask, now: i64, meta: String) -> Card {
     let queued = is_queued(t);
-    let progress = (t.items_total > 0 && t.items_done > 0 && t.items_done < t.items_total)
-        .then(|| t.items_done.saturating_mul(100) / t.items_total);
+    let lifecycle = lifecycle_of(t);
+    let progress = if t.engine == "workflow" {
+        (lifecycle == "in_progress" || !t.tracks.is_empty()).then_some(t.progress.min(100))
+    } else {
+        (t.items_total > 0 && t.items_done > 0 && t.items_done < t.items_total)
+            .then(|| t.items_done.saturating_mul(100) / t.items_total)
+    };
+    let status_label = if t.engine == "workflow" {
+        COLUMNS
+            .get(column_of(&lifecycle))
+            .map_or_else(String::new, |(_, l)| (*l).to_owned())
+    } else {
+        status_label(&t.status)
+    };
     Card {
         id: t.id.clone(),
         project_id: t.project_id.clone(),
         key: t.key.clone(),
         title: t.title.clone(),
         status: t.status.clone(),
-        status_label: status_label(&t.status),
+        status_label,
+        lifecycle,
+        task_type: t.task_type.as_ref().map(|ty| TypeLook {
+            name: ty.name.clone(),
+            icon: ty.icon.clone(),
+            color: ty.color.clone(),
+        }),
+        tracks: t.tracks.iter().map(track).collect(),
+        ai: t.ai,
+        waiting: t.waiting,
+        needs_answer: t.needs_answer,
+        labels: t.labels.clone(),
+        source: t.source.clone(),
         priority: t.priority,
         workspaces: t.workspaces.clone(),
         agents: t.agents.clone(),
@@ -249,7 +369,7 @@ fn is_queued(t: &SummaryTask) -> bool {
 /// Whether `t` passes the filters other than the query. Checked before a card is built, so a
 /// narrow filter builds few.
 fn passes(t: &SummaryTask, f: &Filters) -> bool {
-    if f.active_only && !ACTIVE.contains(&t.status.as_str()) {
+    if f.active_only && !is_active(&lifecycle_of(t), t.needs_answer) {
         return false;
     }
     if f.priority.is_some_and(|p| t.priority != p) {
@@ -258,7 +378,25 @@ fn passes(t: &SummaryTask, f: &Filters) -> bool {
     if f.agent.as_ref().is_some_and(|a| !t.agents.contains(a)) {
         return false;
     }
-    if f.mode.as_ref().is_some_and(|m| &t.mode != m) {
+    if f.task_type
+        .as_ref()
+        .is_some_and(|ty| t.task_type.as_ref().is_none_or(|x| &x.name != ty))
+    {
+        return false;
+    }
+    if f.workspace
+        .as_ref()
+        .is_some_and(|w| !t.workspaces.contains(w))
+    {
+        return false;
+    }
+    if f.label.as_ref().is_some_and(|l| !t.labels.contains(l)) {
+        return false;
+    }
+    if f.source
+        .as_ref()
+        .is_some_and(|s| t.source.as_ref() != Some(s))
+    {
         return false;
     }
     true
@@ -291,23 +429,23 @@ pub(crate) fn build(board: &Board, project: Option<&str>, f: &Filters, sort: Sor
         .iter()
         .filter(|t| in_scope(t, project, f))
         .collect();
-    let agents: Vec<String> = scoped
-        .iter()
-        .flat_map(|t| t.agents.iter().map(String::as_str))
-        .collect::<std::collections::BTreeSet<_>>()
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
-    let modes: Vec<String> = scoped
-        .iter()
-        .map(|t| t.mode.as_str())
-        .collect::<std::collections::BTreeSet<_>>()
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
+    let choices = |of: &dyn Fn(&SummaryTask) -> Vec<&str>| -> Vec<String> {
+        scoped
+            .iter()
+            .flat_map(|t| of(t))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+    };
+    let agents = choices(&|t| t.agents.iter().map(String::as_str).collect());
+    let types = choices(&|t| t.task_type.iter().map(|ty| ty.name.as_str()).collect());
+    let workspaces = choices(&|t| t.workspaces.iter().map(String::as_str).collect());
+    let labels = choices(&|t| t.labels.iter().map(String::as_str).collect());
+    let sources = choices(&|t| t.source.iter().map(String::as_str).collect());
     let active = scoped
         .iter()
-        .filter(|t| ACTIVE.contains(&t.status.as_str()))
+        .filter(|t| is_active(&lifecycle_of(t), t.needs_answer))
         .count();
     let q = f.query.trim().to_lowercase();
     let cards: Vec<Card> = scoped
@@ -322,7 +460,7 @@ pub(crate) fn build(board: &Board, project: Option<&str>, f: &Filters, sort: Sor
         .collect();
     let mut columns: Vec<Column> = COLUMNS
         .iter()
-        .map(|(id, label, _)| Column {
+        .map(|(id, label)| Column {
             id,
             label,
             cards: Vec::new(),
@@ -330,7 +468,7 @@ pub(crate) fn build(board: &Board, project: Option<&str>, f: &Filters, sort: Sor
         .collect();
     let all = (sort != Sort::Stage).then(|| cards.clone());
     for c in cards {
-        if let Some(col) = columns.get_mut(column_of(&c.status)) {
+        if let Some(col) = columns.get_mut(column_of(&c.lifecycle)) {
             col.cards.push(c);
         }
     }
@@ -373,7 +511,10 @@ pub(crate) fn build(board: &Board, project: Option<&str>, f: &Filters, sort: Sor
         items,
         active,
         agents,
-        modes,
+        types,
+        workspaces,
+        labels,
+        sources,
     }
 }
 
@@ -390,7 +531,8 @@ pub(crate) fn cycle(current: Option<&String>, options: &[String]) -> Option<Stri
     }
 }
 
-/// How many of the Filters menu's settings (project, priority, agent, mode, sort) differ from
+/// How many of the Filters menu's settings (project, type, workspace, priority, label, source,
+/// agent, sort) differ from
 /// the defaults, for the toolbar's `Filters · 2`.
 #[must_use]
 pub(crate) fn filters_set(f: &Filters, sort: Sort) -> usize {
@@ -398,7 +540,10 @@ pub(crate) fn filters_set(f: &Filters, sort: Sort) -> usize {
         f.all_projects,
         f.priority.is_some(),
         f.agent.is_some(),
-        f.mode.is_some(),
+        f.task_type.is_some(),
+        f.workspace.is_some(),
+        f.label.is_some(),
+        f.source.is_some(),
         sort != Sort::Stage,
     ]
     .into_iter()
@@ -530,6 +675,19 @@ pub(crate) mod tests {
                 };
                 t.agents = vec![["Nova", "Orion", "Vega"][i % 3].to_owned()];
                 t.mode = if i % 4 == 0 { "Careful" } else { "Standard" }.into();
+                t.task_type = Some(tako_proto::setup::SummaryType {
+                    code: if i % 4 == 0 { "bug" } else { "feature" }.into(),
+                    name: if i % 4 == 0 { "Bug Fix" } else { "Feature" }.into(),
+                    icon: if i % 4 == 0 { "bug" } else { "sparkles" }.into(),
+                    color: "#3fcad8".into(),
+                });
+                t.workspaces = vec![["BE", "FE"][i % 2].to_owned()];
+                t.labels = if i % 3 == 0 {
+                    vec!["auth".into()]
+                } else {
+                    Vec::new()
+                };
+                t.source = (i % 5 == 0).then(|| "GitHub".to_owned());
                 t.updated_at = i64::try_from(i).unwrap();
                 t.queued_at = t.queued_at.map(|_| i64::try_from(i).unwrap());
                 t
@@ -563,7 +721,7 @@ pub(crate) mod tests {
         let m = build(&b, Some("P1"), &Filters::default(), Sort::Stage);
         assert_eq!(m.columns.len(), COLUMNS.len());
         let col = |id: &str| keys(&m.columns.iter().find(|c| c.id == id).unwrap().cards).join(",");
-        assert_eq!(col("todo"), "S-1,S-3");
+        assert_eq!(col("ready"), "S-1,S-3");
         assert_eq!(
             col("in_progress"),
             "S-2,S-4",
@@ -579,10 +737,10 @@ pub(crate) mod tests {
                 Item::Heading(2, 2),
                 Item::Row(0),
                 Item::Row(1),
-                Item::Heading(4, 2),
+                Item::Heading(3, 2),
                 Item::Row(2),
                 Item::Row(3),
-                Item::Heading(7, 1),
+                Item::Heading(6, 1),
                 Item::Row(4),
             ]
         );
@@ -591,7 +749,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn filters_narrow_by_project_priority_agent_mode_text_and_activity() {
+    fn filters_narrow_by_project_type_workspace_priority_label_source_agent_text_and_activity() {
         let b = seeded(100);
         let all = |f: &Filters| build(&b, Some("P1"), f, Sort::Stage);
         let base = all(&Filters::default());
@@ -619,11 +777,38 @@ pub(crate) mod tests {
             ..Filters::default()
         });
         assert!(a.shown > 0 && a.rows.iter().all(|c| c.agents == ["Vega"]));
-        let m = all(&Filters {
-            mode: Some("Careful".into()),
+        let ty = all(&Filters {
+            task_type: Some("Bug Fix".into()),
             ..Filters::default()
         });
-        assert!(m.shown > 0 && m.rows.iter().all(|c| c.mode == "Careful"));
+        assert!(
+            ty.shown > 0
+                && ty
+                    .rows
+                    .iter()
+                    .all(|c| c.task_type.as_ref().unwrap().name == "Bug Fix")
+        );
+        let ws = all(&Filters {
+            workspace: Some("FE".into()),
+            ..Filters::default()
+        });
+        assert!(ws.shown > 0 && ws.rows.iter().all(|c| c.workspaces == ["FE"]));
+        let l = all(&Filters {
+            label: Some("auth".into()),
+            ..Filters::default()
+        });
+        assert!(l.shown > 0 && l.rows.iter().all(|c| c.labels == ["auth"]));
+        let src = all(&Filters {
+            source: Some("GitHub".into()),
+            ..Filters::default()
+        });
+        assert!(
+            src.shown > 0
+                && src
+                    .rows
+                    .iter()
+                    .all(|c| c.source.as_deref() == Some("GitHub"))
+        );
         let q = all(&Filters {
             query: "shop-55".into(),
             ..Filters::default()
@@ -634,7 +819,11 @@ pub(crate) mod tests {
             ..Filters::default()
         });
         assert_eq!(act.shown, base.active);
-        assert!(act.rows.iter().all(|c| ACTIVE.contains(&c.status.as_str())));
+        assert!(
+            act.rows
+                .iter()
+                .all(|c| is_active(&c.lifecycle, c.needs_answer))
+        );
         // Filters stack.
         let both = all(&Filters {
             priority: Some(1),
@@ -648,7 +837,10 @@ pub(crate) mod tests {
         );
         // The choices come from the tasks in scope.
         assert_eq!(base.agents, ["Nova", "Orion", "Vega"]);
-        assert_eq!(base.modes, ["Careful", "Standard"]);
+        assert_eq!(base.types, ["Bug Fix", "Feature"]);
+        assert_eq!(base.workspaces, ["BE", "FE"]);
+        assert_eq!(base.labels, ["auth"]);
+        assert_eq!(base.sources, ["GitHub"]);
     }
 
     #[test]
@@ -675,7 +867,7 @@ pub(crate) mod tests {
         assert!(
             s.rows
                 .windows(2)
-                .all(|w| column_of(&w[0].status) <= column_of(&w[1].status))
+                .all(|w| column_of(&w[0].lifecycle) <= column_of(&w[1].lifecycle))
         );
         assert_eq!(Sort::Stage.next().next().next().next(), Sort::Stage);
     }
@@ -777,5 +969,66 @@ pub(crate) mod tests {
         f.all_projects = true;
         f.agent = Some("Nova".to_owned());
         assert_eq!(filters_set(&f, Sort::Recent), 3);
+    }
+
+    #[test]
+    fn workflow_cards_show_type_tracks_progress_and_flags() {
+        use tako_proto::setup::{SummaryTrack, SummaryType};
+        let mut w = task("S-1", "backlog", 1);
+        w.engine = "workflow".into();
+        w.lifecycle = "in_progress".into();
+        w.progress = 55;
+        w.ai = true;
+        w.waiting = true;
+        w.task_type = Some(SummaryType {
+            code: "feature".into(),
+            name: "Feature".into(),
+            icon: "sparkles".into(),
+            color: "#3fcad8".into(),
+        });
+        w.tracks = vec![
+            SummaryTrack {
+                workspace: "BE".into(),
+                stage: "generate_tests".into(),
+                progress: 60,
+                status: "running".into(),
+            },
+            SummaryTrack {
+                workspace: "FE".into(),
+                stage: String::new(),
+                progress: 0,
+                status: "waiting".into(),
+            },
+        ];
+        let mut q = task("S-2", "clarifying", 2);
+        q.needs_answer = true;
+        let b = Board {
+            seq: 1,
+            now: 0,
+            tasks: vec![w, q, task("S-3", "cancelled", 2), task("S-4", "planned", 2)],
+        };
+        let m = build(&b, Some("P1"), &Filters::default(), Sort::Stage);
+        let col = |id: &str| m.columns.iter().find(|c| c.id == id).unwrap().cards.clone();
+        // The engine's lifecycle wins over the old status; legacy tasks map through it.
+        let c = &col("in_progress")[0];
+        assert_eq!(c.key, "S-1");
+        assert_eq!(c.status_label, "In Progress");
+        assert_eq!(c.progress, Some(55));
+        assert!(c.ai && c.waiting && !c.needs_answer);
+        assert_eq!(c.task_type.as_ref().unwrap().icon, "sparkles");
+        let tracks: Vec<_> = c
+            .tracks
+            .iter()
+            .map(|t| (t.workspace.as_str(), t.stage.as_str(), t.progress))
+            .collect();
+        assert_eq!(tracks, [("BE", "Generate tests", 60), ("FE", "Waiting", 0)]);
+        let q = &col("backlog")[0];
+        assert!(q.needs_answer);
+        assert_eq!(q.meta, "needs your answer");
+        assert_eq!(col("archived")[0].key, "S-3");
+        assert_eq!(col("ready")[0].key, "S-4");
+        assert_eq!(m.columns.len(), 8);
+        // Active: in progress, and the question waiting on you.
+        assert_eq!(m.active, 2);
     }
 }

@@ -47,9 +47,13 @@ only active tasks. With a task selected, a approves its waiting approval.
 
 ![Tasks board](screenshots/tasks.png)
 
-Tasks (Ctrl+3) shows every task by stage: backlog, clarifying, queued, planned, in progress,
-testing, awaiting approval and done. Switch between Board and List with v, filter with /, and
-drag queued cards (or use the queue keys) to change what starts next. Ctrl+N (Cmd+N on a Mac,
+Tasks (Ctrl+3) shows every task in one of eight columns: Inbox, Backlog, Ready, In Progress,
+Awaiting Approval, Blocked, Done and Archived (archived tasks stay for a week). Workflow stages
+never become columns: each card shows its type icon, one chip per workspace with that
+workspace's stage and a progress line, the overall progress bar, and flags for AI decisions (AI),
+a task it waits for (lock) and a question for you (?). The Filters menu narrows by type,
+workspace, priority, label, source and agent. Switch between Board and List with v, filter with
+/, and drag queued cards in Ready (or use the queue keys) to change what starts next. Ctrl+N (Cmd+N on a Mac,
 or Space n) opens the New task form in place of the current screen; Ctrl+Enter creates the task.
 
 ![Task detail](screenshots/task-detail.png)
@@ -218,7 +222,7 @@ task, and a banner says so until it has one.
 | +, - | More or fewer tasks at once |
 | [, ] then v | Pick a workspace card, then edit its verify command |
 | r then 1 to 9 | Pick the lead or a role row, then set the lead or add or remove that agent (agents are tried in the order shown) |
-| x, x | Archive the project (press twice) |
+| x | Archive the project (asks first: Enter confirms, Esc cancels) |
 
 In a form, Tab moves between fields, Enter saves and Esc closes. Ctrl+V pastes into a field,
 Ctrl+C copies it and Ctrl+X cuts it (Cmd on a Mac); this works in every form in Tako, and

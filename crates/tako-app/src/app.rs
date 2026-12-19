@@ -327,6 +327,8 @@ pub(crate) struct TakoApp {
     pub(crate) keymap: Keymap,
     /// The command palette, while open.
     pub(crate) palette: Option<PaletteState>,
+    /// The confirmation popup, while open.
+    pub(crate) confirm: Option<crate::confirm::Confirm>,
     /// The keys pressed since the leader, while the which-key panel is open.
     pub(crate) leader: Option<Vec<String>>,
     /// The New task overlay, while open.
@@ -515,6 +517,7 @@ impl TakoApp {
             nav_focus,
             keymap,
             palette: None,
+            confirm: None,
             leader: None,
             new_task: None,
             dash_sel: 0,

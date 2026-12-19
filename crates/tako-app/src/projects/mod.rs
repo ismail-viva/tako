@@ -6,13 +6,14 @@
 //! Keys (fixed on this screen): j/k or ↓/↑ pick a project, a adds a project, w adds a
 //! workspace, e edits the name and description, s steps the status, + and - change tasks at
 //! once, [ and ] pick a workspace card and v edits its verify command, r picks the lead or a role
-//! row and 1 to 9 toggle that row's agents, x archives (press it twice).
+//! row and 1 to 9 toggle that row's agents, x archives (after a confirmation popup).
 
 pub(crate) mod model;
 #[cfg(test)]
 mod tests;
 mod view;
 
+use crate::confirm::{Confirm, ConfirmAction};
 use std::sync::Arc;
 
 use gpui::{
@@ -45,10 +46,6 @@ pub(crate) struct ProjectsState {
     pub(crate) role: usize,
     /// The open form.
     pub(crate) form: Option<Form>,
-    /// The project x was pressed on once.
-    pub(crate) confirm_archive: Option<String>,
-    /// The workspace whose × was clicked once.
-    pub(crate) confirm_remove: Option<String>,
     /// The window's app, for click handlers.
     weak: Option<gpui::WeakEntity<TakoApp>>,
 }
@@ -143,7 +140,6 @@ impl TakoApp {
     /// Opens `form` (closes any other).
     fn projects_open(&mut self, form: Form, cx: &mut Context<Self>) {
         self.projects_ui.form = Some(form);
-        self.projects_ui.confirm_archive = None;
         cx.notify();
     }
 
@@ -318,7 +314,6 @@ impl TakoApp {
         };
         let rows = self.project_rows();
         let detail = self.projects_detail();
-        let confirm = self.projects_ui.confirm_archive.take();
         match key.as_str() {
             "j" | "down" | "k" | "up" => {
                 let at = detail
@@ -388,8 +383,7 @@ impl TakoApp {
             "r" => self.projects_ui.role = (self.projects_ui.role + 1) % (model::ROLES.len() + 1),
             "x" => {
                 if let Some(d) = &detail {
-                    let confirmed = confirm.as_deref() == Some(d.id.as_str());
-                    self.projects_archive(d, confirmed, cx);
+                    self.projects_archive(d, cx);
                 }
             }
             n if n.len() == 1 && ("1"..="9").contains(&n) => {
@@ -492,8 +486,6 @@ impl TakoApp {
     fn projects_pick(&mut self, id: &str) {
         self.projects_ui.selected = Some(id.to_owned());
         self.projects_ui.workspace = 0;
-        self.projects_ui.confirm_archive = None;
-        self.projects_ui.confirm_remove = None;
         if self
             .projects_ui
             .form
@@ -534,18 +526,38 @@ impl TakoApp {
         }
     }
 
-    /// Archives `d` when `confirmed`, else asks for a second press.
-    fn projects_archive(&mut self, d: &Detail, confirmed: bool, cx: &mut Context<Self>) {
-        if confirmed {
-            self.projects_send(
-                SetupCall::ArchiveProject(tako_proto::setup::IdParams { id: d.id.clone() }),
-                cx,
-            );
-            self.projects_ui.selected = None;
-        } else {
-            self.projects_ui.confirm_archive = Some(d.id.clone());
-            self.toast(format!("Press x again to archive {}", d.name), cx);
-        }
+    /// Asks before archiving `d`.
+    pub(crate) fn projects_archive(&mut self, d: &Detail, cx: &mut Context<Self>) {
+        self.ask(
+            Confirm {
+                title: format!("Archive {}?", d.name).into(),
+                body: "Its tasks leave the board and agents stop picking up its work. Archived \
+                       projects can't be brought back from the app yet."
+                    .into(),
+                label: "Archive project".into(),
+                danger: true,
+                action: ConfirmAction::ArchiveProject { id: d.id.clone() },
+            },
+            cx,
+        );
+    }
+
+    /// Asks before archiving workspace `name`.
+    pub(crate) fn projects_archive_workspace(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.ask(
+            Confirm {
+                title: format!("Archive {name}?").into(),
+                body: "Agents stop working in it and new tasks can't pick it. Its folder and \
+                       branches stay on disk."
+                    .into(),
+                label: "Archive workspace".into(),
+                danger: true,
+                action: ConfirmAction::ArchiveWorkspace {
+                    name: name.to_owned(),
+                },
+            },
+            cx,
+        );
     }
 
     /// A workspace change takod has no call for yet (colour, worktree mode, archive): says so

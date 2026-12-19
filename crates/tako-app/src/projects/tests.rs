@@ -151,10 +151,13 @@ fn projects_are_set_up_from_the_keys(cx: &mut TestAppContext) {
         .unwrap();
     cx.run_until_parked();
 
-    // x asks first, then archives.
+    // x opens the confirmation popup; Esc keeps the project, Enter archives it.
     cx.simulate_keystrokes("x");
     assert!(asked.try_recv().is_err());
-    cx.simulate_keystrokes("x");
+    view.read_with(cx, |app, _| assert!(app.confirm.is_some()));
+    cx.simulate_keystrokes("escape");
+    assert!(asked.try_recv().is_err());
+    cx.simulate_keystrokes("x enter");
     assert_eq!(
         asked.try_recv().unwrap(),
         Request::Setup(SetupCall::ArchiveProject(IdParams { id: "p1".into() }))

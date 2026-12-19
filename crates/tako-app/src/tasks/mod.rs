@@ -8,6 +8,7 @@
 //! o sort, A active only, J/K move down/up the queue, = and - raise or lower the priority,
 //! Enter opens. Dragging a queued card onto another queued card moves it there.
 
+pub(crate) mod card;
 pub(crate) mod model;
 
 use std::rc::Rc;
@@ -34,7 +35,7 @@ use crate::connection::Request;
 use crate::theme::Theme;
 
 /// A board card's height, gap included (the board's lists are uniform).
-const CARD_H: f32 = 112.0;
+pub(crate) const CARD_H: f32 = 136.0;
 /// A list line's height.
 const ROW_H: f32 = 36.0;
 /// The list's column widths (the design's `.lhead`) and the gap between them.
@@ -47,7 +48,7 @@ const LIST_PRIO: f32 = 40.0;
 const LIST_NOTE: f32 = 190.0;
 const LIST_AGE: f32 = 34.0;
 /// A board column's width.
-const COLUMN_W: f32 = 262.0;
+pub(crate) const COLUMN_W: f32 = 262.0;
 
 /// The screen's state: what is shown and what is selected.
 #[derive(Debug, Default)]
@@ -601,25 +602,36 @@ impl TakoApp {
                 f.priority
                     .map_or_else(|| "Any".to_owned(), |p| format!("P{p}")),
             ),
-            MenuItem::with_shortcut("Agent", f.agent.clone().unwrap_or_else(|| "Any".to_owned())),
-            MenuItem::with_shortcut("Mode", f.mode.clone().unwrap_or_else(|| "Any".to_owned())),
+            MenuItem::with_shortcut("Type", any(f.task_type.as_ref())),
+            MenuItem::with_shortcut("Workspace", any(f.workspace.as_ref())),
+            MenuItem::with_shortcut("Label", any(f.label.as_ref())),
+            MenuItem::with_shortcut("Source", any(f.source.as_ref())),
+            MenuItem::with_shortcut("Agent", any(f.agent.as_ref())),
             MenuItem::with_shortcut("Sort", self.tasks.sort.label()),
             MenuItem::Separator,
             MenuItem::action("Reset filters"),
         ];
-        let agents = m.agents.clone();
-        let modes = m.modes.clone();
+        let m = Rc::new(Choices {
+            types: m.types.clone(),
+            workspaces: m.workspaces.clone(),
+            labels: m.labels.clone(),
+            sources: m.sources.clone(),
+            agents: m.agents.clone(),
+        });
         let this = cx.entity().downgrade();
         let menu = Menu::new(t, items).on_pick(move |i, _, cx| {
-            let (agents, modes) = (agents.clone(), modes.clone());
+            let m = Rc::clone(&m);
             let _gone = this.update(cx, |app, cx| {
                 let f = &mut app.tasks.filters;
                 match i {
                     0 => f.all_projects = !f.all_projects,
                     1 => f.priority = model::cycle_priority(f.priority),
-                    2 => f.agent = model::cycle(f.agent.as_ref(), &agents),
-                    3 => f.mode = model::cycle(f.mode.as_ref(), &modes),
-                    4 => app.tasks.sort = app.tasks.sort.next(),
+                    2 => f.task_type = model::cycle(f.task_type.as_ref(), &m.types),
+                    3 => f.workspace = model::cycle(f.workspace.as_ref(), &m.workspaces),
+                    4 => f.label = model::cycle(f.label.as_ref(), &m.labels),
+                    5 => f.source = model::cycle(f.source.as_ref(), &m.sources),
+                    6 => f.agent = model::cycle(f.agent.as_ref(), &m.agents),
+                    7 => app.tasks.sort = app.tasks.sort.next(),
                     _ => {
                         let query = std::mem::take(&mut f.query);
                         let active_only = f.active_only;
@@ -679,7 +691,7 @@ impl TakoApp {
                 .cloned()
                 .unwrap_or_default();
             let n = col.cards.len();
-            let queue = col.id == "todo";
+            let queue = col.id == "ready";
             let current = ci == self.tasks.col;
             let cards: AnyElement = if n == 0 {
                 div()
@@ -885,10 +897,7 @@ fn chip(
 }
 
 fn heading(t: &Theme, ci: usize, n: usize) -> impl IntoElement {
-    let (id, label, _) = model::COLUMNS
-        .get(ci)
-        .copied()
-        .unwrap_or(("backlog", "", &[]));
+    let (id, label) = model::COLUMNS.get(ci).copied().unwrap_or(("inbox", ""));
     div()
         .flex()
         .flex_row()
@@ -906,7 +915,7 @@ fn heading(t: &Theme, ci: usize, n: usize) -> impl IntoElement {
                 .size(px(7.0))
                 .mb(px(4.0))
                 .rounded_full()
-                .bg(hsla(t.status_color(id))),
+                .bg(hsla(t.lifecycle_color(id))),
         )
         .child(label)
         .child(
@@ -934,7 +943,7 @@ fn column_head(t: &Theme, id: &str, label: &'static str, n: usize) -> impl IntoE
             div()
                 .size(px(7.0))
                 .rounded_full()
-                .bg(hsla(t.status_color(id))),
+                .bg(hsla(t.lifecycle_color(id))),
         )
         .child(label)
         .child(
@@ -945,6 +954,20 @@ fn column_head(t: &Theme, id: &str, label: &'static str, n: usize) -> impl IntoE
         )
 }
 
+/// The Filters menu's choices.
+struct Choices {
+    types: Vec<String>,
+    workspaces: Vec<String>,
+    labels: Vec<String>,
+    sources: Vec<String>,
+    agents: Vec<String>,
+}
+
+/// A filter's value, or `Any`.
+fn any(v: Option<&String>) -> String {
+    v.cloned().unwrap_or_else(|| "Any".to_owned())
+}
+
 /// A fixed-width list cell.
 fn cell(w: f32) -> gpui::Div {
     div().w(px(w)).flex_none().min_w_0().overflow_hidden()
@@ -953,20 +976,7 @@ fn cell(w: f32) -> gpui::Div {
 /// A workspace's code as a chip in its colour (the design's `.wchip`).
 fn ws_chip(app: &TakoApp, t: &Theme, code: &str) -> AnyElement {
     let c = app.ws_color_of(code).unwrap_or(t.c.fg2);
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .h(px(18.0))
-        .px(px(6.0))
-        .rounded(px(4.0))
-        .bg(wash(c, 0.15))
-        .font(t.fonts.mono.clone())
-        .text_size(px(11.0))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(hsla(c))
-        .child(code.to_owned())
-        .into_any_element()
+    card::ws_chip(t, code, c).into_any_element()
 }
 
 /// Agents' avatars, overlapping (the design's `.avs`), at most `max`.
@@ -1017,83 +1027,14 @@ fn board_card(
     cx: &mut Context<TakoApp>,
 ) -> AnyElement {
     let target = c.id.clone();
-    let title = div()
-        .flex_1()
-        .min_h_0()
-        .overflow_hidden()
-        .text_size(px(12.5))
-        .line_height(px(17.0))
-        .font_weight(FontWeight::MEDIUM)
-        .map(|d| {
-            if c.progress.is_some() {
-                d.truncate()
-            } else {
-                d.line_clamp(2)
-            }
-        })
-        .child(c.title.clone());
-    let inner = div()
-        .size_full()
-        .pt(px(9.0))
-        .px(px(10.0))
-        .pb(px(10.0))
-        .flex()
-        .flex_col()
-        .gap(px(7.0))
-        .rounded(px(8.0))
-        .bg(hsla(t.c.content))
-        .border_1()
-        .shadow_sm()
-        .border_color(hsla(if selected { t.c.accent_fg } else { t.c.line2 }))
-        .when(selected, |d| d.border_2())
-        .hover(|d| d.shadow_md())
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .flex_none()
-                .items_center()
-                .gap(px(6.0))
-                .h(px(18.0))
-                .child(
-                    div()
-                        .font(t.fonts.mono.clone())
-                        .text_size(px(11.5))
-                        .text_color(hsla(t.c.fg3))
-                        .child(c.key.clone()),
-                )
-                .child(PriorityBadge::new(t, u8::try_from(c.priority).unwrap_or(4)))
-                .child(div().flex_1())
-                .children(c.workspaces.iter().take(3).map(|w| ws_chip(app, t, w))),
-        )
-        .child(title)
-        .children(c.progress.map(|p| progress(t, p)))
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .flex_none()
-                .items_center()
-                .gap(px(8.0))
-                .h(px(20.0))
-                .child(avatars(app, &c.agents, 4))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(11.5))
-                        .text_color(hsla(t.c.fg2))
-                        .child(c.meta.clone()),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .text_size(px(11.0))
-                        .text_color(hsla(t.c.fg3))
-                        .child(c.age.clone()),
-                ),
-        );
+    let fallback = t.c.fg2;
+    let inner = card::card_face(
+        t,
+        c,
+        selected,
+        &|code| app.ws_color_of(code).unwrap_or(fallback),
+        avatars(app, &c.agents, 4).into_any_element(),
+    );
     let mut card = div()
         .id(SharedString::from(format!("card-{}", c.id)))
         .h(px(CARD_H))
@@ -1151,7 +1092,7 @@ fn list_row(
                 div()
                     .size(px(7.0))
                     .rounded_full()
-                    .bg(hsla(t.status_color(&c.status))),
+                    .bg(hsla(t.lifecycle_color(&c.lifecycle))),
             ),
         )
         .child(
@@ -1171,7 +1112,7 @@ fn list_row(
         )
         .child(
             cell(LIST_STAGE)
-                .child(StatusBadge::new(t, c.status.clone()).label(c.status_label.clone())),
+                .child(StatusBadge::new(t, c.lifecycle.clone()).label(c.status_label.clone())),
         )
         .child(
             cell(LIST_WHERE)
@@ -1198,26 +1139,6 @@ fn list_row(
         .on_click(cx.listener(select::<ClickEvent>(line, None)))
         .child(row)
         .into_any_element()
-}
-
-/// Work items done, as a thin full-width bar (the design's `.kprog`).
-fn progress(t: &Theme, percent: u32) -> impl IntoElement {
-    #[allow(clippy::cast_precision_loss)]
-    let share = percent.min(100) as f32 / 100.0;
-    div()
-        .w_full()
-        .flex_none()
-        .h(px(3.0))
-        .rounded(px(2.0))
-        .bg(hsla(t.c.raised2))
-        .overflow_hidden()
-        .child(
-            div()
-                .w(gpui::relative(share))
-                .h_full()
-                .rounded(px(2.0))
-                .bg(hsla(t.c.accent)),
-        )
 }
 
 #[cfg(test)]
@@ -1284,11 +1205,23 @@ pub(crate) mod tests {
     fn keys_and_drops_reach_takod(cx: &mut TestAppContext) {
         let (view, cx, mut asked) = open(60, cx);
         let board = view.read_with(cx, |app, _| app.store.board.clone().unwrap());
-        assert_eq!(selected(&view, cx).status, "backlog");
+        assert_eq!(selected(&view, cx).lifecycle, "inbox");
         cx.simulate_keystrokes("l l");
+        assert_eq!(selected(&view, cx).lifecycle, "ready", "the Ready column");
+        // Ready holds queued and planned tasks; pick the first two queued ones.
+        let queued: Vec<usize> = view.read_with(cx, |app, _| {
+            let m = app.tasks_model().unwrap();
+            m.columns[app.tasks.col]
+                .cards
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| c.queued)
+                .map(|(i, _)| i)
+                .collect()
+        });
+        view.update(cx, |app, _| app.tasks.row = queued[0]);
         let first = selected(&view, cx);
-        assert_eq!(first.status, "todo", "the Queued column");
-        cx.simulate_keystrokes("j");
+        view.update(cx, |app, _| app.tasks.row = queued[1]);
         let second = selected(&view, cx);
         assert_ne!(second.id, first.id);
 
@@ -1343,7 +1276,7 @@ pub(crate) mod tests {
             Request::QueueMove(p) => assert_eq!(p.before.as_deref(), Some(first.id.as_str())),
             other => panic!("expected a queue move, got {other:?}"),
         }
-        let done = p0.columns.last().unwrap().cards[0].clone();
+        let done = p0.columns.iter().find(|c| c.id == "done").unwrap().cards[0].clone();
         view.update(cx, |app, cx| {
             let t = Arc::clone(&app.theme);
             app.tasks_drop(&ghost(&done, t), Some(&first.id), cx);

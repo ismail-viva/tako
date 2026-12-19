@@ -431,12 +431,9 @@ impl TakoApp {
                 .when(!fresh, |d| d.on_click(set))
                 .child(label)
         };
-        let confirm = self.projects_ui.confirm_archive.as_deref() == Some(d.id.as_str());
         let archive = self.projects_click(|app, cx| {
             if let Some(d) = app.projects_detail() {
-                let confirmed =
-                    app.projects_ui.confirm_archive.take().as_deref() == Some(d.id.as_str());
-                app.projects_archive(&d, confirmed, cx);
+                app.projects_archive(&d, cx);
             }
         });
         div()
@@ -493,24 +490,12 @@ impl TakoApp {
                     .border_t_1()
                     .border_color(hsla(c.line))
                     .child(
-                        Button::new(
-                            t,
-                            "project-archive",
-                            if confirm {
-                                "Click again to archive"
-                            } else {
-                                "Archive project"
-                            },
-                        )
-                        .kind(if confirm {
-                            ButtonKind::Danger
-                        } else {
-                            ButtonKind::Plain
-                        })
-                        .icon(path::ARCHIVE)
-                        .disabled(fresh)
-                        .shortcut("x")
-                        .on_click(move |e, w, cx| archive(e, w, cx)),
+                        Button::new(t, "project-archive", "Archive project")
+                            .kind(ButtonKind::Plain)
+                            .icon(path::ARCHIVE)
+                            .disabled(fresh)
+                            .shortcut("x")
+                            .on_click(move |e, w, cx| archive(e, w, cx)),
                     ),
             )
     }
@@ -789,16 +774,8 @@ impl TakoApp {
             "missing" => ("Missing", c.orange),
             _ => ("Archived", c.gray),
         };
-        let asking = self.projects_ui.confirm_remove.as_deref() == Some(w.id.as_str());
-        let (wid, name) = (w.id.clone(), w.name.clone());
-        let remove = self.projects_click(move |app, cx| {
-            if app.projects_ui.confirm_remove.take().as_deref() == Some(wid.as_str()) {
-                app.projects_workspace_change(&name, "archive", cx);
-            } else {
-                app.projects_ui.confirm_remove = Some(wid.clone());
-                app.toast(format!("Click × again to archive {name}"), cx);
-            }
-        });
+        let name = w.name.clone();
+        let remove = self.projects_click(move |app, cx| app.projects_archive_workspace(&name, cx));
         div()
             .flex()
             .flex_row()
@@ -846,12 +823,11 @@ impl TakoApp {
                     .flex_none()
                     .p(px(3.0))
                     .rounded(px(5.0))
-                    .when(asking, |d| d.bg(wash(c.red, 0.15)))
                     .hover(|s| s.bg(hsla(c.hover)))
                     .cursor_pointer()
                     .tooltip(Tooltip::text(t, format!("Remove {}", w.name)))
                     .on_click(remove)
-                    .child(Icon::new(path::CLOSE, if asking { c.red } else { c.fg3 }).size(12.0)),
+                    .child(Icon::new(path::CLOSE, c.fg3).size(12.0)),
             )
     }
 

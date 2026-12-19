@@ -1,12 +1,14 @@
 //! The dashboard's reads: the counts the sidebar shows, and the lists the Dashboard screen
 //! shows. Both run inside one transaction, so their numbers agree with each other.
 
+use std::collections::HashMap;
+
 use anyhow::Result;
 use rusqlite::{Connection, params};
 use tako_core::status::TaskStatus;
 use tako_proto::setup::{
     self as m, SUMMARY_ACTIVITY, Summary, SummaryActivity, SummaryApproval, SummarySession,
-    SummarySlots, SummaryTask,
+    SummarySlots, SummaryTask, SummaryTrack, SummaryType,
 };
 
 use crate::lifecycle::now;
@@ -88,12 +90,12 @@ fn tasks(c: &Connection, now: i64) -> Result<Vec<SummaryTask>> {
     )
 }
 
-/// Every task the Tasks screen shows: all but cancelled and archived ones.
+/// Every task the Tasks screen shows: all but those archived (or cancelled) over a week ago.
 pub(crate) fn board_tasks(c: &Connection) -> Result<Vec<SummaryTask>> {
     task_rows(
         c,
-        "t.status NOT IN ('cancelled', 'archived') AND ?1 = ?1",
-        0,
+        "t.lifecycle_state <> 'archived' OR t.updated_at >= ?1",
+        i64::from(now()).saturating_sub(DONE_FOR_MS),
     )
 }
 
@@ -114,9 +116,16 @@ fn task_rows(c: &Connection, filter: &str, arg: i64) -> Result<Vec<SummaryTask>>
            (SELECT count(*) FROM work_item wi WHERE wi.task_id = t.id AND wi.status = 'done'),
            (SELECT count(*) FROM work_item wi WHERE wi.task_id = t.id AND wi.status <> 'cancelled'),
            (SELECT count(*) FROM approval ap WHERE ap.task_id = t.id AND ap.status = 'pending'),
-           t.queued_at, t.completed_at, t.updated_at, wm.name, t.created_at
+           t.queued_at, t.completed_at, t.updated_at, wm.name, t.created_at,
+           t.lifecycle_state, t.needs_answer, t.engine, t.progress, t.labels_json,
+           tt.code, tt.name, tt.icon, tt.color, ts.name,
+           EXISTS (SELECT 1 FROM intake_decision d WHERE d.task_id = t.id AND d.decided_by = 'agent'),
+           EXISTS (SELECT 1 FROM task_dependency dep JOIN task o ON o.id = dep.depends_on_task_id
+                   WHERE dep.task_id = t.id AND o.lifecycle_state NOT IN ('done', 'archived'))
          FROM task t JOIN project p ON p.id = t.project_id
            JOIN work_mode wm ON wm.id = t.work_mode_id
+           LEFT JOIN task_type tt ON tt.id = t.task_type_id
+           LEFT JOIN task_source ts ON ts.id = t.source_id
          WHERE p.archived_at IS NULL AND ({filter})
          ORDER BY t.priority, ifnull(t.queued_at, t.created_at), t.rowid"
     );
@@ -140,9 +149,64 @@ fn task_rows(c: &Connection, filter: &str, arg: i64) -> Result<Vec<SummaryTask>>
             updated_at: r.get(14)?,
             mode: r.get(15)?,
             created_at: r.get(16)?,
+            lifecycle: r.get(17)?,
+            needs_answer: r.get(18)?,
+            engine: r.get(19)?,
+            progress: r.get(20)?,
+            labels: serde_json::from_str(&r.get::<_, String>(21)?).unwrap_or_default(),
+            task_type: match r.get::<_, Option<String>>(22)? {
+                Some(code) => Some(SummaryType {
+                    code,
+                    name: r.get(23)?,
+                    icon: r.get(24)?,
+                    color: r.get(25)?,
+                }),
+                None => None,
+            },
+            source: r.get(26)?,
+            ai: r.get(27)?,
+            waiting: r.get(28)?,
+            tracks: Vec::new(),
         })
     })?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    let mut tasks: Vec<SummaryTask> = rows.collect::<rusqlite::Result<_>>()?;
+    let mut tracks = tracks_by_task(c)?;
+    for t in &mut tasks {
+        if let Some(list) = tracks.remove(&t.id) {
+            t.tracks = list;
+        }
+    }
+    Ok(tasks)
+}
+
+/// Every task's tracks in its newest run, in workspace order.
+fn tracks_by_task(c: &Connection) -> Result<HashMap<String, Vec<SummaryTrack>>> {
+    let mut stmt = c.prepare(
+        "SELECT r.task_id, w.short_code, ifnull(we.current_stage_key, ''), we.progress, we.status
+         FROM workspace_execution we
+           JOIN execution_run r ON r.id = we.run_id
+           JOIN task_workspace tw ON tw.id = we.task_workspace_id
+           JOIN workspace w ON w.id = tw.workspace_id
+         WHERE r.run_no = (SELECT max(r2.run_no) FROM execution_run r2 WHERE r2.task_id = r.task_id)
+         ORDER BY r.task_id, tw.rowid",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            SummaryTrack {
+                workspace: r.get(1)?,
+                stage: r.get(2)?,
+                progress: r.get(3)?,
+                status: r.get(4)?,
+            },
+        ))
+    })?;
+    let mut map: HashMap<String, Vec<SummaryTrack>> = HashMap::new();
+    for row in rows {
+        let (task, track) = row?;
+        map.entry(task).or_default().push(track);
+    }
+    Ok(map)
 }
 
 fn approvals(c: &Connection) -> Result<Vec<SummaryApproval>> {

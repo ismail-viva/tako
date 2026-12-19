@@ -221,6 +221,34 @@ pub(crate) mod path {
     pub(crate) const DELETE: Glyph = g('\u{f01b4}', "x");
     /// Archive.
     pub(crate) const ARCHIVE: Glyph = g('\u{f003c}', "a");
+    /// AI, and the Feature type (creation: sparkles).
+    pub(crate) const SPARKLES: Glyph = g('\u{f0674}', "*");
+    /// Bug fix (bug).
+    pub(crate) const BUG: Glyph = g('\u{f00e4}', "b");
+    /// Refactor (wrench).
+    pub(crate) const WRENCH: Glyph = g('\u{f05b7}', "w");
+    /// Hotfix (fire).
+    pub(crate) const FLAME: Glyph = g('\u{f0238}', "!");
+    /// Code review (eye).
+    pub(crate) const EYE: Glyph = g('\u{f0208}', "o");
+    /// Documentation (book).
+    pub(crate) const BOOK: Glyph = g('\u{f00ba}', "d");
+    /// Test (flask).
+    pub(crate) const FLASK: Glyph = g('\u{f0093}', "t");
+    /// Chore (broom).
+    pub(crate) const BROOM: Glyph = g('\u{f00e2}', "c");
+    /// Research (lightbulb).
+    pub(crate) const BULB: Glyph = g('\u{f0335}', "?");
+    /// Waits for another task (lock).
+    pub(crate) const LOCK: Glyph = g('\u{f033e}', "L");
+    /// Needs an answer (help-circle).
+    pub(crate) const QUESTION: Glyph = g('\u{f02d7}', "?");
+    /// Inherited setting (arrow-down-left: from the level above).
+    pub(crate) const INHERIT: Glyph = g('\u{f0042}', "^");
+    /// Override (pencil).
+    pub(crate) const PENCIL: Glyph = g('\u{f03eb}', "/");
+    /// Reset to inherited (undo).
+    pub(crate) const UNDO: Glyph = g('\u{f054c}', "<");
     /// More (dots-horizontal).
     pub(crate) const MORE: Glyph = g('\u{f01d8}', "...");
     /// Drag handle (drag-vertical).
@@ -376,6 +404,24 @@ impl RenderOnce for Icon {
         } else {
             label
         })
+    }
+}
+
+/// A task type's icon by its stored name (`sparkles`, `bug`...); unknown names get the task icon.
+#[must_use]
+pub(crate) fn type_glyph(name: &str) -> Glyph {
+    match name {
+        "sparkles" => path::SPARKLES,
+        "bug" => path::BUG,
+        "search" => path::SEARCH,
+        "wrench" => path::WRENCH,
+        "flame" => path::FLAME,
+        "eye" => path::EYE,
+        "book" => path::BOOK,
+        "flask" => path::FLASK,
+        "broom" => path::BROOM,
+        "lightbulb" => path::BULB,
+        _ => path::TASKS,
     }
 }
 

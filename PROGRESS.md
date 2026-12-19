@@ -2,19 +2,19 @@
 
 Plan: docs/PLAN.md  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
 
-Overall: 54 of 57 steps (95%) · Phase 7: App screens, 14 of 14 done · Phase 8: Hardening and release, 3 of 6 done · Multi-workspace flow (phases 9 to 13): 14 of 24 done
+Overall: 54 of 57 steps (95%) · Phase 7: App screens, 14 of 14 done · Phase 8: Hardening and release, 3 of 6 done · Multi-workspace flow (phases 9 to 13): 15 of 24 done
 
 ## Current
 
-Step: 11.1 Shared chips and board
+Step: 11.2 Inbox screen
 Status: not started
 Branch: main (Ismail: push everything to main)
 
 Plan for phases 9 to 13: the Claude Doc "Tako multi-workspace flow plan" (not in the repo, which is public). Ismail chose to build this flow before 8.4 Security pass and the last release steps (8.4 to 8.6 wait for his fixes). Local note: the gate runs on Rust 1.97 with RUSTC_BOOTSTRAP=1 and rust-version lowered locally (not committed).
 
-Next action: phase 10 is done; run step 11.1 when Ismail says so (start of phase 11, the app screens, with polished macOS-like UI on every OS and confirmation popups for archive, cancel task, project and the like). Prompt:
+Next action: run step 11.2. Prompt:
 
-> Tako step 11.1 Shared chips and board. Read CLAUDE.md, PROGRESS.md and step 11.1 in the Claude Doc "Tako multi-workspace flow plan"; read only what the step needs. The shared Inherited / AI / Override chip, the board's 8 lifecycle columns for workflow-engine tasks (legacy tasks map through from_legacy), cards with type icon, workspace chips with each track's stage and progress, overall progress, AI badge, dependency lock and Needs answer, and filters (type, workspace, priority, label, source, agent). Polished macOS-like look on all OSes; confirmation popups where an action can't be undone. Done when the gallery shows all card states, dark and light. Gate: cargo xtask ci, push to main once, wait for main CI green on Linux, Windows and macOS (skip macOS only if queued or paused). Update PROGRESS.md. Work quickly at medium effort.
+> Tako step 11.2 Inbox screen. Read CLAUDE.md, PROGRESS.md and step 11.2 plus "Inbox (new screen)" and the keyboard table in the Claude Doc "Tako multi-workspace flow plan"; read only what the step needs. New Inbox screen in the sidebar under Tasks (G I): two-pane list (source icon, title, intake status: analysing, ready to review, needs info) and the intake review card (type, workspaces with reasons, criteria, priority, dependencies, open questions, per workspace the resolved workflow and stage agents) using the OriginChip from 11.1. Actions A Approve to Ready, B Send to Backlog, Archive as duplicate or rejected (ConfirmDialog first), "moved by rule" line for auto-processed items; takod needs read RPCs for intake decisions and the lifecycle moves if missing. Polished macOS-like look on all OSes. Done when the auth sample can be approved by keyboard alone. Gate: cargo xtask ci, push to main once, wait for main CI green on Linux, Windows and macOS (skip macOS only if queued or paused). Update PROGRESS.md. Work quickly at medium effort.
 
 ## Log
 
@@ -23,6 +23,10 @@ Next action: phase 10 is done; run step 11.1 when Ismail says so (start of phase
 Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
+
+### 11.1 Shared chips and board - 2026-12-19 - see the step report for the commit - no tag
+Verified: cargo xtask ci green locally (see report). New tests: takod board::the_board_carries_type_lifecycle_tracks_and_flags (lifecycle, engine, type, progress, labels, AI from an agent intake decision, waiting on an unfinished dependency, tracks of the newest run only, archived tasks leave after a week); app tasks::model workflow_cards_show_type_tracks_progress_and_flags and the filters test (type, workspace, label, source); confirm::enter_confirms_and_escape_cancels; origin chip and card sample tests. Gallery checked under Xvfb in Tako Dark and Tako Light: every card state, the three origin chips and both confirmation popups.
+Notes: Board columns are now the 8 lifecycle states for every task (legacy tasks through their mirrored lifecycle_state, or from_legacy when an older takod sends none). tako-proto SummaryTask gains lifecycle, needs_answer, engine, task_type (SummaryType), progress, ai, waiting, labels, source and tracks (SummaryTrack), all serde-default. Card face moved to tasks/card.rs (shared with the gallery): type icon in its colour, key, priority, flags (? needs answer, lock, AI), title, up to three track chips (code, stage, progress line; four or more show two and +N), overall progress bar in the column colour, agents, line and age. Filters menu: Type, Workspace, Label, Source replace Mode. Shared components: components/origin.rs (Inherited / AI / Override chip, reset button, AI reason on hover) for 11.2 to 11.7, and components/confirm.rs + src/confirm.rs, an app-wide confirmation popup that takes every key while open (Enter confirms, Esc cancels). It replaces the press-twice archive project (x), the workspace × and backup restore. Open: README and docs screenshots of the Tasks board are from before 11.1; the workspace archive is still a "not saved" toast until 11.7 adds the takod call.
 
 ### 10.9 Sources: manual and GitHub - 2026-12-19 - see the step report for the commit - no tag
 Verified: cargo xtask ci green locally except the tako-app and stack-spike test binaries (no libxkbcommon here; CI runs them). New takod tests (session/tests/sources.rs) on a recorded GitHub issues fixture (fixtures/github_issues.json: an open labelled issue, a labelled pull request, an unlabelled issue, a closed issue): only #12 imports, as a workflow task in Inbox with the source's priority, source and external ref, cursor at the newest updated_at; the same answer again adds nothing; a retitled issue updates the same task; once the task is Done one write-back comments the merge commits on acme/shop#12 and closes it, and a second pass does nothing; a task.create task belongs to the manual source.

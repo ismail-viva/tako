@@ -1,0 +1,162 @@
+//! The app's confirmation popup (step 11.1): one question at a time for an action that is hard
+//! to undo. While it is open it takes every key: Enter confirms, Esc cancels.
+
+use gpui::{AnyElement, Context, IntoElement as _, Keystroke, SharedString};
+use tako_proto::setup::{IdParams, RestoreParams};
+
+use crate::app::TakoApp;
+use crate::components::confirm::ConfirmDialog;
+use crate::connection::SetupCall;
+
+/// What a confirmed popup does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ConfirmAction {
+    /// Archive a project.
+    ArchiveProject {
+        /// Its id.
+        id: String,
+    },
+    /// Archive a workspace.
+    ArchiveWorkspace {
+        /// Its name.
+        name: String,
+    },
+    /// Replace everything with a backup.
+    RestoreBackup {
+        /// The backup file.
+        path: String,
+    },
+}
+
+/// An open question.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Confirm {
+    /// `Archive Shop?`
+    pub(crate) title: SharedString,
+    /// What happens, and whether it can be undone.
+    pub(crate) body: SharedString,
+    /// The confirm button's words.
+    pub(crate) label: SharedString,
+    /// Red (destructive) rather than accent.
+    pub(crate) danger: bool,
+    /// What confirming does.
+    pub(crate) action: ConfirmAction,
+}
+
+impl TakoApp {
+    /// Opens the popup.
+    pub(crate) fn ask(&mut self, confirm: Confirm, cx: &mut Context<Self>) {
+        self.confirm = Some(confirm);
+        cx.notify();
+    }
+
+    /// A key while the popup is open: Enter confirms, Esc cancels, the rest is swallowed.
+    pub(crate) fn confirm_key(&mut self, ks: &Keystroke, cx: &mut Context<Self>) -> bool {
+        if ks.modifiers.platform || ks.modifiers.control {
+            return true;
+        }
+        match ks.key.as_str() {
+            "enter" => self.confirm_run(cx),
+            "escape" => self.confirm_cancel(cx),
+            _ => {}
+        }
+        true
+    }
+
+    /// Closes the popup without acting.
+    pub(crate) fn confirm_cancel(&mut self, cx: &mut Context<Self>) {
+        self.confirm = None;
+        cx.notify();
+    }
+
+    /// Does what the popup asked about, then closes it.
+    pub(crate) fn confirm_run(&mut self, cx: &mut Context<Self>) {
+        let Some(c) = self.confirm.take() else {
+            return;
+        };
+        match c.action {
+            ConfirmAction::ArchiveProject { id } => {
+                self.projects_send(SetupCall::ArchiveProject(IdParams { id }), cx);
+                self.projects_ui.selected = None;
+            }
+            ConfirmAction::ArchiveWorkspace { name } => {
+                self.toast(format!("Not saved: takod can't archive {name} yet"), cx);
+            }
+            ConfirmAction::RestoreBackup { path } => {
+                self.projects_send(SetupCall::Restore(RestoreParams { path }), cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// The popup, while open.
+    pub(crate) fn confirm_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let c = self.confirm.as_ref()?;
+        let this = cx.entity().downgrade();
+        let that = this.clone();
+        let mut dialog = ConfirmDialog::new(
+            &self.theme,
+            c.title.clone(),
+            c.body.clone(),
+            c.label.clone(),
+        )
+        .on_confirm(move |_, cx| {
+            let _gone = this.update(cx, |app, cx| app.confirm_run(cx));
+        })
+        .on_cancel(move |_, cx| {
+            let _gone = that.update(cx, |app, cx| app.confirm_cancel(cx));
+        });
+        if !c.danger {
+            dialog = dialog.safe();
+        }
+        Some(dialog.into_any_element())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use futures::channel::mpsc::unbounded;
+    use gpui::TestAppContext;
+
+    use super::*;
+
+    #[gpui::test]
+    fn enter_confirms_and_escape_cancels(cx: &mut TestAppContext) {
+        let (_tx, rx) = unbounded();
+        let (view, cx) = cx.add_window_view(|window, cx| TakoApp::new(rx, None, window, cx));
+        let ask = |view: &gpui::Entity<TakoApp>, cx: &mut gpui::VisualTestContext| {
+            view.update(cx, |app, cx| {
+                app.ask(
+                    Confirm {
+                        title: "Archive Shop?".into(),
+                        body: "Its tasks leave the board.".into(),
+                        label: "Archive".into(),
+                        danger: true,
+                        action: ConfirmAction::ArchiveWorkspace { name: "Web".into() },
+                    },
+                    cx,
+                );
+            });
+        };
+        ask(&view, cx);
+        cx.simulate_keystrokes("x j escape");
+        view.read_with(cx, |app, _| {
+            assert!(
+                app.confirm.is_none(),
+                "Esc cancels; other keys are swallowed"
+            );
+            assert!(app.toast.is_none());
+        });
+        ask(&view, cx);
+        cx.simulate_keystrokes("enter");
+        view.read_with(cx, |app, _| {
+            assert!(app.confirm.is_none());
+            assert_eq!(
+                app.toast.as_ref().map(ToString::to_string).as_deref(),
+                Some("Not saved: takod can't archive Web yet")
+            );
+        });
+    }
+}

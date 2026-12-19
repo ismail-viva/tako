@@ -502,6 +502,21 @@ impl Theme {
         }
     }
 
+    /// The colour of a lifecycle state (a board column).
+    #[must_use]
+    pub(crate) fn lifecycle_color(&self, state: &str) -> Rgba {
+        let c = &self.c;
+        match state {
+            "backlog" => c.violet,
+            "ready" => c.accent,
+            "in_progress" => c.blue,
+            "awaiting_approval" => c.orange,
+            "blocked" => c.red,
+            "done" => c.green,
+            _ => c.gray,
+        }
+    }
+
     /// The colour of a priority, 0 (highest) to 4.
     #[must_use]
     pub(crate) fn priority_color(&self, priority: u8) -> Rgba {

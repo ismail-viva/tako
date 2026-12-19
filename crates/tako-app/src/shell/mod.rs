@@ -437,6 +437,9 @@ impl TakoApp {
         if let Some(palette) = self.palette_view(cx) {
             root = root.child(palette);
         }
+        if let Some(confirm) = self.confirm_view(cx) {
+            root = root.child(confirm);
+        }
         if let Some(text) = self.toast.clone() {
             root = root.child(Toast::new(&t, ToastKind::Info, text).floating());
         }

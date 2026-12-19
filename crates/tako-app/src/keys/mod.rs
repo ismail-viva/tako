@@ -175,6 +175,9 @@ impl TakoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.confirm.is_some() {
+            return self.confirm_key(ks, cx);
+        }
         if self.new_task.is_some() {
             return self.new_task_key(ks, cx);
         }

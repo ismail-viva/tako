@@ -12,7 +12,6 @@ use gpui::{
 use serde_json::json;
 use tako_proto::setup::{
     AdapterCodeParams, DaemonInfo, DisableParams, IdParams, PresetParams, RebindParams,
-    RestoreParams,
 };
 
 use super::list_row;
@@ -251,16 +250,18 @@ impl TakoApp {
             self.toast("No backup to restore yet: press b to make one".into(), cx);
             return;
         };
-        if self.settings_ui.confirm_restore.as_deref() == Some(b.path.as_str()) {
-            self.settings_ui.confirm_restore = None;
-            self.projects_send(SetupCall::Restore(RestoreParams { path: b.path }), cx);
-        } else {
-            self.settings_ui.confirm_restore = Some(b.path);
-            self.toast(
-                format!("Press Restore again to replace everything with {}", b.name),
-                cx,
-            );
-        }
+        self.ask(
+            crate::confirm::Confirm {
+                title: format!("Restore {}?", b.name).into(),
+                body: "Every project, task, agent and setting is replaced with this backup. \
+                       Make a backup first (b) if you may want today's data back."
+                    .into(),
+                label: "Restore backup".into(),
+                danger: true,
+                action: crate::confirm::ConfirmAction::RestoreBackup { path: b.path },
+            },
+            cx,
+        );
     }
 
     pub(super) fn settings_export(&mut self, cx: &mut Context<Self>) {
@@ -853,7 +854,6 @@ impl TakoApp {
         let focus = self.settings_ui.row.min(d.backups.len().saturating_sub(1));
         for (i, b) in d.backups.iter().enumerate() {
             let pick = self.settings_click(move |app, _| app.settings_ui.row = i);
-            let armed = self.settings_ui.confirm_restore.as_deref() == Some(b.path.as_str());
             backups = backups.child(
                 div()
                     .id(("settings-backup", i))
@@ -885,8 +885,7 @@ impl TakoApp {
                             .text_size(px(12.0))
                             .text_color(hsla(c.fg2))
                             .child(format!("{} · {}", when(b.created_at), size(b.bytes))),
-                    )
-                    .when(armed, |e| e.child(pill(t, "Press again", c.orange))),
+                    ),
             );
         }
         let backup_buttons = div()
