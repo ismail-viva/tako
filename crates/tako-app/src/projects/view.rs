@@ -21,6 +21,7 @@ use crate::components::look::ws_color;
 use crate::components::segmented::Segmented;
 use crate::components::tooltip::Tooltip;
 use crate::components::wash;
+use crate::shell::actions::key;
 use crate::theme::Theme;
 
 impl TakoApp {
@@ -166,7 +167,7 @@ impl TakoApp {
     /// The chosen project: fields and settings, workspaces, default agents.
     pub(super) fn projects_main(&self, t: &Arc<Theme>, d: &Detail) -> AnyElement {
         let c = &t.c;
-        let banner = d.workspaces.is_empty().then(|| {
+        let banner = (d.workspaces.is_empty() && !d.id.is_empty()).then(|| {
             div()
                 .flex()
                 .flex_row()
@@ -227,101 +228,40 @@ impl TakoApp {
             .into_any_element()
     }
 
-    /// A new project, laid out like a project's details being edited: name and key prefix side
-    /// by side, the description under them, Save and Cancel; workspaces and default agents are
-    /// added once it's saved.
-    pub(super) fn new_project_main(&self, t: &Arc<Theme>, form: &Form) -> AnyElement {
-        let c = &t.c;
-        let cell = |field: Field, id: &'static str| {
-            let focus_it = self.projects_click(move |app, _| {
-                if let Some(form) = app.projects_ui.form.as_mut() {
-                    form.focus_on(field);
-                }
-            });
-            let mut text = input(
-                t,
-                form.get(field),
-                field.placeholder(),
-                form.focused() == field,
-                false,
-            );
-            if field.mono() {
-                text = text.font(t.fonts.mono.clone());
-            }
-            div().id(id).cursor_text().on_click(focus_it).child(text)
-        };
-        let fields = div()
-            .flex()
-            .flex_col()
-            .gap(px(10.0))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .gap(px(12.0))
-                    .child(
-                        labeled(t, "Project name", None, cell(Field::Name, "np-name"))
-                            .flex_1()
-                            .min_w_0(),
-                    )
-                    .child(
-                        labeled(t, "Key prefix", None, cell(Field::KeyPrefix, "np-key"))
-                            .w(px(120.0))
-                            .flex_none(),
-                    ),
-            )
-            .child(labeled(
-                t,
-                "Description",
-                None,
-                cell(Field::Description, "np-desc"),
-            ))
-            .child(
-                div()
-                    .text_size(px(11.5))
-                    .text_color(hsla(c.fg3))
-                    .child("Tasks get keys from the prefix, like SHOP-12. It never changes."),
-            )
-            .child(self.edit_bar(t, form, "np"));
-        let later = |icon, title: &'static str| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.0))
-                .child(section_title(t, icon, title, "", &[]))
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .text_color(hsla(c.fg3))
-                        .child("Added once the project is saved."),
-                )
-        };
-        div()
-            .id("project-new")
-            .size_full()
-            .overflow_y_scroll()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.0))
-                    .max_w(px(940.0))
-                    .px(px(28.0))
-                    .pt(px(22.0))
-                    .pb(px(30.0))
-                    .child(fields)
-                    .child(later(path::FOLDER_OPEN, "Workspaces"))
-                    .child(later(path::AGENTS, "Default agents for this project")),
-            )
-            .into_any_element()
+    /// The open form that fills in these details: the new project's, or this project's edit.
+    fn editing_project(&self, d: &Detail) -> Option<&Form> {
+        self.projects_ui.form.as_ref().filter(|f| match &f.kind {
+            FormKind::NewProject => d.id.is_empty(),
+            FormKind::EditProject { id } => *id == d.id,
+            _ => false,
+        })
     }
 
-    /// The open edit form when it's this project's.
-    fn editing_project(&self, d: &Detail) -> Option<&Form> {
-        self.projects_ui
-            .form
-            .as_ref()
-            .filter(|f| matches!(&f.kind, FormKind::EditProject { id } if *id == d.id))
+    /// A form field as an input; a click focuses it.
+    fn form_cell(
+        &self,
+        t: &Arc<Theme>,
+        form: &Form,
+        field: Field,
+        id: SharedString,
+        small: bool,
+    ) -> gpui::Stateful<Div> {
+        let focus_it = self.projects_click(move |app, _| {
+            if let Some(form) = app.projects_ui.form.as_mut() {
+                form.focus_on(field);
+            }
+        });
+        let mut text = input(
+            t,
+            form.get(field),
+            field.placeholder(),
+            form.focused() == field,
+            small,
+        );
+        if field.mono() {
+            text = text.font(t.fonts.mono.clone());
+        }
+        div().id(id).cursor_text().on_click(focus_it).child(text)
     }
 
     /// Name, key prefix and description as fields; a click edits them in place.
@@ -346,15 +286,18 @@ impl TakoApp {
                 .text_size(px(16.0))
                 .font_weight(FontWeight::SEMIBOLD),
             );
-        let key = div()
-            .id("pj-key")
-            .tooltip(Tooltip::text(t, "The key prefix never changes"))
-            .child(
-                input(t, &d.key, "", false, false)
-                    .font(t.fonts.mono.clone())
-                    .text_color(hsla(c.fg2))
-                    .py(px(9.0)),
-            );
+        let key = match editing.filter(|f| f.kind == FormKind::NewProject) {
+            Some(f) => self.form_cell(t, f, Field::KeyPrefix, "pj-key".into(), false),
+            None => div()
+                .id("pj-key")
+                .tooltip(Tooltip::text(t, "The key prefix never changes"))
+                .child(
+                    input(t, &d.key, "", false, false)
+                        .font(t.fonts.mono.clone())
+                        .text_color(hsla(c.fg2))
+                        .py(px(9.0)),
+                ),
+        };
         let description = div()
             .id("pj-desc")
             .cursor_text()
@@ -385,6 +328,16 @@ impl TakoApp {
                     .child(labeled(t, "Key prefix", None, key).w(px(120.0)).flex_none()),
             )
             .child(labeled(t, "Description", None, description))
+            .when(
+                editing.is_some_and(|f| f.kind == FormKind::NewProject),
+                |d| {
+                    d.child(
+                        div().text_size(px(11.5)).text_color(hsla(c.fg3)).child(
+                            "Tasks get keys from the prefix, like SHOP-12. It never changes.",
+                        ),
+                    )
+                },
+            )
             .children(editing.map(|f| self.edit_bar(t, f, "pj")))
     }
 
@@ -439,6 +392,7 @@ impl TakoApp {
     /// The 250 px card beside the fields: status, tasks at once, archive.
     fn project_settings(&self, t: &Arc<Theme>, d: &Detail) -> Div {
         let c = &t.c;
+        let fresh = d.id.is_empty();
         let mut statuses = div().flex().flex_row().flex_wrap().gap(px(4.0));
         for (i, &(code, label)) in model::STATUSES.iter().enumerate() {
             let on = d.status == code;
@@ -451,7 +405,7 @@ impl TakoApp {
                     .id(("pj-status", i))
                     .h(px(22.0))
                     .text_size(px(11.5))
-                    .on_click(set)
+                    .when(!fresh, |d| d.on_click(set))
                     .child(label),
             );
         }
@@ -474,7 +428,7 @@ impl TakoApp {
                 .text_color(hsla(c.fg))
                 .hover(|s| s.bg(hsla(c.hover)))
                 .cursor_pointer()
-                .on_click(set)
+                .when(!fresh, |d| d.on_click(set))
                 .child(label)
         };
         let confirm = self.projects_ui.confirm_archive.as_deref() == Some(d.id.as_str());
@@ -497,6 +451,7 @@ impl TakoApp {
             .bg(hsla(c.raised))
             .border_1()
             .border_color(hsla(c.line))
+            .when(fresh, |d| d.opacity(0.5))
             .child(
                 div()
                     .flex()
@@ -524,7 +479,11 @@ impl TakoApp {
                             .justify_center()
                             .font(t.fonts.mono.clone())
                             .text_color(hsla(c.fg))
-                            .child(d.parallel.to_string()),
+                            .child(if fresh {
+                                "–".into()
+                            } else {
+                                d.parallel.to_string()
+                            }),
                     )
                     .child(stepper("+", (d.parallel + 1).min(50), "par-more")),
             )
@@ -549,6 +508,7 @@ impl TakoApp {
                             ButtonKind::Plain
                         })
                         .icon(path::ARCHIVE)
+                        .disabled(fresh)
                         .shortcut("x")
                         .on_click(move |e, w, cx| archive(e, w, cx)),
                     ),
@@ -558,6 +518,9 @@ impl TakoApp {
     /// Two workspace cards a row, then the add button.
     fn workspace_grid(&self, t: &Arc<Theme>, d: &Detail) -> AnyElement {
         let c = &t.c;
+        if d.id.is_empty() {
+            return after_saved(t);
+        }
         let picked = self
             .projects_ui
             .workspace
@@ -575,44 +538,51 @@ impl TakoApp {
                 app.projects_open(Form::add_workspace(&d), cx);
             }
         });
-        tiles.push(
-            div()
-                .id("ws-add")
-                .flex_1()
-                .min_w_0()
-                .self_start()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(10.0))
-                .p(px(16.0))
-                .rounded(px(10.0))
-                .border_2()
-                .border_dashed()
-                .border_color(hsla(c.line2))
-                .text_color(hsla(c.fg2))
-                .hover(|s| s.bg(hsla(c.hover)).text_color(hsla(c.fg)))
-                .cursor_pointer()
-                .on_click(add)
-                .child(Icon::new(path::PLUS, c.fg2).size(18.0))
-                .child(
-                    div()
-                        .flex_none()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child("Add workspace"),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(12.0))
-                        .text_color(hsla(c.fg3))
-                        .child("Another repo: a service, the docs, infra"),
-                )
-                .child(Kbd::new(t, "w"))
-                .into_any_element(),
+        let adding = self.projects_ui.form.as_ref().filter(
+            |f| matches!(&f.kind, FormKind::AddWorkspace { project_id, .. } if *project_id == d.id),
         );
+        if let Some(form) = adding {
+            tiles.push(self.add_workspace_card(t, form));
+        } else {
+            tiles.push(
+                div()
+                    .id("ws-add")
+                    .flex_1()
+                    .min_w_0()
+                    .self_start()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(10.0))
+                    .p(px(16.0))
+                    .rounded(px(10.0))
+                    .border_2()
+                    .border_dashed()
+                    .border_color(hsla(c.line2))
+                    .text_color(hsla(c.fg2))
+                    .hover(|s| s.bg(hsla(c.hover)).text_color(hsla(c.fg)))
+                    .cursor_pointer()
+                    .on_click(add)
+                    .child(Icon::new(path::PLUS, c.fg2).size(18.0))
+                    .child(
+                        div()
+                            .flex_none()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child("Add workspace"),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(12.0))
+                            .text_color(hsla(c.fg3))
+                            .child("Another repo: a service, the docs, infra"),
+                    )
+                    .child(Kbd::new(t, "w"))
+                    .into_any_element(),
+            );
+        }
         let mut grid = div().flex().flex_col().gap(px(12.0));
         let mut tiles = tiles.into_iter();
         while let Some(first) = tiles.next() {
@@ -629,6 +599,74 @@ impl TakoApp {
             );
         }
         grid.into_any_element()
+    }
+
+    /// The card that adds a workspace, in the grid: the form's fields, Browse…, Save, Cancel.
+    fn add_workspace_card(&self, t: &Arc<Theme>, form: &Form) -> AnyElement {
+        let c = &t.c;
+        let mut rows = div()
+            .flex()
+            .flex_col()
+            .gap(px(7.0))
+            .mt(px(10.0))
+            .text_size(px(12.0));
+        for (field, _) in &form.fields {
+            let id = SharedString::from(format!("ws-new-{}", field.label()));
+            let cell = self.form_cell(t, form, *field, id, true);
+            let control = if *field == Field::Path {
+                let choose = self.projects_click(|app, cx| app.projects_choose_folder(cx));
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .w_full()
+                    .min_w_0()
+                    .child(cell.flex_1().min_w_0())
+                    .child(
+                        Button::new(t, "projects-form-choose", "Browse…")
+                            .kind(ButtonKind::Secondary)
+                            .shortcut(key("⌘O", "⌃O"))
+                            .on_click(move |e, w, cx| choose(e, w, cx)),
+                    )
+                    .into_any_element()
+            } else {
+                cell.w_full().min_w_0().into_any_element()
+            };
+            rows = rows.child(ws_row(t, field.label(), control));
+        }
+        div()
+            .id("ws-new")
+            .flex_1()
+            .min_w_0()
+            .self_start()
+            .flex()
+            .flex_col()
+            .px(px(16.0))
+            .py(px(14.0))
+            .rounded(px(t.radii.window))
+            .bg(hsla(c.raised))
+            .border_1()
+            .border_color(hsla(c.accent_ring))
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(hsla(c.fg))
+                    .child("Add workspace"),
+            )
+            .child(
+                div()
+                    .mt(px(2.0))
+                    .text_size(px(11.5))
+                    .text_color(hsla(c.fg3))
+                    .child(
+                        "Tako works in worktrees beside the checkout, so its own branch is left \
+                         alone.",
+                    ),
+            )
+            .child(rows)
+            .child(div().mt(px(8.0)).child(self.edit_bar(t, form, "ws-new")))
+            .into_any_element()
     }
 
     /// One workspace card (the design's `.wscard`).
@@ -943,6 +981,9 @@ impl TakoApp {
     /// The lead row and one row a role, each agent a chip with its avatar.
     fn agent_card(&self, t: &Arc<Theme>, d: &Detail) -> AnyElement {
         let c = &t.c;
+        if d.id.is_empty() {
+            return after_saved(t);
+        }
         let focused = self.projects_ui.role;
         let row = |ix: usize, label: &'static str, items: Div, note: Option<String>| {
             div()
@@ -1046,6 +1087,15 @@ impl TakoApp {
             .child(a.name.clone())
             .children(key.map(|n| Kbd::new(t, n.to_string())))
     }
+}
+
+/// What a section shows while the project is still being filled in.
+fn after_saved(t: &Theme) -> AnyElement {
+    div()
+        .text_size(px(12.0))
+        .text_color(hsla(t.c.fg3))
+        .child("Added once the project is saved.")
+        .into_any_element()
 }
 
 /// Which agents a role tries, in order, when there's more than one; or that any will do.

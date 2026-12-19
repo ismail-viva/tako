@@ -180,6 +180,24 @@ pub(crate) struct Detail {
     pub(crate) roles: Vec<RoleRow>,
 }
 
+impl Detail {
+    /// The placeholder the details view shows while a new project is filled in (empty id).
+    pub(crate) fn blank() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            key: String::new(),
+            description: String::new(),
+            status: "backlog".into(),
+            lead: None,
+            parallel: 1,
+            workspaces: vec![],
+            agents: vec![],
+            roles: vec![],
+        }
+    }
+}
+
 /// A setting's value at a scope, from its row's `value_json`.
 fn setting(setup: &Setup, key: &str, scope: &str, scope_id: Option<&str>) -> Option<Value> {
     setup
@@ -488,16 +506,6 @@ impl Form {
             focus: 0,
             error: None,
             submitting: false,
-        }
-    }
-
-    /// The sheet's title.
-    pub(crate) fn title(&self) -> String {
-        match &self.kind {
-            FormKind::NewProject => "New project".into(),
-            FormKind::EditProject { .. } => "Edit project".into(),
-            FormKind::AddWorkspace { project, .. } => format!("Add a workspace to {project}"),
-            FormKind::Verify { code, .. } => format!("Verify command for {code}"),
         }
     }
 

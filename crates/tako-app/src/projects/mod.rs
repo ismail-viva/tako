@@ -15,11 +15,9 @@ mod view;
 
 use std::sync::Arc;
 
-use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement, Keystroke,
-    ParentElement as _, PathPromptOptions, SharedString, StatefulInteractiveElement as _,
-    Styled as _, div, px,
+    AnyElement, ClickEvent, Context, FontWeight, IntoElement, Keystroke, ParentElement as _,
+    PathPromptOptions, Styled as _, div, px,
 };
 use serde_json::{Value, json};
 
@@ -28,11 +26,8 @@ use crate::app::TakoApp;
 use crate::components::button::{Button, ButtonKind};
 use crate::components::feedback::StateView;
 use crate::components::hsla;
-use crate::components::sheet::Sheet;
 use crate::connection::{Request, SetupCall};
 use crate::keys::plain_key;
-use crate::new_task::text_box;
-use crate::shell::actions::key;
 use crate::shell::nav::Destination;
 use crate::store::Link;
 use crate::theme::Theme;
@@ -451,9 +446,7 @@ impl TakoApp {
         let nav = self.projects_nav(&t, &rows, picked);
         let main = match (&self.store.setup, &detail, new_project) {
             (None, _, _) => StateView::loading(&t, "Reading projects…").into_any_element(),
-            (Some(_), _, Some(form)) => self.new_project_main(&t, form),
-            // Add workspace shows in place of the project's details.
-            (Some(_), _, None) if let Some(form) = self.projects_form_view(&t, cx) => form,
+            (Some(_), _, Some(_)) => self.projects_main(&t, &Detail::blank()),
             (Some(_), None, None) => StateView::empty(
                 &t,
                 "No projects yet",
@@ -513,6 +506,15 @@ impl TakoApp {
 
     /// A click on the project's name or description: edits them in place there.
     fn projects_edit(&mut self, field: Field, cx: &mut Context<Self>) {
+        if let Some(form) = self
+            .projects_ui
+            .form
+            .as_mut()
+            .filter(|f| f.kind == FormKind::NewProject)
+        {
+            form.focus_on(field);
+            return;
+        }
         let Some(d) = self.projects_detail() else {
             return;
         };
@@ -553,125 +555,6 @@ impl TakoApp {
             format!("Not saved: takod can't change {name}'s {what} yet"),
             cx,
         );
-    }
-
-    /// The open form, as a sheet over the screen (new project, name, description and verify
-    /// edit in place).
-    fn projects_form_view(&self, t: &Arc<Theme>, _cx: &mut Context<Self>) -> Option<AnyElement> {
-        let form = self
-            .projects_ui
-            .form
-            .as_ref()
-            .filter(|f| matches!(f.kind, FormKind::AddWorkspace { .. }))?;
-        let c = &t.c;
-        let focus = form.focused();
-        let mut grid = div().flex().flex_col().gap(px(10.0)).py(px(4.0));
-        for (field, value) in &form.fields {
-            let f = *field;
-            let focus_it = self.projects_click(move |app, _| {
-                if let Some(form) = app.projects_ui.form.as_mut() {
-                    form.focus_on(f);
-                }
-            });
-            grid = grid.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .child(
-                        div()
-                            .w(px(96.0))
-                            .flex_none()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(hsla(if focus == f { c.accent_fg } else { c.fg2 }))
-                            .child(f.label()),
-                    )
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("form-{}", f.label())))
-                            .flex_1()
-                            .min_w_0()
-                            .when(f.mono(), |d| d.font(t.fonts.mono.clone()))
-                            .on_click(focus_it)
-                            .child(text_box(t, value, f.placeholder(), focus == f, false)),
-                    )
-                    .when(
-                        f == Field::Path && matches!(form.kind, FormKind::AddWorkspace { .. }),
-                        |d| {
-                            let choose =
-                                self.projects_click(|app, cx| app.projects_choose_folder(cx));
-                            d.child(
-                                div().ml(px(8.0)).flex_none().child(
-                                    Button::new(t, "projects-form-choose", "Browse…")
-                                        .kind(ButtonKind::Secondary)
-                                        .shortcut(key("⌘O", "⌃O"))
-                                        .on_click(move |e, w, cx| choose(e, w, cx)),
-                                ),
-                            )
-                        },
-                    ),
-            );
-        }
-        let error = form.error.as_ref().map(|e| {
-            div()
-                .text_size(px(12.0))
-                .text_color(hsla(c.red))
-                .child(format!("{}: {}", e.field.label(), e.message))
-        });
-        let hint = match form.kind {
-            FormKind::NewProject => {
-                "Tasks get keys from the prefix, like SHOP-12. It never changes."
-            }
-            FormKind::EditProject { .. } => "The key prefix never changes.",
-            FormKind::AddWorkspace { .. } => {
-                "Tako works in worktrees beside the checkout, so its own branch is left alone."
-            }
-            FormKind::Verify { .. } => {
-                "Runs in the task's worktree before a merge, without a shell."
-            }
-        };
-        let save = match form.kind {
-            FormKind::NewProject => "Create project",
-            FormKind::AddWorkspace { .. } => "Add workspace",
-            _ => "Save",
-        };
-        let cancel_button = self.projects_click(|app, cx| app.projects_close(cx));
-        let submit = self.projects_click(|app, cx| app.projects_submit(cx));
-        let sheet = Sheet::new(t, form.title())
-            .width(600.0)
-            .child(
-                div()
-                    .text_size(px(12.0))
-                    .text_color(hsla(c.fg2))
-                    .child(hint),
-            )
-            .child(grid)
-            .children(error)
-            .footer(
-                div()
-                    .flex_1()
-                    .text_size(px(12.0))
-                    .text_color(hsla(c.fg3))
-                    .child("Tab moves between fields"),
-            )
-            .footer(
-                Button::new(t, "projects-form-cancel", "Cancel")
-                    .kind(ButtonKind::Secondary)
-                    .shortcut("esc")
-                    .on_click(move |e, w, cx| cancel_button(e, w, cx)),
-            )
-            .footer(
-                Button::new(
-                    t,
-                    "projects-form-save",
-                    if form.submitting { "Saving…" } else { save },
-                )
-                .kind(ButtonKind::Primary)
-                .disabled(form.submitting)
-                .shortcut(key("⏎", "⏎"))
-                .on_click(move |e, w, cx| submit(e, w, cx)),
-            );
-        Some(sheet.into_any_element())
     }
 }
 

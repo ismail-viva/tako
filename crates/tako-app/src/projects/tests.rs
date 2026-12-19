@@ -5,7 +5,7 @@ use gpui::TestAppContext;
 use serde_json::json;
 use tako_proto::setup::{IdParams, UpdateParams};
 
-use super::model::Field;
+use super::model::{Field, FormKind};
 use crate::app::TakoApp;
 use crate::connection::{Control, Request, SetupCall};
 use crate::shell::nav::Destination;
@@ -81,7 +81,16 @@ fn projects_are_set_up_from_the_keys(cx: &mut TestAppContext) {
     assert_eq!(p.fields["agent_id"], "a2");
 
     // w opens the workspace form; a bad path is refused before takod is asked.
-    cx.simulate_keystrokes("w n o p e enter");
+    cx.simulate_keystrokes("w");
+    // It opens inside the project's details, which stay the chosen project.
+    view.update(cx, |app, _| {
+        assert!(matches!(
+            app.projects_ui.form.as_ref().map(|f| &f.kind),
+            Some(FormKind::AddWorkspace { project_id, .. }) if project_id == "p1"
+        ));
+        assert_eq!(app.projects_detail().map(|d| d.id).as_deref(), Some("p1"));
+    });
+    cx.simulate_keystrokes("n o p e enter");
     view.read_with(cx, |app, _| {
         let form = app.projects_ui.form.as_ref().unwrap();
         assert_eq!(form.error.as_ref().map(|e| e.field), Some(Field::Path));
@@ -120,7 +129,20 @@ fn projects_are_set_up_from_the_keys(cx: &mut TestAppContext) {
     });
 
     // a opens the new project form; the key prefix is upper case as typed.
-    cx.simulate_keystrokes("a D o c s tab d o c s enter");
+    cx.simulate_keystrokes("a");
+    // A click on a field focuses it; the form is drawn in the details, so p1 stays chosen.
+    view.update(cx, |app, cx| {
+        let form = app.projects_ui.form.as_mut().unwrap();
+        assert_eq!(form.kind, FormKind::NewProject);
+        form.focus_on(Field::Description);
+        app.projects_edit(Field::Name, cx);
+        assert_eq!(
+            app.projects_ui.form.as_ref().unwrap().focused(),
+            Field::Name
+        );
+        assert_eq!(app.projects_detail().map(|d| d.id).as_deref(), Some("p1"));
+    });
+    cx.simulate_keystrokes("D o c s tab d o c s enter");
     let Request::Setup(SetupCall::CreateProject(p)) = asked.try_recv().unwrap() else {
         panic!("not a create");
     };

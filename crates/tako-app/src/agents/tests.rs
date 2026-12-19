@@ -4,7 +4,7 @@ use futures::channel::mpsc::unbounded;
 use gpui::TestAppContext;
 use serde_json::json;
 
-use super::model::Field;
+use super::model::{Field, FormKind};
 use crate::app::TakoApp;
 use crate::connection::{Control, Request, SetupCall};
 use crate::shell::nav::Destination;
@@ -72,10 +72,22 @@ fn agents_are_made_and_changed_from_the_keys(cx: &mut TestAppContext) {
     };
     assert_eq!(p.fields["permissions_json"], json!({"may_approve": true}));
 
-    // n opens the form; a nameless agent is refused before takod is asked.
+    // Edit opens the details view with its fields as inputs; Escape closes it, asking nothing.
+    cx.simulate_keystrokes("1 e");
+    view.read_with(cx, |app, _| {
+        let form = app.agents_ui.form.as_ref().unwrap();
+        assert_eq!(form.kind, FormKind::Edit { id: "a1".into() });
+        assert!(app.agents_ui.selected.is_some());
+    });
+    cx.simulate_keystrokes("escape");
+    view.read_with(cx, |app, _| assert!(app.agents_ui.form.is_none()));
+    assert!(asked.try_recv().is_err());
+
+    // n opens the form in the details view; a nameless agent is refused before takod is asked.
     cx.simulate_keystrokes("n enter");
     view.read_with(cx, |app, _| {
         let form = app.agents_ui.form.as_ref().unwrap();
+        assert_eq!(form.kind, FormKind::New);
         assert_eq!(form.error.as_ref().map(|e| e.field), Some(Field::Name));
     });
     assert!(asked.try_recv().is_err());

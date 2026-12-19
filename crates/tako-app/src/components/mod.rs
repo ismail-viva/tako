@@ -15,7 +15,6 @@ pub(crate) mod list_row;
 pub(crate) mod look;
 pub(crate) mod menu;
 pub(crate) mod segmented;
-pub(crate) mod sheet;
 pub(crate) mod split;
 pub(crate) mod toast;
 pub(crate) mod toggle;

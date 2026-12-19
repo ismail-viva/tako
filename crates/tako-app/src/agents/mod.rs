@@ -30,13 +30,11 @@ use crate::components::button::{Button, ButtonKind};
 use crate::components::feedback::StateView;
 use crate::components::icon::{Icon, path};
 use crate::components::segmented::Segmented;
-use crate::components::sheet::Sheet;
 use crate::components::toggle::Toggle;
 use crate::components::{hsla, wash};
 use crate::connection::SetupCall;
 use crate::keys::plain_key;
 use crate::new_task::{chips, text_box};
-use crate::shell::actions::key;
 use crate::shell::nav::Destination;
 use crate::theme::{Theme, parse_color};
 
@@ -136,8 +134,59 @@ impl TakoApp {
         }
     }
 
-    /// Sends one column's change for the chosen agent.
+    /// Whether the open form has `f`: its input shows there.
+    fn form_has(&self, f: Field) -> bool {
+        self.agents_ui
+            .form
+            .as_ref()
+            .is_some_and(|x| x.fields.iter().any(|y| y.0 == f))
+    }
+
+    /// The open form's input for `f`, bound to the form; None when the form has no such field.
+    fn agents_input(&self, t: &Arc<Theme>, f: Field) -> Option<AnyElement> {
+        let form = self.agents_ui.form.as_ref().filter(|_| self.form_has(f))?;
+        let focus = self.agents_click(move |app, _| {
+            if let Some(form) = app.agents_ui.form.as_mut() {
+                form.focus_on(f);
+            }
+        });
+        Some(
+            div()
+                .id(SharedString::from(format!("agent-form-{}", f.label())))
+                .w_full()
+                .when(f.mono(), |d| d.font(t.fonts.mono.clone()))
+                .on_click(focus)
+                .child(text_box(
+                    t,
+                    form.get(f),
+                    f.placeholder(),
+                    form.focused() == f,
+                    f == Field::Rules,
+                ))
+                .into_any_element(),
+        )
+    }
+
+    /// A click that picks `value` for the open form's choice field `f`.
+    fn agents_form_pick(&self, f: Field, value: String) -> OnClick {
+        self.agents_click(move |app, _| {
+            if let Some(form) = app.agents_ui.form.as_mut() {
+                form.focus_on(f);
+                form.pick(f, &value);
+            }
+        })
+    }
+
+    /// Sends one column's change for the chosen agent; a new agent has none yet.
     fn agents_set(&mut self, key: &str, value: Value, cx: &mut Context<Self>) {
+        if self
+            .agents_ui
+            .form
+            .as_ref()
+            .is_some_and(|f| f.kind == FormKind::New)
+        {
+            return;
+        }
         if let Some(d) = self.agents_detail() {
             self.projects_send(model::update(&d.id, key, value), cx);
         }
@@ -397,13 +446,22 @@ impl TakoApp {
         let t = Arc::clone(&self.theme);
         let rows = self.roster_rows();
         let detail = self.agents_detail();
-        let nav = self.agents_nav(&t, &rows, detail.as_ref());
-        // An open form shows in place of the agent's details.
-        let form = self.agents_form_view(&t);
-        let main = match (form, &self.store.setup, &detail) {
-            (Some(form), _, _) => form,
-            (None, None, _) => StateView::loading(&t, "Reading agents…").into_any_element(),
-            (None, Some(_), None) => StateView::empty(
+        // A new agent shows the details view of a blank agent, its fields open.
+        let blank = self
+            .agents_ui
+            .form
+            .as_ref()
+            .filter(|f| f.kind == FormKind::New)
+            .map(Detail::blank);
+        let nav = self.agents_nav(
+            &t,
+            &rows,
+            blank.is_none().then_some(detail.as_ref()).flatten(),
+        );
+        let main = match (&self.store.setup, &blank, &detail) {
+            (None, _, _) => StateView::loading(&t, "Reading agents…").into_any_element(),
+            (Some(_), Some(b), _) => self.agents_main(&t, b),
+            (Some(_), None, None) => StateView::empty(
                 &t,
                 "No agents yet",
                 "Agents are the coding CLIs Tako runs, each with a role. Press n to add one.",
@@ -415,7 +473,7 @@ impl TakoApp {
                     .on_click(self.agents_click(|app, cx| app.agents_new(cx))),
             )
             .into_any_element(),
-            (None, Some(_), Some(d)) => self.agents_main(&t, d),
+            (Some(_), None, Some(d)) => self.agents_main(&t, d),
         };
         div()
             .relative()
@@ -477,7 +535,14 @@ impl TakoApp {
             let on = detail.is_some_and(|d| d.id == r.id);
             let off = r.status != "active";
             let id = r.id.clone();
-            let pick = self.agents_click(move |app, _| app.agents_ui.selected = Some(id.clone()));
+            let pick = self.agents_click(move |app, cx| {
+                if app.agents_ui.form.as_ref().is_some_and(|f| f.submitting) {
+                    return;
+                }
+                app.agents_ui.form = None;
+                app.agents_ui.selected = Some(id.clone());
+                cx.notify();
+            });
             let right = if off {
                 Some(pill(t, "Off", c.orange))
             } else if r.live > 0 {
@@ -618,6 +683,10 @@ impl TakoApp {
 
     fn agents_main(&self, t: &Arc<Theme>, d: &Detail) -> AnyElement {
         let c = &t.c;
+        let form = self.agents_ui.form.as_ref();
+        let new = form.is_some_and(|f| f.kind == FormKind::New);
+        // An open form shows the tab of the focused field.
+        let tab_now = form.map_or(self.agents_ui.tab, |f| field_tab(f.focused()));
         let off = d.status != "active";
         let header = div()
             .flex()
@@ -649,6 +718,9 @@ impl TakoApp {
                                     .text_size(px(21.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(hsla(c.fg))
+                                    .when(new && d.name.is_empty(), |e| {
+                                        e.text_color(hsla(c.fg3)).child("New agent")
+                                    })
                                     .child(d.name.clone()),
                             )
                             .child(pill(t, model::role_label(&d.role), c.fg2))
@@ -678,8 +750,35 @@ impl TakoApp {
                             .child(format!("@{} · rank {}", d.code_name, d.rank)),
                     ),
             )
-            .child(
-                div()
+            .child(match form {
+                Some(f) => div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(8.0))
+                    .child(
+                        Button::new(t, "agents-form-cancel", "Cancel")
+                            .kind(ButtonKind::Secondary)
+                            .shortcut("esc")
+                            .on_click(self.agents_click(|app, cx| app.agents_close(cx))),
+                    )
+                    .child(
+                        Button::new(
+                            t,
+                            "agents-form-save",
+                            if f.submitting {
+                                "Saving…"
+                            } else if new {
+                                "Create agent"
+                            } else {
+                                "Save"
+                            },
+                        )
+                        .kind(ButtonKind::Primary)
+                        .disabled(f.submitting)
+                        .shortcut("⏎")
+                        .on_click(self.agents_click(|app, cx| app.agents_submit(cx))),
+                    ),
+                None => div()
                     .flex()
                     .flex_row()
                     .gap(px(8.0))
@@ -698,7 +797,13 @@ impl TakoApp {
                                 json!(if off { "active" } else { "inactive" }),
                             )),
                     ),
-            );
+            });
+        let error = form.and_then(|f| f.error.as_ref()).map(|e| {
+            div()
+                .text_size(px(12.0))
+                .text_color(hsla(c.red))
+                .child(format!("{}: {}", e.field.label(), e.message))
+        });
         let weak = self.agents_ui.weak.clone();
         let tabs = div()
             .flex()
@@ -709,11 +814,18 @@ impl TakoApp {
                 t,
                 "agent-tabs",
                 &model::TABS,
-                self.agents_ui.tab,
+                tab_now,
                 move |i, _, cx| {
                     if let Some(this) = &weak {
                         let _gone = this.update(cx, |app, cx| {
                             app.agents_ui.tab = i;
+                            // With a form open, the tab shows the focused field: focus one here.
+                            if let Some(form) = app.agents_ui.form.as_mut()
+                                && let Some(f) =
+                                    form.fields.iter().map(|f| f.0).find(|f| field_tab(*f) == i)
+                            {
+                                form.focus_on(f);
+                            }
                             cx.notify();
                         });
                     }
@@ -738,7 +850,8 @@ impl TakoApp {
                 )))
                 .child(Kbd::new(t, "d"))
         });
-        let body = match self.agents_ui.tab {
+        let body = match tab_now {
+            3 | 4 if new => after_saved(t),
             1 => self.agents_model_tab(t, d),
             2 => self.agents_rules_tab(t, d),
             3 => self.agents_perms_tab(t, d),
@@ -759,6 +872,7 @@ impl TakoApp {
                     .pt(px(22.0))
                     .pb(px(30.0))
                     .child(header)
+                    .children(error)
                     .children(banner)
                     .child(tabs)
                     .child(body)
@@ -781,7 +895,12 @@ impl TakoApp {
 
     fn agents_profile_tab(&self, t: &Arc<Theme>, d: &Detail) -> AnyElement {
         let c = &t.c;
-        let field = |label: &'static str, value: &str, ix: &'static str| {
+        let new = self
+            .agents_ui
+            .form
+            .as_ref()
+            .is_some_and(|f| f.kind == FormKind::New);
+        let field = |label: &'static str, value: &str, ix: &'static str, f: Field| {
             div()
                 .flex()
                 .flex_col()
@@ -794,8 +913,9 @@ impl TakoApp {
                         .text_color(hsla(c.fg2))
                         .child(label),
                 )
-                .child(
-                    div()
+                .child(match self.agents_input(t, f) {
+                    Some(input) => input,
+                    None => div()
                         .id(ix)
                         .px(px(10.0))
                         .py(px(6.0))
@@ -810,8 +930,9 @@ impl TakoApp {
                             "None · press e".to_owned()
                         } else {
                             value.to_owned()
-                        }),
-                )
+                        })
+                        .into_any_element(),
+                })
         };
         let mut roles = div().flex().flex_row().flex_wrap().gap(px(6.0));
         for (i, (code, label)) in model::ROLES.iter().enumerate() {
@@ -835,7 +956,11 @@ impl TakoApp {
                     })
                     .when(!on, |e| e.hover(|s| s.bg(hsla(c.hover))))
                     .cursor_pointer()
-                    .on_click(self.agents_set_click("role", json!(code)))
+                    .on_click(if self.form_has(Field::Role) {
+                        self.agents_form_pick(Field::Role, (*code).to_owned())
+                    } else {
+                        self.agents_set_click("role", json!(code))
+                    })
                     .child(
                         Avatar::new(&d.character, model::outfit(code), &d.color)
                             .size(56.0)
@@ -882,8 +1007,13 @@ impl TakoApp {
                     .flex()
                     .flex_row()
                     .gap(px(14.0))
-                    .child(field("Name", &d.name, "agent-name"))
-                    .child(field("Title", &d.title, "agent-title")),
+                    .child(field("Name", &d.name, "agent-name", Field::Name))
+                    .when(new, |e| {
+                        e.child(field("Code name", "", "agent-code", Field::CodeName))
+                    })
+                    .when(!new, |e| {
+                        e.child(field("Title", &d.title, "agent-title", Field::Title))
+                    }),
             )
             .child(ctitle(
                 t,
@@ -893,14 +1023,16 @@ impl TakoApp {
                 "r",
             ))
             .child(roles)
-            .child(ctitle(
-                t,
-                path::GOAL,
-                "Colour",
-                "the ring and outfit accents",
-                "c",
-            ))
-            .child(swatches)
+            .when(!new, |e| {
+                e.child(ctitle(
+                    t,
+                    path::GOAL,
+                    "Colour",
+                    "the ring and outfit accents",
+                    "c",
+                ))
+                .child(swatches)
+            })
             .child(
                 div()
                     .text_size(px(t.sizes.small))
@@ -921,6 +1053,7 @@ impl TakoApp {
             .as_deref()
             .map(|s| s.cli_adapters.clone())
             .unwrap_or_default();
+        let from_form = self.form_has(Field::Cli);
         let cli_chips = chips(
             t,
             clis.iter().map(|a| {
@@ -930,6 +1063,14 @@ impl TakoApp {
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_owned();
+                if from_form {
+                    return (
+                        SharedString::from(code.clone()),
+                        d.cli == code,
+                        false,
+                        self.agents_form_pick(Field::Cli, code),
+                    );
+                }
                 let on = id == d.cli_id;
                 (
                     SharedString::from(code),
@@ -1009,7 +1150,9 @@ impl TakoApp {
                 "Model",
                 "Any name the CLI accepts; e to change it",
                 "e",
-                mono_value(&d.model, "CLI default"),
+                self.agents_input(t, Field::Model)
+                    .map(|i| div().w(px(320.0)).child(i).into_any_element())
+                    .unwrap_or_else(|| mono_value(&d.model, "CLI default")),
                 false,
             ))
             .child(srow(
@@ -1049,7 +1192,9 @@ impl TakoApp {
                 "Extra arguments",
                 "Added to the launch command",
                 "e",
-                mono_value(&d.extra_args, "none"),
+                self.agents_input(t, Field::Args)
+                    .map(|i| div().w(px(320.0)).child(i).into_any_element())
+                    .unwrap_or_else(|| mono_value(&d.extra_args, "none")),
                 true,
             ));
         div()
@@ -1082,7 +1227,8 @@ impl TakoApp {
 
     fn agents_rules_tab(&self, t: &Arc<Theme>, d: &Detail) -> AnyElement {
         let c = &t.c;
-        let rules = div()
+        let rules = self.agents_input(t, Field::Rules);
+        let rules_view = div()
             .id("agent-rules")
             .min_h(px(150.0))
             .px(px(12.0))
@@ -1107,7 +1253,9 @@ impl TakoApp {
                         .map(|l| div().min_h(px(20.0)).child(l.to_owned())),
                 )
             });
-        let caps = if d.capabilities.is_empty() {
+        let caps = if let Some(input) = self.agents_input(t, Field::Capabilities) {
+            input
+        } else if d.capabilities.is_empty() {
             div()
                 .text_color(hsla(c.fg3))
                 .child("None yet · press e to add some")
@@ -1147,7 +1295,10 @@ impl TakoApp {
                 "Markdown · sent at launch",
                 "e",
             ))
-            .child(rules)
+            .child(match rules {
+                Some(input) => input,
+                None => rules_view.into_any_element(),
+            })
             .child(ctitle(
                 t,
                 path::LIST,
@@ -1343,128 +1494,24 @@ impl TakoApp {
             .child(list(&done, "No finished sessions yet."))
             .into_any_element()
     }
+}
 
-    fn agents_form_view(&self, t: &Arc<Theme>) -> Option<AnyElement> {
-        let form = self.agents_ui.form.as_ref()?;
-        let c = &t.c;
-        let focus = form.focused();
-        let mut grid = div().flex().flex_col().gap(px(10.0)).py(px(4.0));
-        for (field, value) in &form.fields {
-            let f = *field;
-            let focus_it = self.agents_click(move |app, _| {
-                if let Some(form) = app.agents_ui.form.as_mut() {
-                    form.focus_on(f);
-                }
-            });
-            let control = if f.choice() {
-                let options = form.options(f);
-                chips(
-                    t,
-                    options.into_iter().map(|o| {
-                        let label = if f == Field::Role {
-                            model::role_label(&o).to_owned()
-                        } else {
-                            o.clone()
-                        };
-                        let on = *value == o;
-                        let pick = self.agents_click(move |app, _| {
-                            if let Some(form) = app.agents_ui.form.as_mut() {
-                                form.focus_on(f);
-                                form.pick(f, &o);
-                            }
-                        });
-                        (SharedString::from(label), on, focus == f && on, pick)
-                    }),
-                )
-            } else {
-                text_box(t, value, f.placeholder(), focus == f, f == Field::Rules)
-            };
-            grid = grid.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .child(
-                        div()
-                            .w(px(96.0))
-                            .flex_none()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(hsla(if focus == f { c.accent_fg } else { c.fg2 }))
-                            .child(f.label()),
-                    )
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("agent-form-{}", f.label())))
-                            .flex_1()
-                            .min_w_0()
-                            .when(f.mono(), |d| d.font(t.fonts.mono.clone()))
-                            .on_click(focus_it)
-                            .child(control),
-                    ),
-            );
-        }
-        let error = form.error.as_ref().map(|e| {
-            div()
-                .text_size(px(12.0))
-                .text_color(hsla(c.red))
-                .child(format!("{}: {}", e.field.label(), e.message))
-        });
-        let (hint, save, foot) = match form.kind {
-            FormKind::New => (
-                "Agents are global: every project can use them. The code name shows in session \
-                 handles, like nova@SHOP-12.be, and never changes.",
-                "Create agent",
-                "Tab moves between fields · ← → pick a role or CLI",
-            ),
-            FormKind::Edit { .. } => (
-                "The code name never changes. Skills are what the planner matches work against.",
-                "Save",
-                "Tab moves between fields",
-            ),
-            FormKind::Rules { .. } => (
-                "Markdown the agent gets at launch, after the work mode's instructions.",
-                "Save",
-                "Shift ⏎ starts a new line",
-            ),
-        };
-        let cancel_button = self.agents_click(|app, cx| app.agents_close(cx));
-        let submit = self.agents_click(|app, cx| app.agents_submit(cx));
-        let sheet = Sheet::new(t, form.title())
-            .width(600.0)
-            .child(
-                div()
-                    .text_size(px(12.0))
-                    .text_color(hsla(c.fg2))
-                    .child(hint),
-            )
-            .child(grid)
-            .children(error)
-            .footer(
-                div()
-                    .flex_1()
-                    .text_size(px(12.0))
-                    .text_color(hsla(c.fg3))
-                    .child(foot),
-            )
-            .footer(
-                Button::new(t, "agents-form-cancel", "Cancel")
-                    .kind(ButtonKind::Secondary)
-                    .shortcut("esc")
-                    .on_click(move |e, w, cx| cancel_button(e, w, cx)),
-            )
-            .footer(
-                Button::new(
-                    t,
-                    "agents-form-save",
-                    if form.submitting { "Saving…" } else { save },
-                )
-                .kind(ButtonKind::Primary)
-                .disabled(form.submitting)
-                .shortcut(key("⏎", "⏎"))
-                .on_click(move |e, w, cx| submit(e, w, cx)),
-            );
-        Some(sheet.into_any_element())
+/// The tab a form field sits on.
+fn field_tab(f: Field) -> usize {
+    match f {
+        Field::Name | Field::CodeName | Field::Title | Field::Role => 0,
+        Field::Cli | Field::Model | Field::Args => 1,
+        Field::Capabilities | Field::Rules => 2,
     }
+}
+
+/// What sessions, tasks and permissions show before the agent is saved.
+fn after_saved(t: &Arc<Theme>) -> AnyElement {
+    div()
+        .text_size(px(t.sizes.small))
+        .text_color(hsla(t.c.fg3))
+        .child("Available after the agent is saved.")
+        .into_any_element()
 }
 
 /// The permissions after flipping switch `at` (flags, then tools).

@@ -330,6 +330,34 @@ pub(crate) fn detail(setup: &Setup, id: &str) -> Option<Detail> {
 }
 
 impl Detail {
+    /// What the details view shows for an agent that isn't saved yet: the New form's choices.
+    pub(crate) fn blank(form: &Form) -> Self {
+        let name = form.get(Field::Name).trim().to_owned();
+        let code = code_from(&name);
+        Self {
+            id: String::new(),
+            character: character("", &code),
+            color: color("", &code),
+            code_name: code,
+            name,
+            title: String::new(),
+            role: form.get(Field::Role).to_owned(),
+            status: "active".into(),
+            rank: 2,
+            reports_to: None,
+            capabilities: Vec::new(),
+            instructions: String::new(),
+            permissions: Map::new(),
+            cli_id: String::new(),
+            cli: form.get(Field::Cli).to_owned(),
+            launch: String::new(),
+            model: String::new(),
+            extra_args: String::new(),
+            worktree: "shared".into(),
+            max_sessions: 2,
+        }
+    }
+
     /// The launch command as the CLI gets it, with the model and the extra arguments.
     pub(crate) fn launch_line(&self) -> String {
         let mut line = if self.launch.is_empty() {
@@ -653,15 +681,6 @@ impl Form {
     fn set(&mut self, field: Field, value: &str) {
         if let Some(f) = self.fields.iter_mut().find(|f| f.0 == field) {
             value.clone_into(&mut f.1);
-        }
-    }
-
-    /// The sheet's title.
-    pub(crate) fn title(&self) -> String {
-        match &self.kind {
-            FormKind::New => "New agent".into(),
-            FormKind::Edit { .. } => "Edit agent".into(),
-            FormKind::Rules { name, .. } => format!("Rules for {name}"),
         }
     }
 

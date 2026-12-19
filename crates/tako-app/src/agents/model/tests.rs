@@ -224,7 +224,6 @@ fn the_edit_and_rules_forms_send_updates() {
     assert_eq!(cleared.validate(&[]).unwrap_err().field, Field::Name);
 
     let mut r = Form::rules(&d);
-    assert_eq!(r.title(), "Rules for Nova");
     r.type_text("- Write tests first\n");
     let SetupCall::UpdateAgent(p) = r.validate(&[]).unwrap() else {
         panic!("not an update");

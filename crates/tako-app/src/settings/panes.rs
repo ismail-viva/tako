@@ -309,7 +309,7 @@ impl TakoApp {
                 pick,
             ));
         }
-        let mut detail = setcard(t);
+        let mut detail = setcard(t).children(self.settings_id_rows(t));
         for (i, f) in ADAPTER_FIELDS.iter().enumerate() {
             let value = a.get(*f);
             let help = match f {
@@ -329,11 +329,13 @@ impl TakoApp {
                 f.label(),
                 help,
                 "",
-                code_value(t, value),
+                self.settings_cell(t, *f, code_value(t, value)),
                 i + 1 == ADAPTER_FIELDS.len(),
             ));
         }
         let builtin = BUILTIN_CLIS.contains(&a.code.as_str());
+        let (name, code) = self.settings_head(&a.name, &a.code);
+        let fresh = self.settings_fresh();
         let head = div()
             .flex()
             .flex_row()
@@ -344,10 +346,10 @@ impl TakoApp {
                     .text_size(px(16.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(hsla(c.fg))
-                    .child(a.name.clone()),
+                    .child(name),
             )
-            .child(mono_pill(t, &a.code))
-            .when(builtin, |d| d.child(pill(t, "Built-in", c.blue)));
+            .child(mono_pill(t, &code))
+            .when(builtin && !fresh, |d| d.child(pill(t, "Built-in", c.blue)));
         let test = self.settings_click(|app, cx| app.settings_test_adapter(cx));
         let test_button = Button::new(t, "settings-test", "Test launch")
             .kind(ButtonKind::Secondary)
@@ -368,6 +370,7 @@ impl TakoApp {
                     .min_w_0()
                     .gap(px(10.0))
                     .child(head)
+                    .children(self.settings_hint(t))
                     .child(detail)
                     .child(
                         div()
@@ -378,7 +381,9 @@ impl TakoApp {
                                  without a shell.",
                             ),
                     )
-                    .child(self.settings_buttons(t, builtin, Some(test_button))),
+                    .child(self.settings_footer(t, || {
+                        self.settings_buttons(t, builtin, Some(test_button))
+                    })),
             )
             .into_any_element()
     }

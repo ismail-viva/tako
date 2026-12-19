@@ -112,6 +112,17 @@ fn settings_round_trip_from_the_keys(cx: &mut TestAppContext) {
 
     // Work modes: e opens the form; ⏎ sends work_mode.update with takod's columns.
     cx.simulate_keystrokes("3 e");
+    // The form opens inside the pane: the section stays, and its form pane is drawn.
+    let in_pane = |view: &gpui::Entity<TakoApp>, cx: &mut gpui::VisualTestContext| {
+        view.update(cx, |app, _| {
+            assert_eq!(app.settings_ui.section, model::MODES);
+            assert!(app.pane_form().is_some());
+        });
+    };
+    in_pane(&view, cx);
+    cx.simulate_keystrokes("escape n");
+    in_pane(&view, cx);
+    cx.simulate_keystrokes("escape e");
     view.update(cx, |app, _| assert!(app.settings_ui.form.is_some()));
     cx.simulate_keystrokes("tab tab tab tab space enter");
     let SetupCall::UpdateWorkMode(p) = next_call(&mut asked) else {

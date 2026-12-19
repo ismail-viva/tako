@@ -30,7 +30,6 @@ use crate::components::feedback::StateView;
 use crate::components::hsla;
 use crate::components::icon::{Glyph, Icon, path};
 use crate::components::segmented::Segmented;
-use crate::components::sheet::Sheet;
 use crate::components::toggle::Toggle;
 use crate::connection::Request;
 use crate::keys::plain_key;
@@ -670,8 +669,7 @@ impl TakoApp {
                         .child(section.desc),
                 ),
         );
-        // An open form shows in place of the section.
-        let main = self.settings_form_view(&t).unwrap_or_else(|| {
+        let main = {
             div()
                 .id("settings-main")
                 .size_full()
@@ -689,7 +687,7 @@ impl TakoApp {
                         .child(body),
                 )
                 .into_any_element()
-        });
+        };
         div()
             .relative()
             .size_full()
@@ -1140,13 +1138,15 @@ impl TakoApp {
             "never" => "Never",
             _ => "Follow the project",
         };
+        let cell = |f, e| self.settings_cell(t, f, e);
         let detail = setcard(t)
+            .children(self.settings_id_rows(t))
             .child(srow(
                 t,
                 "Description",
                 "When to use it",
                 "",
-                plain(&m.description),
+                cell(model::Field::Description, plain(&m.description)),
                 false,
             ))
             .child(srow(
@@ -1154,7 +1154,7 @@ impl TakoApp {
                 "Work items",
                 "The order agents work in",
                 "",
-                word_chips(&m.order),
+                cell(model::Field::Order, word_chips(&m.order)),
                 false,
             ))
             .child(srow(
@@ -1162,7 +1162,7 @@ impl TakoApp {
                 "Plan approval",
                 "Before agents start",
                 "",
-                plain(approval),
+                cell(model::Field::Approval, plain(approval)),
                 false,
             ))
             .child(srow(
@@ -1170,7 +1170,7 @@ impl TakoApp {
                 "Required checks",
                 "Before you approve",
                 "",
-                word_chips(&m.checks),
+                cell(model::Field::Checks, word_chips(&m.checks)),
                 false,
             ))
             .child(srow(
@@ -1178,11 +1178,14 @@ impl TakoApp {
                 "Code changes",
                 "Whether agents may edit files",
                 "",
-                plain(if m.code_changes {
-                    "Allowed"
-                } else {
-                    "Not allowed"
-                }),
+                cell(
+                    model::Field::CodeChanges,
+                    plain(if m.code_changes {
+                        "Allowed"
+                    } else {
+                        "Not allowed"
+                    }),
+                ),
                 true,
             ));
         let texts = div()
@@ -1195,9 +1198,11 @@ impl TakoApp {
                 "template variables work here",
                 "",
             ))
-            .child(block(&m.instructions))
+            .child(cell(model::Field::Instructions, block(&m.instructions)))
             .child(section_title(t, "Definition of done", "", ""))
-            .child(block(&m.done));
+            .child(cell(model::Field::Done, block(&m.done)));
+        let (name, code) = self.settings_head(&m.name, &m.code);
+        let fresh = self.settings_fresh();
         let head = div()
             .flex()
             .flex_row()
@@ -1208,11 +1213,15 @@ impl TakoApp {
                     .text_size(px(16.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(hsla(c.fg))
-                    .child(m.name.clone()),
+                    .child(name),
             )
-            .child(mono_pill(t, &m.code))
-            .when(m.builtin, |d| d.child(pill(t, "Built-in", c.blue)))
-            .when_some(m.project.clone(), |d, p| d.child(pill(t, &p, c.violet)));
+            .child(mono_pill(t, &code))
+            .when(m.builtin && !fresh, |d| {
+                d.child(pill(t, "Built-in", c.blue))
+            })
+            .when_some(m.project.clone().filter(|_| !fresh), |d, p| {
+                d.child(pill(t, &p, c.violet))
+            });
         div()
             .flex()
             .flex_row()
@@ -1227,9 +1236,12 @@ impl TakoApp {
                     .min_w_0()
                     .gap(px(10.0))
                     .child(head)
+                    .children(self.settings_hint(t))
                     .child(detail)
                     .child(texts)
-                    .child(self.settings_buttons(t, m.builtin && m.project.is_none(), None)),
+                    .child(self.settings_footer(t, || {
+                        self.settings_buttons(t, m.builtin && m.project.is_none(), None)
+                    })),
             )
             .into_any_element()
     }
@@ -1237,6 +1249,7 @@ impl TakoApp {
     fn settings_templates_view(&self, t: &Arc<Theme>) -> AnyElement {
         let c = &t.c;
         let all = self.settings_templates();
+        let fresh = self.settings_fresh();
         let Some(tpl) = self.chosen_template() else {
             return StateView::empty(t, "No templates", "Press n to add one.").into_any_element();
         };
@@ -1277,16 +1290,21 @@ impl TakoApp {
             "Active for this kind",
             &format!("Sets template.{} for every agent", tpl.kind),
             "a",
-            Toggle::new(t, "settings-active", tpl.active)
-                .disabled(tpl.active)
-                .on_toggle(move |_, w, cx| {
-                    if weak.is_some() {
-                        activate(&gpui::ClickEvent::default(), w, cx);
-                    }
-                })
-                .into_any_element(),
+            if fresh {
+                div().text_color(hsla(c.fg3)).child("—").into_any_element()
+            } else {
+                Toggle::new(t, "settings-active", tpl.active)
+                    .disabled(tpl.active)
+                    .on_toggle(move |_, w, cx| {
+                        if weak.is_some() {
+                            activate(&gpui::ClickEvent::default(), w, cx);
+                        }
+                    })
+                    .into_any_element()
+            },
             true,
         );
+        let (name, _) = self.settings_head(&tpl.name, "");
         let head = div()
             .flex()
             .flex_row()
@@ -1297,10 +1315,12 @@ impl TakoApp {
                     .text_size(px(16.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(hsla(c.fg))
-                    .child(tpl.name.clone()),
+                    .child(name),
             )
             .child(mono_pill(t, &model::kind_label(&tpl.kind)))
-            .when(tpl.builtin, |d| d.child(pill(t, "Built-in", c.blue)));
+            .when(tpl.builtin && !fresh, |d| {
+                d.child(pill(t, "Built-in", c.blue))
+            });
         div()
             .flex()
             .flex_row()
@@ -1315,11 +1335,16 @@ impl TakoApp {
                     .min_w_0()
                     .gap(px(10.0))
                     .child(head)
-                    .child(setcard(t).child(active_row))
+                    .children(self.settings_hint(t))
+                    .child(
+                        setcard(t)
+                            .children(self.settings_id_rows(t))
+                            .child(active_row),
+                    )
                     .child(section_title(t, "Body", "", ""))
-                    .child(code_block(t, &tpl.body))
+                    .child(self.settings_cell(t, model::Field::Body, code_block(t, &tpl.body)))
                     .child(self.preview_view(t))
-                    .child(self.settings_buttons(t, tpl.builtin, None)),
+                    .child(self.settings_footer(t, || self.settings_buttons(t, tpl.builtin, None))),
             )
             .into_any_element()
     }
@@ -1415,89 +1440,78 @@ impl TakoApp {
         });
     }
 
-    fn settings_form_view(&self, t: &Arc<Theme>) -> Option<AnyElement> {
+    /// The open form, when it belongs to the section on show.
+    pub(super) fn pane_form(&self) -> Option<&Form> {
         let form = self.settings_ui.form.as_ref()?;
-        let c = &t.c;
-        let focus = form.focused();
-        let is_template = form.body().is_some();
-        let mut grid = div().flex().flex_col().gap(px(10.0)).py(px(4.0));
-        for (field, value) in &form.fields {
-            let f = *field;
-            let focus_it = self.settings_click(move |app, _| {
-                if let Some(form) = app.settings_ui.form.as_mut() {
-                    form.focus_on(f);
-                }
-            });
-            let control = if f.choice() {
-                chips(
-                    t,
-                    f.options().iter().map(|o| {
-                        let on = value == o;
-                        let pick = self.settings_click(move |app, _| {
-                            if let Some(form) = app.settings_ui.form.as_mut() {
-                                form.focus_on(f);
-                                form.pick(f, o);
-                            }
-                        });
-                        (SharedString::from(*o), on, focus == f && on, pick)
-                    }),
-                )
-            } else {
-                text_box(t, value, f.placeholder(), focus == f, f.multiline())
-            };
-            grid = grid.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_start()
-                    .child(
-                        div()
-                            .w(px(if is_template { 56.0 } else { 104.0 }))
-                            .pt(px(5.0))
-                            .flex_none()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(hsla(if focus == f { c.accent_fg } else { c.fg2 }))
-                            .child(f.label()),
-                    )
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("settings-form-{}", f.label())))
-                            .flex_1()
-                            .min_w_0()
-                            .when(f.mono(), |d| d.font(t.fonts.mono.clone()))
-                            .on_click(focus_it)
-                            .child(control),
-                    )
-                    .when(
-                        matches!(f, model::Field::Launch | model::Field::Locator),
-                        |d| {
-                            let browse =
-                                self.settings_click(move |app, cx| app.settings_browse(f, cx));
-                            d.child(
-                                div().ml(px(8.0)).flex_none().child(
-                                    Button::new(
-                                        t,
-                                        SharedString::from(format!(
-                                            "settings-browse-{}",
-                                            f.label()
-                                        )),
-                                        "Browse…",
-                                    )
-                                    .kind(ButtonKind::Secondary)
-                                    .on_click(move |e, w, cx| browse(e, w, cx)),
-                                ),
-                            )
-                        },
-                    ),
-            );
+        let at = match form.kind {
+            FormKind::NewMode | FormKind::EditMode { .. } => model::MODES,
+            FormKind::NewTemplate { .. } | FormKind::EditTemplate { .. } => model::TEMPLATES,
+            FormKind::NewAdapter | FormKind::EditAdapter { .. } => model::CLIS,
+        };
+        (at == self.settings_ui.section).then_some(form)
+    }
+
+    /// Whether the open form makes a new item.
+    pub(super) fn settings_fresh(&self) -> bool {
+        self.pane_form().is_some_and(|f| {
+            matches!(
+                f.kind,
+                FormKind::NewMode | FormKind::NewTemplate { .. } | FormKind::NewAdapter
+            )
+        })
+    }
+
+    /// The head's name and code: the typed ones while a form is open.
+    pub(super) fn settings_head(&self, name: &str, code: &str) -> (String, String) {
+        let Some(f) = self.pane_form() else {
+            return (name.to_owned(), code.to_owned());
+        };
+        let typed = f.get(model::Field::Name);
+        let fresh = self.settings_fresh();
+        let shown = match (typed.is_empty(), fresh) {
+            (false, _) => typed.to_owned(),
+            (true, true) => f.title().to_owned(),
+            (true, false) => name.to_owned(),
+        };
+        let code = if fresh {
+            f.get(model::Field::Code)
+        } else {
+            code
+        };
+        (shown, code.to_owned())
+    }
+
+    /// Name and code rows for the details card while a form is open.
+    pub(super) fn settings_id_rows(&self, t: &Arc<Theme>) -> Vec<AnyElement> {
+        let mut rows = vec![];
+        let Some(form) = self.pane_form() else {
+            return rows;
+        };
+        let blank = || div().into_any_element();
+        rows.push(srow(
+            t,
+            "Name",
+            "Shown in lists",
+            "",
+            self.settings_cell(t, model::Field::Name, blank()),
+            false,
+        ));
+        if form.fields.iter().any(|(x, _)| *x == model::Field::Code) {
+            rows.push(srow(
+                t,
+                "Code",
+                "Never changes",
+                "",
+                self.settings_cell(t, model::Field::Code, blank()),
+                false,
+            ));
         }
-        let error = form.error.as_ref().map(|e| {
-            div()
-                .text_size(px(12.0))
-                .text_color(hsla(c.red))
-                .child(format!("{}: {}", e.field.label(), e.message))
-        });
-        let hint = match &form.kind {
+        rows
+    }
+
+    /// The hint line under the head while a form is open.
+    pub(super) fn settings_hint(&self, t: &Arc<Theme>) -> Option<AnyElement> {
+        let hint = match &self.pane_form()?.kind {
             FormKind::NewMode => {
                 "A new global work mode. The code is what tasks and projects use, and never changes."
             }
@@ -1514,76 +1528,140 @@ impl TakoApp {
                  expressions read from the terminal. Empty fields are left out."
             }
         };
-        let cancel_button = self.settings_click(|app, cx| app.settings_close(cx));
-        let submit = self.settings_click(|app, cx| app.settings_submit(cx));
-        let save = match form.kind {
-            FormKind::NewMode | FormKind::NewTemplate { .. } => "Create",
-            _ => "Save",
-        };
-        // A template form puts the preview beside the body, each scrolling on its own.
-        let fields = if is_template {
+        Some(
             div()
-                .flex()
-                .flex_row()
-                .items_start()
-                .gap(px(18.0))
-                .child(
-                    div()
-                        .id("settings-form-fields")
-                        .flex_1()
-                        .min_w_0()
-                        .max_h(px(520.0))
-                        .overflow_y_scroll()
-                        .child(grid),
-                )
-                .child(
-                    div()
-                        .id("settings-form-preview")
-                        .w(px(380.0))
-                        .flex_none()
-                        .max_h(px(520.0))
-                        .overflow_y_scroll()
-                        .child(self.preview_view(t)),
-                )
-                .into_any_element()
-        } else {
-            grid.into_any_element()
+                .text_size(px(12.0))
+                .text_color(hsla(t.c.fg2))
+                .child(hint)
+                .into_any_element(),
+        )
+    }
+
+    /// The value cell of `f`: the form's input when a form with that field is open, else `plain`.
+    pub(super) fn settings_cell(
+        &self,
+        t: &Arc<Theme>,
+        f: model::Field,
+        plain: AnyElement,
+    ) -> AnyElement {
+        let Some(form) = self.pane_form() else {
+            return plain;
         };
-        let sheet = Sheet::new(t, form.title())
-            .width(if is_template { 1000.0 } else { 640.0 })
-            .child(
-                div()
-                    .text_size(px(12.0))
-                    .text_color(hsla(c.fg2))
-                    .child(hint),
+        let Some((_, value)) = form.fields.iter().find(|(x, _)| *x == f) else {
+            return plain;
+        };
+        let focus = form.focused();
+        let focus_it = self.settings_click(move |app, _| {
+            if let Some(form) = app.settings_ui.form.as_mut() {
+                form.focus_on(f);
+            }
+        });
+        let control = if f.choice() {
+            chips(
+                t,
+                f.options().iter().map(|o| {
+                    let on = value == o;
+                    let pick = self.settings_click(move |app, _| {
+                        if let Some(form) = app.settings_ui.form.as_mut() {
+                            form.focus_on(f);
+                            form.pick(f, o);
+                        }
+                    });
+                    (SharedString::from(*o), on, focus == f && on, pick)
+                }),
             )
-            .child(fields)
-            .children(error)
-            .footer(
-                div()
-                    .flex_1()
-                    .text_size(px(12.0))
-                    .text_color(hsla(c.fg3))
-                    .child("Tab moves between fields · ⇧⏎ new line"),
-            )
-            .footer(
-                Button::new(t, "settings-form-cancel", "Cancel")
-                    .kind(ButtonKind::Secondary)
-                    .shortcut("esc")
-                    .on_click(move |e, w, cx| cancel_button(e, w, cx)),
-            )
-            .footer(
+        } else {
+            text_box(t, value, f.placeholder(), focus == f, f.multiline())
+        };
+        let input = div()
+            .id(SharedString::from(format!("settings-form-{}", f.label())))
+            .flex_1()
+            .min_w_0()
+            .when(f.mono(), |d| d.font(t.fonts.mono.clone()))
+            .on_click(focus_it)
+            .child(control);
+        let browse = matches!(f, model::Field::Launch | model::Field::Locator).then(|| {
+            let browse = self.settings_click(move |app, cx| app.settings_browse(f, cx));
+            div().ml(px(8.0)).flex_none().child(
                 Button::new(
                     t,
-                    "settings-form-save",
-                    if form.submitting { "Saving…" } else { save },
+                    SharedString::from(format!("settings-browse-{}", f.label())),
+                    "Browse…",
                 )
-                .kind(ButtonKind::Primary)
-                .disabled(form.submitting)
-                .shortcut(key("⏎", "⏎"))
-                .on_click(move |e, w, cx| submit(e, w, cx)),
-            );
-        Some(sheet.into_any_element())
+                .kind(ButtonKind::Secondary)
+                .on_click(move |e, w, cx| browse(e, w, cx)),
+            )
+        });
+        div()
+            .flex()
+            .flex_row()
+            .items_start()
+            .w_full()
+            .child(input)
+            .children(browse)
+            .into_any_element()
+    }
+
+    /// Where the item's buttons go: Save / Cancel and the error while a form is open.
+    pub(super) fn settings_footer(
+        &self,
+        t: &Arc<Theme>,
+        buttons: impl FnOnce() -> AnyElement,
+    ) -> AnyElement {
+        let Some(form) = self.pane_form() else {
+            return buttons();
+        };
+        let c = &t.c;
+        let error = form.error.as_ref().map(|e| {
+            div()
+                .text_size(px(12.0))
+                .text_color(hsla(c.red))
+                .child(format!("{}: {}", e.field.label(), e.message))
+        });
+        let cancel = self.settings_click(|app, cx| app.settings_close(cx));
+        let submit = self.settings_click(|app, cx| app.settings_submit(cx));
+        let save = if self.settings_fresh() {
+            "Create"
+        } else {
+            "Save"
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .children(error)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(12.0))
+                            .text_color(hsla(c.fg3))
+                            .child("Tab moves between fields · ⇧⏎ new line"),
+                    )
+                    .child(
+                        Button::new(t, "settings-form-cancel", "Cancel")
+                            .kind(ButtonKind::Secondary)
+                            .shortcut("esc")
+                            .on_click(move |e, w, cx| cancel(e, w, cx)),
+                    )
+                    .child(
+                        Button::new(
+                            t,
+                            "settings-form-save",
+                            if form.submitting { "Saving…" } else { save },
+                        )
+                        .kind(ButtonKind::Primary)
+                        .disabled(form.submitting)
+                        .shortcut(key("⏎", "⏎"))
+                        .on_click(move |e, w, cx| submit(e, w, cx)),
+                    ),
+            )
+            .into_any_element()
     }
 }
 

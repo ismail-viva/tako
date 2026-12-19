@@ -19,7 +19,6 @@ use crate::components::input::{InputKind, TextInput};
 use crate::components::list_row::ListRow;
 use crate::components::menu::{Menu, MenuItem};
 use crate::components::segmented::Segmented;
-use crate::components::sheet::Sheet;
 use crate::components::split::{Axis, SplitPane};
 use crate::components::toast::{Toast, ToastKind};
 use crate::components::toggle::Toggle;
@@ -378,31 +377,6 @@ impl Gallery {
                     .action(Button::new(t, "retry", "Try again").kind(ButtonKind::Primary)),
             ));
 
-        let sheet = div()
-            .relative()
-            .h(px(260.0))
-            .w(px(620.0))
-            .rounded(px(t.radii.panel))
-            .overflow_hidden()
-            .border_1()
-            .border_color(hsla(t.c.line))
-            .child(
-                Sheet::new(t, "New project")
-                    .width(440.0)
-                    .footer(
-                        row()
-                            .justify_end()
-                            .child(Button::new(t, "s-cancel", "Cancel").kind(ButtonKind::Secondary))
-                            .child(Button::new(t, "s-create", "Create").kind(ButtonKind::Primary)),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(t.sizes.ui))
-                            .text_color(hsla(t.c.fg2))
-                            .child("A sheet slides down over the window."),
-                    ),
-            );
-
         let typography = div()
             .flex()
             .flex_col()
@@ -477,8 +451,6 @@ impl Gallery {
                     .overflow_hidden()
                     .child(self.split.clone()),
             )
-            .child(section("Sheets"))
-            .child(sheet)
             .child(section("Loading, empty and error"))
             .child(states)
             .child(div().h(px(40.0)))
