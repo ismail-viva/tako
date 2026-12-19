@@ -1,15 +1,17 @@
 //! Step 10.3: the stage executor. A Build then Test run with one agent finishes in one session;
-//! a change of agent gets its own session and a handoff; a second start is refused.
+//! a change of agent gets its own session and a handoff; a second start is refused. Step 10.4:
+//! retries, fail paths, loop limits, timeouts, reassign, skip and named results.
 
 use rusqlite::{Connection, TransactionBehavior, params};
 use serde_json::Value;
+use tako_core::UnixMs;
 use tako_core::ids::{
     AgentId, ExecutionRunId, SessionId, TaskWorkspaceId, WorkflowDefinitionId, WorkflowVersionId,
     WorkspaceExecutionId, WorkspaceId,
 };
-use tako_core::status::{StageStatus, TrackStatus};
-use tako_core::workflow::{Stage, StageType, WorkflowGraph};
-use tako_db::repo::{self, execution::StageExecution, execution::WorkspaceExecution};
+use tako_core::status::{LifecycleState, StageStatus, TrackStatus};
+use tako_core::workflow::{Condition, END, Stage, StageType, Transition, WorkflowGraph};
+use tako_db::repo::{self, execution::StageExecution, execution::WorkspaceExecution, task_flow};
 
 use super::super::lifecycle::NewSession;
 use super::super::scope::Scoped;
@@ -24,8 +26,21 @@ struct Run {
     track: WorkspaceExecutionId,
 }
 
-/// A task with one workspace, running a Build → Test workflow (Test takes Build's output).
+/// A Build → Test workflow (Test takes Build's output).
+fn build_test() -> WorkflowGraph {
+    let mut test = Stage::new("test", "Test", StageType::Test);
+    test.inputs = vec!["build".into()];
+    test.success_criteria = vec!["the suite passes".into()];
+    WorkflowGraph::sequential(vec![Stage::new("build", "Build", StageType::Build), test])
+}
+
+/// A task with one workspace, running a Build → Test workflow.
 fn setup() -> Run {
+    setup_with(&build_test())
+}
+
+/// A task (in progress) with one workspace, running `graph`.
+fn setup_with(graph: &WorkflowGraph) -> Run {
     let f = fx();
     let conn = f.db.lock().unwrap();
     let rex = AgentId::from_parts(now(), random_u128());
@@ -50,12 +65,12 @@ fn setup() -> Run {
         params![tw.to_string(), f.task.to_string(), ws.to_string()],
     )
     .unwrap();
-    let mut test = Stage::new("test", "Test", StageType::Test);
-    test.inputs = vec!["build".into()];
-    test.success_criteria = vec!["the suite passes".into()];
-    let graph =
-        WorkflowGraph::sequential(vec![Stage::new("build", "Build", StageType::Build), test]);
     graph.validate().unwrap();
+    conn.execute(
+        "UPDATE task SET lifecycle_state = 'in_progress' WHERE id = ?1",
+        [f.task.to_string()],
+    )
+    .unwrap();
     let (def, version) = (
         WorkflowDefinitionId::from_parts(now(), random_u128()),
         WorkflowVersionId::from_parts(now(), random_u128()),
@@ -266,4 +281,225 @@ fn a_started_stage_cannot_start_again_and_a_failure_blocks() {
     // Nothing is running any more, so a stray done is refused.
     let tx = conn.transaction().unwrap();
     assert!(executor::finish(&tx, build.session.session().id, &Finish::default(), now()).is_err());
+}
+
+// ---------- step 10.4: transitions, retries, loops, timeouts, reassign, skip ----------
+
+fn t(from: &str, on: Condition, to: &str, max: Option<u32>) -> Transition {
+    Transition {
+        from: from.into(),
+        to: to.into(),
+        on,
+        max_attempts: max,
+    }
+}
+
+/// Build → Test, a failed Test goes to Fix, Fix goes back to Test (at most `loops` times).
+fn fix_loop(loops: u32) -> WorkflowGraph {
+    let mut fix = Stage::new("fix", "Fix", StageType::Fix);
+    fix.optional = true;
+    fix.inputs = vec!["test".into()];
+    let mut g = WorkflowGraph::sequential(vec![
+        Stage::new("build", "Build", StageType::Build),
+        Stage::new("test", "Test", StageType::Test),
+        fix,
+    ]);
+    g.transitions = vec![
+        t("test", Condition::Pass, END, None),
+        t("test", Condition::Fail, "fix", None),
+        t("fix", Condition::Pass, "test", Some(loops)),
+    ];
+    g
+}
+
+/// Starts `stage` with nova and finishes it.
+fn step(conn: &mut Connection, r: &Run, stage: &str, passed: bool, text: &str) -> Value {
+    let s = start(conn, r, stage, r.f.agent, "nova@SHOP-1.be").unwrap();
+    finish(conn, s.session.session().id, passed, text)
+}
+
+fn attempts(conn: &Connection, r: &Run) -> Vec<(String, u32, StageStatus)> {
+    let mut all =
+        repo::list_by::<StageExecution>(conn, "workspace_execution_id", &r.track).unwrap();
+    all.sort_by_key(|s| s.id);
+    all.into_iter()
+        .map(|s| (s.data.stage_key, s.data.attempt, s.data.status))
+        .collect()
+}
+
+fn lifecycle_of(conn: &Connection, r: &Run) -> (LifecycleState, Option<LifecycleState>) {
+    let f = task_flow::flow(conn, r.f.task).unwrap().unwrap();
+    (f.lifecycle_state, f.blocked_from_state)
+}
+
+#[test]
+fn test_fail_fix_test_passes_on_the_second_attempt_with_history_kept() {
+    let r = setup_with(&fix_loop(2));
+    let mut conn = r.f.db.lock().unwrap();
+    assert_eq!(step(&mut conn, &r, "build", true, "built")["next"], "test");
+    assert_eq!(
+        step(&mut conn, &r, "test", false, "2 tests fail")["next"],
+        "fix"
+    );
+    let fix = start(&mut conn, &r, "fix", r.f.agent, "nova@SHOP-1.be").unwrap();
+    let inputs: Value = serde_json::from_str(&fix.stage.data.inputs_json).unwrap();
+    assert!(
+        inputs.get("test").is_none(),
+        "a failed test has no outputs to pass on"
+    );
+    assert_eq!(
+        finish(&mut conn, fix.session.session().id, true, "fixed")["next"],
+        "test"
+    );
+    let last = step(&mut conn, &r, "test", true, "all pass");
+    assert_eq!(
+        (last["attempt"].as_u64(), last["next"].as_str()),
+        (Some(2), Some("end"))
+    );
+    assert_eq!(
+        attempts(&conn, &r),
+        [
+            ("build".into(), 1, StageStatus::Passed),
+            ("test".into(), 1, StageStatus::Failed),
+            ("fix".into(), 1, StageStatus::Passed),
+            ("test".into(), 2, StageStatus::Passed),
+        ]
+    );
+    assert_eq!(track(&conn, &r).status, TrackStatus::Done);
+    // One run, one session, all of it.
+    let runs: i64 = conn
+        .query_row("SELECT count(*) FROM execution_run", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(runs, 1);
+}
+
+#[test]
+fn a_used_up_loop_blocks_the_task_from_where_it_was() {
+    let r = setup_with(&fix_loop(1));
+    let mut conn = r.f.db.lock().unwrap();
+    step(&mut conn, &r, "build", true, "built");
+    step(&mut conn, &r, "test", false, "fails");
+    assert_eq!(step(&mut conn, &r, "fix", true, "fixed")["next"], "test");
+    step(&mut conn, &r, "test", false, "still fails");
+    let last = step(&mut conn, &r, "fix", true, "fixed again");
+    assert_eq!(last["track"], "blocked");
+    assert!(last["reason"].as_str().unwrap().contains("limit"));
+    assert_eq!(
+        lifecycle_of(&conn, &r),
+        (LifecycleState::Blocked, Some(LifecycleState::InProgress))
+    );
+    let rows = task_flow::transitions(&conn, r.f.task).unwrap();
+    let block = rows.last().unwrap();
+    assert_eq!(block.data.event, "block");
+    assert_eq!(block.data.from_state, Some(LifecycleState::InProgress));
+}
+
+#[test]
+fn retries_come_first_then_the_stage_blocks() {
+    let mut g = build_test();
+    g.stages[0].max_retries = 1;
+    let r = setup_with(&g);
+    let mut conn = r.f.db.lock().unwrap();
+    let first = step(&mut conn, &r, "build", false, "flaky");
+    assert_eq!(first["next"], "build", "retry with the same stage");
+    let second = step(&mut conn, &r, "build", false, "flaky again");
+    assert_eq!(second["attempt"], 2);
+    assert_eq!(second["track"], "blocked");
+    assert_eq!(lifecycle_of(&conn, &r).0, LifecycleState::Blocked);
+}
+
+#[test]
+fn timeouts_fail_the_attempt_and_retry() {
+    let mut g = build_test();
+    g.stages[0].timeout_minutes = Some(1);
+    g.stages[0].max_retries = 1;
+    let r = setup_with(&g);
+    let mut conn = r.f.db.lock().unwrap();
+    let s = start(&mut conn, &r, "build", r.f.agent, "nova@SHOP-1.be").unwrap();
+    let deadline = s.stage.data.deadline_at.unwrap();
+    let tx = conn.transaction().unwrap();
+    assert!(
+        executor::expire(&tx, now()).unwrap().0.is_empty(),
+        "not yet"
+    );
+    let later = UnixMs::from_millis(deadline.as_millis() + 1);
+    let (answers, changes) = executor::expire(&tx, later).unwrap();
+    tx.commit().unwrap();
+    assert_eq!(answers.len(), 1);
+    assert_eq!(
+        (answers[0]["status"].as_str(), answers[0]["next"].as_str()),
+        (Some("timed_out"), Some("build"))
+    );
+    assert!(changes.iter().any(|c| c.action == "stage.timed_out"));
+    // The timed-out attempt stays in the history; the retry is attempt 2.
+    let again = start(&mut conn, &r, "build", r.f.agent, "nova@SHOP-1.be").unwrap();
+    assert_eq!(again.stage.data.attempt, 2);
+}
+
+#[test]
+fn reassign_and_skip_move_the_stage_on() {
+    let mut fix = Stage::new("lint", "Lint", StageType::Test);
+    fix.optional = true;
+    let mut g = build_test();
+    g.stages.insert(1, fix);
+    g.stages[2].inputs.clear();
+    let r = setup_with(&g);
+    let mut conn = r.f.db.lock().unwrap();
+    let s = start(&mut conn, &r, "build", r.f.agent, "nova@SHOP-1.be").unwrap();
+    let tx = conn.transaction().unwrap();
+    executor::reassign(&tx, s.stage.id, r.rex, now()).unwrap();
+    tx.commit().unwrap();
+    assert_eq!(track(&conn, &r).status, TrackStatus::Waiting);
+    // Rex takes it over as attempt 2 in his own session.
+    let taken = start(&mut conn, &r, "build", r.rex, "rex@SHOP-1.be").unwrap();
+    assert_eq!(taken.stage.data.attempt, 2);
+    assert_ne!(taken.session.session().id, s.session.session().id);
+    finish(&mut conn, taken.session.session().id, true, "built");
+    assert_eq!(track(&conn, &r).current_stage_key.as_deref(), Some("lint"));
+    // Lint is optional: skip it; Build can't be skipped.
+    let tx = conn.transaction().unwrap();
+    assert!(executor::skip(&tx, r.track, "build", now()).is_err());
+    let (answer, _) = executor::skip(&tx, r.track, "lint", now()).unwrap();
+    tx.commit().unwrap();
+    assert_eq!(answer["next"], "test");
+    assert_eq!(
+        attempts(&conn, &r),
+        [
+            ("build".into(), 1, StageStatus::Cancelled),
+            ("build".into(), 2, StageStatus::Passed),
+            ("lint".into(), 1, StageStatus::Skipped),
+        ]
+    );
+}
+
+#[test]
+fn a_named_result_takes_its_branch() {
+    let mut g = WorkflowGraph::sequential(vec![
+        Stage::new("review", "Review", StageType::Review),
+        Stage::new("hotfix", "Hotfix", StageType::Fix),
+        Stage::new("ship", "Ship", StageType::Validate),
+    ]);
+    g.transitions = vec![
+        t(
+            "review",
+            Condition::Result("needs_fix".into()),
+            "hotfix",
+            None,
+        ),
+        t("review", Condition::Pass, "ship", None),
+        t("hotfix", Condition::Pass, "ship", None),
+    ];
+    let r = setup_with(&g);
+    let mut conn = r.f.db.lock().unwrap();
+    let s = start(&mut conn, &r, "review", r.f.agent, "nova@SHOP-1.be").unwrap();
+    let tx = conn.transaction().unwrap();
+    let f = Finish {
+        passed: true,
+        text: "one bug".into(),
+        result: Some("needs_fix".into()),
+        ..Finish::default()
+    };
+    let (answer, _) = executor::finish(&tx, s.session.session().id, &f, now()).unwrap();
+    tx.commit().unwrap();
+    assert_eq!(answer["next"], "hotfix");
 }

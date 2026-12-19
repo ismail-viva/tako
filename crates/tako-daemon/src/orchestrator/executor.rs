@@ -7,17 +7,29 @@
 //! another agent, and sends the stage prompt to the session as a message from Tako, which the
 //! delivery reactor pastes like any other. [`finish`] is `tako stage done|fail`: it closes the
 //! caller's running stage with its outputs, artifacts and result, and moves the track to the
-//! stage the graph names next (or ends it). Retries, timeouts and loops with limits are step
-//! 10.4; the scheduler that calls [`start`] is step 10.5.
+//! stage the graph names next (or ends it).
+//!
+//! Step 10.4: a failure is retried with the same stage (a new attempt) up to its
+//! `max_retries`, then its fail transition is taken (e.g. Test fail → Fix), then an optional
+//! stage set to skip goes on, and otherwise the track and its task block (the task remembers the
+//! lifecycle state it left). A loop edge whose `max_attempts` is used up counts as missing.
+//! [`expire`] times out attempts past their deadline, [`reassign`] and [`skip`] are the Runs
+//! tab's actions. The scheduler that calls [`start`] and [`expire`] is step 10.5.
 
 use anyhow::{Result, anyhow};
 use rusqlite::{Connection, OptionalExtension as _, params};
 use serde_json::{Map, Value, json};
 use tako_core::UnixMs;
-use tako_core::ids::{AgentHandoffId, AgentId, SessionId, StageExecutionId, WorkspaceExecutionId};
-use tako_core::status::{EntityType, MessageTarget, StageStatus, TrackStatus};
-use tako_core::workflow::{Condition, END, Stage, WorkflowGraph};
+use tako_core::ids::{
+    AgentHandoffId, AgentId, SessionId, StageExecutionId, TaskId, TaskTransitionId,
+    WorkspaceExecutionId,
+};
+use tako_core::machine::Guards;
+use tako_core::machine::lifecycle::{self, LifecycleEvent};
+use tako_core::status::{EntityType, MessageTarget, StageStatus, TrackStatus, TransitionActor};
+use tako_core::workflow::{Condition, END, FailureAction, Stage, WorkflowGraph};
 use tako_db::repo::execution::{AgentHandoff, StageExecution, WorkspaceExecution};
+use tako_db::repo::task_flow::{self, TaskTransition};
 use tako_db::repo::workflow::WorkflowVersion;
 use tako_db::repo::{self, Record};
 use tako_proto::rpc::{ErrorCode, ErrorObject};
@@ -320,23 +332,108 @@ fn progress(graph: &WorkflowGraph, history: &[Record<StageExecution>]) -> u32 {
     u32::try_from(done * 100 / required.len()).unwrap_or(100)
 }
 
-/// Where the track goes after `stage` ends: a named result's transition first, then pass or
-/// fail. `None` when nothing handles a failure.
-fn next_node(graph: &WorkflowGraph, stage: &str, finish: &Finish) -> Option<String> {
-    let node = graph
-        .group_of(stage)
-        .map_or(stage.to_owned(), |g| g.key.clone());
-    if let Some(name) = &finish.result
-        && let Some(to) = graph.next(&node, &Condition::Result(name.clone()))
+/// How many times the outcome `on` of node `from` has been taken in this track: its finished
+/// attempts that ended that way (a group counts its members).
+fn taken(
+    graph: &WorkflowGraph,
+    history: &[Record<StageExecution>],
+    from: &str,
+    on: &Condition,
+) -> u32 {
+    let members: Vec<&str> = graph.parallel.iter().find(|g| g.key == from).map_or_else(
+        || vec![from],
+        |g| g.stages.iter().map(String::as_str).collect(),
+    );
+    let count = history
+        .iter()
+        .filter(|h| members.contains(&h.data.stage_key.as_str()))
+        .filter(|h| match on {
+            Condition::Pass => h.data.status == StageStatus::Passed && h.data.result.is_none(),
+            Condition::Fail => {
+                matches!(h.data.status, StageStatus::Failed | StageStatus::TimedOut)
+            }
+            Condition::Result(name) => h.data.result.as_deref() == Some(name.as_str()),
+        })
+        .count();
+    u32::try_from(count).unwrap_or(u32::MAX)
+}
+
+/// The transition for `on` out of `node`, unless its loop limit is used up. Implicit pass
+/// edges (stage order) have no limit.
+fn follow(
+    graph: &WorkflowGraph,
+    history: &[Record<StageExecution>],
+    node: &str,
+    on: &Condition,
+) -> Option<String> {
+    if let Some(edge) = graph
+        .transitions
+        .iter()
+        .find(|t| t.from == node && &t.on == on)
+        && let Some(max) = edge.max_attempts
+        && taken(graph, history, node, on) > max
     {
-        return Some(to);
+        return None;
     }
-    let on = if finish.passed {
-        Condition::Pass
-    } else {
-        Condition::Fail
-    };
-    graph.next(&node, &on)
+    graph.next(node, on)
+}
+
+/// How a stage ended: passed, failed, or ran out of time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ending {
+    Passed,
+    Failed,
+    TimedOut,
+}
+
+/// Where the track goes after `stage` ends, from the stage's history (the ended attempt
+/// included): `Ok(next)` with a node or [`END`], or `Err(reason)` when the track blocks.
+///
+/// A named result's transition wins. A failure is retried with the same stage until it has
+/// failed `max_retries + 1` times; then its fail transition is taken, then an optional stage
+/// set to skip goes on as if it passed, and anything else blocks. A loop edge whose
+/// `max_attempts` is used up counts as missing.
+fn route(
+    graph: &WorkflowGraph,
+    stage: &Stage,
+    attempt: &StageExecution,
+    ending: Ending,
+    history: &[Record<StageExecution>],
+) -> Result<String, String> {
+    let node = graph
+        .group_of(&stage.key)
+        .map_or(stage.key.clone(), |g| g.key.clone());
+    if let Some(name) = &attempt.result
+        && let Some(to) = follow(graph, history, &node, &Condition::Result(name.clone()))
+    {
+        return Ok(to);
+    }
+    if ending == Ending::Passed {
+        return follow(graph, history, &node, &Condition::Pass)
+            .ok_or_else(|| format!("the loop after {} reached its limit", stage.key));
+    }
+    let failures = history
+        .iter()
+        .filter(|h| {
+            h.data.stage_key == stage.key
+                && matches!(h.data.status, StageStatus::Failed | StageStatus::TimedOut)
+        })
+        .count();
+    if failures <= usize::try_from(stage.max_retries).unwrap_or(usize::MAX) {
+        return Ok(stage.key.clone());
+    }
+    if let Some(to) = follow(graph, history, &node, &Condition::Fail) {
+        return Ok(to);
+    }
+    if stage.optional && stage.on_failure == FailureAction::Skip {
+        return graph
+            .next(&node, &Condition::Pass)
+            .ok_or_else(|| format!("{} has nowhere to go", stage.key));
+    }
+    Err(match ending {
+        Ending::TimedOut => format!("{} timed out", stage.key),
+        _ => format!("{} failed", stage.key),
+    })
 }
 
 /// `tako stage done|fail` from `session`: closes its running stage and moves the track on.
@@ -352,38 +449,241 @@ pub(crate) fn finish(
     f: &Finish,
     at: UnixMs,
 ) -> Result<(Value, Vec<Change>)> {
-    let Some(mut stage) = running_for(c, session)? else {
+    let Some(stage) = running_for(c, session)? else {
         return Err(bad("you have no running stage"));
     };
+    let ending = if f.passed {
+        Ending::Passed
+    } else {
+        Ending::Failed
+    };
+    close(c, stage, ending, f, at)
+}
+
+/// Fails every running attempt whose deadline has passed, as timed out, and moves their tracks
+/// on like any failure (a retry, the fail path, or a block). The scheduler calls it on its tick.
+///
+/// # Errors
+///
+/// A database error.
+pub(crate) fn expire(c: &Connection, at: UnixMs) -> Result<(Vec<Value>, Vec<Change>)> {
+    let ids: Vec<String> = c
+        .prepare(
+            "SELECT id FROM stage_execution WHERE status = 'running' \
+             AND deadline_at IS NOT NULL AND deadline_at <= ?1 ORDER BY id",
+        )?
+        .query_map([at.as_millis()], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let (mut answers, mut changes) = (Vec::new(), Vec::new());
+    for id in ids {
+        let Some(stage) = repo::get::<StageExecution>(c, id.parse()?)? else {
+            continue;
+        };
+        let f = Finish {
+            text: "the stage ran past its timeout".to_owned(),
+            ..Finish::default()
+        };
+        let (answer, mut ch) = close(c, stage, Ending::TimedOut, &f, at)?;
+        answers.push(answer);
+        changes.append(&mut ch);
+    }
+    Ok((answers, changes))
+}
+
+/// Takes a stage off its agent so the scheduler starts it again with another one: the running
+/// or waiting attempt is cancelled (kept in the history) and the track waits on that stage.
+///
+/// # Errors
+///
+/// When the attempt doesn't exist or isn't running, or a write fails.
+pub(crate) fn reassign(
+    c: &Connection,
+    stage: StageExecutionId,
+    to: AgentId,
+    at: UnixMs,
+) -> Result<(Value, Vec<Change>)> {
+    let mut row = repo::get::<StageExecution>(c, stage)?
+        .ok_or_else(|| bad(format!("no stage execution {stage}")))?;
+    if !matches!(
+        row.data.status,
+        StageStatus::Pending | StageStatus::Running | StageStatus::Waiting
+    ) {
+        return Err(bad("only a stage that is still going can be reassigned"));
+    }
+    row.data.status = StageStatus::Cancelled;
+    row.data.error = Some(format!("reassigned to agent {to}"));
+    row.data.finished_at = Some(at);
+    repo::update(c, row.id, &row.data)?;
+    c.execute(
+        "UPDATE workspace_execution SET status = 'waiting', current_stage_key = ?2 WHERE id = ?1",
+        params![
+            row.data.workspace_execution_id.to_string(),
+            row.data.stage_key
+        ],
+    )?;
+    let answer =
+        json!({ "stage": row.data.stage_key, "attempt": row.data.attempt, "to": to.to_string() });
+    let change = stage_change(c, &row, "stage.reassigned", &answer)?;
+    Ok((answer, vec![change]))
+}
+
+/// Skips an optional stage that hasn't passed: records a skipped attempt and moves the track
+/// on as if it passed.
+///
+/// # Errors
+///
+/// When the stage isn't optional, or a write fails.
+pub(crate) fn skip(
+    c: &Connection,
+    track: WorkspaceExecutionId,
+    stage_key: &str,
+    at: UnixMs,
+) -> Result<(Value, Vec<Change>)> {
+    let (_, graph) = track_graph(c, track)?;
+    let stage = stage_of(&graph, stage_key)?.clone();
+    if !stage.optional {
+        return Err(bad(format!("{stage_key} is required and can't be skipped")));
+    }
+    let history = latest(c, track)?;
+    let open = history.iter().find(|s| {
+        s.data.stage_key == stage_key
+            && matches!(
+                s.data.status,
+                StageStatus::Pending | StageStatus::Running | StageStatus::Waiting
+            )
+    });
+    let mut row = match open {
+        Some(r) => r.clone(),
+        None => {
+            let attempt = history
+                .iter()
+                .filter(|s| s.data.stage_key == stage_key)
+                .map(|s| s.data.attempt)
+                .max()
+                .unwrap_or(0)
+                + 1;
+            let data = StageExecution {
+                workspace_execution_id: track,
+                stage_key: stage_key.to_owned(),
+                attempt,
+                agent_id: None,
+                session_id: None,
+                status: StageStatus::Pending,
+                result: None,
+                inputs_json: "{}".to_owned(),
+                outputs_json: "{}".to_owned(),
+                artifacts_json: "[]".to_owned(),
+                error: None,
+                started_at: None,
+                finished_at: None,
+                deadline_at: None,
+            };
+            repo::insert(c, StageExecutionId::from_parts(at, random_u128()), &data)?
+        }
+    };
+    row.data.status = StageStatus::Skipped;
+    row.data.finished_at = Some(at);
+    repo::update(c, row.id, &row.data)?;
+    let node = graph
+        .group_of(stage_key)
+        .map_or(stage_key.to_owned(), |g| g.key.clone());
+    let next = graph
+        .next(&node, &Condition::Pass)
+        .unwrap_or_else(|| END.to_owned());
+    let history = latest(c, track)?;
+    let answer = move_track(c, &graph, &row, &history, Ok(next), at)?;
+    let change = stage_change(c, &row, "stage.skipped", &answer)?;
+    Ok((answer, vec![change]))
+}
+
+fn stage_change(
+    c: &Connection,
+    row: &Record<StageExecution>,
+    action: &'static str,
+    data: &Value,
+) -> Result<Change> {
+    let task: String = c.query_row(
+        "SELECT tw.task_id FROM workspace_execution we \
+         JOIN task_workspace tw ON tw.id = we.task_workspace_id WHERE we.id = ?1",
+        [row.data.workspace_execution_id.to_string()],
+        |r| r.get(0),
+    )?;
+    Ok(Change {
+        project_id: None,
+        entity_type: EntityType::Task,
+        entity_id: task,
+        action,
+        data: Some(data.clone()),
+    })
+}
+
+/// Records how an attempt ended and moves its track.
+fn close(
+    c: &Connection,
+    mut stage: Record<StageExecution>,
+    ending: Ending,
+    f: &Finish,
+    at: UnixMs,
+) -> Result<(Value, Vec<Change>)> {
     let track = stage.data.workspace_execution_id;
-    let (row, graph) = track_graph(c, track)?;
+    let (_, graph) = track_graph(c, track)?;
+    let def = stage_of(&graph, &stage.data.stage_key)?.clone();
     let mut outputs = Map::new();
-    if f.passed {
+    if ending == Ending::Passed {
         outputs.insert("summary".to_owned(), Value::String(f.text.clone()));
     }
-    stage.data.status = if f.passed {
-        StageStatus::Passed
-    } else {
-        StageStatus::Failed
+    stage.data.status = match ending {
+        Ending::Passed => StageStatus::Passed,
+        Ending::Failed => StageStatus::Failed,
+        Ending::TimedOut => StageStatus::TimedOut,
     };
     stage.data.outputs_json = Value::Object(outputs).to_string();
     stage.data.artifacts_json = json!(f.artifacts).to_string();
     stage.data.result.clone_from(&f.result);
-    stage.data.error = (!f.passed).then(|| f.text.clone());
+    stage.data.error = (ending != Ending::Passed).then(|| f.text.clone());
     stage.data.finished_at = Some(at);
     repo::update(c, stage.id, &stage.data)?;
 
     let history = latest(c, track)?;
-    let next = next_node(&graph, &stage.data.stage_key, f);
-    let (status, current) = match next.as_deref() {
-        Some(END) => (TrackStatus::Done, None),
-        Some(node) => (TrackStatus::Running, Some(node.to_owned())),
-        None => (TrackStatus::Blocked, Some(stage.data.stage_key.clone())),
+    let routed = route(&graph, &def, &stage.data, ending, &history);
+    let mut answer = move_track(c, &graph, &stage, &history, routed.clone(), at)?;
+    let mut changes = Vec::new();
+    if let Err(reason) = &routed {
+        changes.extend(block_task(c, track, reason, at)?);
+        answer["reason"] = Value::String(reason.clone());
+    }
+    let action = match ending {
+        Ending::Passed => "stage.passed",
+        Ending::Failed => "stage.failed",
+        Ending::TimedOut => "stage.timed_out",
+    };
+    changes.insert(0, stage_change(c, &stage, action, &answer)?);
+    Ok((answer, changes))
+}
+
+/// Writes the track's new status, stage and progress after `stage`; answers what happened.
+fn move_track(
+    c: &Connection,
+    graph: &WorkflowGraph,
+    stage: &Record<StageExecution>,
+    history: &[Record<StageExecution>],
+    routed: Result<String, String>,
+    at: UnixMs,
+) -> Result<Value> {
+    let track = stage.data.workspace_execution_id;
+    let (status, current, next) = match routed.as_deref() {
+        Ok(END) => (TrackStatus::Done, None, END.to_owned()),
+        Ok(node) => (TrackStatus::Running, Some(node.to_owned()), node.to_owned()),
+        Err(_) => (
+            TrackStatus::Blocked,
+            Some(stage.data.stage_key.clone()),
+            String::new(),
+        ),
     };
     let progress = if status == TrackStatus::Done {
         100
     } else {
-        progress(&graph, &history)
+        progress(graph, history)
     };
     c.execute(
         "UPDATE workspace_execution SET status = ?2, current_stage_key = ?3, progress = ?4, \
@@ -396,28 +696,59 @@ pub(crate) fn finish(
             (status == TrackStatus::Done).then_some(at.as_millis()),
         ],
     )?;
-    let task: Option<String> = c.query_row(
-        "SELECT task_id FROM task_workspace WHERE id = ?1",
-        [row.data.task_workspace_id.to_string()],
-        |r| r.get(0),
-    )?;
-    let answer = json!({
+    Ok(json!({
         "stage": stage.data.stage_key,
         "attempt": stage.data.attempt,
         "status": stage.data.status.as_str(),
-        "next": next.unwrap_or_default(),
+        "next": next,
         "track": status.as_str(),
-    });
-    let change = Change {
+    }))
+}
+
+/// Moves the track's task to Blocked, remembering the state it was in, with a transition row.
+fn block_task(
+    c: &Connection,
+    track: WorkspaceExecutionId,
+    reason: &str,
+    at: UnixMs,
+) -> Result<Vec<Change>> {
+    let task: TaskId = c
+        .query_row(
+            "SELECT tw.task_id FROM workspace_execution we \
+             JOIN task_workspace tw ON tw.id = we.task_workspace_id WHERE we.id = ?1",
+            [track.to_string()],
+            |r| r.get::<_, String>(0),
+        )?
+        .parse()?;
+    let Some(mut flow) = task_flow::flow(c, task)? else {
+        return Ok(Vec::new());
+    };
+    let from = flow.lifecycle_state;
+    let Ok(to) = lifecycle::transition(from, LifecycleEvent::Block, &Guards::default()) else {
+        // Already blocked, or in a state that can't block (the track still shows blocked).
+        return Ok(Vec::new());
+    };
+    flow.lifecycle_state = to;
+    flow.blocked_from_state = Some(from);
+    task_flow::set_flow(c, task, &flow)?;
+    repo::insert(
+        c,
+        TaskTransitionId::from_parts(at, random_u128()),
+        &TaskTransition {
+            task_id: task,
+            from_state: Some(from),
+            to_state: to,
+            event: LifecycleEvent::Block.as_str().to_owned(),
+            actor_kind: TransitionActor::Scheduler,
+            actor_id: None,
+            reason: Some(reason.to_owned()),
+        },
+    )?;
+    Ok(vec![Change {
         project_id: None,
         entity_type: EntityType::Task,
-        entity_id: task.unwrap_or_default(),
-        action: if f.passed {
-            "stage.passed"
-        } else {
-            "stage.failed"
-        },
-        data: Some(answer.clone()),
-    };
-    Ok((answer, vec![change]))
+        entity_id: task.to_string(),
+        action: "task.lifecycle_changed",
+        data: Some(json!({ "from": from.as_str(), "to": to.as_str(), "reason": reason })),
+    }])
 }

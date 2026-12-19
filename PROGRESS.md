@@ -2,19 +2,19 @@
 
 Plan: docs/PLAN.md  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
 
-Overall: 54 of 57 steps (95%) · Phase 7: App screens, 14 of 14 done · Phase 8: Hardening and release, 3 of 6 done · Multi-workspace flow (phases 9 to 13): 8 of 24 done
+Overall: 54 of 57 steps (95%) · Phase 7: App screens, 14 of 14 done · Phase 8: Hardening and release, 3 of 6 done · Multi-workspace flow (phases 9 to 13): 9 of 24 done
 
 ## Current
 
-Step: 10.4 Transitions and loops
+Step: 10.5 Scheduler
 Status: not started
 Branch: main (Ismail: push everything to main)
 
 Plan for phases 9 to 13: the Claude Doc "Tako multi-workspace flow plan" (not in the repo, which is public). Ismail chose to build this flow before 8.4 Security pass and the last release steps (8.4 to 8.6 wait for his fixes). Local note: the gate runs on Rust 1.97 with RUSTC_BOOTSTRAP=1 and rust-version lowered locally (not committed).
 
-Next action: run step 10.4 when Ismail says so (the build thread runs phase 9 in one go). Prompt:
+Next action: run step 10.5 when Ismail says so (the build thread runs phase 9 in one go). Prompt:
 
-> Tako step 10.4 Transitions and loops. Read CLAUDE.md, PROGRESS.md and step 10.4 in the Claude Doc "Tako multi-workspace flow plan"; read only what the step needs. In orchestrator::executor: on-pass, on-fail and named-result transitions, retries as new attempts up to the stage's limit, loop limits (max_attempts per edge), timeouts from deadline_at, reassign to another agent, skip for optional stages, and blocking with the previous lifecycle state. Done when Test fail, Fix, Test passes on the second attempt with the history kept. Gate: cargo xtask ci, push to main once, wait for main CI green on Linux, Windows and macOS (skip macOS only if queued or paused). Update PROGRESS.md, report in about 10 lines. Work quickly at medium effort.
+> Tako step 10.5 Scheduler. Read CLAUDE.md, PROGRESS.md and step 10.5 in the Claude Doc "Tako multi-workspace flow plan"; read only what the step needs. Replace orchestrator/queue.rs for new-flow tasks with a central scheduler: list Ready tasks by priority then age, open run 1 with one track per workspace (workflow resolved and snapshotted), start stages whose inputs are met through orchestrator::executor, call executor::expire on its tick; check the global limit, agent max_concurrent_sessions, one active stage per track, workspace locks, workspace and task dependencies; claim idempotently. Legacy-flow tasks keep the old queue. Done when two tasks with two workspaces each run in parallel within limits. Gate: cargo xtask ci, push to main once, wait for main CI green on Linux, Windows and macOS (skip macOS only if queued or paused). Update PROGRESS.md, report in about 10 lines. Work quickly at medium effort.
 
 ## Log
 
@@ -23,6 +23,10 @@ Next action: run step 10.4 when Ismail says so (the build thread runs phase 9 in
 Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
+
+### 10.4 Transitions and loops - 2026-12-19 - see the step report for the commit - no tag
+Verified: cargo xtask ci green. New takod tests (session/tests/stage.rs): Test fail, Fix, Test passes on the second attempt in one run with every attempt kept (build 1 passed, test 1 failed, fix 1 passed, test 2 passed; track done); a used-up loop (Fix to Test with max_attempts 1) blocks the track and moves the task to Blocked from In Progress with a block transition row; retries come before the fail path (max_retries 1: attempt 2, then blocked); a running attempt past its deadline times out on `expire`, stays in the history and the retry is attempt 2; reassign cancels the attempt and the new agent runs attempt 2 in its own session; skip records a skipped attempt of an optional stage and moves on, and refuses a required one; a named result takes its branch.
+Notes: `orchestrator::executor` now routes every ending through `close`: a named result's transition first; a pass follows its transition (or stage order); a failure (or timeout) is retried as a new attempt of the same stage until it has failed max_retries + 1 times, then takes its fail transition, then an optional stage set to skip goes on, else the track blocks. A loop edge counts as missing once its from-node has ended that way more than max_attempts times. A blocked track blocks its task through tako-core's lifecycle table (blocked_from_state set, a task_transition row by the scheduler); a task whose state can't block (Inbox, Backlog, Done) keeps its state. New `expire(conn, at)` (stage.timed_out), `reassign(conn, attempt, agent, at)` (attempt cancelled, track waiting) and `skip(conn, track, stage, at)` (optional stages only). The scheduler calls start and expire from 10.5; reassign and skip get their RPC and buttons with the Runs tab (11.4).
 
 ### 10.3 Stage executor - 2026-12-19 - see the step report for the commit - no tag
 Verified: cargo xtask ci green. New takod tests (session/tests/stage.rs): a Build then Test run with one agent finishes in one session (the second start reuses it, Test gets Build's summary as input and in its prompt, both prompts are queued to that session in order, the track ends done at 100%); a different agent on Test gets its own session and a handoff row carrying Build's summary, shown in the prompt; a second start of a started stage, an unknown stage and a session row from another workspace are refused; a failed stage with no failure path blocks the track and keeps its error; `stage done` with nothing running is refused. tako-cli: the outcome line.
