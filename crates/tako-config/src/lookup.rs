@@ -97,5 +97,6 @@ pub fn scope_id(scope: SettingScope, ctx: Context) -> Option<String> {
         SettingScope::Project => ctx.project.map(|id| id.to_string()),
         SettingScope::Workspace => ctx.workspace.map(|id| id.to_string()),
         SettingScope::Agent => ctx.agent.map(|id| id.to_string()),
+        SettingScope::Source | SettingScope::Task => None,
     }
 }

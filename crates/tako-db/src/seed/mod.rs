@@ -1,5 +1,5 @@
-//! Built-in rows: the CLI adapters, work modes, prompt templates, themes, keybindings and global
-//! settings a new database starts with.
+//! Built-in rows: the CLI adapters, work modes, prompt templates, themes, keybindings, global
+//! settings, task types and workflow templates a new database starts with.
 //!
 //! The data lives in `crates/tako-db/seed/*.toml` and is compiled in. [`seed_builtins`] adds
 //! every built-in that is missing, and brings a built-in still exactly as an earlier release
@@ -12,11 +12,13 @@
 //! Built-ins get fixed ids derived from their natural key, so every install has the same ids.
 
 mod data;
+pub mod flow;
 
 use rusqlite::{Connection, OptionalExtension, ToSql};
 use tako_core::UnixMs;
 use tako_core::ids::{
-    CliAdapterId, KeybindingId, PromptTemplateId, SettingId, ThemeId, WorkModeId,
+    CliAdapterId, KeybindingId, PromptTemplateId, SettingId, TaskTypeId, ThemeId, WorkModeId,
+    WorkflowDefinitionId,
 };
 use tako_core::status::{KeyContext, PromptTemplateKind, SettingScope};
 
@@ -25,8 +27,10 @@ use crate::repo::cli_adapter::CliAdapter;
 use crate::repo::keybinding::Keybinding;
 use crate::repo::prompt_template::PromptTemplate;
 use crate::repo::setting::Setting;
+use crate::repo::task_type::TaskType;
 use crate::repo::theme::Theme;
 use crate::repo::work_mode::WorkMode;
+use crate::repo::workflow::WorkflowDefinition;
 use crate::repo::{self, Column};
 
 /// The setting that names the keybinding preset the keybinding rows hold.
@@ -159,6 +163,7 @@ fn seed_with(conn: &Connection, superseded: &[Shipped]) -> Result<usize, DbError
         for row in preset_rows(&active_preset(conn)?)? {
             added += usize::from(ensure(conn, &row, false, superseded)?);
         }
+        added += flow::seed(conn, superseded)?;
         Ok(added)
     })
 }
@@ -451,6 +456,22 @@ seeded!(
     |r| "context = ?1 AND keys = ?2",
     [r.context.as_str(), &r.keys],
     format!("{}/{}", r.context, r.keys)
+);
+seeded!(
+    WorkflowDefinition,
+    WorkflowDefinitionId,
+    true,
+    |r| "is_builtin = 1 AND template_code = ?1",
+    [r.template_code.as_deref().unwrap_or_default()],
+    r.template_code.clone().unwrap_or_default()
+);
+seeded!(
+    TaskType,
+    TaskTypeId,
+    true,
+    |r| "project_id IS NULL AND code = ?1",
+    [&r.code],
+    r.code.clone()
 );
 seeded!(
     Setting,

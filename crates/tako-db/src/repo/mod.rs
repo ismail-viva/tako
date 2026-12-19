@@ -34,11 +34,13 @@ pub mod prompt_template;
 pub mod session;
 pub mod setting;
 pub mod task;
+pub mod task_type;
 pub mod theme;
 pub mod transcript;
 pub mod usage;
 pub mod work_item;
 pub mod work_mode;
+pub mod workflow;
 pub mod workspace;
 
 /// A table's own columns, read and written as one struct.
@@ -319,6 +321,13 @@ text_columns!(
     ids::ActivityLogId,
     ids::DaemonInstanceId,
     ids::EventConsumerId,
+    ids::TaskTypeId,
+    ids::WorkflowDefinitionId,
+    ids::WorkflowVersionId,
+    ids::WorkflowMappingId,
+    status::WorkflowScope,
+    status::WorkflowVersionStatus,
+    status::WorkflowMappingLevel,
     status::ProjectStatus,
     status::WorkspaceStatus,
     status::AgentRole,

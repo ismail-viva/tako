@@ -169,6 +169,14 @@ id_types! {
     ThemeId => "theme";
     /// Id of an `event_consumer` row.
     EventConsumerId => "event_consumer";
+    /// Id of a `task_type` row.
+    TaskTypeId => "task_type";
+    /// Id of a `workflow_definition` row.
+    WorkflowDefinitionId => "workflow_definition";
+    /// Id of a `workflow_version` row.
+    WorkflowVersionId => "workflow_version";
+    /// Id of a `workflow_mapping` row.
+    WorkflowMappingId => "workflow_mapping";
 }
 
 #[cfg(test)]
@@ -179,8 +187,8 @@ mod tests {
 
     #[test]
     fn one_id_type_per_table() {
-        // The data model doc's heading says "Tables (29)".
-        assert_eq!(TABLES.len(), 29);
+        // The data model doc's heading says "Tables (29)"; step 9.3 adds 4.
+        assert_eq!(TABLES.len(), 33);
         let unique: HashSet<_> = TABLES.iter().collect();
         assert_eq!(unique.len(), TABLES.len());
     }

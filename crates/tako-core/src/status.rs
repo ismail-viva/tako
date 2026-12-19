@@ -444,6 +444,38 @@ string_enums! {
         Project => "project",
         Workspace => "workspace",
         Agent => "agent",
+        /// A task source (step 9.3; read once sources exist).
+        Source => "source",
+        /// One task (step 9.3; read once task settings exist).
+        Task => "task",
+    }
+
+    /// Where a workflow definition belongs.
+    WorkflowScope ("workflow scope") ["workflow_definition.scope"] {
+        Global => "global",
+        Project => "project",
+        Workspace => "workspace",
+        Source => "source",
+        /// A task-level override: a private copy that never changes the shared definition.
+        Task => "task",
+    }
+
+    /// Where a workflow version is in its life. Published versions never change.
+    WorkflowVersionStatus ("workflow version status") ["workflow_version.status"] {
+        Draft => "draft",
+        Published => "published",
+        /// Kept for runs that snapshotted it; new runs don't use it.
+        Retired => "retired",
+    }
+
+    /// The level a workflow mapping sets a task type's workflow at.
+    WorkflowMappingLevel ("workflow mapping level") ["workflow_mapping.level"] {
+        Source => "source",
+        /// A project's choice for one workspace (scope id is the workspace).
+        ProjectWorkspace => "project_workspace",
+        /// The workspace's own default.
+        Workspace => "workspace",
+        Project => "project",
     }
 
     /// Where a keybinding applies.
@@ -583,7 +615,19 @@ mod tests {
             "project, workspace, agent, task, work_item, session, message, check_run, approval, setting",
         ),
         ("activity_log.actor_type", "user, agent, daemon, cli"),
-        ("setting.scope", "global, project, workspace, agent"),
+        (
+            "setting.scope",
+            "global, project, workspace, agent, source, task",
+        ),
+        (
+            "workflow_definition.scope",
+            "global, project, workspace, source, task",
+        ),
+        ("workflow_version.status", "draft, published, retired"),
+        (
+            "workflow_mapping.level",
+            "source, project_workspace, workspace, project",
+        ),
         (
             "keybinding.context",
             "global, dashboard, task_list, task, terminal, watch, approval",

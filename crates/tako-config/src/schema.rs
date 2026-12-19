@@ -68,6 +68,8 @@ impl Scopes {
             SettingScope::Project => !matches!(self, Self::Global),
             SettingScope::Workspace => matches!(self, Self::Workspace),
             SettingScope::Agent => matches!(self, Self::Agent),
+            // No setting is read per source or task yet (the flow's later steps add some).
+            SettingScope::Source | SettingScope::Task => false,
         }
     }
 }

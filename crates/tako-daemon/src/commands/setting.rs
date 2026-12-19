@@ -60,6 +60,8 @@ pub(super) fn write(
         SettingScope::Project => Some("project"),
         SettingScope::Workspace => Some("workspace"),
         SettingScope::Agent => Some("agent"),
+        SettingScope::Source => Some("task_source"),
+        SettingScope::Task => Some("task"),
     };
     if let Some(table) = owner {
         let found: bool = c.query_row(

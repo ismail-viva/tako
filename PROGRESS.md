@@ -2,19 +2,19 @@
 
 Plan: docs/PLAN.md  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
 
-Overall: 54 of 57 steps (95%) · Phase 7: App screens, 14 of 14 done · Phase 8: Hardening and release, 3 of 6 done · Multi-workspace flow (phases 9 to 13): 2 of 24 done
+Overall: 54 of 57 steps (95%) · Phase 7: App screens, 14 of 14 done · Phase 8: Hardening and release, 3 of 6 done · Multi-workspace flow (phases 9 to 13): 3 of 24 done
 
 ## Current
 
-Step: 9.3 Migration 0006 config
+Step: 9.4 Migration 0007 tasks
 Status: not started
 Branch: main (Ismail: push everything to main)
 
 Plan for phases 9 to 13: the Claude Doc "Tako multi-workspace flow plan" (not in the repo, which is public). Ismail chose to build this flow before 8.4 Security pass and the last release steps (8.4 to 8.6 wait for his fixes). Local note: the gate runs on Rust 1.97 with RUSTC_BOOTSTRAP=1 and rust-version lowered locally (not committed).
 
-Next action: run step 9.3 when Ismail says so (the build thread runs phase 9 in one go). Prompt:
+Next action: run step 9.4 when Ismail says so (the build thread runs phase 9 in one go). Prompt:
 
-> Tako step 9.3 Migration 0006 config. Read CLAUDE.md, PROGRESS.md and step 9.3 in the Claude Doc "Tako multi-workspace flow plan"; read only what the step needs. Add migration 0006: task_type, workflow_definition, workflow_version (published rows immutable by trigger), workflow_mapping and the source and task setting scopes; seed the 10 task types and the workflow templates from tako-core; map work modes. Done when a database migrated from 0005 with data passes. Gate: cargo xtask ci, push to main once, wait for main CI green on Linux, Windows and macOS (skip macOS only if queued or paused). Update PROGRESS.md, report in about 10 lines. Work quickly at medium effort.
+> Tako step 9.4 Migration 0007 tasks. Read CLAUDE.md, PROGRESS.md and step 9.4 in the Claude Doc "Tako multi-workspace flow plan"; read only what the step needs. Add migration 0007: task columns (task_type_id, source_id, lifecycle_state, blocked_from_state, progress, labels_json), task_workspace columns (workflow_override_id, depends_on_task_workspace_id, target_branch, recommended_by), task_transition, intake_decision, task_source, task_external_ref; move LifecycleState into status::ENUMS; backfill lifecycle from status and the type from the work mode, one transition row per task, and a manual source per project. Done when old databases open and the board shows the same tasks. Gate: cargo xtask ci, push to main once, wait for main CI green on Linux, Windows and macOS (skip macOS only if queued or paused). Update PROGRESS.md, report in about 10 lines. Work quickly at medium effort.
 
 ## Log
 
@@ -23,6 +23,10 @@ Next action: run step 9.3 when Ismail says so (the build thread runs phase 9 in 
 Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
+
+### 9.3 Migration 0006 config - 2026-12-19 - see the step report for the commit - no tag
+Verified: cargo xtask ci green. New tako-db tests (tests/workflow.rs): the 4 new tables are STRICT with their updated_at triggers and tako-core CHECKs; a published workflow version refuses changes to its graph, number, definition, publish time or a return to draft, and may only be retired; unique version per definition, version at least 1, published_at set exactly when not a draft, graph must be a JSON object, scope id rules, task type code unique per project and globally, colour and JSON checks, one mapping per level, scope and type, deleting a workflow drops its mappings and clears a type's default; settings take the source and task scopes; seeding adds every template (published version 1 with the template's graph) and the 10 types linked to their default workflow, twice changes nothing, and a deleted built-in comes back; a version 5 database with a project and a project setting upgrades, keeping the setting row, its timestamps and its trigger.
+Notes: Migration 0006 adds task_type, workflow_definition, workflow_version, workflow_mapping and rebuilds setting so its scope CHECK takes source and task (tako-core SettingScope gains both; tako-config allows no key at those scopes yet, so lookups skip them and writes are refused). New tako-core enums WorkflowScope (global, project, workspace, source, task), WorkflowVersionStatus (draft, published, retired), WorkflowMappingLevel (source, project_workspace, workspace, project) and 4 id types (33 tables). Immutability is a BEFORE UPDATE trigger; deletes are not blocked so project cascades still work (retire instead of delete in the app). workflow_definition.current_version_id points at the version new runs use. Built-ins are seeded by tako-db `seed::flow` from tako-core (no seed file): one global definition per template (fixed ids, unique per template_code among built-ins) and the 10 task types with default_workflow_id and work_mode_code (feature ← standard, research ← ask, code_review ← review, hotfix ← hotfix). Template changes after release will need a new version (not handled by the seed's superseded list). The legacy workflow for in-flight tasks comes in 9.5.
 
 ### 9.2 Task types and workflow graph types - 2026-12-19 - see the step report for the commit - no tag
 Verified: cargo xtask ci green. New tests: every template validates and round-trips through JSON, templates follow the spec's stage order, the TDD fix loop, parallel groups as one node, and one test per error family (format, keys, stages, inputs, groups, transitions, loops, reachability, conditional branches, unknown JSON fields); task types: the 10 built-ins valid with real templates, named definition errors, field value checks, work mode mapping.

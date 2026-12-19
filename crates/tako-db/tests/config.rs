@@ -733,7 +733,7 @@ fn checks_reject_bad_values() {
             "prompt_template.kind",
             "UPDATE prompt_template SET kind = 'poem'",
         ),
-        ("setting.scope", "UPDATE setting SET scope = 'task'"),
+        ("setting.scope", "UPDATE setting SET scope = 'room'"),
         (
             "keybinding.context",
             "UPDATE keybinding SET context = 'menu'",
