@@ -339,6 +339,8 @@ pub(crate) struct TakoApp {
     pub(crate) active_only: bool,
     /// The Tasks screen.
     pub(crate) tasks: crate::tasks::TasksState,
+    /// The Inbox screen.
+    pub(crate) inbox: crate::inbox::InboxState,
     /// The task detail screen, while open.
     pub(crate) detail: Option<crate::detail::DetailState>,
     /// The Needs you screen.
@@ -415,6 +417,10 @@ impl TakoApp {
                         app.activity_result(&params, result, cx);
                         return;
                     }
+                    if let Update::Intake { id, result } = update {
+                        app.inbox_result(&id, result, cx);
+                        return;
+                    }
                     if let Update::Usage { params, result } = update {
                         app.usage_result(&params, result, cx);
                         return;
@@ -429,6 +435,7 @@ impl TakoApp {
                     let look = matches!(update, Update::Look(_));
                     let keys = matches!(update, Update::Keys { .. });
                     let approvals = matches!(update, Update::Approvals(_));
+                    let board = matches!(update, Update::Board(_));
                     if app.store.apply(update) {
                         if keys && let Some((rows, leader)) = app.store.keys.clone() {
                             app.set_keymap(Keymap::load(rows, &leader), cx);
@@ -444,6 +451,9 @@ impl TakoApp {
                         }
                         if approvals {
                             app.announce(window, cx);
+                        }
+                        if board {
+                            app.inbox_refresh(cx);
                         }
                         app.update_menu_count(cx);
                         cx.notify();
@@ -523,6 +533,7 @@ impl TakoApp {
             dash_sel: 0,
             active_only: false,
             tasks: crate::tasks::TasksState::new(),
+            inbox: crate::inbox::InboxState::default(),
             detail: None,
             needs: crate::needs::NeedsState::default(),
             activity: crate::activity::ActivityState::default(),
@@ -752,6 +763,7 @@ impl Render for TakoApp {
             Screen::Counts(_) | Screen::Empty if self.on_watch() => self.watch_view(cx),
             Screen::Counts(_) | Screen::Empty if self.on_detail() => self.detail_view(cx),
             Screen::Counts(_) | Screen::Empty if to == Destination::Tasks => self.tasks_view(cx),
+            Screen::Counts(_) | Screen::Empty if to == Destination::Inbox => self.inbox_view(cx),
             Screen::Counts(_) | Screen::Empty if to == Destination::Activity => {
                 self.activity_view(cx)
             }

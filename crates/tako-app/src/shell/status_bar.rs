@@ -79,6 +79,14 @@ fn hints(app: &TakoApp) -> &'static [(&'static str, &'static str)] {
             ("/", "filter"),
             ("drag", "move"),
         ],
+        Destination::Inbox => &[
+            ("j k", "item"),
+            ("a", "approve"),
+            ("b", "backlog"),
+            ("x", "reject"),
+            ("d", "duplicate"),
+            ("⏎", "open"),
+        ],
         Destination::Sessions => &[
             ("h l", "session"),
             ("⏎", "attach or detach"),

@@ -221,6 +221,8 @@ pub(crate) mod path {
     pub(crate) const DELETE: Glyph = g('\u{f01b4}', "x");
     /// Archive.
     pub(crate) const ARCHIVE: Glyph = g('\u{f003c}', "a");
+    /// The Inbox screen (tray-arrow-down).
+    pub(crate) const INTAKE: Glyph = g('\u{f0120}', "v");
     /// AI, and the Feature type (creation: sparkles).
     pub(crate) const SPARKLES: Glyph = g('\u{f0674}', "*");
     /// Bug fix (bug).

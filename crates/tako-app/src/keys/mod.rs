@@ -219,6 +219,9 @@ impl TakoApp {
             }
         }
         let typing = contexts.iter().any(|c| c.contains("TextInput"));
+        if !typing && self.on_inbox() && self.inbox_key(ks, cx) {
+            return true;
+        }
         if !typing && self.on_activity() && self.activity_key(ks, cx) {
             return true;
         }

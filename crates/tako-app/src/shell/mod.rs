@@ -25,10 +25,10 @@ use tako_client::paths::Paths;
 
 use self::actions::{
     About, CloseWindow, ColumnNext, ColumnPrev, CycleSidePanel, CycleSidebar, CycleSort, Dismiss,
-    FilterList, FocusNext, FocusPrev, GoActivity, GoAgents, GoDashboard, GoNeedsYou, GoProjects,
-    GoSessions, GoSettings, GoTasks, GoUsage, LaunchAgents, ListNext, ListPrev, Minimize, NewTask,
-    OpenLeader, OpenPalette, OpenShell, OpenTask, PriorityDown, PriorityUp, QueueDown, QueueUp,
-    StartDaemon, SwitchProject, ToggleActiveOnly, ToggleBoardView, Zoom,
+    FilterList, FocusNext, FocusPrev, GoActivity, GoAgents, GoDashboard, GoInbox, GoNeedsYou,
+    GoProjects, GoSessions, GoSettings, GoTasks, GoUsage, LaunchAgents, ListNext, ListPrev,
+    Minimize, NewTask, OpenLeader, OpenPalette, OpenShell, OpenTask, PriorityDown, PriorityUp,
+    QueueDown, QueueUp, StartDaemon, SwitchProject, ToggleActiveOnly, ToggleBoardView, Zoom,
 };
 use self::actions::{
     Approve, Deny, OpenApproval, PaneDetach, PaneReadOnly, PickOption1, PickOption2,
@@ -76,6 +76,7 @@ impl TakoApp {
         }
         self.activity_sync();
         self.usage_sync();
+        self.inbox_refresh(cx);
         cx.notify();
     }
 
@@ -256,6 +257,7 @@ impl TakoApp {
             .on_action(cx.listener(|app, _: &GoSessions, _, cx| app.go(Destination::Sessions, cx)))
             .on_action(cx.listener(|app, _: &GoActivity, _, cx| app.go(Destination::Activity, cx)))
             .on_action(cx.listener(|app, _: &GoUsage, _, cx| app.go(Destination::Usage, cx)))
+            .on_action(cx.listener(|app, _: &GoInbox, _, cx| app.go(Destination::Inbox, cx)))
             .on_action(cx.listener(|app, _: &GoProjects, _, cx| app.go(Destination::Projects, cx)))
             .on_action(cx.listener(|app, _: &GoAgents, _, cx| app.go(Destination::Agents, cx)))
             .on_action(cx.listener(|app, _: &GoSettings, _, cx| app.go(Destination::Settings, cx)))
@@ -549,6 +551,7 @@ mod tests {
             Destination::Dashboard => "cmd-1",
             Destination::NeedsYou => "cmd-2",
             Destination::Tasks => "cmd-3",
+            Destination::Inbox => "",
             Destination::Sessions => "cmd-4",
             Destination::Activity => "cmd-5",
             Destination::Usage => "cmd-6",
@@ -591,6 +594,11 @@ mod tests {
     fn every_destination_opens_by_key(cx: &mut TestAppContext) {
         let (view, cx, _tx) = open(cx, None);
         for d in Destination::ALL.iter().rev() {
+            if *d == Destination::Inbox {
+                view.update(cx, |app, cx| app.go(Destination::Inbox, cx));
+                view.read_with(cx, |app, _| assert_eq!(app.shell.destination, *d));
+                continue;
+            }
             cx.simulate_keystrokes(&destination_key(*d));
             view.read_with(cx, |app, _| assert_eq!(app.shell.destination, *d, "{d:?}"));
         }

@@ -202,6 +202,13 @@ pub(crate) enum Update {
     /// The watched task's detail, read when opened and after any event, or why takod refused
     /// it (the task is gone).
     Detail(Result<Box<Detail>, String>),
+    /// The Inbox review card's read of one task (by the id or key asked for).
+    Intake {
+        /// What was asked for.
+        id: String,
+        /// The read, or why takod refused it.
+        result: Result<Box<tako_proto::setup::IntakeView>, String>,
+    },
     /// The answer to a launch agents: what it did, or why takod refused it.
     Launched(Result<String, String>),
     /// The pending approvals, read after any event.
@@ -430,7 +437,8 @@ impl Store {
             | Update::Term(_)
             | Update::Transcript { .. }
             | Update::Feed { .. }
-            | Update::Usage { .. } => {}
+            | Update::Usage { .. }
+            | Update::Intake { .. } => {}
         }
         *self != before
     }

@@ -2,19 +2,19 @@
 
 Plan: docs/PLAN.md  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
 
-Overall: 54 of 57 steps (95%) · Phase 7: App screens, 14 of 14 done · Phase 8: Hardening and release, 3 of 6 done · Multi-workspace flow (phases 9 to 13): 15 of 24 done
+Overall: 54 of 57 steps (95%) · Phase 7: App screens, 14 of 14 done · Phase 8: Hardening and release, 3 of 6 done · Multi-workspace flow (phases 9 to 13): 16 of 24 done
 
 ## Current
 
-Step: 11.2 Inbox screen
+Step: 11.3 Task create and edit
 Status: not started
 Branch: main (Ismail: push everything to main)
 
 Plan for phases 9 to 13: the Claude Doc "Tako multi-workspace flow plan" (not in the repo, which is public). Ismail chose to build this flow before 8.4 Security pass and the last release steps (8.4 to 8.6 wait for his fixes). Local note: the gate runs on Rust 1.97 with RUSTC_BOOTSTRAP=1 and rust-version lowered locally (not committed).
 
-Next action: run step 11.2. Prompt:
+Next action: run step 11.3. Prompt:
 
-> Tako step 11.2 Inbox screen. Read CLAUDE.md, PROGRESS.md and step 11.2 plus "Inbox (new screen)" and the keyboard table in the Claude Doc "Tako multi-workspace flow plan"; read only what the step needs. New Inbox screen in the sidebar under Tasks (G I): two-pane list (source icon, title, intake status: analysing, ready to review, needs info) and the intake review card (type, workspaces with reasons, criteria, priority, dependencies, open questions, per workspace the resolved workflow and stage agents) using the OriginChip from 11.1. Actions A Approve to Ready, B Send to Backlog, Archive as duplicate or rejected (ConfirmDialog first), "moved by rule" line for auto-processed items; takod needs read RPCs for intake decisions and the lifecycle moves if missing. Polished macOS-like look on all OSes. Done when the auth sample can be approved by keyboard alone. Gate: cargo xtask ci, push to main once, wait for main CI green on Linux, Windows and macOS (skip macOS only if queued or paused). Update PROGRESS.md. Work quickly at medium effort.
+> Tako step 11.3 Task create and edit. Read CLAUDE.md, PROGRESS.md and step 11.3 plus "Task create and edit" and the keyboard table in the Claude Doc "Tako multi-workspace flow plan"; read only what the step needs. Replace the New task sheet (new_task/) with the create/edit form: title, description, type picker (icon grid, T), priority, labels; workspace chips with AI picks pre-selected (W toggles the picker), Run intake; per selected workspace an expandable row with resolved workflow name and version and its OriginChip (Inherited / AI / Override), a compact stage strip and an agent picker per stage; cross-workspace dependency picker. E on an Inbox item or task opens it for edit. takod needs write RPCs for a task's type, workspaces, workflow override (task-level copy, never the shared definition) and stage agents if missing, recording human intake_decision rows that override the AI's. Use the ConfirmDialog for anything destructive. Polished macOS-like look on all OSes. Done when an override shows the Override chip and Backspace resets it. Gate: cargo xtask ci, push to main once, wait for main CI green on Linux, Windows and macOS (skip macOS only if queued or paused). Update PROGRESS.md. Work quickly at medium effort.
 
 ## Log
 
@@ -23,6 +23,10 @@ Next action: run step 11.2. Prompt:
 Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
+
+### 11.2 Inbox screen - 2026-12-19 - see the step report for the commit - no tag
+Verified: cargo xtask ci green locally (bar the known local-only xtask workspace_root test). New tests: takod commands::inbox (review read: decisions with workspace codes, workspaces with dependency, AI pick, resolved workflow and level; moves: Inbox to Backlog, approve to Ready clears Needs answer, Ready defers to Backlog, reject as duplicate archives with a human transition row, archived is final, unknown move and legacy task refused); app inbox::model (review card origins: AI with reason, your later edit as Override, inherited and task-level workflows; list holds workflow tasks in Inbox and Backlog-with-question only) and inbox::tests::the_auth_sample_is_approved_by_keyboard (go to Inbox, j, intake read, a approves, x then Esc keeps it, b to Backlog, d then Enter archives as duplicate). Real app under Xvfb with a seeded takod (GitHub source, three workflow tasks): Inbox list, review card, reject popup, approve by keyboard, Tasks board, in Tako Dark and Tako Light.
+Notes: New RPCs task.intake (IdParams -> IntakeView: decisions oldest first, workspaces with resolved workflow `name vN` and resolution level, depends_on, the last rule move out of Inbox) and task.move ({id, action approve|backlog|reject, reason}): through orchestrator::parent::move_task with actor human, so every move is table-checked with a transition row; approve clears needs_answer; legacy tasks are refused (their status moves them). New Inbox destination under Tasks (sidebar, Go menu, palette "Inbox"; no ⌘ number, so ⌘4 to ⌘8 stay). Keys on the screen: j/k, a, b, x (reject), d (duplicate), Enter (open). The review card's type shows the board's type name. Open: the plan's G I key clashes with the existing `<leader> g i` (Needs you), so the Inbox has no default key yet; "Ask the source author" and E (edit proposal) come with 11.3; intake re-runs on Reprocess are not wired to a key.
 
 ### 11.1 Shared chips and board - 2026-12-19 - see the step report for the commit - no tag
 Verified: cargo xtask ci green locally (see report). New tests: takod board::the_board_carries_type_lifecycle_tracks_and_flags (lifecycle, engine, type, progress, labels, AI from an agent intake decision, waiting on an unfinished dependency, tracks of the newest run only, archived tasks leave after a week); app tasks::model workflow_cards_show_type_tracks_progress_and_flags and the filters test (type, workspace, label, source); confirm::enter_confirms_and_escape_cancels; origin chip and card sample tests. Gallery checked under Xvfb in Tako Dark and Tako Light: every card state, the three origin chips and both confirmation popups.

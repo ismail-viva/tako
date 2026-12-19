@@ -56,6 +56,18 @@ workspace, priority, label, source and agent. Switch between Board and List with
 /, and drag queued cards in Ready (or use the queue keys) to change what starts next. Ctrl+N (Cmd+N on a Mac,
 or Space n) opens the New task form in place of the current screen; Ctrl+Enter creates the task.
 
+## Inbox
+
+New workflow tasks (from a source or quick capture) wait in the Inbox, under Tasks in the
+sidebar, until you review them. The list shows each task's type, source and where intake
+stands: Analysing, Ready to review, or Needs info when the intake agent asked something only you
+can answer. The review card on the right shows intake's proposal: type, priority, acceptance
+criteria, open questions and, per workspace, why it was picked, the workflow it resolves to and
+the stage agents. Each value carries a chip saying where it came from: AI (hover for the
+reason), Inherited (and from which level) or Override (your change). Press a to approve the task
+to Ready, b to send it to Backlog, x to reject it or d to archive it as a duplicate (both ask
+first: Enter confirms, Esc cancels), and Enter to open it.
+
 ![Task detail](screenshots/task-detail.png)
 
 Enter opens a task: its goal, scope, acceptance criteria, definition of done, dependencies and

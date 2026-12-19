@@ -19,6 +19,7 @@ mod connection;
 mod dashboard;
 mod detail;
 mod gallery;
+mod inbox;
 mod keys;
 mod needs;
 mod new_task;

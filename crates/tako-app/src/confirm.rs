@@ -21,6 +21,13 @@ pub(crate) enum ConfirmAction {
         /// Its name.
         name: String,
     },
+    /// Reject a task (to Archived), as `rejected` or `duplicate`.
+    RejectTask {
+        /// Its id.
+        id: String,
+        /// Why.
+        reason: String,
+    },
     /// Replace everything with a backup.
     RestoreBackup {
         /// The backup file.
@@ -82,6 +89,7 @@ impl TakoApp {
             ConfirmAction::ArchiveWorkspace { name } => {
                 self.toast(format!("Not saved: takod can't archive {name} yet"), cx);
             }
+            ConfirmAction::RejectTask { id, reason } => self.inbox_reject(id, &reason, cx),
             ConfirmAction::RestoreBackup { path } => {
                 self.projects_send(SetupCall::Restore(RestoreParams { path }), cx);
             }

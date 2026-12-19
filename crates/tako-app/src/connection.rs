@@ -34,11 +34,12 @@ use tako_proto::setup::{
     IdParams, KeybindingDisable, KeybindingPreset, KeybindingRebind, KeybindingReset, ListParams,
     PresetParams, ProjectArchive, ProjectCreate, ProjectUpdate, RebindParams, RestoreParams,
     RoleDefaultRemove, RoleDefaultSet, SettingGet, SettingGetParams, SettingSet, SettingSetParams,
-    SetupList, TaskBoard, TaskCreate, TaskCreateParams, TaskDetail, TaskPriorityParams,
-    TaskQueueMove, TaskQueueMoveParams, TaskSetPriority, TemplateCreate, TemplateDuplicate,
-    TemplateDuplicateParams, TemplatePreview, TemplatePreviewParams, TemplateReset,
-    TemplateResetParams, TemplateUpdate, UpdateParams, WorkModeCreate, WorkModeReset,
-    WorkModeResetParams, WorkModeUpdate, WorkspaceAdd, WorkspaceAddParams,
+    SetupList, TaskBoard, TaskCreate, TaskCreateParams, TaskDetail, TaskIntake, TaskMove,
+    TaskMoveParams, TaskPriorityParams, TaskQueueMove, TaskQueueMoveParams, TaskSetPriority,
+    TemplateCreate, TemplateDuplicate, TemplateDuplicateParams, TemplatePreview,
+    TemplatePreviewParams, TemplateReset, TemplateResetParams, TemplateUpdate, UpdateParams,
+    WorkModeCreate, WorkModeReset, WorkModeResetParams, WorkModeUpdate, WorkspaceAdd,
+    WorkspaceAddParams,
 };
 use tako_proto::transcript::{QueryParams as TranscriptParams, Stored, TranscriptQuery};
 use tako_proto::usage::{ReportParams, UsageReport};
@@ -71,6 +72,10 @@ pub(crate) enum Request {
     SetPriority(TaskPriorityParams),
     /// `task.queue_move`; answered with [`Update::TaskChanged`].
     QueueMove(TaskQueueMoveParams),
+    /// `task.intake` for the Inbox review card; answered with [`Update::Intake`].
+    Intake(String),
+    /// `task.move` (approve, backlog, reject); answered with [`Update::TaskChanged`].
+    MoveTask(TaskMoveParams),
     /// Watch one task's `task.detail` (sent now and after every event), or stop watching.
     /// Answered with [`Update::Detail`].
     OpenDetail(Option<String>),
@@ -526,6 +531,25 @@ async fn answer(client: &mut Client, request: Request, tx: &UnboundedSender<Upda
                         .and_then(Value::as_u64)
                         .unwrap_or_default()
                 )
+            }))
+        }
+        Request::Intake(id) => Update::Intake {
+            result: client
+                .call::<TaskIntake>(&IdParams { id: id.clone() })
+                .await
+                .map(Box::new)
+                .map_err(|e| e.to_string()),
+            id,
+        },
+        Request::MoveTask(params) => {
+            let out = client.call::<TaskMove>(&params).await;
+            Update::TaskChanged(out.map_err(|e| e.to_string()).map(|row| {
+                let key = row.get("key").and_then(Value::as_str).unwrap_or_default();
+                let to = row
+                    .get("lifecycle")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                format!("{key} moved to {}", crate::inbox::model::state_title(to))
             }))
         }
         Request::Launch(task) => {

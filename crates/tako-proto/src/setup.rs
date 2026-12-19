@@ -487,6 +487,81 @@ pub struct SummaryTrack {
     pub status: String,
 }
 
+/// [`TaskIntake`]'s answer.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IntakeView {
+    /// Its id.
+    pub id: String,
+    /// `SHOP-42`.
+    pub key: String,
+    /// Title.
+    pub title: String,
+    /// What it asks for.
+    pub description: Option<String>,
+    /// Its lifecycle state.
+    pub lifecycle: String,
+    /// The Backlog "Needs answer" badge.
+    pub needs_answer: bool,
+    /// The source it came from.
+    pub source: Option<String>,
+    /// The item's web address in the source.
+    pub source_url: Option<String>,
+    /// Every intake decision, oldest first (a human edit comes after the AI's).
+    pub decisions: Vec<IntakeDecisionView>,
+    /// Its workspaces, in order.
+    pub workspaces: Vec<IntakeWorkspace>,
+    /// Why a rule moved it out of Inbox, when one did.
+    pub moved_by_rule: Option<String>,
+}
+
+/// One intake decision.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IntakeDecisionView {
+    /// `type`, `priority`, `acceptance_criteria`, `workspace`, `workflow`, `agent`,
+    /// `depends_on`, `open_questions`...
+    pub field: String,
+    /// The workspace's short code, for a per-workspace decision.
+    pub workspace: Option<String>,
+    /// What was decided.
+    pub value: Value,
+    /// Why.
+    pub reason: Option<String>,
+    /// Percent, for the agent's decisions.
+    pub confidence: Option<u32>,
+    /// `agent` or `human`.
+    pub decided_by: String,
+}
+
+/// One of a task's workspaces as intake set it up.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IntakeWorkspace {
+    /// Short code.
+    pub code: String,
+    /// Name.
+    pub name: String,
+    /// Who picked it: `ai`, `human`, or none.
+    pub recommended_by: Option<String>,
+    /// The workflow it resolves to now, `Standard Development v1`.
+    pub workflow: Option<String>,
+    /// The level that picked it (`task`, `source`, `workspace`, `project`, `global`...).
+    pub level: Option<String>,
+    /// The workspace code it waits for.
+    pub depends_on: Option<String>,
+}
+
+/// [`TaskMove`]'s parameters.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskMoveParams {
+    /// The task's id or key.
+    pub id: String,
+    /// `approve` (to Ready), `backlog`, or `reject` (to Archived).
+    pub action: String,
+    /// Why, for the transition row (`duplicate`, `rejected`).
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
 /// [`TaskBoard`]'s answer: every task the Tasks screen shows, in queue order (priority, then
 /// queue time, then creation).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -749,6 +824,11 @@ methods! {
     /// Moves a queued task in its project's queue; it takes the priority of the task it now
     /// sits before (or after, when last), and queue times shift so the order holds.
     TaskQueueMove = "task.queue_move" (TaskQueueMoveParams) -> Value;
+    /// One workflow task's intake: its decisions and workspaces, for the Inbox review card.
+    TaskIntake = "task.intake" (IdParams) -> IntakeView;
+    /// Moves a workflow task between Inbox, Backlog, Ready and Archived as you decide
+    /// (`approve`, `backlog`, `reject`), with a transition row.
+    TaskMove = "task.move" (TaskMoveParams) -> Value;
     /// The Activity screen's feed: activity entries newest first, filtered, names looked up.
     ActivityFeed = "activity.feed" (FeedParams) -> Feed;
     /// Everything about one task (by id or key), for the task detail screen.

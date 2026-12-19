@@ -10,6 +10,7 @@ mod board;
 mod dashboard;
 mod data;
 mod detail;
+mod inbox;
 mod keybinding;
 mod project;
 mod setting;
@@ -122,6 +123,13 @@ pub(crate) fn dispatch(
             run(|c, p| board::set_priority(c, &parse::<m::TaskSetPriority>(p)?))
         }
         m::TaskQueueMove::NAME => run(|c, p| board::queue_move(c, &parse::<m::TaskQueueMove>(p)?)),
+        m::TaskIntake::NAME => run(|c, p| {
+            Ok((
+                json!(inbox::intake(c, &parse::<m::TaskIntake>(p)?)?),
+                vec![],
+            ))
+        }),
+        m::TaskMove::NAME => run(|c, p| inbox::move_to(c, &parse::<m::TaskMove>(p)?)),
         m::CliAdapterCreate::NAME => {
             run(|c, p| adapter::create(c, parse::<m::CliAdapterCreate>(p)?))
         }

@@ -527,7 +527,10 @@ pub(crate) fn submit(
     let why = if p.open_questions.is_empty() {
         format!("intake confidence {}", p.confidence)
     } else {
-        format!("{} open questions", p.open_questions.len())
+        match p.open_questions.len() {
+            1 => "1 open question".to_owned(),
+            n => format!("{n} open questions"),
+        }
     };
     if let Some(event) = event
         && let Some(change) = move_task(c, task.id, event, TransitionActor::Rule, &why, at)?

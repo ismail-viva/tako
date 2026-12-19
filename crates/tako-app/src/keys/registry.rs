@@ -7,10 +7,10 @@ use serde_json::Value;
 
 use crate::shell::actions::{
     About, Approve, CloseWindow, ColumnNext, ColumnPrev, CycleSidePanel, CycleSidebar, CycleSort,
-    Deny, FilterList, GoActivity, GoAgents, GoDashboard, GoNeedsYou, GoProjects, GoSessions,
-    GoSettings, GoTasks, GoUsage, Hide, HideOthers, LaunchAgents, ListNext, ListPrev, Minimize,
-    NewTask, OpenApproval, OpenInEditor, OpenLeader, OpenPalette, OpenShell, OpenTask, PickOption1,
-    PickOption2, PriorityDown, PriorityUp, QueueDown, QueueUp, Quit, RequestChanges,
+    Deny, FilterList, GoActivity, GoAgents, GoDashboard, GoInbox, GoNeedsYou, GoProjects,
+    GoSessions, GoSettings, GoTasks, GoUsage, Hide, HideOthers, LaunchAgents, ListNext, ListPrev,
+    Minimize, NewTask, OpenApproval, OpenInEditor, OpenLeader, OpenPalette, OpenShell, OpenTask,
+    PickOption1, PickOption2, PriorityDown, PriorityUp, QueueDown, QueueUp, Quit, RequestChanges,
     RevealWorktree, ShowAll, StartDaemon, SwitchProject, ToggleActiveOnly, ToggleBoardView,
     WriteNote, Zoom,
 };
@@ -160,6 +160,7 @@ pub(crate) const COMMANDS: &[Command] = &[
         Box::new(GoNeedsYou)
     }),
     go("tasks", "Tasks", Destination::Tasks, || Box::new(GoTasks)),
+    go("intake", "Inbox", Destination::Inbox, || Box::new(GoInbox)),
     go("sessions", "Sessions", Destination::Sessions, || {
         Box::new(GoSessions)
     }),

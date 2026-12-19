@@ -13,6 +13,8 @@ actions!(
         GoNeedsYou,
         /// ⌘3
         GoTasks,
+        /// The Inbox (no number).
+        GoInbox,
         /// ⌘4
         GoSessions,
         /// ⌘5
@@ -273,6 +275,7 @@ pub(crate) fn menus(needs_you: u64) -> Vec<Menu> {
             MenuItem::action("Dashboard", GoDashboard),
             MenuItem::action(needs, GoNeedsYou),
             MenuItem::action("Tasks", GoTasks),
+            MenuItem::action("Inbox", GoInbox),
             MenuItem::action("Sessions", GoSessions),
             MenuItem::action("Activity", GoActivity),
             MenuItem::action("Usage", GoUsage),

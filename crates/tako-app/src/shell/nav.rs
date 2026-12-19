@@ -15,6 +15,8 @@ pub(crate) enum Destination {
     NeedsYou,
     /// Every task by stage.
     Tasks,
+    /// New work to review: intake's proposals (step 11.2).
+    Inbox,
     /// Agent sessions.
     Sessions,
     /// Events, messages and deliveries.
@@ -45,6 +47,7 @@ pub(crate) const SECTIONS: &[Section] = &[
             Destination::Dashboard,
             Destination::NeedsYou,
             Destination::Tasks,
+            Destination::Inbox,
             Destination::Sessions,
             Destination::Activity,
             Destination::Usage,
@@ -61,12 +64,13 @@ pub(crate) const SECTIONS: &[Section] = &[
 ];
 
 impl Destination {
-    /// Every destination, in sidebar order; the first eight are ⌘1 to ⌘8.
+    /// Every destination, in sidebar order.
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 9] = [
+    pub(crate) const ALL: [Self; 10] = [
         Self::Dashboard,
         Self::NeedsYou,
         Self::Tasks,
+        Self::Inbox,
         Self::Sessions,
         Self::Activity,
         Self::Usage,
@@ -79,7 +83,12 @@ impl Destination {
     #[cfg(test)]
     #[must_use]
     pub(crate) fn numbered(n: usize) -> Option<Self> {
-        (1..=8).contains(&n).then(|| Self::ALL[n - 1])
+        // Inbox has no number, so ⌘4 to ⌘8 stay where they were.
+        let numbered: Vec<Self> = Self::ALL
+            .into_iter()
+            .filter(|d| *d != Self::Inbox)
+            .collect();
+        (1..=8).contains(&n).then(|| numbered[n - 1])
     }
 
     /// The sidebar label and title.
@@ -89,6 +98,7 @@ impl Destination {
             Self::Dashboard => "Dashboard",
             Self::NeedsYou => "Needs you",
             Self::Tasks => "Tasks",
+            Self::Inbox => "Inbox",
             Self::Sessions => "Sessions",
             Self::Activity => "Activity",
             Self::Usage => "Usage",
@@ -105,6 +115,7 @@ impl Destination {
             Self::Dashboard => path::DASHBOARD,
             Self::NeedsYou => path::INBOX,
             Self::Tasks => path::TASKS,
+            Self::Inbox => path::INTAKE,
             Self::Sessions => path::SESSIONS,
             Self::Activity => path::ACTIVITY,
             Self::Usage => path::USAGE,
@@ -122,6 +133,7 @@ impl Destination {
             Self::Dashboard => format!("{p} › Overview"),
             Self::NeedsYou => "Approvals, questions and blockers".into(),
             Self::Tasks => format!("{p} › Every task by stage"),
+            Self::Inbox => format!("{p} › New work to review"),
             Self::Sessions => "All sessions".into(),
             Self::Activity => format!("{p} › Events, messages and deliveries"),
             Self::Usage => "Tokens and agent working time".into(),
