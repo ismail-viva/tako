@@ -39,6 +39,7 @@ pub(crate) fn run(command: Command, json: bool) -> Result<()> {
             | Command::Task(_)
             | Command::Work(_)
             | Command::Stage(_)
+            | Command::Intake(_)
             | Command::Assign(_)
             | Command::Unassign(_)
             | Command::Note(_)

@@ -22,6 +22,7 @@ pub const ALL: &[&str] = &[
     Done::NAME,
     StageDone::NAME,
     StageFail::NAME,
+    IntakeSubmit::NAME,
 ];
 
 method!(
@@ -82,6 +83,71 @@ method!(
     /// Fails the caller session's running workflow stage.
     StageFail = "agent.stage_fail", StageFinishParams => StageOutcome
 );
+
+method!(
+    /// The intake agent's structured proposal for its task (step 10.8): recorded as intake
+    /// decisions and routed to Inbox, Backlog or Ready.
+    IntakeSubmit = "agent.intake_submit", IntakeProposal => IntakeOutcome
+);
+
+/// One workspace intake picked, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IntakeWorkspace {
+    /// The workspace's short code, e.g. `be`.
+    pub workspace: String,
+    /// Why it is needed.
+    #[serde(default)]
+    pub reason: String,
+    /// A workflow definition's name for it, when not the inherited one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<String>,
+    /// Agent code names per role (developer, tester, reviewer, lead), e.g. `{"developer": "nova"}`.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub agents: std::collections::BTreeMap<String, String>,
+    /// Another picked workspace's short code that this one waits for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub depends_on: Option<String>,
+}
+
+/// [`IntakeSubmit`]'s parameters: the intake JSON (see `docs` in the intake prompt).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IntakeProposal {
+    /// A task type code, e.g. `feature`.
+    #[serde(rename = "type")]
+    pub task_type: String,
+    /// Why that type.
+    #[serde(default)]
+    pub type_reason: String,
+    /// The workspaces the work touches.
+    pub workspaces: Vec<IntakeWorkspace>,
+    /// Acceptance criteria, one per entry.
+    #[serde(default)]
+    pub acceptance_criteria: Vec<String>,
+    /// 0 (urgent) to 4.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<u8>,
+    /// Keys of tasks this one waits for.
+    #[serde(default)]
+    pub depends_on: Vec<String>,
+    /// What only a person can answer; any routes the task to Backlog.
+    #[serde(default)]
+    pub open_questions: Vec<String>,
+    /// How sure intake is, 0 to 100.
+    pub confidence: u8,
+}
+
+/// Where intake routed the task.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IntakeOutcome {
+    /// The task's key.
+    pub task: String,
+    /// `inbox`, `backlog` or `ready`.
+    pub route: String,
+    /// The workspaces it now has, by short code.
+    pub workspaces: Vec<String>,
+}
 
 /// [`StageDone`] and [`StageFail`]'s parameters.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

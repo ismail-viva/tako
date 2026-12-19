@@ -236,6 +236,18 @@ pub(crate) fn create(
         }
     })?;
     let key = task.data.key.to_string();
+    // A project on the workflow engine (step 10.8): the task starts in Inbox for structured
+    // intake and is run by the scheduler, not the legacy queue.
+    let ctx = Context {
+        project: Some(project),
+        ..Context::default()
+    };
+    if lookup::get(c, "automation.workflow_engine", ctx)?.value == Value::Bool(true) {
+        c.execute(
+            "UPDATE task SET engine = 'workflow', lifecycle_state = 'inbox' WHERE id = ?1",
+            [id.to_string()],
+        )?;
+    }
     let mut changes = vec![Change {
         project_id: Some(project),
         entity_type: EntityType::Task,
@@ -376,6 +388,15 @@ fn finished(conn: &Connection, event: &ActivityEntry) -> Result<Vec<Change>> {
         return Ok(Vec::new());
     };
     if !is_intake(conn, &session)? || status(conn, task)? != TaskStatus::Backlog {
+        return Ok(Vec::new());
+    }
+    // Workflow-engine tasks are routed by their intake proposal (`tako intake submit`).
+    let engine: String = conn.query_row(
+        "SELECT engine FROM task WHERE id = ?1",
+        [task.to_string()],
+        |r| r.get(0),
+    )?;
+    if engine == "workflow" {
         return Ok(Vec::new());
     }
     let (_, changes) = command::transition_task(conn, task, TaskEvent::Queue, &Guards::default())?;

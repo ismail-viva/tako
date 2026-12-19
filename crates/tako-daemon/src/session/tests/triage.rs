@@ -1,0 +1,255 @@
+//! Step 10.8: intake for workflow-engine tasks. For the auth sample ("Add login with email and
+//! password") the scripted intake agent picks Backend and Frontend; its proposal is recorded
+//! field by field, gives the task its type, criteria, workspaces, agents and workspace order,
+//! and routes it (Inbox for review, Backlog with open questions or low confidence, Ready when
+//! the source auto-approves). Only the task's intake session may submit.
+
+use std::collections::HashMap;
+
+use rusqlite::{Connection, params};
+use tako_core::ids::{AgentId, SessionId, WorkspaceId};
+use tako_core::status::LifecycleState;
+use tako_db::repo::{self, task::Task, task_flow};
+use tako_proto::work::IntakeProposal;
+
+use super::{fx, new_session};
+use crate::lifecycle::{now, random_u128};
+use crate::orchestrator::{scheduler, triage};
+
+/// What the scripted intake agent answers for the auth sample.
+const AUTH: &str = r#"{
+  "type": "feature",
+  "type_reason": "new user-facing capability",
+  "workspaces": [
+    {"workspace": "be", "reason": "login API and tokens",
+     "agents": {"developer": "nova", "tester": "rex"}},
+    {"workspace": "fe", "reason": "login screen",
+     "agents": {"developer": "nova"}, "depends_on": "be"}
+  ],
+  "acceptance_criteria": ["users sign in with email and password", "bad passwords are refused"],
+  "priority": 1,
+  "depends_on": [],
+  "open_questions": [],
+  "confidence": 85
+}"#;
+
+struct Auth {
+    f: super::SessionFx,
+    intake: SessionId,
+}
+
+fn setup() -> Auth {
+    let f = fx();
+    let conn = f.db.lock().unwrap();
+    let pia = AgentId::from_parts(now(), random_u128());
+    let rex = AgentId::from_parts(now(), random_u128());
+    for (id, name, code, role) in [
+        (pia, "Pia", "pia", "planner"),
+        (rex, "Rex", "rex", "tester"),
+    ] {
+        conn.execute(
+            "INSERT INTO agent (id, name, code_name, role, rank, cli_adapter_id, \
+             default_worktree_mode) SELECT ?1, ?2, ?3, ?4, 2, cli_adapter_id, 'own' \
+             FROM agent WHERE id = ?5",
+            params![id.to_string(), name, code, role, f.agent.to_string()],
+        )
+        .unwrap();
+    }
+    for (name, short, about) in [
+        ("Backend", "be", "API, accounts and tokens"),
+        ("Frontend", "fe", "web app screens"),
+        ("Docs", "docs", "the user guide"),
+    ] {
+        conn.execute(
+            "INSERT INTO workspace (id, project_id, name, short_code, color, description, path, \
+             default_branch) VALUES (?1, ?2, ?3, ?4, '#123456', ?5, ?6, 'main')",
+            params![
+                WorkspaceId::from_parts(now(), random_u128()).to_string(),
+                f.project.to_string(),
+                name,
+                short,
+                about,
+                format!("/r/{short}")
+            ],
+        )
+        .unwrap();
+    }
+    conn.execute(
+        "UPDATE task SET title = 'Add login with email and password', engine = 'workflow',
+             lifecycle_state = 'inbox' WHERE id = ?1",
+        [f.task.to_string()],
+    )
+    .unwrap();
+    let mut new = new_session(&f);
+    new.agent_id = pia;
+    new.handle = "pia@SHOP-1".into();
+    let (session, _) = crate::session::lifecycle::create(&conn, &new, now()).unwrap();
+    drop(conn);
+    Auth {
+        f,
+        intake: session.id,
+    }
+}
+
+fn bases() -> HashMap<String, String> {
+    ["be", "fe", "docs"]
+        .iter()
+        .map(|s| ((*s).to_owned(), "abc".to_owned()))
+        .collect()
+}
+
+fn submit(a: &Auth, json: &str) -> anyhow::Result<serde_json::Value> {
+    let mut conn = a.f.db.lock().unwrap();
+    let p: IntakeProposal = serde_json::from_str(json).unwrap();
+    let tx = conn.transaction().unwrap();
+    let (out, _) = triage::submit(&tx, a.intake, &p, &bases(), now())?;
+    tx.commit().unwrap();
+    Ok(out)
+}
+
+fn one(conn: &Connection, sql: &str) -> String {
+    conn.query_row(sql, [], |r| r.get(0)).unwrap()
+}
+
+#[test]
+fn intake_picks_backend_and_frontend_for_the_auth_sample() {
+    let a = setup();
+    {
+        let conn = a.f.db.lock().unwrap();
+        let task = repo::get::<Task>(&conn, a.f.task).unwrap().unwrap();
+        let prompt = triage::prompt(&conn, &task, "Pia").unwrap();
+        for needle in [
+            "Add login with email and password",
+            "- be: Backend: API, accounts and tokens",
+            "- fe: Frontend: web app screens",
+            "- feature:",
+            "tako intake submit -",
+            "\"confidence\"",
+        ] {
+            assert!(prompt.contains(needle), "prompt has {needle:?}:\n{prompt}");
+        }
+    }
+
+    let out = submit(&a, AUTH).unwrap();
+    assert_eq!(out["route"], "inbox", "no auto-approve: you review it");
+    assert_eq!(out["workspaces"], serde_json::json!(["be", "fe"]));
+
+    let conn = a.f.db.lock().unwrap();
+    let picked = one(
+        &conn,
+        "SELECT group_concat(w.short_code || ':' || ifnull(dep.short_code, '-') || ':' ||
+                tw.recommended_by, ' ')
+         FROM task_workspace tw JOIN workspace w ON w.id = tw.workspace_id
+         LEFT JOIN task_workspace d ON d.id = tw.depends_on_task_workspace_id
+         LEFT JOIN workspace dep ON dep.id = d.workspace_id ORDER BY tw.rowid",
+    );
+    assert_eq!(picked, "be:-:ai fe:be:ai");
+    let staff = one(
+        &conn,
+        "SELECT group_concat(w.short_code || ':' || a.code_name || ':' || twa.role || ':' ||
+                twa.is_lead, ' ')
+         FROM task_workspace_agent twa JOIN agent a ON a.id = twa.agent_id
+         JOIN task_workspace tw ON tw.id = twa.task_workspace_id
+         JOIN workspace w ON w.id = tw.workspace_id ORDER BY twa.rowid",
+    );
+    assert_eq!(
+        staff,
+        "be:nova:developer:1 be:rex:tester:0 fe:nova:developer:1"
+    );
+    let fields = one(
+        &conn,
+        "SELECT group_concat(field || '@' || confidence || ':' || decided_by, ' ')
+         FROM intake_decision ORDER BY rowid",
+    );
+    assert_eq!(
+        fields,
+        "type@85:agent priority@85:agent acceptance_criteria@85:agent workspace@85:agent \
+         agent@85:agent agent@85:agent workspace@85:agent agent@85:agent depends_on@85:agent"
+    );
+    let flow = task_flow::flow(&conn, a.f.task).unwrap().unwrap();
+    assert!(flow.task_type_id.is_some());
+    assert_eq!(flow.lifecycle_state, LifecycleState::Inbox);
+    let task = repo::get::<Task>(&conn, a.f.task).unwrap().unwrap().data;
+    assert_eq!(task.priority, 1);
+    assert_eq!(
+        task.acceptance_criteria.as_deref(),
+        Some("- users sign in with email and password\n- bad passwords are refused")
+    );
+
+    // Once you approve it, the scheduler opens a run with both workspaces on the feature
+    // type's default workflow.
+    conn.execute(
+        "UPDATE task SET lifecycle_state = 'ready' WHERE id = ?1",
+        [a.f.task.to_string()],
+    )
+    .unwrap();
+    let (opened, _) = scheduler::open_runs(&conn, now()).unwrap();
+    assert_eq!(opened, [a.f.task]);
+    assert_eq!(
+        one(
+            &conn,
+            "SELECT count(*) || ':' || min(resolved_from) FROM workspace_execution"
+        ),
+        "2:global"
+    );
+}
+
+#[test]
+fn questions_or_low_confidence_go_to_backlog_and_a_trusted_source_to_ready() {
+    let a = setup();
+    let asks = AUTH.replace(
+        r#""open_questions": []"#,
+        r#""open_questions": ["Do we need two-factor sign-in?"]"#,
+    );
+    assert_eq!(submit(&a, &asks).unwrap()["route"], "backlog");
+    {
+        let conn = a.f.db.lock().unwrap();
+        let flow = task_flow::flow(&conn, a.f.task).unwrap().unwrap();
+        assert!(flow.needs_answer, "Needs answer");
+    }
+
+    let a = setup();
+    let unsure = AUTH.replace(r#""confidence": 85"#, r#""confidence": 40"#);
+    assert_eq!(submit(&a, &unsure).unwrap()["route"], "backlog");
+
+    let a = setup();
+    a.f.db
+        .lock()
+        .unwrap()
+        .execute_batch(&format!(
+            "UPDATE task SET source_id = (SELECT id FROM task_source s
+                                          WHERE s.project_id = task.project_id)
+             WHERE id = '{}';
+             UPDATE task_source SET policies_json = '{{\"auto_approve\": true}}';",
+            a.f.task
+        ))
+        .unwrap();
+    assert_eq!(submit(&a, AUTH).unwrap()["route"], "ready");
+}
+
+#[test]
+fn only_a_good_proposal_from_the_intake_session_is_taken() {
+    let a = setup();
+    let other = AUTH.replace(r#""workspace": "fe""#, r#""workspace": "mobile""#);
+    let err = submit(&a, &other).unwrap_err().to_string();
+    assert!(err.contains("no workspace \"mobile\""), "{err}");
+    let bad_type = AUTH.replace(r#""type": "feature""#, r#""type": "party""#);
+    assert!(submit(&a, &bad_type).is_err());
+    let loop_ = AUTH.replace(r#""depends_on": "be""#, r#""depends_on": "fe""#);
+    assert!(submit(&a, &loop_).is_err());
+    // A developer's session can't submit intake.
+    let mut new = new_session(&a.f);
+    new.handle = "nova@SHOP-1".into();
+    let dev = {
+        let conn = a.f.db.lock().unwrap();
+        crate::session::lifecycle::create(&conn, &new, now())
+            .unwrap()
+            .0
+            .id
+    };
+    let b = Auth {
+        f: a.f,
+        intake: dev,
+    };
+    assert!(submit(&b, AUTH).is_err());
+}

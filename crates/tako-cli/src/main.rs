@@ -69,6 +69,9 @@ enum Command {
     /// Agent mode: finish or fail the workflow stage your session is running.
     #[command(subcommand)]
     Stage(agent::stage::StageCmd),
+    /// Agent mode: submit the structured intake proposal for your task.
+    #[command(subcommand)]
+    Intake(agent::intake::IntakeCmd),
     /// Agent mode: assign an agent to the task in a workspace (needs may_assign).
     Assign(agent::plan::AssignArgs),
     /// Agent mode: end an agent's assignment, with a reason (needs may_assign).
@@ -114,6 +117,7 @@ fn main() -> ExitCode {
         Command::Task(c) => agent::run(agent::AgentCommand::Task(c), cli.json),
         Command::Work(c) => agent::run(agent::AgentCommand::Work(c), cli.json),
         Command::Stage(c) => agent::run(agent::AgentCommand::Stage(c), cli.json),
+        Command::Intake(c) => agent::run(agent::AgentCommand::Intake(c), cli.json),
         Command::Assign(c) => agent::run(agent::AgentCommand::Assign(c), cli.json),
         Command::Unassign(c) => agent::run(agent::AgentCommand::Unassign(c), cli.json),
         Command::Note(c) => agent::run(agent::AgentCommand::Note(c), cli.json),

@@ -2,19 +2,19 @@
 
 Plan: docs/PLAN.md  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
 
-Overall: 54 of 57 steps (95%) · Phase 7: App screens, 14 of 14 done · Phase 8: Hardening and release, 3 of 6 done · Multi-workspace flow (phases 9 to 13): 12 of 24 done
+Overall: 54 of 57 steps (95%) · Phase 7: App screens, 14 of 14 done · Phase 8: Hardening and release, 3 of 6 done · Multi-workspace flow (phases 9 to 13): 13 of 24 done
 
 ## Current
 
-Step: 10.8 Intake service
+Step: 10.9 Sources: manual and GitHub
 Status: not started
 Branch: main (Ismail: push everything to main)
 
 Plan for phases 9 to 13: the Claude Doc "Tako multi-workspace flow plan" (not in the repo, which is public). Ismail chose to build this flow before 8.4 Security pass and the last release steps (8.4 to 8.6 wait for his fixes). Local note: the gate runs on Rust 1.97 with RUSTC_BOOTSTRAP=1 and rust-version lowered locally (not committed).
 
-Next action: run step 10.8 (the build thread runs phase 10 in one go). Prompt:
+Next action: run step 10.9 (the build thread runs phase 10 in one go). Prompt:
 
-> Tako step 10.8 Intake service. Read CLAUDE.md, PROGRESS.md and step 10.8 in the Claude Doc "Tako multi-workspace flow plan"; read only what the step needs. A structured intake prompt and JSON schema for workflow-engine tasks (task text, type registry, workspace descriptions, agents, source metadata -> type, workspaces with reasons, acceptance criteria, workflow per workspace, agent per stage, priority, dependencies, open questions, confidence), each decision recorded in intake_decision, routing rules (Inbox, Backlog with Needs answer, Ready), and set task.engine = 'workflow' for tasks it takes. Done when fake-agent intake picks Backend + Frontend for the auth sample. Gate: cargo xtask ci, push to main once, wait for main CI green on Linux, Windows and macOS (skip macOS only if queued or paused). Update PROGRESS.md. Work quickly at medium effort.
+> Tako step 10.9 Sources: manual and GitHub. Read CLAUDE.md, PROGRESS.md and step 10.9 in the Claude Doc "Tako multi-workspace flow plan"; read only what the step needs. A source adapter trait (sync with a cursor, filters, write-back) with the manual source and a GitHub Issues source behind it (HTTP through a small client, token from the OS keychain, never stored in the database or logged); sync creates or updates workflow-engine tasks in the source's initial state keyed by task_external_ref (source_id, external_id), so re-syncs never duplicate; at Done the source writes back (close the issue, comment with the merge commits). Tests use a recorded GitHub fixture, no network. Done when the fixture imports, re-syncs without duplicates, and closes the issue. Gate: cargo xtask ci, push to main once, wait for main CI green on Linux, Windows and macOS (skip macOS only if queued or paused). Update PROGRESS.md. Work quickly at medium effort.
 
 ## Log
 
@@ -23,6 +23,10 @@ Next action: run step 10.8 (the build thread runs phase 10 in one go). Prompt:
 Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
+
+### 10.8 Intake service - 2026-12-19 - see the step report for the commit - no tag
+Verified: cargo xtask ci green locally except the tako-app and stack-spike test binaries (no libxkbcommon here; CI runs them). New takod tests (session/tests/triage.rs): for the auth sample ("Add login with email and password", workspaces Backend, Frontend, Docs) the structured prompt lists the task, types, workspaces with descriptions, agents and the JSON shape; the scripted intake answer picks Backend and Frontend (Frontend after Backend), assigns nova (lead developer) and rex (tester), records 9 intake decisions by the agent with confidence 85, sets type, priority 1 and criteria, stays in Inbox for review, and once Ready the scheduler opens a run with both tracks on the feature type's default workflow; open questions route to Backlog with Needs answer, confidence 40 to Backlog, a source with auto_approve to Ready; an unknown workspace or type, a workspace waiting on itself and a developer's session are refused. tako-cli: `tako intake submit` (help snapshot updated) and two unit tests.
+Notes: New project setting automation.workflow_engine (default off): when on, task.create starts tasks on the workflow engine in Inbox. Their intake is the existing planner intake session (the legacy reactor still starts it and no longer queues a workflow task when the planner finishes), with a structured prompt from `orchestrator::triage::prompt` instead of the intake template. New RPC agent.intake_submit (tako-proto IntakeProposal, IntakeOutcome) with `tako intake submit <json|->`: the daemon resolves new workspaces' heads off the lock, then `triage::submit` records and routes in one write. Routing: questions or confidence under 60 -> Backlog (triage), else auto_approve in the source's policies_json -> Ready, else Inbox. A named workflow becomes the task workspace's workflow_override_id; recommended_by = ai on picked workspaces. Tasks created after migration 0007 have no source_id yet (10.9 sets it).
 
 ### 10.7 Delivery pipeline - 2026-12-19 - see the step report for the commit - no tag
 Verified: cargo xtask ci green locally except the tako-app and stack-spike test binaries (no libxkbcommon here; CI runs them). New takod tests (session/tests/pipeline.rs, two real repos, Frontend depends on Backend): a conflicting second merge fails the delivery (merge@fe failed, merge@be still pending, cleanup and complete pending), blocks the task from In Progress, leaves both own worktrees and both main branches as they were, and isn't retried; a clean delivery merges both in order, tags release-SHOP-1 in each repo, removes the worktrees, marks both task workspaces merged and the task Done; with auto_merge off the task waits in Awaiting Approval with a merge approval and delivers once approved; changes requested cancels the delivery and opens run 2 (reason "changes requested") with one track per workspace, task In Progress. Manual security pass of the diff (the /security-review skill can't run in this container's layout): commands are argv with a time limit and TAKO_ variables removed, the tag name passes check-ref-format and goes after --end-of-options, cleanup only removes clean worktrees and merged branches.

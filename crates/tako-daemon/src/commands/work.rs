@@ -190,6 +190,25 @@ pub(crate) fn call(
             };
             run(&|c| executor::finish(c, session, &finish, now()))
         }
+        w::IntakeSubmit::NAME => {
+            let p: tako_proto::work::IntakeProposal = parse(params)?;
+            let session: SessionId = me
+                .session_id
+                .parse()
+                .map_err(|_| bad("your session id is not valid"))?;
+            // Git runs off the lock: the heads of the workspaces the proposal adds.
+            let new = {
+                let c = command::lock(db);
+                crate::orchestrator::triage::new_workspaces(&c, session, &p).map_err(unwrap)?
+            };
+            let mut bases = std::collections::HashMap::new();
+            for (short, path, branch) in new {
+                let head = tako_git::branch::resolve(Path::new(&path), &branch)
+                    .map_err(|e| bad(format!("{short}: {e}")))?;
+                bases.insert(short, head);
+            }
+            run(&|c| crate::orchestrator::triage::submit(c, session, &p, &bases, now()))
+        }
         other => Err(ErrorObject::new(
             ErrorCode::MethodNotFound,
             format!("no method {other:?}"),

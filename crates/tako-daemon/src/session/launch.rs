@@ -110,6 +110,21 @@ pub(crate) fn prepare(
                 conn, task, &agent,
             )?)
         }
+        // A workflow-engine task's intake gets the structured prompt (step 10.8).
+        (Some(task), Some(_), true)
+            if project_level
+                && conn.query_row(
+                    "SELECT engine = 'workflow' FROM task WHERE id = ?1",
+                    [task.id.to_string()],
+                    |r| r.get::<_, bool>(0),
+                )? =>
+        {
+            Some(crate::orchestrator::triage::prompt(
+                conn,
+                task,
+                &agent.name,
+            )?)
+        }
         (Some(task), Some(mode), true) => Some(render_template(
             conn,
             if project_level { "intake" } else { "launch" },
