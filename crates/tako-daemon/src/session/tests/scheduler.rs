@@ -8,11 +8,13 @@ use tako_core::ids::{
     WorkspaceId,
 };
 use tako_core::status::{LifecycleState, StageStatus};
-use tako_core::workflow::{Stage, StageType, WorkflowGraph};
+use tako_core::workflow::{ParallelGroup, Stage, StageType, WorkflowGraph};
 use tako_db::repo::{self, execution::StageExecution, task::Task, task_flow};
 
 use super::fx;
 use crate::lifecycle::{now, random_u128};
+use crate::orchestrator::executor::{self, Finish};
+use crate::orchestrator::parent;
 use crate::orchestrator::scheduler::{self, Pick};
 
 struct Two {
@@ -23,8 +25,23 @@ struct Two {
     tws: [[TaskWorkspaceId; 2]; 2],
 }
 
+/// Build (nova) then Test (rex).
+fn build_test() -> WorkflowGraph {
+    let mut test = Stage::new("test", "Test", StageType::Test);
+    test.role = Some("tester".into());
+    let mut build = Stage::new("build", "Build", StageType::Build);
+    build.role = Some("developer".into());
+    WorkflowGraph::sequential(vec![build, test])
+}
+
 /// Two Ready workflow tasks, each on Backend and Frontend, Build (nova) then Test (rex).
 fn setup() -> Two {
+    setup_with(&build_test())
+}
+
+/// Two Ready workflow tasks, each on Backend and Frontend, running `graph`.
+fn setup_with(graph: &WorkflowGraph) -> Two {
+    graph.validate().unwrap();
     let f = fx();
     let conn = f.db.lock().unwrap();
     let nova = f.agent;
@@ -36,11 +53,6 @@ fn setup() -> Two {
         params![rex.to_string(), nova.to_string()],
     )
     .unwrap();
-    let mut test = Stage::new("test", "Test", StageType::Test);
-    test.role = Some("tester".into());
-    let mut build = Stage::new("build", "Build", StageType::Build);
-    build.role = Some("developer".into());
-    let graph = WorkflowGraph::sequential(vec![build, test]);
     let (def, version) = (
         WorkflowDefinitionId::from_parts(now(), random_u128()),
         WorkflowVersionId::from_parts(now(), random_u128()),
@@ -157,10 +169,12 @@ fn global(conn: &Connection, key: &str, value: &str) {
     .unwrap();
 }
 
-/// Opens runs and claims every pick, each in its own transaction; answers the picks.
+/// Opens runs, sums progress and claims every pick, each in its own transaction; answers the
+/// picks.
 fn pass(conn: &mut Connection) -> Vec<Pick> {
     let tx = conn.transaction().unwrap();
     scheduler::open_runs(&tx, now()).unwrap();
+    parent::pass(&tx, now()).unwrap();
     tx.commit().unwrap();
     let picks = scheduler::picks(conn).unwrap();
     for p in &picks {
@@ -171,6 +185,39 @@ fn pass(conn: &mut Connection) -> Vec<Pick> {
         tx.commit().unwrap();
     }
     picks
+}
+
+/// `tako stage done` from `session`.
+fn pass_stage(conn: &mut Connection, session: &str) {
+    let tx = conn.transaction().unwrap();
+    let f = Finish {
+        passed: true,
+        text: "done".into(),
+        ..Finish::default()
+    };
+    executor::finish(&tx, session.parse().unwrap(), &f, now()).unwrap();
+    tx.commit().unwrap();
+}
+
+/// Passes every running stage; answers their keys.
+fn pass_running(conn: &mut Connection) -> Vec<String> {
+    let rows: Vec<(String, String)> = {
+        let mut stmt = conn
+            .prepare("SELECT session_id, stage_key FROM stage_execution WHERE status = 'running'")
+            .unwrap();
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    };
+    for (session, _) in &rows {
+        pass_stage(conn, session);
+    }
+    rows.into_iter().map(|(_, k)| k).collect()
+}
+
+fn progress(conn: &Connection, task: TaskId) -> u32 {
+    task_flow::flow(conn, task).unwrap().unwrap().progress
 }
 
 fn running(conn: &Connection) -> i64 {
@@ -243,14 +290,7 @@ fn two_tasks_with_two_workspaces_run_in_parallel_within_limits() {
             |r| r.get(0),
         )
         .unwrap();
-    let tx = conn.transaction().unwrap();
-    let f = crate::orchestrator::executor::Finish {
-        passed: true,
-        text: "done".into(),
-        ..Default::default()
-    };
-    crate::orchestrator::executor::finish(&tx, session.parse().unwrap(), &f, now()).unwrap();
-    tx.commit().unwrap();
+    pass_stage(&mut conn, &session);
     let next = pass(&mut conn);
     assert_eq!(next.len(), 1);
     assert_eq!((next[0].track, next[0].stage.as_str()), (p.track, "test"));
@@ -341,4 +381,136 @@ fn legacy_tasks_stay_with_the_old_queue() {
         ),
     );
     assert_eq!(lifecycle(&conn, t.tasks[1]), LifecycleState::InProgress);
+}
+
+#[test]
+fn a_two_workspace_task_moves_from_ready_through_in_progress_to_delivery() {
+    let t = setup();
+    let mut conn = t.f.db.lock().unwrap();
+    set(
+        &conn,
+        &format!(
+            "UPDATE task SET engine = 'legacy' WHERE id = '{}'",
+            t.tasks[1]
+        ),
+    );
+    let task = t.tasks[0];
+    assert_eq!(lifecycle(&conn, task), LifecycleState::Ready);
+
+    assert_eq!(pass(&mut conn).len(), 2, "Build on Backend and Frontend");
+    assert_eq!(lifecycle(&conn, task), LifecycleState::InProgress);
+    assert_eq!(progress(&conn, task), 0);
+
+    assert_eq!(pass_running(&mut conn), ["build", "build"]);
+    assert_eq!(pass(&mut conn).len(), 2, "Test on both");
+    assert_eq!(progress(&conn, task), 50, "two of four required stages");
+
+    // Backend's Test passes first: the task is still in progress, at 75%.
+    let be: String = conn
+        .query_row(
+            "SELECT s.session_id FROM stage_execution s
+             JOIN workspace_execution we ON we.id = s.workspace_execution_id
+             WHERE s.status = 'running' AND we.task_workspace_id = ?1",
+            [t.tws[0][0].to_string()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    pass_stage(&mut conn, &be);
+    assert!(pass(&mut conn).is_empty());
+    assert_eq!(progress(&conn, task), 75);
+    let deliveries = |c: &Connection| -> i64 {
+        c.query_row("SELECT count(*) FROM delivery_run", [], |r| r.get(0))
+            .unwrap()
+    };
+    assert_eq!(deliveries(&conn), 0);
+
+    pass_running(&mut conn);
+    assert!(pass(&mut conn).is_empty());
+    assert_eq!(progress(&conn, task), 100);
+    assert_eq!(lifecycle(&conn, task), LifecycleState::InProgress);
+    let (status, delivery): (String, String) = conn
+        .query_row(
+            "SELECT er.status, d.status FROM execution_run er
+             JOIN delivery_run d ON d.run_id = er.id WHERE er.task_id = ?1",
+            [task.to_string()],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        (status.as_str(), delivery.as_str()),
+        ("succeeded", "pending")
+    );
+    // A succeeded run doesn't open again, and delivery is queued once.
+    assert!(pass(&mut conn).is_empty());
+    assert_eq!(deliveries(&conn), 1);
+}
+
+#[test]
+fn the_integration_stage_waits_for_every_workspace() {
+    let mut validate = Stage::new("validate", "Integration", StageType::Validate);
+    validate.role = Some("tester".into());
+    let mut build = Stage::new("build", "Build", StageType::Build);
+    build.role = Some("developer".into());
+    let mut test = Stage::new("test", "Test", StageType::Test);
+    test.role = Some("tester".into());
+    let t = setup_with(&WorkflowGraph::sequential(vec![build, test, validate]));
+    let mut conn = t.f.db.lock().unwrap();
+    set(
+        &conn,
+        &format!(
+            "UPDATE task SET engine = 'legacy' WHERE id = '{}'",
+            t.tasks[1]
+        ),
+    );
+    pass(&mut conn);
+    pass_running(&mut conn);
+    pass(&mut conn);
+    // Backend finishes Test first: its Validate waits for Frontend.
+    let be: String = conn
+        .query_row(
+            "SELECT s.session_id FROM stage_execution s
+             JOIN workspace_execution we ON we.id = s.workspace_execution_id
+             WHERE s.status = 'running' AND we.task_workspace_id = ?1",
+            [t.tws[0][0].to_string()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    pass_stage(&mut conn, &be);
+    assert!(pass(&mut conn).is_empty(), "Backend's integration waits");
+    assert_eq!(pass_running(&mut conn), ["test"]);
+    let both = pass(&mut conn);
+    assert_eq!(both.len(), 2);
+    assert!(both.iter().all(|p| p.stage == "validate"));
+}
+
+#[test]
+fn a_parallel_group_moves_on_only_when_every_member_passed() {
+    let mut graph = build_test();
+    let mut docs = Stage::new("docs", "Docs", StageType::Build);
+    docs.role = Some("developer".into());
+    graph.stages.insert(1, docs);
+    graph.parallel.push(ParallelGroup {
+        key: "work".into(),
+        name: "Work".into(),
+        stages: vec!["build".into(), "docs".into()],
+    });
+    let t = setup_with(&graph);
+    let mut conn = t.f.db.lock().unwrap();
+    set(
+        &conn,
+        &format!(
+            "UPDATE task SET engine = 'legacy' WHERE id = '{}';
+             DELETE FROM task_workspace WHERE id = '{}';",
+            t.tasks[1], t.tws[0][1]
+        ),
+    );
+    assert_eq!(pass(&mut conn)[0].stage, "build");
+    pass_running(&mut conn);
+    let next = pass(&mut conn);
+    assert_eq!(
+        next[0].stage, "docs",
+        "the group waits for its second member"
+    );
+    pass_running(&mut conn);
+    assert_eq!(pass(&mut conn)[0].stage, "test");
 }

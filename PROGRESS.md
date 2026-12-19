@@ -2,19 +2,19 @@
 
 Plan: docs/PLAN.md  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
 
-Overall: 54 of 57 steps (95%) · Phase 7: App screens, 14 of 14 done · Phase 8: Hardening and release, 3 of 6 done · Multi-workspace flow (phases 9 to 13): 10 of 24 done
+Overall: 54 of 57 steps (95%) · Phase 7: App screens, 14 of 14 done · Phase 8: Hardening and release, 3 of 6 done · Multi-workspace flow (phases 9 to 13): 11 of 24 done
 
 ## Current
 
-Step: 10.6 Parent orchestration
+Step: 10.7 Delivery pipeline
 Status: not started
 Branch: main (Ismail: push everything to main)
 
 Plan for phases 9 to 13: the Claude Doc "Tako multi-workspace flow plan" (not in the repo, which is public). Ismail chose to build this flow before 8.4 Security pass and the last release steps (8.4 to 8.6 wait for his fixes). Local note: the gate runs on Rust 1.97 with RUSTC_BOOTSTRAP=1 and rust-version lowered locally (not committed).
 
-Next action: run step 10.6 (the build thread runs phase 10 in one go). Prompt:
+Next action: run step 10.7 (the build thread runs phase 10 in one go). Prompt:
 
-> Tako step 10.6 Parent orchestration. Read CLAUDE.md, PROGRESS.md and step 10.6 in the Claude Doc "Tako multi-workspace flow plan"; read only what the step needs. For workflow-engine tasks: task progress as the weighted sum of its tracks (stages done / required), join parallel-group members before a group's track moves on (the scheduler starts members one at a time), an optional parent integration stage once every track reaches its last stage, and lifecycle updates from tracks (all tracks done -> the run succeeds and the task enters delivery; a blocked track already blocks the task). Done when a two-workspace task moves Ready -> In Progress -> delivery correctly. Gate: cargo xtask ci, push to main once, wait for main CI green on Linux, Windows and macOS (skip macOS only if queued or paused). Update PROGRESS.md. Work quickly at medium effort.
+> Tako step 10.7 Delivery pipeline. Read CLAUDE.md, PROGRESS.md and step 10.7 in the Claude Doc "Tako multi-workspace flow plan"; read only what the step needs. For a workflow-engine task's pending delivery_run (opened by orchestrator::parent when every track is done): snapshot the pipeline into pipeline_json, create delivery_step rows (changes ready, merge approval if on, merge per workspace in dependency order, deploy, release, cleanup, complete), merge approval gate (task -> Awaiting Approval), merges in workspace dependency order with CI and health checks, release tag, cleanup of branches and worktrees only after every merge and check succeeds, then Done; any failure -> Blocked with blocked_from_state. Reuse tako-git and the legacy orchestrator/delivery.rs merge code where it fits. Done when a failing second merge blocks and leaves both worktrees intact. Gate: cargo xtask ci, push to main once, wait for main CI green on Linux, Windows and macOS (skip macOS only if queued or paused). Update PROGRESS.md. Work quickly at medium effort.
 
 ## Log
 
@@ -23,6 +23,10 @@ Next action: run step 10.6 (the build thread runs phase 10 in one go). Prompt:
 Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
+
+### 10.6 Parent orchestration - 2026-12-19 - see the step report for the commit - no tag
+Verified: cargo xtask ci green locally except the tako-app and stack-spike test binaries (no libxkbcommon here; CI runs them). New takod tests (session/tests/scheduler.rs): a two-workspace Build -> Test task goes Ready -> In Progress with progress 0, 50 after both Builds, 75 after Backend's Test, 100 when Frontend's Test passes, then its run succeeds and one pending delivery_run is queued while the task stays In Progress (a later pass adds nothing); a last Validate stage waits until both workspaces reach it, then both start; a parallel group starts its second member after the first passes and moves on to Test only when both passed.
+Notes: New `orchestrator::parent` (run by the scheduler before picking): task progress is the weighted sum of its tracks (weight = the graph's required stages); when every track of a running run is done the run becomes succeeded and a delivery_run (pending, pipeline_json {} until 10.7 snapshots it) is opened. The parent integration stage is a Validate stage that is its graph's last node: the scheduler starts it only once every track of the run is on its last node or done (no new setting or column). The executor now keeps a track on a parallel group until every member passed or was skipped (it used to move on after the first). run.* events wake the queue.
 
 ### 10.5 Scheduler - 2026-12-19 - see the step report for the commit - no tag
 Verified: cargo xtask ci green locally except the tako-app and stack-spike test binaries (this container lacks libxkbcommon to link them; CI runs them). New takod tests (session/tests/scheduler.rs): two Ready workflow tasks with Backend and Frontend each start Build on all 4 tracks in one pass (one session per task + workspace + agent, both tasks Ready -> In Progress with a transition row, one run and one track per workspace), a second pass starts nothing (one active stage per track) and a stale claim is refused; after Build passes, Test goes to the tester in its own session; nova's max_concurrent_sessions 3 holds the fourth Build; automation.max_active_stages 2 holds the third; a shared worktree locks its workspace to one task; a workspace waits for the one it depends on and a task for its task dependency; legacy tasks get no run, and the status mirror no longer touches workflow tasks.

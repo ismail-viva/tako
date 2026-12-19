@@ -5,20 +5,21 @@
 //! 1. [`open_runs`]: every Ready task whose task dependencies are done and that has no running
 //!    run gets the next run with one track per task workspace, on the workflow version the
 //!    resolver picks for that workspace (snapshotted on the track).
-//! 2. [`executor::expire`] times out attempts past their deadline.
+//! 2. [`executor::expire`] times out attempts past their deadline, and [`parent::pass`] sums
+//!    task progress and sends tasks whose tracks are all done to delivery.
 //! 3. [`picks`] lists the stage each waiting track is on, highest priority then oldest task
 //!    first, within the limits in this order: the global `automation.max_active_stages`, the
 //!    agent's `max_concurrent_sessions` (a stage that reuses its scope's live session needs no
 //!    new one), one active stage per track, the workspace lock (only one task at a time in a
 //!    workspace's shared worktree), and the track's workspace dependency (the track it depends
-//!    on is done). A manual stage waits for a person.
+//!    on is done). A manual stage waits for a person, and a parent integration stage for every
+//!    track of its run ([`parent::at_barrier`]).
 //! 4. Each pick's session is opened (or resumed) outside the database lock, then [`claim`]
 //!    starts the stage through [`executor::start`], whose insert is the claim: a start that
 //!    raced another (or a restart) is refused and skipped. The first stage moves the task
 //!    Ready → In Progress.
 //!
-//! A track on a parallel group starts its members one at a time (one active stage per track);
-//! joining the group's members is left to parent orchestration (10.6).
+//! A track on a parallel group starts its members one at a time (one active stage per track).
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -38,14 +39,14 @@ use tako_core::machine::lifecycle::{self, LifecycleEvent};
 use tako_core::status::{
     EntityType, LifecycleState, RunStatus, TrackStatus, TransitionActor, WorktreeMode,
 };
-use tako_core::workflow::{ExecutionMode, Stage};
+use tako_core::workflow::{ExecutionMode, Stage, WorkflowGraph};
 use tako_db::repo;
 use tako_db::repo::execution::{ExecutionRun, WorkspaceExecution};
 use tako_db::repo::task_flow::{self, TaskTransition};
 use tako_git::worktree::{self, Layout, TaskRepo};
 use tracing::{info, warn};
 
-use super::executor;
+use super::{executor, parent};
 use crate::command::{self, Actor, Change};
 use crate::lifecycle::{now, random_u128};
 use crate::session::actor::Registry;
@@ -263,7 +264,7 @@ fn waiting(c: &Connection) -> Result<Vec<Waiting>> {
 
 /// The stage a track starts next: the first node for a new track, else the node it waits on;
 /// in a parallel group, the first member without a passed attempt. `None` when it has none.
-fn next_stage(c: &Connection, w: &Waiting) -> Result<Option<Stage>> {
+fn next_stage(c: &Connection, w: &Waiting) -> Result<Option<(WorkflowGraph, Stage)>> {
     let (_, graph) = executor::track_graph(c, w.track)?;
     let node = match &w.current {
         Some(n) => n.clone(),
@@ -289,7 +290,8 @@ fn next_stage(c: &Connection, w: &Waiting) -> Result<Option<Stage>> {
         if passed && graph.group_of(&key).is_some() {
             continue;
         }
-        return Ok(graph.stages.iter().find(|s| s.key == key).cloned());
+        let stage = graph.stages.iter().find(|s| s.key == key).cloned();
+        return Ok(stage.map(|s| (graph, s)));
     }
     Ok(None)
 }
@@ -387,10 +389,14 @@ pub(crate) fn picks(c: &Connection) -> Result<Vec<Pick>> {
         {
             continue;
         }
-        let Some(stage) = next_stage(c, &w)? else {
+        let Some((graph, stage)) = next_stage(c, &w)? else {
             continue;
         };
         if stage.mode == ExecutionMode::Manual {
+            continue;
+        }
+        // The parent integration stage waits for every track of the run.
+        if parent::is_integration(&graph, &stage) && !parent::at_barrier(c, &w.run)? {
             continue;
         }
         let Some((assignment, agent, agent_code)) = agent_for(c, w.tw, stage.role.as_deref())?
@@ -588,6 +594,13 @@ pub(crate) fn pass(registry: &Arc<Registry>, layout: &Layout) {
         executor::expire(c, now())
     }) {
         warn!("scheduler: timing out stages failed: {e:#}");
+    }
+    match command::run(registry.db(), registry.events(), &DAEMON, |c| {
+        parent::pass(c, now())
+    }) {
+        Ok(done) if !done.is_empty() => info!(tasks = done.len(), "tasks entered delivery"),
+        Ok(_) => {}
+        Err(e) => warn!("scheduler: parent orchestration failed: {e:#}"),
     }
     let picks = match picks(&command::lock(registry.db())) {
         Ok(p) => p,

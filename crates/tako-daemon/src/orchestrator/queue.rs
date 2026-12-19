@@ -146,7 +146,7 @@ fn wakes(action: &str) -> bool {
         || action == "setting.changed"
         // The scheduler starts the next stage when one ends or a run opens.
         || action.starts_with("stage.")
-        || action == "run.opened"
+        || action.starts_with("run.")
 }
 
 /// Runs the queue now, whenever a task, approval, session or work item status changes, and

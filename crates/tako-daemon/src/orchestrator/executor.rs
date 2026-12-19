@@ -409,6 +409,20 @@ fn route(
         return Ok(to);
     }
     if ending == Ending::Passed {
+        // A parallel group moves on only once every member has passed (or was skipped).
+        if let Some(group) = graph.group_of(&stage.key) {
+            let open = group.stages.iter().any(|m| {
+                !history
+                    .iter()
+                    .find(|h| h.data.stage_key == *m)
+                    .is_some_and(|h| {
+                        matches!(h.data.status, StageStatus::Passed | StageStatus::Skipped)
+                    })
+            });
+            if open {
+                return Ok(group.key.clone());
+            }
+        }
         return follow(graph, history, &node, &Condition::Pass)
             .ok_or_else(|| format!("the loop after {} reached its limit", stage.key));
     }
