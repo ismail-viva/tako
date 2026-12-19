@@ -2,19 +2,19 @@
 
 Plan: docs/PLAN.md  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
 
-Overall: 54 of 57 steps (95%) · Phase 7: App screens, 14 of 14 done · Phase 8: Hardening and release, 3 of 6 done · Multi-workspace flow (phases 9 to 13): 5 of 24 done (phase 9 done)
+Overall: 54 of 57 steps (95%) · Phase 7: App screens, 14 of 14 done · Phase 8: Hardening and release, 3 of 6 done · Multi-workspace flow (phases 9 to 13): 6 of 24 done
 
 ## Current
 
-Step: 10.1 Workflow resolver
+Step: 10.2 Session scoping
 Status: not started
 Branch: main (Ismail: push everything to main)
 
 Plan for phases 9 to 13: the Claude Doc "Tako multi-workspace flow plan" (not in the repo, which is public). Ismail chose to build this flow before 8.4 Security pass and the last release steps (8.4 to 8.6 wait for his fixes). Local note: the gate runs on Rust 1.97 with RUSTC_BOOTSTRAP=1 and rust-version lowered locally (not committed).
 
-Next action: run step 10.1 when Ismail says so (the build thread runs phase 9 in one go). Prompt:
+Next action: run step 10.2 when Ismail says so (the build thread runs phase 9 in one go). Prompt:
 
-> Tako step 10.1 Workflow resolver. Read CLAUDE.md, PROGRESS.md and step 10.1 in the Claude Doc "Tako multi-workspace flow plan"; read only what the step needs. Add the 7-level workflow resolution per workspace (task override, source override, project + workspace + type mapping, workspace default, project default, global type default, generic fallback) returning the version id and the level it came from. Done when a test covers every level and task overrides never touch shared rows. Gate: cargo xtask ci, push to main once, wait for main CI green on Linux, Windows and macOS (skip macOS only if queued or paused). Update PROGRESS.md, report in about 10 lines. Work quickly at medium effort.
+> Tako step 10.2 Session scoping. Read CLAUDE.md, PROGRESS.md and step 10.2 in the Claude Doc "Tako multi-workspace flow plan"; read only what the step needs. Add lookup-or-create of the live session by task + workspace + agent in one transaction (against agent_session_live_scope), and resume after /clear or a crash with the adapter's resume command or a handoff summary. Done when the spec's 5 session rules pass as tests with two parallel stages. Gate: cargo xtask ci, push to main once, wait for main CI green on Linux, Windows and macOS (skip macOS only if queued or paused). Update PROGRESS.md, report in about 10 lines. Work quickly at medium effort.
 
 ## Log
 
@@ -23,6 +23,10 @@ Next action: run step 10.1 when Ismail says so (the build thread runs phase 9 in
 Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
+
+### 10.1 Workflow resolver - 2026-12-19 - see the step report for the commit - no tag
+Verified: cargo xtask ci green. New tako-db tests (tests/resolve.rs): each of the 7 levels wins over the ones below it, checked in turn on a two-workspace task (generic fallback, type default, project, workspace, project-for-workspace, source default then source mapping for the type, task override), with Frontend resolving on its own; a task without a type skips the typed levels; draft-only, archived and retired workflows are passed over; overrides are private copies: the first makes a task-scope definition with version 1, later edits add versions to it, an override pointing at a shared definition is copied, every shared definition and version is byte-for-byte the same afterwards, and clearing the override goes back to the inherited level.
+Notes: tako-db `resolve`: `resolve(conn, task_workspace)` returns definition, current version and ResolutionLevel; `override_for_task` (ids from the caller, graph validated by the caller) and `clear_override` (the Override chip's reset). A level counts only when its definition isn't archived and its current version is published. The source level checks the source's mapping for the type first, then its default workflow (which applies to every type). Resolution is a read in tako-db rather than a daemon module, so the app's Inherited / Override chips (11.1) and the scheduler (10.5) share it. New tasks don't get a source yet (the migration filled old ones); task.create sets it with intake in 10.8.
 
 ### 9.5 Migration 0008 execution - 2026-12-19 - see the step report for the commit - no tag
 Verified: cargo xtask ci green. New tako-db tests (tests/execution.rs): a second start of the same stage attempt fails to insert (unique track, stage, attempt) while the next attempt and the other workspace's track go in; a twin live session on one task + workspace + agent fails to insert, while another agent, workspace or task, project-level sessions, and a new session after the first closes all go in; one running run per task and unique run numbers; one track per task workspace in a run; handoff to itself refused; a workflow version a track runs on can't be deleted; delivery steps unique per run, workspace (or whole task) and step; deleting a task removes runs, tracks, stages, handoffs and deliveries; a version 7 database puts a task running the old pipeline on run 1 with one legacy track per workspace (started_at kept), leaves waiting tasks alone, and closes the older of two twin live sessions as new_session. The builtin seed test now also checks the legacy rows the migration wrote against tako-core's template and the seed's fixed ids.
