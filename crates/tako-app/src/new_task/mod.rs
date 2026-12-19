@@ -12,17 +12,17 @@ use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, Keystroke,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    AnyElement, Context, Div, FontWeight, InteractiveElement as _, IntoElement, Keystroke,
+    ParentElement as _, Rgba, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 
 use self::model::{Field, NewTaskForm, PlanApproval};
 use crate::app::TakoApp;
+use crate::components::badge::StatusBadge;
 use crate::components::button::{Button, ButtonKind};
-use crate::components::hsla;
 use crate::components::icon::{Icon, path};
 use crate::components::segmented::Segmented;
-use crate::components::sheet::Sheet;
+use crate::components::{hsla, wash};
 use crate::connection::Request;
 use crate::shell::actions::key;
 use crate::store::Link;
@@ -192,13 +192,7 @@ impl TakoApp {
                 });
             }
         };
-        let project = form.project().map_or("no project", |p| p.name.as_str());
-        let mut grid = div()
-            .flex()
-            .flex_col()
-            .gap(px(12.0))
-            .py(px(4.0))
-            .text_size(px(12.5));
+        let mut controls: Vec<(Field, AnyElement)> = Vec::new();
         for field in form.fields() {
             let control: AnyElement = match field {
                 Field::Goal => continue,
@@ -305,7 +299,7 @@ impl TakoApp {
                     .into_any_element()
                 }
             };
-            grid = grid.child(row(t, field, form.focus == field, control));
+            controls.push((field, control));
         }
         let error = form.error.as_ref().map(|e| {
             div()
@@ -323,42 +317,27 @@ impl TakoApp {
         let create = move |_: &gpui::ClickEvent, _: &mut gpui::Window, cx: &mut gpui::App| {
             let _gone = this.update(cx, |app, cx| app.submit_new_task(cx));
         };
-        let sheet = Sheet::new(t, format!("New task in {project}"))
-            .width(680.0)
+        let mut take = |f: Field| {
+            controls
+                .iter()
+                .position(|(g, _)| *g == f)
+                .map(|i| controls.remove(i).1)
+                .unwrap_or_else(|| div().into_any_element())
+        };
+        let on = |f: Field| form.focus == f;
+        let pkey = form.project().map_or("NEW".to_owned(), |p| p.key.clone());
+        let buttons = div()
+            .flex()
+            .flex_row()
+            .flex_none()
+            .gap(px(8.0))
             .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(6.0))
-                    .text_size(px(12.0))
-                    .text_color(hsla(t.c.fg3))
-                    .child(Icon::new(path::ROBOT, t.c.fg3).size(13.0))
-                    .child("The planner writes the title, scope and criteria"),
-            )
-            .child(text_box(
-                t,
-                &form.goal,
-                "Describe the goal. For example: Add CSV export to the reports page",
-                form.focus == Field::Goal,
-                true,
-            ))
-            .child(grid)
-            .children(error)
-            .footer(
-                div()
-                    .flex_1()
-                    .text_size(px(12.0))
-                    .text_color(hsla(t.c.fg2))
-                    .child("Next: intake → plan → build → QA → you approve"),
-            )
-            .footer(
                 Button::new(t, "new-task-cancel", "Cancel")
                     .kind(ButtonKind::Secondary)
                     .shortcut("esc")
                     .on_click(cancel),
             )
-            .footer(
+            .child(
                 Button::new(
                     t,
                     "new-task-create",
@@ -374,28 +353,247 @@ impl TakoApp {
                 .shortcut(key("⌘⏎", "⌃⏎"))
                 .on_click(create),
             );
-        Some(sheet.into_any_element())
+        let pill = |text: SharedString, col: Rgba| {
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .h(px(20.0))
+                .px(px(8.0))
+                .rounded(px(10.0))
+                .bg(wash(col, 0.15))
+                .text_color(hsla(col))
+                .text_size(px(t.sizes.small))
+                .font_weight(FontWeight::MEDIUM)
+                .child(text)
+        };
+        let mode = form
+            .mode
+            .as_ref()
+            .and_then(|m| form.project()?.modes.iter().find(|p| &p.code == m))
+            .map(|m| m.name.clone());
+        let pills = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .font(t.fonts.mono.clone())
+                    .text_size(px(12.0))
+                    .text_color(hsla(t.c.fg2))
+                    .child(format!("{pkey}-new")),
+            )
+            .child(StatusBadge::new(t, "backlog"))
+            .child(pill(format!("P{}", form.priority).into(), t.c.gray))
+            .children(mode.map(|m| pill(m.into(), t.c.gray)));
+        let header = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_start()
+            .gap(px(16.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(380.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .child(pills)
+                    .child(
+                        div()
+                            .mt(px(2.0))
+                            .text_size(px(22.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(hsla(t.c.fg3))
+                            .child("New task"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(6.0))
+                            .text_size(px(12.0))
+                            .text_color(hsla(t.c.fg2))
+                            .child(Icon::new(path::ROBOT, t.c.fg3).size(13.0))
+                            .child("The planner writes the title, scope and criteria"),
+                    )
+                    .child(div().mt(px(4.0)).child(take(Field::Project))),
+            )
+            .child(buttons);
+        let quiet = |glyph, title: &'static str, note: &'static str| {
+            card(t).child(sect(t, glyph, title, false)).child(
+                div()
+                    .text_size(px(12.0))
+                    .text_color(hsla(t.c.fg3))
+                    .child(note),
+            )
+        };
+        let goal = card(t)
+            .child(sect(t, path::GOAL, "Goal", on(Field::Goal)))
+            .child(text_box(
+                t,
+                &form.goal,
+                "Describe the goal. For example: Add CSV export to the reports page",
+                on(Field::Goal),
+                true,
+            ));
+        let half =
+            |c: crate::components::card::Card| div().flex_1().min_w_0().flex().flex_col().child(c);
+        let main = div()
+            .flex()
+            .flex_col()
+            .gap(px(16.0))
+            .pt(px(22.0))
+            .px(px(26.0))
+            .pb(px(30.0))
+            .child(header)
+            .children(error)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(12.0))
+                    .child(half(goal))
+                    .child(half(quiet(path::SCOPE, "Scope", "The planner writes it."))),
+            )
+            .child(quiet(
+                path::CRITERIA,
+                "Acceptance criteria",
+                "No acceptance criteria yet: they appear after it's created.",
+            ))
+            .child(quiet(
+                path::ITEMS,
+                "Work items",
+                "The plan adds them after it's created.",
+            ))
+            .child(quiet(path::SHIELD, "Check runs", "No check runs yet."))
+            .child(quiet(
+                path::HISTORY,
+                "Timeline",
+                "Nothing has happened yet.",
+            ))
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .text_color(hsla(t.c.fg2))
+                    .child("Next: intake → plan → build → QA → you approve"),
+            );
+        let field = |f: Field, glyph, title: &'static str, body: AnyElement| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(sect(t, glyph, title, on(f)))
+                .child(body)
+        };
+        let side = div()
+            .id("new-task-side")
+            .w(px(320.0))
+            .flex_none()
+            .h_full()
+            .overflow_y_scroll()
+            .border_l_1()
+            .border_color(hsla(t.c.line))
+            .bg(hsla(t.c.win))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(20.0))
+                    .px(px(18.0))
+                    .py(px(20.0))
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(hsla(t.c.fg3))
+                            .child("Task details"),
+                    )
+                    .child(field(
+                        Field::Workspaces,
+                        path::FOLDER_OPEN,
+                        "Workspaces",
+                        take(Field::Workspaces),
+                    ))
+                    .child(field(
+                        Field::Mode,
+                        path::ITEMS,
+                        "Work mode",
+                        take(Field::Mode),
+                    ))
+                    .child(field(
+                        Field::Priority,
+                        path::GOAL,
+                        "Priority",
+                        take(Field::Priority),
+                    ))
+                    .child(field(
+                        Field::DependsOn,
+                        path::DOC,
+                        "Depends on",
+                        take(Field::DependsOn),
+                    ))
+                    .child(field(
+                        Field::PlanApproval,
+                        path::CHECK,
+                        "Plan approval",
+                        take(Field::PlanApproval),
+                    ))
+                    .child(
+                        div()
+                            .text_size(px(12.0))
+                            .text_color(hsla(t.c.fg3))
+                            .child("Agents and notes appear after it's created."),
+                    ),
+            );
+        Some(
+            div()
+                .size_full()
+                .flex()
+                .flex_row()
+                .child(
+                    div()
+                        .id("new-task")
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .overflow_y_scroll()
+                        .child(main),
+                )
+                .child(side)
+                .into_any_element(),
+        )
     }
 }
 
-type OnPick = Box<dyn Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static>;
+fn card(t: &Arc<Theme>) -> crate::components::card::Card {
+    crate::components::card::Card::new(t).grow()
+}
 
-/// A label column and its control; the focused row's label is in the accent colour.
-fn row(t: &Arc<Theme>, field: Field, focused: bool, control: AnyElement) -> impl IntoElement {
+/// A detail-style heading; the focused field's is in the accent colour.
+fn sect(
+    t: &Theme,
+    glyph: crate::components::icon::Glyph,
+    title: &'static str,
+    focused: bool,
+) -> Div {
     div()
         .flex()
         .flex_row()
         .items_center()
-        .child(
-            div()
-                .w(px(110.0))
-                .flex_none()
-                .when(focused, |d| d.font_weight(FontWeight::MEDIUM))
-                .text_color(hsla(if focused { t.c.accent_fg } else { t.c.fg2 }))
-                .child(field.label()),
-        )
-        .child(div().flex_1().min_w_0().child(control))
+        .gap(px(8.0))
+        .text_size(px(11.5))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(hsla(if focused { t.c.accent_fg } else { t.c.fg2 }))
+        .child(Icon::new(glyph, if focused { t.c.accent_fg } else { t.c.fg3 }).size(14.0))
+        .child(title)
 }
+
+type OnPick = Box<dyn Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static>;
 
 /// Chips: (label, chosen, highlighted by the keys, on click).
 pub(crate) fn chips(
