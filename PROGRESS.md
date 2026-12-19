@@ -2,19 +2,19 @@
 
 Plan: docs/PLAN.md  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
 
-Overall: 54 of 57 steps (95%) · Phase 7: App screens, 14 of 14 done · Phase 8: Hardening and release, 3 of 6 done · Multi-workspace flow (phases 9 to 13): 7 of 24 done
+Overall: 54 of 57 steps (95%) · Phase 7: App screens, 14 of 14 done · Phase 8: Hardening and release, 3 of 6 done · Multi-workspace flow (phases 9 to 13): 8 of 24 done
 
 ## Current
 
-Step: 10.3 Stage executor
+Step: 10.4 Transitions and loops
 Status: not started
 Branch: main (Ismail: push everything to main)
 
 Plan for phases 9 to 13: the Claude Doc "Tako multi-workspace flow plan" (not in the repo, which is public). Ismail chose to build this flow before 8.4 Security pass and the last release steps (8.4 to 8.6 wait for his fixes). Local note: the gate runs on Rust 1.97 with RUSTC_BOOTSTRAP=1 and rust-version lowered locally (not committed).
 
-Next action: run step 10.3 when Ismail says so (the build thread runs phase 9 in one go). Prompt:
+Next action: run step 10.4 when Ismail says so (the build thread runs phase 9 in one go). Prompt:
 
-> Tako step 10.3 Stage executor. Read CLAUDE.md, PROGRESS.md and step 10.3 in the Claude Doc "Tako multi-workspace flow plan"; read only what the step needs. Start a stage in its task + workspace + agent session (session::scope), paste the stage prompt with its inputs, add tako stage done/fail with outputs, artifacts and a result, and write handoffs between agents. Done when a fake-agent Build then Test run finishes in one session. Gate: cargo xtask ci, push to main once, wait for main CI green on Linux, Windows and macOS (skip macOS only if queued or paused). Update PROGRESS.md, report in about 10 lines. Work quickly at medium effort.
+> Tako step 10.4 Transitions and loops. Read CLAUDE.md, PROGRESS.md and step 10.4 in the Claude Doc "Tako multi-workspace flow plan"; read only what the step needs. In orchestrator::executor: on-pass, on-fail and named-result transitions, retries as new attempts up to the stage's limit, loop limits (max_attempts per edge), timeouts from deadline_at, reassign to another agent, skip for optional stages, and blocking with the previous lifecycle state. Done when Test fail, Fix, Test passes on the second attempt with the history kept. Gate: cargo xtask ci, push to main once, wait for main CI green on Linux, Windows and macOS (skip macOS only if queued or paused). Update PROGRESS.md, report in about 10 lines. Work quickly at medium effort.
 
 ## Log
 
@@ -23,6 +23,10 @@ Next action: run step 10.3 when Ismail says so (the build thread runs phase 9 in
 Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
+
+### 10.3 Stage executor - 2026-12-19 - see the step report for the commit - no tag
+Verified: cargo xtask ci green. New takod tests (session/tests/stage.rs): a Build then Test run with one agent finishes in one session (the second start reuses it, Test gets Build's summary as input and in its prompt, both prompts are queued to that session in order, the track ends done at 100%); a different agent on Test gets its own session and a handoff row carrying Build's summary, shown in the prompt; a second start of a started stage, an unknown stage and a session row from another workspace are refused; a failed stage with no failure path blocks the track and keeps its error; `stage done` with nothing running is refused. tako-cli: the outcome line.
+Notes: takod `orchestrator::executor`: `start(conn, track, stage, agent, new_session, at)` refuses a stage that is already pending, running or waiting, claims the next attempt by inserting its stage_execution (with inputs from the newest passed attempt of each input stage and a deadline from the stage timeout), takes the scope's session (session::scope), writes an agent_handoff when the last finished stage ran with another agent, moves the track to the stage and sends the prompt as a message from Tako to that session (the delivery reactor pastes it). `finish` closes the caller session's running stage (outputs hold the summary; artifacts, result, error) and moves the track to graph.next: a named result first, then pass or fail; end makes it done, no failure path blocks it. Progress is the share of required stages with a passed attempt. New agent-mode methods agent.stage_done and agent.stage_fail (tako-proto work, `StageFinishParams`, `StageOutcome`) and `tako stage done|fail <text> [--result NAME] [--artifact PATH]`. Retries, timeouts, loops with limits, reassign and lifecycle moves are 10.4; nothing calls `start` outside tests until the scheduler in 10.5, so no end-to-end scenario yet. The pty idle CPU test failed once under load in a local gate run and passed on the rerun.
 
 ### 10.2 Session scoping - 2026-12-19 - see the step report for the commit - no tag
 Verified: cargo xtask ci green. New takod tests (session/tests/scope.rs): the spec's five rules on two tasks with Backend and Frontend and two agents (Build and Test share nova's session, rex's review gets its own, Frontend gets separate sessions for the same agents, another task gets its own, Fix returning to nova reuses nova's Backend session; five sessions in all); a crashed (failed, not closed) session comes back for resume; after /clear the next stage gets a new session with the cleared one as `previous` for the handoff; a stage without a task workspace is refused; two stages on two connections racing for one scope end in one session, created once.

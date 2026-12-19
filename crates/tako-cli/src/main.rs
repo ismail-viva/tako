@@ -66,6 +66,9 @@ enum Command {
     /// Agent mode: the task's work items (add, list, start, done, fail).
     #[command(subcommand)]
     Work(agent::work::WorkCmd),
+    /// Agent mode: finish or fail the workflow stage your session is running.
+    #[command(subcommand)]
+    Stage(agent::stage::StageCmd),
     /// Agent mode: assign an agent to the task in a workspace (needs may_assign).
     Assign(agent::plan::AssignArgs),
     /// Agent mode: end an agent's assignment, with a reason (needs may_assign).
@@ -110,6 +113,7 @@ fn main() -> ExitCode {
         Command::Task(agent::plan::TaskCmd::New(a)) => user::task_new(&a, cli.json),
         Command::Task(c) => agent::run(agent::AgentCommand::Task(c), cli.json),
         Command::Work(c) => agent::run(agent::AgentCommand::Work(c), cli.json),
+        Command::Stage(c) => agent::run(agent::AgentCommand::Stage(c), cli.json),
         Command::Assign(c) => agent::run(agent::AgentCommand::Assign(c), cli.json),
         Command::Unassign(c) => agent::run(agent::AgentCommand::Unassign(c), cli.json),
         Command::Note(c) => agent::run(agent::AgentCommand::Note(c), cli.json),

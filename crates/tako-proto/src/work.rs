@@ -20,6 +20,8 @@ pub const ALL: &[&str] = &[
     Note::NAME,
     Status::NAME,
     Done::NAME,
+    StageDone::NAME,
+    StageFail::NAME,
 ];
 
 method!(
@@ -71,6 +73,44 @@ method!(
     /// The caller's part is finished: its session is completed.
     Done = "agent.done", TextParams => Changed
 );
+
+method!(
+    /// Finishes the caller session's running workflow stage (step 10.3).
+    StageDone = "agent.stage_done", StageFinishParams => StageOutcome
+);
+method!(
+    /// Fails the caller session's running workflow stage.
+    StageFail = "agent.stage_fail", StageFinishParams => StageOutcome
+);
+
+/// [`StageDone`] and [`StageFail`]'s parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StageFinishParams {
+    /// What was done, or why it failed.
+    pub text: String,
+    /// A named result the workflow can branch on, e.g. `needs_fix`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<String>,
+    /// Files or links produced.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub artifacts: Vec<String>,
+}
+
+/// Where the stage and its track stand after `tako stage done|fail`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StageOutcome {
+    /// The stage's key.
+    pub stage: String,
+    /// Its attempt number.
+    pub attempt: u32,
+    /// `passed` or `failed`.
+    pub status: String,
+    /// The next stage, `end`, or empty when nothing handles the failure.
+    pub next: String,
+    /// The track's status.
+    pub track: String,
+}
 
 /// What a shaping command changed, as one line.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

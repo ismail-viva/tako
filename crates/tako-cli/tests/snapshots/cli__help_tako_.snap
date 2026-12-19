@@ -23,6 +23,7 @@ Commands:
   reply      Agent mode: answer a message (it goes to its sender and is marked read)
   task       Agent mode: shape a task (planner or lead): update it, add workspaces
   work       Agent mode: the task's work items (add, list, start, done, fail)
+  stage      Agent mode: finish or fail the workflow stage your session is running
   assign     Agent mode: assign an agent to the task in a workspace (needs may_assign)
   unassign   Agent mode: end an agent's assignment, with a reason (needs may_assign)
   note       Agent mode: add a note, decision or feedback to your task

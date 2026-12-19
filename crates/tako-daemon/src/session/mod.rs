@@ -63,6 +63,7 @@ pub(crate) mod tests {
     mod recovery;
     mod scope;
     mod settings;
+    mod stage;
     mod transcripts;
     mod work;
 

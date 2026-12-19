@@ -6,6 +6,7 @@ pub(crate) mod check;
 pub(crate) mod claim;
 pub(crate) mod identity;
 pub(crate) mod plan;
+pub(crate) mod stage;
 pub(crate) mod talk;
 pub(crate) mod work;
 
@@ -37,6 +38,7 @@ pub(crate) enum AgentCommand {
     Reply(talk::ReplyArgs),
     Task(plan::TaskCmd),
     Work(work::WorkCmd),
+    Stage(stage::StageCmd),
     Assign(plan::AssignArgs),
     Unassign(plan::UnassignArgs),
     Note(plan::NoteArgs),
@@ -66,6 +68,7 @@ pub(crate) fn run(command: AgentCommand, json: bool) -> Result<()> {
             AgentCommand::Reply(a) => talk::reply(&mut client, &a, json).await,
             AgentCommand::Task(c) => plan::task(&mut client, &c, json).await,
             AgentCommand::Work(c) => work::run(&mut client, &c, json).await,
+            AgentCommand::Stage(c) => stage::run(&mut client, &c, json).await,
             AgentCommand::Assign(a) => plan::assign(&mut client, &a, json).await,
             AgentCommand::Unassign(a) => plan::unassign(&mut client, &a, json).await,
             AgentCommand::Note(a) => plan::note(&mut client, &a, json).await,

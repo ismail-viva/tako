@@ -31,14 +31,16 @@ use tako_db::repo::{
 use tako_proto::methods::Method as _;
 use tako_proto::rpc::{ErrorCode, ErrorObject};
 use tako_proto::work::{
-    self as w, AssignParams, Changed, NoteParams, TaskUpdateParams, TaskWorkspaceAddParams,
-    TextParams, UnassignParams, WorkAddParams, WorkListParams, WorkParams, WorkRef, WorkTextParams,
+    self as w, AssignParams, Changed, NoteParams, StageFinishParams, TaskUpdateParams,
+    TaskWorkspaceAddParams, TextParams, UnassignParams, WorkAddParams, WorkListParams, WorkParams,
+    WorkRef, WorkTextParams,
 };
 
 use crate::auth::{Identity, Permission};
 use crate::bus::Bus;
 use crate::command::{self, Actor, Change};
 use crate::lifecycle::{now, random_u128};
+use crate::orchestrator::executor;
 use crate::session::lifecycle::{self as session, Step};
 
 /// What a command answers and the activity it records.
@@ -173,6 +175,20 @@ pub(crate) fn call(
         w::Done::NAME => {
             let p: TextParams = parse(params)?;
             run(&|c| done(c, me, &p.text))
+        }
+        w::StageDone::NAME | w::StageFail::NAME => {
+            let p: StageFinishParams = parse(params)?;
+            let session: SessionId = me
+                .session_id
+                .parse()
+                .map_err(|_| bad("your session id is not valid"))?;
+            let finish = executor::Finish {
+                passed: method == w::StageDone::NAME,
+                text: p.text,
+                result: p.result,
+                artifacts: p.artifacts,
+            };
+            run(&|c| executor::finish(c, session, &finish, now()))
         }
         other => Err(ErrorObject::new(
             ErrorCode::MethodNotFound,
