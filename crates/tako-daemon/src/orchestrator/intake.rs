@@ -242,6 +242,14 @@ pub(crate) fn create(
         project: Some(project),
         ..Context::default()
     };
+    // Step 10.9: a task made here comes from the project's manual source.
+    c.execute(
+        "UPDATE task SET source_id = (SELECT id FROM task_source
+                                      WHERE project_id = ?2 AND kind = 'manual'
+                                      ORDER BY rowid LIMIT 1)
+         WHERE id = ?1 AND source_id IS NULL",
+        params![id.to_string(), project.to_string()],
+    )?;
     if lookup::get(c, "automation.workflow_engine", ctx)?.value == Value::Bool(true) {
         c.execute(
             "UPDATE task SET engine = 'workflow', lifecycle_state = 'inbox' WHERE id = ?1",

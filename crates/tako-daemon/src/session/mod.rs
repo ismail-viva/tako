@@ -65,6 +65,7 @@ pub(crate) mod tests {
     mod scheduler;
     mod scope;
     mod settings;
+    mod sources;
     mod stage;
     mod transcripts;
     mod triage;

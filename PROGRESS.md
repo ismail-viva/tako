@@ -2,19 +2,19 @@
 
 Plan: docs/PLAN.md  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
 
-Overall: 54 of 57 steps (95%) · Phase 7: App screens, 14 of 14 done · Phase 8: Hardening and release, 3 of 6 done · Multi-workspace flow (phases 9 to 13): 13 of 24 done
+Overall: 54 of 57 steps (95%) · Phase 7: App screens, 14 of 14 done · Phase 8: Hardening and release, 3 of 6 done · Multi-workspace flow (phases 9 to 13): 14 of 24 done
 
 ## Current
 
-Step: 10.9 Sources: manual and GitHub
+Step: 11.1 Shared chips and board
 Status: not started
 Branch: main (Ismail: push everything to main)
 
 Plan for phases 9 to 13: the Claude Doc "Tako multi-workspace flow plan" (not in the repo, which is public). Ismail chose to build this flow before 8.4 Security pass and the last release steps (8.4 to 8.6 wait for his fixes). Local note: the gate runs on Rust 1.97 with RUSTC_BOOTSTRAP=1 and rust-version lowered locally (not committed).
 
-Next action: run step 10.9 (the build thread runs phase 10 in one go). Prompt:
+Next action: phase 10 is done; run step 11.1 when Ismail says so (start of phase 11, the app screens, with polished macOS-like UI on every OS and confirmation popups for archive, cancel task, project and the like). Prompt:
 
-> Tako step 10.9 Sources: manual and GitHub. Read CLAUDE.md, PROGRESS.md and step 10.9 in the Claude Doc "Tako multi-workspace flow plan"; read only what the step needs. A source adapter trait (sync with a cursor, filters, write-back) with the manual source and a GitHub Issues source behind it (HTTP through a small client, token from the OS keychain, never stored in the database or logged); sync creates or updates workflow-engine tasks in the source's initial state keyed by task_external_ref (source_id, external_id), so re-syncs never duplicate; at Done the source writes back (close the issue, comment with the merge commits). Tests use a recorded GitHub fixture, no network. Done when the fixture imports, re-syncs without duplicates, and closes the issue. Gate: cargo xtask ci, push to main once, wait for main CI green on Linux, Windows and macOS (skip macOS only if queued or paused). Update PROGRESS.md. Work quickly at medium effort.
+> Tako step 11.1 Shared chips and board. Read CLAUDE.md, PROGRESS.md and step 11.1 in the Claude Doc "Tako multi-workspace flow plan"; read only what the step needs. The shared Inherited / AI / Override chip, the board's 8 lifecycle columns for workflow-engine tasks (legacy tasks map through from_legacy), cards with type icon, workspace chips with each track's stage and progress, overall progress, AI badge, dependency lock and Needs answer, and filters (type, workspace, priority, label, source, agent). Polished macOS-like look on all OSes; confirmation popups where an action can't be undone. Done when the gallery shows all card states, dark and light. Gate: cargo xtask ci, push to main once, wait for main CI green on Linux, Windows and macOS (skip macOS only if queued or paused). Update PROGRESS.md. Work quickly at medium effort.
 
 ## Log
 
@@ -23,6 +23,10 @@ Next action: run step 10.9 (the build thread runs phase 10 in one go). Prompt:
 Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
+
+### 10.9 Sources: manual and GitHub - 2026-12-19 - see the step report for the commit - no tag
+Verified: cargo xtask ci green locally except the tako-app and stack-spike test binaries (no libxkbcommon here; CI runs them). New takod tests (session/tests/sources.rs) on a recorded GitHub issues fixture (fixtures/github_issues.json: an open labelled issue, a labelled pull request, an unlabelled issue, a closed issue): only #12 imports, as a workflow task in Inbox with the source's priority, source and external ref, cursor at the newest updated_at; the same answer again adds nothing; a retitled issue updates the same task; once the task is Done one write-back comments the merge commits on acme/shop#12 and closes it, and a second pass does nothing; a task.create task belongs to the manual source.
+Notes: New `orchestrator::sources`, run last on every queue tick: GitHub sources (config_json repo, filters_json labels and include_prs, policies_json sync_minutes default 5 and auto_approve) sync when due; import creates tasks through intake::create (so key, branch and work mode follow the usual rules), then sets engine workflow, the source's initial_state, source_id and default type; keyed by task_external_ref so re-syncs update instead of duplicating. Write-back at Done is recorded as a source.written_back activity, so it happens once. GitHub is reached through the gh CLI (argv, no shell; repo and issue number validated), so no token is stored in Tako and no HTTP or keychain dependency was added; a direct HTTP client with the OS keychain can replace GhCli behind the GitHub trait later. A failed write-back is retried on the next tick. Manual tasks now get the project's manual source. Phase 10 done.
 
 ### 10.8 Intake service - 2026-12-19 - see the step report for the commit - no tag
 Verified: cargo xtask ci green locally except the tako-app and stack-spike test binaries (no libxkbcommon here; CI runs them). New takod tests (session/tests/triage.rs): for the auth sample ("Add login with email and password", workspaces Backend, Frontend, Docs) the structured prompt lists the task, types, workspaces with descriptions, agents and the JSON shape; the scripted intake answer picks Backend and Frontend (Frontend after Backend), assigns nova (lead developer) and rex (tester), records 9 intake decisions by the agent with confidence 85, sets type, priority 1 and criteria, stays in Inbox for review, and once Ready the scheduler opens a run with both tracks on the feature type's default workflow; open questions route to Backlog with Needs answer, confidence 40 to Backlog, a source with auto_approve to Ready; an unknown workspace or type, a workspace waiting on itself and a developer's session are refused. tako-cli: `tako intake submit` (help snapshot updated) and two unit tests.

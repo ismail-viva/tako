@@ -13,4 +13,5 @@ pub(crate) mod pipeline;
 pub(crate) mod qa;
 pub(crate) mod queue;
 pub(crate) mod scheduler;
+pub(crate) mod sources;
 pub(crate) mod triage;

@@ -1,0 +1,39 @@
+[
+  {
+    "number": 12,
+    "title": "Add login with email and password",
+    "body": "Users need to sign in before checkout.",
+    "html_url": "https://github.com/acme/shop/issues/12",
+    "state": "open",
+    "labels": [{"name": "tako"}, {"name": "auth"}],
+    "updated_at": "2026-12-18T09:30:00Z"
+  },
+  {
+    "number": 13,
+    "title": "Bump the logger",
+    "body": "",
+    "html_url": "https://github.com/acme/shop/pull/13",
+    "state": "open",
+    "labels": [{"name": "tako"}],
+    "pull_request": {"url": "https://api.github.com/repos/acme/shop/pulls/13"},
+    "updated_at": "2026-12-18T10:00:00Z"
+  },
+  {
+    "number": 14,
+    "title": "Fix the footer colour",
+    "body": null,
+    "html_url": "https://github.com/acme/shop/issues/14",
+    "state": "open",
+    "labels": [],
+    "updated_at": "2026-12-18T11:00:00Z"
+  },
+  {
+    "number": 15,
+    "title": "Old idea",
+    "body": "Closed already.",
+    "html_url": "https://github.com/acme/shop/issues/15",
+    "state": "closed",
+    "labels": [{"name": "tako"}],
+    "updated_at": "2026-12-18T12:00:00Z"
+  }
+]
