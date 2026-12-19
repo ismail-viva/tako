@@ -594,9 +594,14 @@ fn unique_keys_are_enforced() {
         "workspace (project_id, short_code)"
     );
     let dup = repo::insert(c, new_id!(WorkspaceId), &workspace_data(p, "fe", "/be"));
-    assert_eq!(constraint(dup), Constraint::Unique, "workspace.path");
+    assert_eq!(
+        constraint(dup),
+        Constraint::Unique,
+        "workspace (project_id, path)"
+    );
     let p2 = project(c, "WEB");
     workspace(c, p2, "be", "/web/be"); // the same short code in another project is fine
+    workspace(c, p2, "shop", "/be"); // and so is the same repo
 
     // A null workspace still clashes with another null workspace.
     for ws_id in [None, Some(ws)] {

@@ -203,7 +203,7 @@ impl TakoApp {
         }
     }
 
-    /// Asks for the workspace's folder with the system's folder picker (⌘O or Choose…).
+    /// Asks for the workspace's folder with the system's folder picker (⌘O or Browse…).
     pub(crate) fn projects_choose_folder(&mut self, cx: &mut Context<Self>) {
         let adding = self
             .projects_ui
@@ -213,11 +213,31 @@ impl TakoApp {
         if !adding || self.native.is_none() {
             return;
         }
+        self.browse(false, "Add Workspace", cx, |app, path| {
+            if let Some(form) = app.projects_ui.form.as_mut() {
+                form.set(Field::Path, &path);
+                form.focus_on(Field::Name);
+            }
+        });
+    }
+
+    /// Opens the system's file (or with `files` false, folder) picker, then gives the picked
+    /// path to `fill`. Where there's no picker (tests, some Linux desktops) it says so.
+    pub(crate) fn browse(
+        &mut self,
+        files: bool,
+        prompt: &str,
+        cx: &mut Context<Self>,
+        fill: impl FnOnce(&mut Self, String) + 'static,
+    ) {
+        if self.native.is_none() {
+            return;
+        }
         let picked = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
+            files,
+            directories: !files,
             multiple: false,
-            prompt: Some("Add Workspace".into()),
+            prompt: Some(prompt.to_owned().into()),
         });
         cx.spawn(async move |this, cx| {
             let paths = match picked.await {
@@ -226,8 +246,7 @@ impl TakoApp {
                 _ => {
                     let _gone = this.update(cx, |app, cx| {
                         app.toast(
-                            "The folder picker isn't available here. Type or paste the path."
-                                .into(),
+                            "The file picker isn't available here. Type or paste the path.".into(),
                             cx,
                         );
                     });
@@ -238,11 +257,8 @@ impl TakoApp {
                 return;
             };
             let _gone = this.update(cx, |app, cx| {
-                if let Some(form) = app.projects_ui.form.as_mut() {
-                    form.set(Field::Path, &path.to_string_lossy());
-                    form.focus_on(Field::Name);
-                    cx.notify();
-                }
+                fill(app, path.to_string_lossy().into_owned());
+                cx.notify();
             });
         })
         .detach();
@@ -425,10 +441,20 @@ impl TakoApp {
         let t = Arc::clone(&self.theme);
         let rows = self.project_rows();
         let detail = self.projects_detail();
-        let nav = self.projects_nav(&t, &rows, detail.as_ref());
-        let main = match (&self.store.setup, &detail) {
-            (None, _) => StateView::loading(&t, "Reading projects…").into_any_element(),
-            (Some(_), None) => StateView::empty(
+        // A new project is filled in where a project's details show, like an edit.
+        let new_project = self
+            .projects_ui
+            .form
+            .as_ref()
+            .filter(|f| f.kind == FormKind::NewProject);
+        let picked = detail.as_ref().filter(|_| new_project.is_none());
+        let nav = self.projects_nav(&t, &rows, picked);
+        let main = match (&self.store.setup, &detail, new_project) {
+            (None, _, _) => StateView::loading(&t, "Reading projects…").into_any_element(),
+            (Some(_), _, Some(form)) => self.new_project_main(&t, form),
+            // Add workspace shows in place of the project's details.
+            (Some(_), _, None) if let Some(form) = self.projects_form_view(&t, cx) => form,
+            (Some(_), None, None) => StateView::empty(
                 &t,
                 "No projects yet",
                 "A project holds tasks and the git repos they change. Press a to add one.",
@@ -442,7 +468,7 @@ impl TakoApp {
                     })),
             )
             .into_any_element(),
-            (Some(_), Some(d)) => self.projects_main(&t, d),
+            (Some(_), Some(d), None) => self.projects_main(&t, d),
         };
         div()
             .relative()
@@ -452,7 +478,6 @@ impl TakoApp {
             .bg(hsla(t.c.content))
             .child(nav)
             .child(div().flex_1().min_w_0().h_full().child(main))
-            .children(self.projects_form_view(&t, cx))
             .into_any_element()
     }
 
@@ -530,12 +555,14 @@ impl TakoApp {
         );
     }
 
-    /// The open form, as a sheet over the screen (name, description and verify edit in place).
+    /// The open form, as a sheet over the screen (new project, name, description and verify
+    /// edit in place).
     fn projects_form_view(&self, t: &Arc<Theme>, _cx: &mut Context<Self>) -> Option<AnyElement> {
-        let form =
-            self.projects_ui.form.as_ref().filter(|f| {
-                matches!(f.kind, FormKind::NewProject | FormKind::AddWorkspace { .. })
-            })?;
+        let form = self
+            .projects_ui
+            .form
+            .as_ref()
+            .filter(|f| matches!(f.kind, FormKind::AddWorkspace { .. }))?;
         let c = &t.c;
         let focus = form.focused();
         let mut grid = div().flex().flex_col().gap(px(10.0)).py(px(4.0));
@@ -575,7 +602,7 @@ impl TakoApp {
                                 self.projects_click(|app, cx| app.projects_choose_folder(cx));
                             d.child(
                                 div().ml(px(8.0)).flex_none().child(
-                                    Button::new(t, "projects-form-choose", "Choose…")
+                                    Button::new(t, "projects-form-choose", "Browse…")
                                         .kind(ButtonKind::Secondary)
                                         .shortcut(key("⌘O", "⌃O"))
                                         .on_click(move |e, w, cx| choose(e, w, cx)),
@@ -608,12 +635,10 @@ impl TakoApp {
             FormKind::AddWorkspace { .. } => "Add workspace",
             _ => "Save",
         };
-        let cancel_sheet = self.projects_click(|app, cx| app.projects_close(cx));
         let cancel_button = self.projects_click(|app, cx| app.projects_close(cx));
         let submit = self.projects_click(|app, cx| app.projects_submit(cx));
         let sheet = Sheet::new(t, form.title())
             .width(600.0)
-            .on_dismiss(move |e, w, cx| cancel_sheet(e, w, cx))
             .child(
                 div()
                     .text_size(px(12.0))
@@ -646,14 +671,7 @@ impl TakoApp {
                 .shortcut(key("⏎", "⏎"))
                 .on_click(move |e, w, cx| submit(e, w, cx)),
             );
-        Some(
-            div()
-                .id("projects-form")
-                .absolute()
-                .inset_0()
-                .child(sheet)
-                .into_any_element(),
-        )
+        Some(sheet.into_any_element())
     }
 }
 

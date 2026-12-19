@@ -50,7 +50,7 @@ only active tasks. With a task selected, a approves its waiting approval.
 Tasks (Ctrl+3) shows every task by stage: backlog, clarifying, queued, planned, in progress,
 testing, awaiting approval and done. Switch between Board and List with v, filter with /, and
 drag queued cards (or use the queue keys) to change what starts next. Ctrl+N (Cmd+N on a Mac,
-or Space n) opens the new task sheet from any screen; Ctrl+Enter creates the task.
+or Space n) opens the New task form in place of the current screen; Ctrl+Enter creates the task.
 
 ![Task detail](screenshots/task-detail.png)
 
@@ -222,7 +222,7 @@ task, and a banner says so until it has one.
 
 In a form, Tab moves between fields, Enter saves and Esc closes. Ctrl+V pastes into a field,
 Ctrl+C copies it and Ctrl+X cuts it (Cmd on a Mac); this works in every form in Tako, and
-Option or AltGr characters type as usual. For the workspace path, Choose… (Ctrl+O, Cmd+O on a
+Option or AltGr characters type as usual. For the workspace path, Browse… (Ctrl+O, Cmd+O on a
 Mac) opens the system folder picker, or type or paste the path: quotes, a trailing slash, a
 file:// link or a folder inside the repo are all fine, Tako finds the repo's top (a `~` is
 your home folder); the branch, when given, must exist in it, else the repo's

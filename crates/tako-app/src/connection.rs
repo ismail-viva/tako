@@ -891,14 +891,23 @@ async fn read_look(client: &mut Client) -> Result<Look, ClientError> {
     })
 }
 
+/// A setting's value; null (the caller's default) when takod refuses the key, as an older
+/// takod does for settings added after it was built, so one key can't block the rest.
 async fn setting(client: &mut Client, key: &str) -> Result<Value, ClientError> {
-    Ok(client
+    match client
         .call::<SettingGet>(&SettingGetParams {
             key: key.into(),
             ..Default::default()
         })
-        .await?
-        .value)
+        .await
+    {
+        Ok(v) => Ok(v.value),
+        Err(ClientError::Rpc(e)) => {
+            tracing::warn!(%e, key, "takod refused a setting; using the default");
+            Ok(Value::Null)
+        }
+        Err(e) => Err(e),
+    }
 }
 
 /// Reads the projects and sends them; false once the window has gone. A failed read keeps the
@@ -1677,6 +1686,36 @@ mod tests {
             "a start clears the marker"
         );
 
+        drop(rx);
+        stop(&paths);
+    }
+
+    /// A key takod refuses (an older takod doesn't know a newer setting) reads as null, so the
+    /// theme and the other look settings still arrive.
+    #[test]
+    fn a_refused_setting_reads_as_its_default() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = Paths::under(home.path());
+        let launcher = Launcher {
+            takod: takod(),
+            home: Some(home.path().to_path_buf()),
+        };
+        let (mut rx, _control) = spawn(paths.clone(), launcher).unwrap();
+        until_connected(&mut rx);
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let (mut c, _) = Client::connect(&paths.socket, &user_hello(&paths, "test"))
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    setting(&mut c, "ui.no_such_key").await.unwrap(),
+                    Value::Null
+                );
+                assert_eq!(read_look(&mut c).await.unwrap().choice, Choice::default());
+            });
         drop(rx);
         stop(&paths);
     }

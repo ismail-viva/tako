@@ -670,6 +670,26 @@ impl TakoApp {
                         .child(section.desc),
                 ),
         );
+        // An open form shows in place of the section.
+        let main = self.settings_form_view(&t).unwrap_or_else(|| {
+            div()
+                .id("settings-main")
+                .size_full()
+                .overflow_y_scroll()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(14.0))
+                        .max_w(px(860.0))
+                        .px(px(28.0))
+                        .py(px(22.0))
+                        .child(header)
+                        .children(scope)
+                        .child(body),
+                )
+                .into_any_element()
+        });
         div()
             .relative()
             .size_full()
@@ -677,27 +697,7 @@ impl TakoApp {
             .flex_row()
             .bg(hsla(c.content))
             .child(self.settings_nav(&t, at))
-            .child(
-                div()
-                    .id("settings-main")
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .overflow_y_scroll()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(14.0))
-                            .max_w(px(860.0))
-                            .px(px(28.0))
-                            .py(px(22.0))
-                            .child(header)
-                            .children(scope)
-                            .child(body),
-                    ),
-            )
-            .children(self.settings_form_view(&t))
+            .child(div().flex_1().min_w_0().h_full().child(main))
             .into_any_element()
     }
 
@@ -1398,6 +1398,23 @@ impl TakoApp {
         out.into_any_element()
     }
 
+    /// Picks a file for `field`: the CLI's program (the launch command's first word) or the
+    /// transcript file.
+    fn settings_browse(&mut self, field: model::Field, cx: &mut Context<Self>) {
+        self.browse(true, "Choose", cx, move |app, path| {
+            let Some(form) = app.settings_ui.form.as_mut() else {
+                return;
+            };
+            let value = if field == model::Field::Launch {
+                model::with_program(form.get(field), &path)
+            } else {
+                path
+            };
+            form.set(field, value);
+            form.focus_on(field);
+        });
+    }
+
     fn settings_form_view(&self, t: &Arc<Theme>) -> Option<AnyElement> {
         let form = self.settings_ui.form.as_ref()?;
         let c = &t.c;
@@ -1450,6 +1467,27 @@ impl TakoApp {
                             .when(f.mono(), |d| d.font(t.fonts.mono.clone()))
                             .on_click(focus_it)
                             .child(control),
+                    )
+                    .when(
+                        matches!(f, model::Field::Launch | model::Field::Locator),
+                        |d| {
+                            let browse =
+                                self.settings_click(move |app, cx| app.settings_browse(f, cx));
+                            d.child(
+                                div().ml(px(8.0)).flex_none().child(
+                                    Button::new(
+                                        t,
+                                        SharedString::from(format!(
+                                            "settings-browse-{}",
+                                            f.label()
+                                        )),
+                                        "Browse…",
+                                    )
+                                    .kind(ButtonKind::Secondary)
+                                    .on_click(move |e, w, cx| browse(e, w, cx)),
+                                ),
+                            )
+                        },
                     ),
             );
         }
@@ -1476,7 +1514,6 @@ impl TakoApp {
                  expressions read from the terminal. Empty fields are left out."
             }
         };
-        let cancel_sheet = self.settings_click(|app, cx| app.settings_close(cx));
         let cancel_button = self.settings_click(|app, cx| app.settings_close(cx));
         let submit = self.settings_click(|app, cx| app.settings_submit(cx));
         let save = match form.kind {
@@ -1514,7 +1551,6 @@ impl TakoApp {
         };
         let sheet = Sheet::new(t, form.title())
             .width(if is_template { 1000.0 } else { 640.0 })
-            .on_dismiss(move |e, w, cx| cancel_sheet(e, w, cx))
             .child(
                 div()
                     .text_size(px(12.0))
@@ -1547,14 +1583,7 @@ impl TakoApp {
                 .shortcut(key("⏎", "⏎"))
                 .on_click(move |e, w, cx| submit(e, w, cx)),
             );
-        Some(
-            div()
-                .id("settings-form")
-                .absolute()
-                .inset_0()
-                .child(sheet)
-                .into_any_element(),
-        )
+        Some(sheet.into_any_element())
     }
 }
 

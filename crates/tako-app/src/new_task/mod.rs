@@ -325,7 +325,6 @@ impl TakoApp {
         };
         let sheet = Sheet::new(t, format!("New task in {project}"))
             .width(680.0)
-            .on_dismiss(cancel.clone())
             .child(
                 div()
                     .flex()
@@ -375,14 +374,7 @@ impl TakoApp {
                 .shortcut(key("⌘⏎", "⌃⏎"))
                 .on_click(create),
             );
-        Some(
-            div()
-                .id("new-task")
-                .absolute()
-                .inset_0()
-                .child(sheet)
-                .into_any_element(),
-        )
+        Some(sheet.into_any_element())
     }
 }
 

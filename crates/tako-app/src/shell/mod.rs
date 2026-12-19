@@ -204,6 +204,8 @@ impl TakoApp {
     ) -> impl IntoElement {
         let t = std::sync::Arc::clone(&self.theme);
         let to = self.shell.destination;
+        // New task shows in place of the screen it was opened on.
+        let main = self.new_task_view(cx).unwrap_or(main);
         let side_panel = (to.has_side_panel()
             && !self.on_detail()
             && self.shell.side_panel != PanelMode::Hidden)
@@ -434,9 +436,6 @@ impl TakoApp {
         }
         if let Some(palette) = self.palette_view(cx) {
             root = root.child(palette);
-        }
-        if let Some(sheet) = self.new_task_view(cx) {
-            root = root.child(sheet);
         }
         if let Some(text) = self.toast.clone() {
             root = root.child(Toast::new(&t, ToastKind::Info, text).floating());
