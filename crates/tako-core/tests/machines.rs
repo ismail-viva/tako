@@ -1,4 +1,5 @@
-//! Step 1.2: the task, work item and session transition tables (step 4.2 adds delivery).
+//! Step 1.2: the task, work item and session transition tables (step 4.2 adds delivery, step 9.1
+//! the task lifecycle).
 //!
 //! The expected edges below are written out by hand from the data model ("Workflow" text and the
 //! "Session lifecycle and resume" diagram), separately from the tables in `tako_core::machine`.
@@ -10,6 +11,7 @@
 use proptest::prelude::*;
 use tako_core::machine::approval::{self, ApprovalEvent as AE};
 use tako_core::machine::delivery::{self, DeliveryEvent as DE};
+use tako_core::machine::lifecycle::{self, LifecycleEvent as LE, LifecycleState as L};
 use tako_core::machine::session::{self, SessionEvent as SE};
 use tako_core::machine::task::{self, TaskEvent as TE};
 use tako_core::machine::work_item::{self, WorkItemEvent as WE};
@@ -188,6 +190,48 @@ const DOC_SESSION_DIAGRAM: &str = "stateDiagram-v2
     closed --> [*]
 ";
 
+/// The task lifecycle (step 9.1), written out from the multi-workspace plan.
+const LIFECYCLE_EDGES: Expected<L, LE> = &[
+    (L::Inbox, LE::Triage, None, L::Backlog),
+    (L::Inbox, LE::Approve, None, L::Ready),
+    (L::Backlog, LE::Approve, None, L::Ready),
+    (L::Backlog, LE::Reprocess, None, L::Inbox),
+    (L::Ready, LE::Defer, None, L::Backlog),
+    (
+        L::Ready,
+        LE::Start,
+        Some(Guard::DependenciesDone),
+        L::InProgress,
+    ),
+    (
+        L::InProgress,
+        LE::RequestApproval,
+        None,
+        L::AwaitingApproval,
+    ),
+    (L::InProgress, LE::Complete, None, L::Done),
+    (L::AwaitingApproval, LE::Approve, None, L::InProgress),
+    (L::AwaitingApproval, LE::RequestChanges, None, L::InProgress),
+    (L::AwaitingApproval, LE::Complete, None, L::Done),
+    (L::Ready, LE::Block, None, L::Blocked),
+    (L::InProgress, LE::Block, None, L::Blocked),
+    (L::AwaitingApproval, LE::Block, None, L::Blocked),
+    (L::Blocked, LE::UnblockReady, None, L::Ready),
+    (L::Blocked, LE::UnblockInProgress, None, L::InProgress),
+    (L::Blocked, LE::UnblockApproval, None, L::AwaitingApproval),
+    (L::Inbox, LE::Reject, None, L::Archived),
+    (L::Backlog, LE::Reject, None, L::Archived),
+    (L::AwaitingApproval, LE::Reject, None, L::Archived),
+    (L::Ready, LE::Cancel, None, L::Archived),
+    (L::InProgress, LE::Cancel, None, L::Archived),
+    (L::AwaitingApproval, LE::Cancel, None, L::Archived),
+    (L::Blocked, LE::Cancel, None, L::Archived),
+    (L::Inbox, LE::Archive, None, L::Archived),
+    (L::Backlog, LE::Archive, None, L::Archived),
+    (L::Ready, LE::Archive, None, L::Archived),
+    (L::Done, LE::Archive, None, L::Archived),
+];
+
 /// The expected result of `event` in `from` with `guards`, from a hand-written edge list.
 fn expected<St: Symbol, Ev: Symbol>(
     edges: Expected<St, Ev>,
@@ -331,6 +375,37 @@ fn session_each_edge() {
 #[test]
 fn task_each_edge() {
     check_each_edge(task::transition, TASK_EDGES);
+}
+
+#[test]
+fn lifecycle_each_edge() {
+    check_each_edge(lifecycle::transition, LIFECYCLE_EDGES);
+}
+
+#[test]
+fn lifecycle_table_is_exactly_the_plan() {
+    check_exhaustive(&lifecycle::TABLE, L::ALL, LE::ALL, LIFECYCLE_EDGES);
+    check_shape(&lifecycle::TABLE, L::ALL);
+    assert_eq!(lifecycle::TABLE.initial, L::Inbox);
+    assert_eq!(lifecycle::TABLE.terminal, &[L::Archived]);
+    assert_eq!(L::ALL.len(), 8, "one board column per state");
+    let decided: Vec<(String, String)> = lifecycle::TABLE
+        .edges
+        .iter()
+        .filter(|e| e.basis == Basis::Decided)
+        .map(|e| (e.from.to_string(), e.to.to_string()))
+        .collect();
+    assert_eq!(
+        decided,
+        [
+            ("backlog", "inbox"),
+            ("ready", "backlog"),
+            ("blocked", "ready"),
+            ("blocked", "in_progress"),
+            ("blocked", "awaiting_approval"),
+        ]
+        .map(|(a, b)| (a.to_owned(), b.to_owned()))
+    );
 }
 
 #[test]
@@ -545,9 +620,13 @@ fn docs_markdown() -> String {
          Generated from `crates/tako-core/src/machine/` by the `docs_match_the_tables` test \
          (`TAKO_BLESS=1 cargo nextest run -p tako-core` rewrites this file). Statuses change only \
          through these tables. Guards are in brackets. Edges marked \"(added)\" are not in the \
-         data model; Ismail agreed them on 2026-12-13 (PROGRESS.md, Decisions).\n",
+         data model; Ismail agreed them on 2026-12-13 (PROGRESS.md, Decisions). The task lifecycle \
+         (8 board states) comes from the multi-workspace plan (2026-12-19); its \"(added)\" edges \
+         keep every state reachable, and unblocking returns to `task.blocked_from_state`. The \
+         legacy task status stays read-only until the workflow engine replaces it.\n",
     );
-    section(&mut out, "Task", &task::TABLE);
+    section(&mut out, "Task lifecycle", &lifecycle::TABLE);
+    section(&mut out, "Task (legacy status)", &task::TABLE);
     section(&mut out, "Work item", &work_item::TABLE);
     section(&mut out, "Agent session", &session::TABLE);
     section(&mut out, "Message delivery", &delivery::TABLE);
@@ -628,6 +707,11 @@ proptest! {
     #[test]
     fn task_random_sequences(steps in prop::collection::vec((prop::sample::select(TE::ALL), guards()), 0..200)) {
         walk(&task::TABLE, T::ALL, &steps)?;
+    }
+
+    #[test]
+    fn lifecycle_random_sequences(steps in prop::collection::vec((prop::sample::select(LE::ALL), guards()), 0..200)) {
+        walk(&lifecycle::TABLE, L::ALL, &steps)?;
     }
 
     #[test]

@@ -1,8 +1,75 @@
 # State machines
 
-Generated from `crates/tako-core/src/machine/` by the `docs_match_the_tables` test (`TAKO_BLESS=1 cargo nextest run -p tako-core` rewrites this file). Statuses change only through these tables. Guards are in brackets. Edges marked "(added)" are not in the data model; Ismail agreed them on 2026-12-13 (PROGRESS.md, Decisions).
+Generated from `crates/tako-core/src/machine/` by the `docs_match_the_tables` test (`TAKO_BLESS=1 cargo nextest run -p tako-core` rewrites this file). Statuses change only through these tables. Guards are in brackets. Edges marked "(added)" are not in the data model; Ismail agreed them on 2026-12-13 (PROGRESS.md, Decisions). The task lifecycle (8 board states) comes from the multi-workspace plan (2026-12-19); its "(added)" edges keep every state reachable, and unblocking returns to `task.blocked_from_state`. The legacy task status stays read-only until the workflow engine replaces it.
 
-## Task
+## Task lifecycle
+
+```mermaid
+stateDiagram-v2
+    [*] --> inbox: imported, captured or created
+    inbox --> backlog: intake needs review or an answer
+    inbox --> ready: you approve, or a source rule does
+    backlog --> ready: you approve, or a source rule does
+    backlog --> inbox: you run intake again (added)
+    ready --> backlog: you take it off Ready (added)
+    ready --> in_progress: scheduler starts the first workspace track [dependencies done]
+    in_progress --> awaiting_approval: approval stage or delivery gate
+    in_progress --> done: delivery requirements met
+    awaiting_approval --> in_progress: you approve, delivery goes on
+    awaiting_approval --> in_progress: you request changes, new run
+    awaiting_approval --> done: approved at the last gate
+    ready --> blocked: dependency stuck
+    in_progress --> blocked: failure, stuck dependency or permission
+    awaiting_approval --> blocked: delivery failed
+    blocked --> ready: unblocked, back to ready (added)
+    blocked --> in_progress: unblocked, back to in progress (added)
+    blocked --> awaiting_approval: unblocked, back to awaiting approval (added)
+    inbox --> archived: you reject
+    backlog --> archived: you reject
+    awaiting_approval --> archived: you reject
+    ready --> archived: you cancel
+    in_progress --> archived: you cancel
+    awaiting_approval --> archived: you cancel
+    blocked --> archived: you cancel
+    inbox --> archived: you archive
+    backlog --> archived: you archive
+    ready --> archived: you archive
+    done --> archived: you archive
+    archived --> [*]
+```
+
+| From | Event | Guard | To | Basis |
+| --- | --- | --- | --- | --- |
+| inbox | triage | - | backlog | doc |
+| inbox | approve | - | ready | doc |
+| backlog | approve | - | ready | doc |
+| backlog | reprocess | - | inbox | added |
+| ready | defer | - | backlog | added |
+| ready | start | dependencies done | in_progress | doc |
+| in_progress | request_approval | - | awaiting_approval | doc |
+| in_progress | complete | - | done | doc |
+| awaiting_approval | approve | - | in_progress | doc |
+| awaiting_approval | request_changes | - | in_progress | doc |
+| awaiting_approval | complete | - | done | doc |
+| ready | block | - | blocked | doc |
+| in_progress | block | - | blocked | doc |
+| awaiting_approval | block | - | blocked | doc |
+| blocked | unblock_ready | - | ready | added |
+| blocked | unblock_in_progress | - | in_progress | added |
+| blocked | unblock_approval | - | awaiting_approval | added |
+| inbox | reject | - | archived | doc |
+| backlog | reject | - | archived | doc |
+| awaiting_approval | reject | - | archived | doc |
+| ready | cancel | - | archived | doc |
+| in_progress | cancel | - | archived | doc |
+| awaiting_approval | cancel | - | archived | doc |
+| blocked | cancel | - | archived | doc |
+| inbox | archive | - | archived | doc |
+| backlog | archive | - | archived | doc |
+| ready | archive | - | archived | doc |
+| done | archive | - | archived | doc |
+
+## Task (legacy status)
 
 ```mermaid
 stateDiagram-v2

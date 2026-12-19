@@ -2,19 +2,19 @@
 
 Plan: docs/PLAN.md  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
 
-Overall: 54 of 57 steps (95%) · Phase 7: App screens, 14 of 14 done · Phase 8: Hardening and release, 3 of 6 done
+Overall: 54 of 57 steps (95%) · Phase 7: App screens, 14 of 14 done · Phase 8: Hardening and release, 3 of 6 done · Multi-workspace flow (phases 9 to 13): 1 of 24 done
 
 ## Current
 
-Step: 8.4 Security pass (security-sensitive)
+Step: 9.2 Task types and workflow graph types
 Status: not started
 Branch: main (Ismail: push everything to main)
 
-Resume note: 8.3 done. Benchmarks: `cargo xtask bench` (docs/perf.md lists what it runs, the numbers and what still needs Ismail's Mac); the load seeder and daemon checks are crates/tako-daemon/tests/load_bench.rs (`TAKO_BENCH_HOME` keeps the 2-minute seed), the app checks crates/tako-app/src/perf.rs; CI's `bench` job runs them on Linux under Xvfb with `TAKO_BENCH_SLACK=3`. The frame limit is 16 MiB (tako-proto frame.rs). Local note: the gate ran on Rust 1.97 with RUSTC_BOOTSTRAP and rust-version lowered locally (not committed); the app needs mesa-vulkan-drivers under Xvfb.
+Plan for phases 9 to 13: the Claude Doc "Tako multi-workspace flow plan" (not in the repo, which is public). Ismail chose to build this flow before 8.4 Security pass and the last release steps (8.4 to 8.6 wait for his fixes). Local note: the gate runs on Rust 1.97 with RUSTC_BOOTSTRAP=1 and rust-version lowered locally (not committed).
 
-Next action: run step 8.4 when Ismail says so. Sessions follow Ismail's rule (CLAUDE.md): Reuse the session for the next step only while its context is under 70% of 500k, compacting first when it is at 50% or more; at 70% or more start a new session, with no compact. Prompt:
+Next action: run step 9.2 when Ismail says so (the build thread runs phase 9 in one go). Prompt:
 
-> Tako step 8.4 Security pass (security-sensitive). Read CLAUDE.md, PROGRESS.md and step 8.4 in the plan; read only what the step needs. Write docs/threat-model.md covering the local socket, agent tokens, adapter argv, transcript parsing, worktree paths, merge and verify commands and secrets in logs, listing each mitigation with the test that proves it; run each fuzz target for 10 minutes; get `cargo audit` and `cargo deny` clean; add tests that tokens and secrets never reach logs or transcripts; run /security-review across the repo and fix the findings. Done when there are no open high or critical findings and the threat model lists each mitigation with its test. Run /security-review before the commit. Keep anything visible polished and macOS-like; check it in a real screenshot under Xvfb in dark and light before pushing. Gate: `cargo xtask ci`, push to main once, then wait until that commit's main CI run finishes green on Linux, Windows and macOS (skip macOS only if its job is queued or paused) before reporting. Update PROGRESS.md, report in about 10 lines. Work quickly at medium effort.
+> Tako step 9.2 Task types and workflow graph types. Read CLAUDE.md, PROGRESS.md and step 9.2 in the Claude Doc "Tako multi-workspace flow plan"; read only what the step needs. Add TaskType and WorkflowGraph structs to tako-core with the pure validator (stages, transitions, parallel groups, loops with max attempts, approval gates) and the 7 built-in templates. Done when invalid graphs give named errors in unit tests. Gate: cargo xtask ci, push to main once, wait for main CI green on Linux, Windows and macOS (skip macOS only if queued or paused). Update PROGRESS.md, report in about 10 lines. Work quickly at medium effort.
 
 ## Log
 
@@ -23,6 +23,10 @@ Next action: run step 8.4 when Ismail says so. Sessions follow Ismail's rule (CL
 Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
+
+### 9.1 Lifecycle machine - 2026-12-19 - see the step report for the commit - no tag
+Verified: cargo xtask ci green. New tests: the lifecycle table checked against a hand-written edge list for every (state, event, guards) triple, each edge with its guard, the shape (all reachable, only Archived terminal), random event walks, unblock returning to each blockable state, the legacy status mapping; docs/state-machines.md regenerated with the Task lifecycle section first.
+Notes: tako-core `machine::lifecycle`: 8 states (inbox, backlog, ready, in_progress, awaiting_approval, blocked, done, archived) and 15 events. Ready → In Progress needs dependencies done. Blocked returns to the state it left through one event per state (unblock_ready, unblock_in_progress, unblock_approval) picked by `unblock_event(blocked_from)`, so unblocking stays in the table. Added edges (not in the spec): Backlog → Inbox (reprocess), Ready → Backlog (defer) and the three unblocks. Archived is terminal (no restore yet). `from_legacy` maps the 13 old statuses (clarifying → Backlog, todo/planned → Ready, testing/in_review/merging → In Progress, cancelled → Archived). LifecycleState is hand-written next to the machine and claims task.lifecycle_state and task.blocked_from_state; it joins `status::ENUMS` in 9.4 when those columns exist (the tako-db CHECK tests need the columns).
 
 ### Design match (between 8.3 and 8.4) - 2026-12-18 - see the task report for the commit - no tag
 Verified: cargo xtask ci green; screenshots of every screen in dark and light under Xvfb (README and docs/screenshots refreshed).

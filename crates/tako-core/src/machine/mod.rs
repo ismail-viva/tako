@@ -1,4 +1,5 @@
-//! State machines for task, work item, agent session, message delivery and approval statuses.
+//! State machines for task, task lifecycle, work item, agent session, message delivery and
+//! approval statuses.
 //!
 //! Every status change in Tako goes through one of these tables (from, event, guard, to); a move
 //! that is not in a table is rejected with a [`TransitionError`]. The tables follow the data
@@ -12,6 +13,7 @@ use std::fmt;
 
 pub mod approval;
 pub mod delivery;
+pub mod lifecycle;
 pub mod session;
 pub mod task;
 pub mod work_item;
