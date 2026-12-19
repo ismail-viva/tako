@@ -35,6 +35,21 @@ fn every_template_is_valid_and_round_trips() {
         );
     }
     assert!(templates::by_code(templates::GENERIC).is_some());
+    let legacy = templates::legacy();
+    assert_eq!(legacy.problems(), []);
+    assert!(templates::by_code("legacy").is_some());
+    assert!(
+        !templates::ALL.iter().any(|t| t.code == "legacy"),
+        "not in the gallery"
+    );
+    assert_eq!(
+        legacy.next("review", &Condition::Fail).as_deref(),
+        Some("fix")
+    );
+    assert_eq!(
+        legacy.next("fix", &Condition::Pass).as_deref(),
+        Some("test")
+    );
     assert!(templates::by_code("nope").is_none());
 }
 

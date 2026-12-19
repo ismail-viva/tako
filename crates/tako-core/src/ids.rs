@@ -185,6 +185,18 @@ id_types! {
     TaskTransitionId => "task_transition";
     /// Id of an `intake_decision` row.
     IntakeDecisionId => "intake_decision";
+    /// Id of an `execution_run` row.
+    ExecutionRunId => "execution_run";
+    /// Id of a `workspace_execution` row (a track).
+    WorkspaceExecutionId => "workspace_execution";
+    /// Id of a `stage_execution` row (one attempt of a stage).
+    StageExecutionId => "stage_execution";
+    /// Id of an `agent_handoff` row.
+    AgentHandoffId => "agent_handoff";
+    /// Id of a `delivery_run` row.
+    DeliveryRunId => "delivery_run";
+    /// Id of a `delivery_step` row.
+    DeliveryStepId => "delivery_step";
 }
 
 #[cfg(test)]
@@ -195,8 +207,8 @@ mod tests {
 
     #[test]
     fn one_id_type_per_table() {
-        // The data model doc's heading says "Tables (29)"; step 9.3 adds 4 and 9.4 adds 4.
-        assert_eq!(TABLES.len(), 37);
+        // The data model doc's heading says "Tables (29)"; steps 9.3, 9.4 and 9.5 add 4, 4 and 6.
+        assert_eq!(TABLES.len(), 43);
         let unique: HashSet<_> = TABLES.iter().collect();
         assert_eq!(unique.len(), TABLES.len());
     }

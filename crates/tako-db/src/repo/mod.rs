@@ -26,6 +26,7 @@ pub mod agent;
 pub mod approval;
 pub mod check_run;
 pub mod cli_adapter;
+pub mod execution;
 pub mod keybinding;
 pub mod message;
 pub mod project;
@@ -331,6 +332,19 @@ text_columns!(
     ids::TaskExternalRefId,
     ids::TaskTransitionId,
     ids::IntakeDecisionId,
+    ids::ExecutionRunId,
+    ids::WorkspaceExecutionId,
+    ids::StageExecutionId,
+    ids::AgentHandoffId,
+    ids::DeliveryRunId,
+    ids::DeliveryStepId,
+    status::RunStatus,
+    status::TrackStatus,
+    status::ResolutionLevel,
+    status::StageStatus,
+    status::DeliveryRunStatus,
+    status::DeliveryStepKind,
+    status::DeliveryStepStatus,
     status::LifecycleState,
     status::TransitionActor,
     status::DecisionMaker,

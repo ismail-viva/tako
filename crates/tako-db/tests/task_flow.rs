@@ -153,7 +153,10 @@ fn a_version_6_database_backfills_the_lifecycle() {
         (p, tasks)
     };
     let conn = tako_db::open(&path).unwrap();
-    assert_eq!(migrate::current_version(&conn).unwrap(), 7);
+    assert_eq!(
+        migrate::current_version(&conn).unwrap(),
+        migrate::latest_version()
+    );
 
     // The project got its manual source, with the project's id, and every task points at it.
     let manual = task_source::manual(&conn, p).unwrap().unwrap();

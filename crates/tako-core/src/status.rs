@@ -306,6 +306,91 @@ string_enums! {
         Planio => "planio",
     }
 
+    /// Where one execution run of a task stands (step 9.5).
+    RunStatus ("run status") ["execution_run.status"] {
+        Running => "running",
+        Succeeded => "succeeded",
+        Failed => "failed",
+        Cancelled => "cancelled",
+        /// A newer run replaced it (re-run or changes requested).
+        Superseded => "superseded",
+    }
+
+    /// Where one workspace track of a run stands.
+    TrackStatus ("track status") ["workspace_execution.status"] {
+        Pending => "pending",
+        Running => "running",
+        /// Waiting on another workspace, an approval or a manual stage.
+        Waiting => "waiting",
+        Blocked => "blocked",
+        Done => "done",
+        Failed => "failed",
+        Cancelled => "cancelled",
+    }
+
+    /// Which level of workflow resolution picked a track's workflow.
+    ResolutionLevel ("resolution level") ["workspace_execution.resolved_from"] {
+        /// The task's own override.
+        Task => "task",
+        /// The task source's override.
+        Source => "source",
+        /// The project's mapping for this workspace and type.
+        ProjectWorkspace => "project_workspace",
+        /// The workspace's default for the type.
+        Workspace => "workspace",
+        /// The project's default for the type.
+        Project => "project",
+        /// The task type's global default.
+        Global => "global",
+        /// The generic fallback.
+        Fallback => "fallback",
+        /// The old pipeline, for tasks running when the flow changed.
+        Legacy => "legacy",
+    }
+
+    /// Where one attempt of a stage stands.
+    StageStatus ("stage status") ["stage_execution.status"] {
+        Pending => "pending",
+        Running => "running",
+        /// Waiting for you (manual start, approval gate, a question).
+        Waiting => "waiting",
+        Passed => "passed",
+        Failed => "failed",
+        Skipped => "skipped",
+        Cancelled => "cancelled",
+        TimedOut => "timed_out",
+    }
+
+    /// Where a task's delivery stands.
+    DeliveryRunStatus ("delivery run status") ["delivery_run.status"] {
+        Pending => "pending",
+        Running => "running",
+        AwaitingApproval => "awaiting_approval",
+        Done => "done",
+        Failed => "failed",
+        Cancelled => "cancelled",
+    }
+
+    /// One step of the delivery pipeline, in pipeline order.
+    DeliveryStepKind ("delivery step") ["delivery_step.step"] {
+        ChangesReady => "changes_ready",
+        MergeApproval => "merge_approval",
+        Merge => "merge",
+        Deploy => "deploy",
+        Release => "release",
+        Cleanup => "cleanup",
+        Complete => "complete",
+    }
+
+    /// Where one delivery step stands.
+    DeliveryStepStatus ("delivery step status") ["delivery_step.status"] {
+        Pending => "pending",
+        Running => "running",
+        Passed => "passed",
+        Failed => "failed",
+        Skipped => "skipped",
+    }
+
     /// What a task note records.
     TaskNoteKind ("task note kind") ["task_note.kind"] {
         Note => "note",
@@ -705,6 +790,34 @@ mod tests {
         ("intake_decision.decided_by", "agent, rule, human"),
         ("task_workspace.recommended_by", "ai, human"),
         ("task_source.kind", "manual, github, gitlab, slack, planio"),
+        (
+            "execution_run.status",
+            "running, succeeded, failed, cancelled, superseded",
+        ),
+        (
+            "workspace_execution.status",
+            "pending, running, waiting, blocked, done, failed, cancelled",
+        ),
+        (
+            "workspace_execution.resolved_from",
+            "task, source, project_workspace, workspace, project, global, fallback, legacy",
+        ),
+        (
+            "stage_execution.status",
+            "pending, running, waiting, passed, failed, skipped, cancelled, timed_out",
+        ),
+        (
+            "delivery_run.status",
+            "pending, running, awaiting_approval, done, failed, cancelled",
+        ),
+        (
+            "delivery_step.step",
+            "changes_ready, merge_approval, merge, deploy, release, cleanup, complete",
+        ),
+        (
+            "delivery_step.status",
+            "pending, running, passed, failed, skipped",
+        ),
         (
             "setting.scope",
             "global, project, workspace, agent, source, task",

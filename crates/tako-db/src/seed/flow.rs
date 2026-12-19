@@ -73,7 +73,9 @@ fn task_type_row(builtin: &Builtin) -> TaskType {
 /// many rows it added.
 pub(super) fn seed(conn: &Connection, superseded: &[Shipped]) -> Result<usize, DbError> {
     let mut added = 0;
-    for template in templates::ALL {
+    // The legacy pipeline is inserted by migration 0008 with these same ids; this keeps a
+    // database that lost it whole.
+    for template in templates::ALL.iter().chain([&templates::LEGACY]) {
         if !ensure(conn, &definition_row(template), false, superseded)? {
             continue;
         }

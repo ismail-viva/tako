@@ -350,8 +350,8 @@ fn builtins_seed_every_template_and_task_type() {
     let db = seeded();
     let c = &db.conn;
     let defs: Vec<Record<WorkflowDefinition>> = repo::list(c).unwrap();
-    assert_eq!(defs.len(), templates::ALL.len());
-    for template in templates::ALL {
+    assert_eq!(defs.len(), templates::ALL.len() + 1);
+    for template in templates::ALL.iter().chain([&templates::LEGACY]) {
         let def = defs
             .iter()
             .find(|d| d.data.template_code.as_deref() == Some(template.code))
@@ -447,6 +447,16 @@ fn a_version_5_database_with_data_upgrades() {
     assert!(moved.updated_at.as_millis() > 6);
     // Seeding after the upgrade brings the task types and workflows in.
     assert!(seed::seed_builtins(&conn).unwrap() >= 10 + 2 * templates::ALL.len());
+    // Migration 0008 inserted the legacy pipeline with the seed's own ids, so it is not added
+    // twice.
+    let legacy: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM workflow_definition WHERE template_code = 'legacy'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(legacy, 1);
     let fk_on: bool = conn
         .pragma_query_value(None, "foreign_keys", |r| r.get(0))
         .unwrap();

@@ -2,19 +2,19 @@
 
 Plan: docs/PLAN.md  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
 
-Overall: 54 of 57 steps (95%) · Phase 7: App screens, 14 of 14 done · Phase 8: Hardening and release, 3 of 6 done · Multi-workspace flow (phases 9 to 13): 4 of 24 done
+Overall: 54 of 57 steps (95%) · Phase 7: App screens, 14 of 14 done · Phase 8: Hardening and release, 3 of 6 done · Multi-workspace flow (phases 9 to 13): 5 of 24 done (phase 9 done)
 
 ## Current
 
-Step: 9.5 Migration 0008 execution
+Step: 10.1 Workflow resolver
 Status: not started
 Branch: main (Ismail: push everything to main)
 
 Plan for phases 9 to 13: the Claude Doc "Tako multi-workspace flow plan" (not in the repo, which is public). Ismail chose to build this flow before 8.4 Security pass and the last release steps (8.4 to 8.6 wait for his fixes). Local note: the gate runs on Rust 1.97 with RUSTC_BOOTSTRAP=1 and rust-version lowered locally (not committed).
 
-Next action: run step 9.5 when Ismail says so (the build thread runs phase 9 in one go). Prompt:
+Next action: run step 10.1 when Ismail says so (the build thread runs phase 9 in one go). Prompt:
 
-> Tako step 9.5 Migration 0008 execution. Read CLAUDE.md, PROGRESS.md and step 9.5 in the Claude Doc "Tako multi-workspace flow plan"; read only what the step needs. Add migration 0008: execution_run, workspace_execution, stage_execution, agent_handoff, delivery_run and delivery_step; a legacy workflow version mirroring today's flow for in-flight tasks; agent_session.task_workspace_id with the live session key (task + workspace + agent) as a partial unique index. Done when the duplicate stage start and twin session tests fail to insert. Gate: cargo xtask ci, push to main once, wait for main CI green on Linux, Windows and macOS (skip macOS only if queued or paused). Update PROGRESS.md, report in about 10 lines. Work quickly at medium effort.
+> Tako step 10.1 Workflow resolver. Read CLAUDE.md, PROGRESS.md and step 10.1 in the Claude Doc "Tako multi-workspace flow plan"; read only what the step needs. Add the 7-level workflow resolution per workspace (task override, source override, project + workspace + type mapping, workspace default, project default, global type default, generic fallback) returning the version id and the level it came from. Done when a test covers every level and task overrides never touch shared rows. Gate: cargo xtask ci, push to main once, wait for main CI green on Linux, Windows and macOS (skip macOS only if queued or paused). Update PROGRESS.md, report in about 10 lines. Work quickly at medium effort.
 
 ## Log
 
@@ -23,6 +23,10 @@ Next action: run step 9.5 when Ismail says so (the build thread runs phase 9 in 
 Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
+
+### 9.5 Migration 0008 execution - 2026-12-19 - see the step report for the commit - no tag
+Verified: cargo xtask ci green. New tako-db tests (tests/execution.rs): a second start of the same stage attempt fails to insert (unique track, stage, attempt) while the next attempt and the other workspace's track go in; a twin live session on one task + workspace + agent fails to insert, while another agent, workspace or task, project-level sessions, and a new session after the first closes all go in; one running run per task and unique run numbers; one track per task workspace in a run; handoff to itself refused; a workflow version a track runs on can't be deleted; delivery steps unique per run, workspace (or whole task) and step; deleting a task removes runs, tracks, stages, handoffs and deliveries; a version 7 database puts a task running the old pipeline on run 1 with one legacy track per workspace (started_at kept), leaves waiting tasks alone, and closes the older of two twin live sessions as new_session. The builtin seed test now also checks the legacy rows the migration wrote against tako-core's template and the seed's fixed ids.
+Notes: Migration 0008 adds execution_run (unique task and run number; partial unique index: one running run per task), workspace_execution (snapshotted workflow_version_id with no delete cascade, resolved_from, status, progress, current stage), stage_execution (attempts; inputs, outputs, artifacts, result, error, deadline), agent_handoff, delivery_run (pipeline snapshot) and delivery_step (per workspace or whole task, position for dependency order), plus work_item.stage_execution_id and check_run.stage_execution_id. Session key: partial unique index agent_session_live_scope on (task_id, task_workspace_id, agent_id) for live sessions with a workspace; the old one-live-session-per-assignment index stays while the old pipeline runs. New tako-core enums RunStatus, TrackStatus, ResolutionLevel (task, source, project_workspace, workspace, project, global, fallback, legacy), StageStatus, DeliveryRunStatus, DeliveryStepKind, DeliveryStepStatus and 6 id types (43 tables). tako-core `templates::LEGACY` (implement, test, review, fix, verify; not in the gallery) is written by the migration with the seed's fixed ids and graph JSON (a test keeps them equal); in-flight tasks' runs and tracks reuse the task's and task workspace's ids. The old machine keeps driving those tasks; stage rows start with the executor in 10.3. Phase 9 done.
 
 ### 9.4 Migration 0007 tasks - 2026-12-19 - see the step report for the commit - no tag
 Verified: cargo xtask ci green. New tako-db tests (tests/task_flow.rs): a version 6 database with a project and one task in each of the 13 old statuses upgrades: a manual source with the project's id, every task on it, lifecycle from tako-core's `from_legacy`, Needs answer for clarifying, blocked tasks blocked from In Progress, one migration transition per task; seeding then gives each task the type its work mode maps to. The status trigger keeps the lifecycle in step through every status, both ways, with blocked_from_state; new projects get exactly one manual source; source, flow column, transition, decision and external ref checks and cascades. Existing schema tests updated (37 tables, version 7, 16 tako-core CHECKs on the work tables, the project trigger counted by name).

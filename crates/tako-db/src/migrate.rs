@@ -59,6 +59,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "task_flow",
         sql: include_str!("../migrations/0007_task_flow.sql"),
     },
+    Migration {
+        version: 8,
+        name: "execution",
+        sql: include_str!("../migrations/0008_execution.sql"),
+    },
 ];
 
 /// The current time in unix ms, as SQL.

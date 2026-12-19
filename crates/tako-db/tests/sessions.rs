@@ -358,7 +358,7 @@ fn approval_data(project_id: ProjectId, task_id: Option<TaskId>) -> Approval {
     }
 }
 
-const TABLES: [&str; 37] = [
+const TABLES: [&str; 43] = [
     "project",
     "workspace",
     "agent",
@@ -396,6 +396,12 @@ const TABLES: [&str; 37] = [
     "task_external_ref",
     "task_transition",
     "intake_decision",
+    "execution_run",
+    "workspace_execution",
+    "stage_execution",
+    "agent_handoff",
+    "delivery_run",
+    "delivery_step",
 ];
 
 const NEW_TABLES: [&str; 10] = [
@@ -529,11 +535,11 @@ fn activity_entry(seq: i64) -> ActivityLog {
 // ---------- schema ----------
 
 #[test]
-fn all_37_tables_exist_strict_with_their_triggers() {
+fn all_43_tables_exist_strict_with_their_triggers() {
     let db = db();
     let c = &db.conn;
-    assert_eq!(migrate::latest_version(), 7);
-    assert_eq!(migrate::current_version(c).unwrap(), 7);
+    assert_eq!(migrate::latest_version(), 8);
+    assert_eq!(migrate::current_version(c).unwrap(), 8);
     let mut stmt = c
         .prepare(
             "SELECT name FROM pragma_table_list \
@@ -547,9 +553,9 @@ fn all_37_tables_exist_strict_with_their_triggers() {
         .unwrap();
     let expected: BTreeSet<String> = TABLES.iter().map(|t| (*t).to_owned()).collect();
     assert_eq!(found, expected);
-    assert_eq!(found.len(), 37);
-    // tako-core has one id type per table, for the same 37 (29 from the data model, 4 from 9.3
-    // and 4 from 9.4).
+    assert_eq!(found.len(), 43);
+    // tako-core has one id type per table, for the same 43 (29 from the data model, then 4, 4
+    // and 6 from steps 9.3, 9.4 and 9.5).
     let core: BTreeSet<String> = ids::TABLES.iter().map(|t| (*t).to_owned()).collect();
     assert_eq!(core, expected);
     for table in NEW_TABLES {
@@ -975,6 +981,8 @@ fn transcript_search_finds_entries_by_summary_and_body() {
     // A second session's entries.
     let mut other = session_data(&w, 2, "nova@SHOP-1.be#2");
     other.assignment_id = None;
+    // Project-level, since one task + workspace + agent has one live session (step 9.5).
+    other.task_workspace_id = None;
     let s2 = repo::insert(c, new_id!(SessionId), &other).unwrap().id;
     let d = transcript::insert(
         c,
@@ -1336,7 +1344,7 @@ fn a_version_2_database_upgrades() {
         .unwrap();
     }
     let conn = tako_db::open(&path).unwrap();
-    assert_eq!(migrate::current_version(&conn).unwrap(), 7);
+    assert_eq!(migrate::current_version(&conn).unwrap(), 8);
     let notes = repo::list::<TaskNote>(&conn).unwrap();
     assert_eq!(notes.len(), 1);
     assert_eq!(notes[0].data.session_id, None);

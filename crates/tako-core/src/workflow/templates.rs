@@ -72,10 +72,21 @@ pub const ALL: &[Template] = &[
     },
 ];
 
-/// The template with `code`.
+/// The old fixed pipeline (implement, test, review, fix, verify) as a workflow: tasks that were
+/// already running when the flow changed finish on it (migration 0008). Not in the gallery.
+pub const LEGACY: Template = Template {
+    code: "legacy",
+    name: "Legacy pipeline",
+    description: "The fixed flow before workflows: implement, test, review, fix, verify",
+    graph: legacy,
+};
+
+/// The template with `code`, the legacy pipeline included.
 #[must_use]
 pub fn by_code(code: &str) -> Option<&'static Template> {
-    ALL.iter().find(|t| t.code == code)
+    ALL.iter()
+        .chain(std::iter::once(&LEGACY))
+        .find(|t| t.code == code)
 }
 
 /// Fix loops: how often a failed check may send the work back.
@@ -304,5 +315,26 @@ pub fn quick() -> WorkflowGraph {
 pub fn generic() -> WorkflowGraph {
     let mut graph = WorkflowGraph::sequential(vec![analyze(), build(), test(), validate()]);
     graph.transitions = vec![looped("test", Condition::Fail, "build")];
+    graph
+}
+
+/// Implement → Test → Review → Verify; a failed test or review goes to Fix, then back to Test.
+#[must_use]
+pub fn legacy() -> WorkflowGraph {
+    let mut fix_stage = optional(fix());
+    fix_stage.inputs = vec!["test".to_owned(), "review".to_owned()];
+    let mut graph = WorkflowGraph::sequential(vec![
+        stage("implement", "Implement", StageType::Build, "developer"),
+        test(),
+        review(),
+        fix_stage,
+        stage("verify", "Verify", StageType::Validate, "tester"),
+    ]);
+    graph.transitions = vec![
+        on("test", Condition::Fail, "fix"),
+        on("review", Condition::Fail, "fix"),
+        on("review", Condition::Pass, "verify"),
+        looped("fix", Condition::Pass, "test"),
+    ];
     graph
 }
