@@ -7,63 +7,13 @@
 //!
 //! Blocked remembers the state it left (`task.blocked_from_state`); [`unblock_event`] picks the
 //! event that returns there, so unblocking stays table-driven. [`from_legacy`] maps the 13 old
-//! task statuses onto the lifecycle for the migration backfill.
-
-use std::fmt;
-use std::str::FromStr;
+//! task statuses onto the lifecycle (migration 0007 and its status trigger hold the same map).
 
 use super::{Basis, Edge, Guard, Guards, Table, TransitionError, events};
-use crate::status::{ParseEnumError, StringEnum, TaskStatus};
-
-/// Where a task stands with you: one board column per state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum LifecycleState {
-    /// `inbox`: imported or captured, waiting for intake.
-    Inbox,
-    /// `backlog`: intake done but needs your review, an answer or a priority.
-    Backlog,
-    /// `ready`: approved and eligible for the scheduler.
-    Ready,
-    /// `in_progress`: at least one workspace track is running.
-    InProgress,
-    /// `awaiting_approval`: a Human Approval stage or a delivery gate waits for you.
-    AwaitingApproval,
-    /// `blocked`: a failure, dependency or permission needs you.
-    Blocked,
-    /// `done`: every execution and delivery requirement is met.
-    Done,
-    /// `archived`: cancelled, rejected, duplicate or archived.
-    Archived,
-}
+pub use crate::status::LifecycleState;
+use crate::status::TaskStatus;
 
 impl LifecycleState {
-    /// Every state, in board order.
-    pub const ALL: &'static [Self] = &[
-        Self::Inbox,
-        Self::Backlog,
-        Self::Ready,
-        Self::InProgress,
-        Self::AwaitingApproval,
-        Self::Blocked,
-        Self::Done,
-        Self::Archived,
-    ];
-
-    /// The text stored in the database.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Inbox => "inbox",
-            Self::Backlog => "backlog",
-            Self::Ready => "ready",
-            Self::InProgress => "in_progress",
-            Self::AwaitingApproval => "awaiting_approval",
-            Self::Blocked => "blocked",
-            Self::Done => "done",
-            Self::Archived => "archived",
-        }
-    }
-
     /// The board column title.
     #[must_use]
     pub const fn title(self) -> &'static str {
@@ -77,48 +27,6 @@ impl LifecycleState {
             Self::Done => "Done",
             Self::Archived => "Archived",
         }
-    }
-}
-
-impl StringEnum for LifecycleState {
-    const KIND: &'static str = "task lifecycle state";
-    const COLUMNS: &'static [&'static str] = &["task.lifecycle_state", "task.blocked_from_state"];
-    const ALL: &'static [Self] = Self::ALL;
-    const VALUES: &'static [&'static str] = &[
-        "inbox",
-        "backlog",
-        "ready",
-        "in_progress",
-        "awaiting_approval",
-        "blocked",
-        "done",
-        "archived",
-    ];
-
-    fn as_str(self) -> &'static str {
-        Self::as_str(self)
-    }
-}
-
-impl fmt::Display for LifecycleState {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-impl FromStr for LifecycleState {
-    type Err = ParseEnumError;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Self::ALL
-            .iter()
-            .copied()
-            .find(|state| state.as_str() == s)
-            .ok_or_else(|| ParseEnumError {
-                kind: <Self as StringEnum>::KIND,
-                value: s.to_owned(),
-                expected: <Self as StringEnum>::VALUES.join(", "),
-            })
     }
 }
 
@@ -326,12 +234,14 @@ pub const fn unblock_event(blocked_from: LifecycleState) -> Option<LifecycleEven
 
 /// The lifecycle state an old task status maps to (migration backfill).
 ///
-/// Testing, review and merging become workflow stages and delivery steps inside In Progress;
-/// clarifying becomes the Backlog "Needs answer" flag; cancelled joins Archived.
+/// A backlog task had not been through intake yet, so it waits in Inbox; clarifying becomes the
+/// Backlog "Needs answer" flag; testing, review and merging become workflow stages and delivery
+/// steps inside In Progress; cancelled joins Archived.
 #[must_use]
 pub const fn from_legacy(status: TaskStatus) -> LifecycleState {
     match status {
-        TaskStatus::Backlog | TaskStatus::Clarifying => Backlog,
+        TaskStatus::Backlog => Inbox,
+        TaskStatus::Clarifying => Backlog,
         TaskStatus::Todo | TaskStatus::Planned => Ready,
         TaskStatus::InProgress
         | TaskStatus::Testing
@@ -351,16 +261,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn text_round_trips_and_matches_values() {
-        for (state, value) in LifecycleState::ALL
-            .iter()
-            .zip(<LifecycleState as StringEnum>::VALUES)
-        {
-            assert_eq!(state.as_str(), *value);
-            assert_eq!(value.parse::<LifecycleState>().unwrap(), *state);
-        }
+    fn parse_errors_name_the_lifecycle() {
         let err = "testing".parse::<LifecycleState>().unwrap_err();
         assert!(err.to_string().contains("task lifecycle state"));
+        assert_eq!(
+            LifecycleState::AwaitingApproval.title(),
+            "Awaiting Approval"
+        );
     }
 
     #[test]
@@ -389,9 +296,8 @@ mod tests {
             TaskStatus::ALL.iter().map(|&s| from_legacy(s)).collect();
         hit.sort();
         hit.dedup();
-        // Nothing old lands in Inbox: it is new with the source flow.
-        assert_eq!(hit.len(), LifecycleState::ALL.len() - 1);
-        assert!(!hit.contains(&Inbox));
+        assert_eq!(hit, LifecycleState::ALL);
+        assert_eq!(from_legacy(TaskStatus::Backlog), Inbox);
         assert_eq!(from_legacy(TaskStatus::Merging), InProgress);
         assert_eq!(from_legacy(TaskStatus::Clarifying), Backlog);
         assert_eq!(from_legacy(TaskStatus::Cancelled), Archived);

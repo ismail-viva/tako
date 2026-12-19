@@ -177,6 +177,14 @@ id_types! {
     WorkflowVersionId => "workflow_version";
     /// Id of a `workflow_mapping` row.
     WorkflowMappingId => "workflow_mapping";
+    /// Id of a `task_source` row.
+    TaskSourceId => "task_source";
+    /// Id of a `task_external_ref` row.
+    TaskExternalRefId => "task_external_ref";
+    /// Id of a `task_transition` row.
+    TaskTransitionId => "task_transition";
+    /// Id of an `intake_decision` row.
+    IntakeDecisionId => "intake_decision";
 }
 
 #[cfg(test)]
@@ -187,8 +195,8 @@ mod tests {
 
     #[test]
     fn one_id_type_per_table() {
-        // The data model doc's heading says "Tables (29)"; step 9.3 adds 4.
-        assert_eq!(TABLES.len(), 33);
+        // The data model doc's heading says "Tables (29)"; step 9.3 adds 4 and 9.4 adds 4.
+        assert_eq!(TABLES.len(), 37);
         let unique: HashSet<_> = TABLES.iter().collect();
         assert_eq!(unique.len(), TABLES.len());
     }

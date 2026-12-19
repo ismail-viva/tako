@@ -34,6 +34,8 @@ pub mod prompt_template;
 pub mod session;
 pub mod setting;
 pub mod task;
+pub mod task_flow;
+pub mod task_source;
 pub mod task_type;
 pub mod theme;
 pub mod transcript;
@@ -325,6 +327,15 @@ text_columns!(
     ids::WorkflowDefinitionId,
     ids::WorkflowVersionId,
     ids::WorkflowMappingId,
+    ids::TaskSourceId,
+    ids::TaskExternalRefId,
+    ids::TaskTransitionId,
+    ids::IntakeDecisionId,
+    status::LifecycleState,
+    status::TransitionActor,
+    status::DecisionMaker,
+    status::Recommender,
+    status::TaskSourceKind,
     status::WorkflowScope,
     status::WorkflowVersionStatus,
     status::WorkflowMappingLevel,

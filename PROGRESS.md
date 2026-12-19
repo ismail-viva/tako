@@ -2,19 +2,19 @@
 
 Plan: docs/PLAN.md  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
 
-Overall: 54 of 57 steps (95%) · Phase 7: App screens, 14 of 14 done · Phase 8: Hardening and release, 3 of 6 done · Multi-workspace flow (phases 9 to 13): 3 of 24 done
+Overall: 54 of 57 steps (95%) · Phase 7: App screens, 14 of 14 done · Phase 8: Hardening and release, 3 of 6 done · Multi-workspace flow (phases 9 to 13): 4 of 24 done
 
 ## Current
 
-Step: 9.4 Migration 0007 tasks
+Step: 9.5 Migration 0008 execution
 Status: not started
 Branch: main (Ismail: push everything to main)
 
 Plan for phases 9 to 13: the Claude Doc "Tako multi-workspace flow plan" (not in the repo, which is public). Ismail chose to build this flow before 8.4 Security pass and the last release steps (8.4 to 8.6 wait for his fixes). Local note: the gate runs on Rust 1.97 with RUSTC_BOOTSTRAP=1 and rust-version lowered locally (not committed).
 
-Next action: run step 9.4 when Ismail says so (the build thread runs phase 9 in one go). Prompt:
+Next action: run step 9.5 when Ismail says so (the build thread runs phase 9 in one go). Prompt:
 
-> Tako step 9.4 Migration 0007 tasks. Read CLAUDE.md, PROGRESS.md and step 9.4 in the Claude Doc "Tako multi-workspace flow plan"; read only what the step needs. Add migration 0007: task columns (task_type_id, source_id, lifecycle_state, blocked_from_state, progress, labels_json), task_workspace columns (workflow_override_id, depends_on_task_workspace_id, target_branch, recommended_by), task_transition, intake_decision, task_source, task_external_ref; move LifecycleState into status::ENUMS; backfill lifecycle from status and the type from the work mode, one transition row per task, and a manual source per project. Done when old databases open and the board shows the same tasks. Gate: cargo xtask ci, push to main once, wait for main CI green on Linux, Windows and macOS (skip macOS only if queued or paused). Update PROGRESS.md, report in about 10 lines. Work quickly at medium effort.
+> Tako step 9.5 Migration 0008 execution. Read CLAUDE.md, PROGRESS.md and step 9.5 in the Claude Doc "Tako multi-workspace flow plan"; read only what the step needs. Add migration 0008: execution_run, workspace_execution, stage_execution, agent_handoff, delivery_run and delivery_step; a legacy workflow version mirroring today's flow for in-flight tasks; agent_session.task_workspace_id with the live session key (task + workspace + agent) as a partial unique index. Done when the duplicate stage start and twin session tests fail to insert. Gate: cargo xtask ci, push to main once, wait for main CI green on Linux, Windows and macOS (skip macOS only if queued or paused). Update PROGRESS.md, report in about 10 lines. Work quickly at medium effort.
 
 ## Log
 
@@ -23,6 +23,10 @@ Next action: run step 9.4 when Ismail says so (the build thread runs phase 9 in 
 Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
+
+### 9.4 Migration 0007 tasks - 2026-12-19 - see the step report for the commit - no tag
+Verified: cargo xtask ci green. New tako-db tests (tests/task_flow.rs): a version 6 database with a project and one task in each of the 13 old statuses upgrades: a manual source with the project's id, every task on it, lifecycle from tako-core's `from_legacy`, Needs answer for clarifying, blocked tasks blocked from In Progress, one migration transition per task; seeding then gives each task the type its work mode maps to. The status trigger keeps the lifecycle in step through every status, both ways, with blocked_from_state; new projects get exactly one manual source; source, flow column, transition, decision and external ref checks and cascades. Existing schema tests updated (37 tables, version 7, 16 tako-core CHECKs on the work tables, the project trigger counted by name).
+Notes: Migration 0007 adds task_source (one manual source per project, made by a project insert trigger), task_external_ref (unique per source and external id), task_transition, intake_decision (confidence is a 0 to 100 percent; human overrides point at the AI row) and the flow columns: task.task_type_id, source_id, lifecycle_state, blocked_from_state, needs_answer, progress (percent), labels_json, fields_json; task_workspace.workflow_override_id, depends_on_task_workspace_id, target_branch, recommended_by. Backfill rows reuse their parent's id (SQL can't make ULIDs). LifecycleState moved into `status::ENUMS` (re-exported from machine::lifecycle) with new enums TransitionActor, DecisionMaker, Recommender and TaskSourceKind. Changed 9.1's mapping: the old backlog status (not yet through intake) is now Inbox, clarifying stays Backlog with Needs answer. The old pipeline still moves task.status; trigger task_status_lifecycle mirrors it into the lifecycle (no transition rows for those moves until the engine owns the lifecycle). The flow columns are read and written through `repo::task_flow` (flow, set_flow, workspace_flow, set_workspace_flow, transitions) so the Task row and its 17 users stay as they are. Types for typeless tasks are filled in by the seed on every start (no SQL ids for task types in the migration). The board still reads status; it switches to the lifecycle in 11.1.
 
 ### 9.3 Migration 0006 config - 2026-12-19 - see the step report for the commit - no tag
 Verified: cargo xtask ci green. New tako-db tests (tests/workflow.rs): the 4 new tables are STRICT with their updated_at triggers and tako-core CHECKs; a published workflow version refuses changes to its graph, number, definition, publish time or a return to draft, and may only be retired; unique version per definition, version at least 1, published_at set exactly when not a draft, graph must be a JSON object, scope id rules, task type code unique per project and globally, colour and JSON checks, one mapping per level, scope and type, deleting a workflow drops its mappings and clears a type's default; settings take the source and task scopes; seeding adds every template (published version 1 with the template's graph) and the 10 types linked to their default workflow, twice changes nothing, and a deleted built-in comes back; a version 5 database with a project and a project setting upgrades, keeping the setting row, its timestamps and its trigger.

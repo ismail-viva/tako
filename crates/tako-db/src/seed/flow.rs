@@ -4,7 +4,7 @@
 //!
 //! A new built-in workflow gets version 1, published at the seed time, as its current version.
 //! Later template changes need a new version (published versions never change), so they are not
-//! brought up to date here.
+//! brought up to date here. Seeding also gives typeless tasks the type their work mode maps to.
 
 use rusqlite::Connection;
 use tako_core::ids::{WorkflowDefinitionId, WorkflowVersionId};
@@ -101,5 +101,29 @@ pub(super) fn seed(conn: &Connection, superseded: &[Shipped]) -> Result<usize, D
     for builtin in task_type::BUILTIN {
         added += usize::from(ensure(conn, &task_type_row(builtin), false, superseded)?);
     }
+    backfill_task_types(conn)?;
     Ok(added)
+}
+
+/// Gives every task without a type the built-in type its work mode maps to (tasks from before
+/// step 9.4, and tasks the old pipeline still creates without one). Not counted as seeded rows.
+fn backfill_task_types(conn: &Connection) -> Result<(), DbError> {
+    let codes: Vec<String> = conn
+        .prepare(
+            "SELECT DISTINCT wm.code FROM task t JOIN work_mode wm ON wm.id = t.work_mode_id \
+             WHERE t.task_type_id IS NULL",
+        )?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for mode in codes {
+        let (type_code, _) = task_type::from_work_mode(&mode);
+        conn.execute(
+            "UPDATE task SET task_type_id = \
+                 (SELECT id FROM task_type WHERE project_id IS NULL AND code = ?1) \
+             WHERE task_type_id IS NULL \
+                 AND work_mode_id IN (SELECT id FROM work_mode WHERE code = ?2)",
+            [type_code, mode.as_str()],
+        )?;
+    }
+    Ok(())
 }

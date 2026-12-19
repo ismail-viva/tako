@@ -243,6 +243,69 @@ string_enums! {
         Archived => "archived",
     }
 
+    /// Where a task stands with you: one board column per state (step 9.4). The machine is
+    /// [`crate::machine::lifecycle`].
+    LifecycleState ("task lifecycle state") [
+        "task.lifecycle_state",
+        "task.blocked_from_state",
+        "task_transition.from_state",
+        "task_transition.to_state",
+        "task_source.initial_state",
+    ] {
+        /// Imported or captured, waiting for intake.
+        Inbox => "inbox",
+        /// Intake done but needs your review, an answer or a priority.
+        Backlog => "backlog",
+        /// Approved and eligible for the scheduler.
+        Ready => "ready",
+        /// At least one workspace track is running.
+        InProgress => "in_progress",
+        /// A Human Approval stage or a delivery gate waits for you.
+        AwaitingApproval => "awaiting_approval",
+        /// A failure, dependency or permission needs you.
+        Blocked => "blocked",
+        /// Every execution and delivery requirement is met.
+        Done => "done",
+        /// Cancelled, rejected, duplicate or archived.
+        Archived => "archived",
+    }
+
+    /// Who moved a task's lifecycle.
+    TransitionActor ("transition actor") ["task_transition.actor_kind"] {
+        Human => "human",
+        Agent => "agent",
+        /// An automation rule (a source policy or project setting).
+        Rule => "rule",
+        Scheduler => "scheduler",
+        /// A source sync.
+        Source => "source",
+        /// The migration backfill.
+        Migration => "migration",
+    }
+
+    /// Who made an intake decision.
+    DecisionMaker ("decision maker") ["intake_decision.decided_by"] {
+        /// The intake agent.
+        Agent => "agent",
+        Rule => "rule",
+        Human => "human",
+    }
+
+    /// Who picked a workspace for a task.
+    Recommender ("recommender") ["task_workspace.recommended_by"] {
+        Ai => "ai",
+        Human => "human",
+    }
+
+    /// Where tasks come from.
+    TaskSourceKind ("task source kind") ["task_source.kind"] {
+        Manual => "manual",
+        Github => "github",
+        Gitlab => "gitlab",
+        Slack => "slack",
+        Planio => "planio",
+    }
+
     /// What a task note records.
     TaskNoteKind ("task note kind") ["task_note.kind"] {
         Note => "note",
@@ -615,6 +678,33 @@ mod tests {
             "project, workspace, agent, task, work_item, session, message, check_run, approval, setting",
         ),
         ("activity_log.actor_type", "user, agent, daemon, cli"),
+        (
+            "task.lifecycle_state",
+            "inbox, backlog, ready, in_progress, awaiting_approval, blocked, done, archived",
+        ),
+        (
+            "task.blocked_from_state",
+            "inbox, backlog, ready, in_progress, awaiting_approval, blocked, done, archived",
+        ),
+        (
+            "task_transition.from_state",
+            "inbox, backlog, ready, in_progress, awaiting_approval, blocked, done, archived",
+        ),
+        (
+            "task_transition.to_state",
+            "inbox, backlog, ready, in_progress, awaiting_approval, blocked, done, archived",
+        ),
+        (
+            "task_source.initial_state",
+            "inbox, backlog, ready, in_progress, awaiting_approval, blocked, done, archived",
+        ),
+        (
+            "task_transition.actor_kind",
+            "human, agent, rule, scheduler, source, migration",
+        ),
+        ("intake_decision.decided_by", "agent, rule, human"),
+        ("task_workspace.recommended_by", "ai, human"),
+        ("task_source.kind", "manual, github, gitlab, slack, planio"),
         (
             "setting.scope",
             "global, project, workspace, agent, source, task",

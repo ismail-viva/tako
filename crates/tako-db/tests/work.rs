@@ -534,8 +534,9 @@ fn enum_checks_come_from_tako_core() {
     }
     // task.status, task_note.kind, task_workspace.status and worktree_mode,
     // task_workspace_agent.role, worktree_mode and unassigned_reason, work_item.kind and status,
-    // check_run.kind and status, approval.type and status.
-    assert_eq!(checked, 13);
+    // check_run.kind and status, approval.type and status; step 9.4 adds task.lifecycle_state,
+    // task.blocked_from_state and task_workspace.recommended_by.
+    assert_eq!(checked, 16);
 }
 
 // ---------- round trips ----------

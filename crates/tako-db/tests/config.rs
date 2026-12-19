@@ -279,8 +279,8 @@ fn a_fresh_database_migrates_from_zero() {
         assert_eq!(strict, 1, "{table} is STRICT");
         let trigger: i64 = conn
             .query_row(
-                "SELECT count(*) FROM sqlite_schema WHERE type = 'trigger' AND tbl_name = ?1",
-                [table],
+                "SELECT count(*) FROM sqlite_schema WHERE type = 'trigger' AND name = ?1",
+                [format!("{table}_updated_at")],
                 |r| r.get(0),
             )
             .unwrap();

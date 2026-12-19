@@ -132,7 +132,10 @@ fn sql(conn: &Connection, statement: &str) -> Constraint {
 fn new_tables_are_strict_with_triggers_and_enum_checks() {
     let db = db();
     let c = &db.conn;
-    assert_eq!(migrate::current_version(c).unwrap(), 6);
+    assert_eq!(
+        migrate::current_version(c).unwrap(),
+        migrate::latest_version()
+    );
     for table in TABLES {
         let strict: i64 = c
             .query_row(
@@ -422,7 +425,10 @@ fn a_version_5_database_with_data_upgrades() {
         (p, setting_id)
     };
     let conn = tako_db::open(&path).unwrap();
-    assert_eq!(migrate::current_version(&conn).unwrap(), 6);
+    assert_eq!(
+        migrate::current_version(&conn).unwrap(),
+        migrate::latest_version()
+    );
     let kept: Record<Setting> = repo::get(&conn, setting_id).unwrap().unwrap();
     assert_eq!(kept.data.scope, SettingScope::Project);
     assert_eq!(kept.data.scope_id, p.to_string());
