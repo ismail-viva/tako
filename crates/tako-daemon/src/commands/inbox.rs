@@ -5,15 +5,19 @@
 use anyhow::{Result, anyhow, bail};
 use rusqlite::{Connection, OptionalExtension as _, params};
 use serde_json::{Value, json};
+use tako_core::ids::{AssignmentId, IntakeDecisionId};
 use tako_core::ids::{TaskId, TaskWorkspaceId};
 use tako_core::machine::lifecycle::LifecycleEvent;
 use tako_core::status::TransitionActor;
+use tako_core::status::{DecisionMaker, EntityType};
+use tako_db::repo;
+use tako_db::repo::task_flow::IntakeDecision;
 use tako_proto::setup::{
-    IdParams, IntakeDecisionView, IntakeView, IntakeWorkspace, TaskMoveParams,
+    IdParams, IntakeDecisionView, IntakeView, IntakeWorkspace, TaskConfigureParams, TaskMoveParams,
 };
 
 use crate::command::Change;
-use crate::lifecycle::now;
+use crate::lifecycle::{now, random_u128};
 use crate::orchestrator::parent::move_task;
 
 /// The task's id, key, engine and lifecycle, by id or key.
@@ -151,6 +155,215 @@ pub(crate) fn move_to(c: &Connection, p: &TaskMoveParams) -> Result<(Value, Vec<
     Ok((json!({ "key": key, "lifecycle": to }), vec![change]))
 }
 
+/// The task workspace of `task` on workspace `code`.
+fn task_workspace(c: &Connection, task: &str, code: &str) -> Result<String> {
+    c.query_row(
+        "SELECT tw.id FROM task_workspace tw JOIN workspace w ON w.id = tw.workspace_id
+         WHERE tw.task_id = ?1 AND w.short_code = ?2",
+        params![task, code],
+        |r| r.get(0),
+    )
+    .optional()?
+    .ok_or_else(|| anyhow!("the task has no workspace {code:?}"))
+}
+
+/// The newest decision on `field` (for `tw`), by anyone, and the newest by the intake agent.
+fn decisions(
+    c: &Connection,
+    task: &str,
+    tw: Option<&str>,
+    field: &str,
+) -> Result<(Option<String>, Option<Value>)> {
+    let newest: Option<String> = c
+        .query_row(
+            "SELECT id FROM intake_decision WHERE task_id = ?1 AND field = ?3
+               AND task_workspace_id IS ?2 ORDER BY created_at DESC, rowid DESC LIMIT 1",
+            params![task, tw, field],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let ai: Option<String> = c
+        .query_row(
+            "SELECT value_json FROM intake_decision WHERE task_id = ?1 AND field = ?3
+               AND task_workspace_id IS ?2 AND decided_by = 'agent'
+             ORDER BY created_at DESC, rowid DESC LIMIT 1",
+            params![task, tw, field],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok((newest, ai.and_then(|v| serde_json::from_str(&v).ok())))
+}
+
+/// One change to a workflow task's setup, recorded as your decision over the newest one.
+pub(crate) fn configure(c: &Connection, p: &TaskConfigureParams) -> Result<(Value, Vec<Change>)> {
+    let (id, key, engine, lifecycle) = find(c, &p.id)?;
+    if engine != "workflow" {
+        bail!("{key} isn't on the workflow engine");
+    }
+    if matches!(lifecycle.as_str(), "done" | "archived") {
+        bail!("{key} is {lifecycle}; its setup can't change");
+    }
+    let at = now();
+    let tw = match &p.workspace {
+        Some(code) => Some(task_workspace(c, &id, code)?),
+        None => None,
+    };
+    let need_ws = || {
+        tw.clone()
+            .ok_or_else(|| anyhow!("{} needs a workspace", p.field))
+    };
+    let (overrides, ai) = decisions(c, &id, tw.as_deref(), &p.field)?;
+    // A reset takes intake's value back where there is one.
+    let value = if p.value.is_null() {
+        ai.clone().unwrap_or(Value::Null)
+    } else {
+        p.value.clone()
+    };
+    match p.field.as_str() {
+        "type" => {
+            if let Some(code) = value.as_str() {
+                let n = c.execute(
+                    "UPDATE task SET task_type_id = (SELECT tt.id FROM task_type tt
+                        WHERE tt.code = ?2 AND (tt.project_id = task.project_id OR tt.project_id IS NULL)
+                        ORDER BY tt.project_id IS NULL LIMIT 1)
+                     WHERE id = ?1 AND EXISTS (SELECT 1 FROM task_type WHERE code = ?2)",
+                    params![id, code],
+                )?;
+                if n == 0 {
+                    bail!("no task type {code:?}");
+                }
+            }
+        }
+        "priority" => {
+            let n = value.as_i64().unwrap_or(2);
+            if !(0..=4).contains(&n) {
+                bail!("priority runs from 0 (urgent) to 4");
+            }
+            c.execute(
+                "UPDATE task SET priority = ?2 WHERE id = ?1",
+                params![id, n],
+            )?;
+        }
+        "labels" => {
+            let labels: Vec<String> = serde_json::from_value(value.clone())
+                .map_err(|_| anyhow!("labels are a list of words"))?;
+            c.execute(
+                "UPDATE task SET labels_json = ?2 WHERE id = ?1",
+                params![id, serde_json::to_string(&labels)?],
+            )?;
+        }
+        "workflow" => {
+            let tw: TaskWorkspaceId = need_ws()?.parse()?;
+            if p.value.is_null() {
+                tako_db::resolve::clear_override(c, tw)?;
+            } else {
+                let name = p
+                    .value
+                    .as_str()
+                    .ok_or_else(|| anyhow!("a workflow by name"))?;
+                let def: String = c
+                    .query_row(
+                        "SELECT d.id FROM workflow_definition d, task t WHERE t.id = ?2
+                           AND d.name = ?1 AND d.current_version_id IS NOT NULL
+                           AND d.archived_at IS NULL
+                           AND (d.scope = 'global' OR (d.scope = 'project' AND d.scope_id = t.project_id))
+                         ORDER BY d.scope = 'global' LIMIT 1",
+                        params![name, id],
+                        |r| r.get(0),
+                    )
+                    .optional()?
+                    .ok_or_else(|| anyhow!("no workflow {name:?}"))?;
+                c.execute(
+                    "UPDATE task_workspace SET workflow_override_id = ?2 WHERE id = ?1",
+                    params![tw.to_string(), def],
+                )?;
+            }
+        }
+        "agent" => {
+            let tw = need_ws()?;
+            let role = p
+                .value
+                .get("role")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let code = p
+                .value
+                .get("agent")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let role: tako_core::status::AssignmentRole = role
+                .parse()
+                .map_err(|_| anyhow!("no agent role {role:?}"))?;
+            let agent: String = c
+                .query_row(
+                    "SELECT id FROM agent WHERE code_name = ?1 AND status = 'active'",
+                    [code],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .ok_or_else(|| anyhow!("no active agent {code:?}"))?;
+            c.execute(
+                "UPDATE task_workspace_agent SET unassigned_at = ?3, unassigned_reason = 'reassigned'
+                 WHERE task_workspace_id = ?1 AND role = ?2 AND unassigned_at IS NULL AND agent_id <> ?4",
+                params![tw, role.as_str(), i64::from(at), agent],
+            )?;
+            c.execute(
+                "INSERT INTO task_workspace_agent (id, task_workspace_id, agent_id, role, is_lead)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT (task_workspace_id, agent_id) DO UPDATE SET role = excluded.role,
+                   unassigned_at = NULL, unassigned_reason = NULL",
+                params![
+                    AssignmentId::from_parts(at, random_u128()).to_string(),
+                    tw,
+                    agent,
+                    role.as_str(),
+                    role == tako_core::status::AssignmentRole::Lead
+                ],
+            )?;
+        }
+        "depends_on" => {
+            let tw = need_ws()?;
+            let on = match p.value.as_str() {
+                Some(code) if Some(code) == p.workspace.as_deref() => {
+                    bail!("a workspace can't wait for itself")
+                }
+                Some(code) => Some(task_workspace(c, &id, code)?),
+                None => None,
+            };
+            c.execute(
+                "UPDATE task_workspace SET depends_on_task_workspace_id = ?2 WHERE id = ?1",
+                params![tw, on],
+            )?;
+        }
+        other => bail!("{other:?} can't be changed here"),
+    }
+    repo::insert(
+        c,
+        IntakeDecisionId::from_parts(at, random_u128()),
+        &IntakeDecision {
+            task_id: id.parse()?,
+            task_workspace_id: tw.as_deref().map(str::parse).transpose()?,
+            field: p.field.clone(),
+            value_json: p.value.to_string(),
+            reason: None,
+            confidence: None,
+            decided_by: DecisionMaker::Human,
+            overrides_id: overrides.as_deref().map(str::parse).transpose()?,
+        },
+    )?;
+    let project: String = c.query_row("SELECT project_id FROM task WHERE id = ?1", [&id], |r| {
+        r.get(0)
+    })?;
+    let change = Change {
+        project_id: Some(project.parse()?),
+        entity_type: EntityType::Task,
+        entity_id: id.clone(),
+        action: "task.configured",
+        data: Some(json!({ "field": p.field, "workspace": p.workspace, "value": p.value })),
+    };
+    Ok((json!({ "key": key, "field": p.field }), vec![change]))
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
@@ -176,9 +389,9 @@ mod tests {
                task_type_id = (SELECT id FROM task_type WHERE code = 'feature' AND project_id IS NULL)
                WHERE id = '{t}';
              INSERT INTO intake_decision (id, task_id, task_workspace_id, field, value_json, reason, confidence, decided_by)
-               VALUES ('I1', '{t}', NULL, 'type', '\"feature\"', 'new login flow', 85, 'agent'),
-                      ('I2', '{t}', '01HZZZZZZZZZZZZZZZZZZZZZT1', 'workspace', '\"BE\"', 'auth API', 85, 'agent'),
-                      ('I3', '{t}', NULL, 'open_questions', '[\"Which providers?\"]', NULL, 85, 'agent');"
+               VALUES ('01HZZZZZZZZZZZZZZZZZZZZZD1', '{t}', NULL, 'type', '\"feature\"', 'new login flow', 85, 'agent'),
+                      ('01HZZZZZZZZZZZZZZZZZZZZZD2', '{t}', '01HZZZZZZZZZZZZZZZZZZZZZT1', 'workspace', '\"BE\"', 'auth API', 85, 'agent'),
+                      ('01HZZZZZZZZZZZZZZZZZZZZZD3', '{t}', NULL, 'open_questions', '[\"Which providers?\"]', NULL, 85, 'agent');"
         ))
         .unwrap();
     }
@@ -291,5 +504,103 @@ mod tests {
         assert!(mv("sideways").is_err());
         c.execute("UPDATE task SET engine = 'legacy'", []).unwrap();
         assert!(mv("approve").is_err());
+    }
+
+    #[test]
+    fn your_changes_override_intake_and_a_reset_takes_it_back() {
+        let f = crate::command::tests::fx();
+        let c = f.db.lock().unwrap();
+        let t = f.task.to_string();
+        setup(&c, &t);
+        let set = |field: &str, ws: Option<&str>, value: Value| {
+            configure(
+                &c,
+                &TaskConfigureParams {
+                    id: "SHOP-1".into(),
+                    field: field.into(),
+                    workspace: ws.map(Into::into),
+                    value,
+                },
+            )
+        };
+        // Type: yours over the AI's, then back to the AI's.
+        set("type", None, json!("bug_fix")).unwrap();
+        let ty = |c: &Connection| -> String {
+            c.query_row(
+                "SELECT tt.code FROM task t JOIN task_type tt ON tt.id = t.task_type_id",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(ty(&c), "bug_fix");
+        let (by, overrides): (String, Option<String>) = c
+            .query_row(
+                "SELECT decided_by, overrides_id FROM intake_decision ORDER BY rowid DESC LIMIT 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            (by.as_str(), overrides.as_deref()),
+            ("human", Some("01HZZZZZZZZZZZZZZZZZZZZZD1"))
+        );
+        set("type", None, Value::Null).unwrap();
+        assert_eq!(ty(&c), "feature");
+        // Workflow: a task-level pick, then the reset clears the override.
+        let v = intake(
+            &c,
+            &IdParams {
+                id: "SHOP-1".into(),
+            },
+        )
+        .unwrap();
+        assert_ne!(v.workspaces[0].level.as_deref(), Some("task"));
+        let name: String = c
+            .query_row(
+                "SELECT name FROM workflow_definition WHERE scope = 'global' LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        set("workflow", Some("BE"), json!(name)).unwrap();
+        let v = intake(
+            &c,
+            &IdParams {
+                id: "SHOP-1".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(v.workspaces[0].level.as_deref(), Some("task"));
+        set("workflow", Some("BE"), Value::Null).unwrap();
+        let v = intake(
+            &c,
+            &IdParams {
+                id: "SHOP-1".into(),
+            },
+        )
+        .unwrap();
+        assert_ne!(v.workspaces[0].level.as_deref(), Some("task"));
+        // Priority, labels and the dependency.
+        set("priority", None, json!(0)).unwrap();
+        assert!(set("priority", None, json!(9)).is_err());
+        set("labels", None, json!(["auth", "ui"])).unwrap();
+        set("depends_on", Some("BE"), json!("FE")).unwrap();
+        assert!(set("depends_on", Some("FE"), json!("FE")).is_err());
+        set("depends_on", Some("FE"), Value::Null).unwrap();
+        let v = intake(
+            &c,
+            &IdParams {
+                id: "SHOP-1".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(v.workspaces[0].depends_on.as_deref(), Some("FE"));
+        assert_eq!(v.workspaces[1].depends_on, None);
+        assert!(
+            set("workflow", None, json!(name)).is_err(),
+            "needs a workspace"
+        );
+        assert!(set("colour", None, json!("red")).is_err());
     }
 }

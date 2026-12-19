@@ -34,12 +34,12 @@ use tako_proto::setup::{
     IdParams, KeybindingDisable, KeybindingPreset, KeybindingRebind, KeybindingReset, ListParams,
     PresetParams, ProjectArchive, ProjectCreate, ProjectUpdate, RebindParams, RestoreParams,
     RoleDefaultRemove, RoleDefaultSet, SettingGet, SettingGetParams, SettingSet, SettingSetParams,
-    SetupList, TaskBoard, TaskCreate, TaskCreateParams, TaskDetail, TaskIntake, TaskMove,
-    TaskMoveParams, TaskPriorityParams, TaskQueueMove, TaskQueueMoveParams, TaskSetPriority,
-    TemplateCreate, TemplateDuplicate, TemplateDuplicateParams, TemplatePreview,
-    TemplatePreviewParams, TemplateReset, TemplateResetParams, TemplateUpdate, UpdateParams,
-    WorkModeCreate, WorkModeReset, WorkModeResetParams, WorkModeUpdate, WorkspaceAdd,
-    WorkspaceAddParams,
+    SetupList, TaskBoard, TaskConfigure, TaskConfigureParams, TaskCreate, TaskCreateParams,
+    TaskDetail, TaskIntake, TaskMove, TaskMoveParams, TaskPriorityParams, TaskQueueMove,
+    TaskQueueMoveParams, TaskSetPriority, TemplateCreate, TemplateDuplicate,
+    TemplateDuplicateParams, TemplatePreview, TemplatePreviewParams, TemplateReset,
+    TemplateResetParams, TemplateUpdate, UpdateParams, WorkModeCreate, WorkModeReset,
+    WorkModeResetParams, WorkModeUpdate, WorkspaceAdd, WorkspaceAddParams,
 };
 use tako_proto::transcript::{QueryParams as TranscriptParams, Stored, TranscriptQuery};
 use tako_proto::usage::{ReportParams, UsageReport};
@@ -74,6 +74,8 @@ pub(crate) enum Request {
     QueueMove(TaskQueueMoveParams),
     /// `task.intake` for the Inbox review card; answered with [`Update::Intake`].
     Intake(String),
+    /// `task.configure` (one setup change); answered with [`Update::TaskChanged`].
+    Configure(TaskConfigureParams),
     /// `task.move` (approve, backlog, reject); answered with [`Update::TaskChanged`].
     MoveTask(TaskMoveParams),
     /// Watch one task's `task.detail` (sent now and after every event), or stop watching.
@@ -541,6 +543,18 @@ async fn answer(client: &mut Client, request: Request, tx: &UnboundedSender<Upda
                 .map_err(|e| e.to_string()),
             id,
         },
+        Request::Configure(params) => {
+            let out = client.call::<TaskConfigure>(&params).await;
+            Update::TaskChanged(out.map_err(|e| e.to_string()).map(|row| {
+                let key = row.get("key").and_then(Value::as_str).unwrap_or_default();
+                let what = match (params.field.as_str(), params.value.is_null()) {
+                    ("workflow", true) => "workflow reset to inherited".to_owned(),
+                    (field, true) => format!("{} back to intake's", field.replace('_', " ")),
+                    (field, false) => format!("{} saved", field.replace('_', " ")),
+                };
+                format!("{key}: {what}")
+            }))
+        }
         Request::MoveTask(params) => {
             let out = client.call::<TaskMove>(&params).await;
             Update::TaskChanged(out.map_err(|e| e.to_string()).map(|row| {
@@ -967,6 +981,15 @@ async fn read_projects(client: &mut Client) -> Result<(Vec<ProjectInfo>, Setup),
         settings: client.call::<SetupList>(&list("setting")).await?,
         cli_adapters: client.call::<SetupList>(&list("cli_adapter")).await?,
         keybindings: client.call::<SetupList>(&list("keybinding")).await?,
+        // An older takod has no such tables: the pickers stay empty.
+        task_types: client
+            .call::<SetupList>(&list("task_type"))
+            .await
+            .unwrap_or_default(),
+        workflows: client
+            .call::<SetupList>(&list("workflow_definition"))
+            .await
+            .unwrap_or_default(),
         projects,
         workspaces,
     };

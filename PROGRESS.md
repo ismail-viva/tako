@@ -2,19 +2,19 @@
 
 Plan: docs/PLAN.md  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
 
-Overall: 54 of 57 steps (95%) · Phase 7: App screens, 14 of 14 done · Phase 8: Hardening and release, 3 of 6 done · Multi-workspace flow (phases 9 to 13): 16 of 24 done
+Overall: 54 of 57 steps (95%) · Phase 7: App screens, 14 of 14 done · Phase 8: Hardening and release, 3 of 6 done · Multi-workspace flow (phases 9 to 13): 17 of 24 done
 
 ## Current
 
-Step: 11.3 Task create and edit
+Step: 11.4 Runs and delivery tabs
 Status: not started
 Branch: main (Ismail: push everything to main)
 
 Plan for phases 9 to 13: the Claude Doc "Tako multi-workspace flow plan" (not in the repo, which is public). Ismail chose to build this flow before 8.4 Security pass and the last release steps (8.4 to 8.6 wait for his fixes). Local note: the gate runs on Rust 1.97 with RUSTC_BOOTSTRAP=1 and rust-version lowered locally (not committed).
 
-Next action: run step 11.3. Prompt:
+Next action: run step 11.4. Prompt:
 
-> Tako step 11.3 Task create and edit. Read CLAUDE.md, PROGRESS.md and step 11.3 plus "Task create and edit" and the keyboard table in the Claude Doc "Tako multi-workspace flow plan"; read only what the step needs. Replace the New task sheet (new_task/) with the create/edit form: title, description, type picker (icon grid, T), priority, labels; workspace chips with AI picks pre-selected (W toggles the picker), Run intake; per selected workspace an expandable row with resolved workflow name and version and its OriginChip (Inherited / AI / Override), a compact stage strip and an agent picker per stage; cross-workspace dependency picker. E on an Inbox item or task opens it for edit. takod needs write RPCs for a task's type, workspaces, workflow override (task-level copy, never the shared definition) and stage agents if missing, recording human intake_decision rows that override the AI's. Use the ConfirmDialog for anything destructive. Polished macOS-like look on all OSes. Done when an override shows the Override chip and Backspace resets it. Gate: cargo xtask ci, push to main once, wait for main CI green on Linux, Windows and macOS (skip macOS only if queued or paused). Update PROGRESS.md. Work quickly at medium effort.
+> Tako step 11.4 Runs and delivery tabs. Read CLAUDE.md, PROGRESS.md and step 11.4 plus "Task detail" and the keyboard table in the Claude Doc "Tako multi-workspace flow plan"; read only what the step needs. Task detail (detail/) gains a Runs tab (run selector, one lane per workspace with stage pills left to right, parallel stages stacked, loops as a return arrow with the attempt count; stage panel with agent, session link, status, times, inputs, outputs, artifacts, retries, handoff note; R retry, Shift+R reassign, Skip for optional stages, Resume) and a Delivery tab (D; per-workspace rows: target branch, CI, merge, deploy, release, cleanup, plus the coordinated step); the Timeline gains lifecycle transitions and AI-versus-human decisions. takod needs a read for runs, stage executions and handoffs, and RPCs for retry, skip, reassign and resume (10.5 left these for 11.4). Retry and reassign ask first with the ConfirmDialog where work is lost. Polished macOS-like look on all OSes. Done when a looping run shows attempts and handoffs. Gate: cargo xtask ci, push to main once, wait for main CI green on Linux, Windows and macOS (skip macOS only if queued or paused). Update PROGRESS.md. Work quickly at medium effort.
 
 ## Log
 
@@ -23,6 +23,10 @@ Next action: run step 11.3. Prompt:
 Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
+
+### 11.3 Task setup edit - 2026-12-19 - see the step report for the commit - no tag
+Verified: cargo xtask ci green locally (bar the known local-only xtask workspace_root test). New tests: takod commands::inbox::your_changes_override_intake_and_a_reset_takes_it_back (type over the AI's with overrides_id, reset back to intake's type; workflow pick sets a task-level override, reset clears it; priority bounds, labels, dependency, no self-wait, workflow needs a workspace, unknown field refused); app inbox::edit rows and stepping (workflow `Name vN` matched to names), inbox::model reset rules, and inbox::tests::an_override_shows_and_backspace_resets_it (e, w, → sends the workflow pick; takod's read shows Override; Backspace sends the reset; Esc closes). Real app under Xvfb: edit sheet with an Override after →, reset by Backspace back to Inherited, dark and light.
+Notes: New RPC task.configure ({id, field, workspace?, value}; fields type, priority, labels, workflow, agent, depends_on): each change is applied and recorded as a human intake_decision that overrides the newest one; a null value resets (type and priority to intake's value, workflow by clear_override, dependency off). A workflow pick points the task workspace at the shared definition (level task); the definition itself is never written. setup.list gains task_type and workflow_definition (the app's Setup reads both; an older takod gives empty pickers). App: e on the Inbox (or Edit on the review card) opens a sheet over the screen: Type, Priority, then per workspace Workflow, Waits for and Agent rows (lead and tester always, other roles when assigned), each with its OriginChip; ← → change and save, Backspace resets an Override, t and w jump, Esc or e closes. Open: the New task sheet (⌘N) is not yet replaced by this form (no type picker or workspace AI picks at create time), labels show on cards but have no editor row, adding or removing a workspace after intake isn't offered (needs a git head lookup off the write lock), and E on the Tasks board isn't bound (the task context uses e for the editor).
 
 ### 11.2 Inbox screen - 2026-12-19 - see the step report for the commit - no tag
 Verified: cargo xtask ci green locally (bar the known local-only xtask workspace_root test). New tests: takod commands::inbox (review read: decisions with workspace codes, workspaces with dependency, AI pick, resolved workflow and level; moves: Inbox to Backlog, approve to Ready clears Needs answer, Ready defers to Backlog, reject as duplicate archives with a human transition row, archived is final, unknown move and legacy task refused); app inbox::model (review card origins: AI with reason, your later edit as Override, inherited and task-level workflows; list holds workflow tasks in Inbox and Backlog-with-question only) and inbox::tests::the_auth_sample_is_approved_by_keyboard (go to Inbox, j, intake read, a approves, x then Esc keeps it, b to Backlog, d then Enter archives as duplicate). Real app under Xvfb with a seeded takod (GitHub source, three workflow tasks): Inbox list, review card, reject popup, approve by keyboard, Tasks board, in Tako Dark and Tako Light.

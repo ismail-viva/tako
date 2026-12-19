@@ -130,6 +130,7 @@ pub(crate) fn dispatch(
             ))
         }),
         m::TaskMove::NAME => run(|c, p| inbox::move_to(c, &parse::<m::TaskMove>(p)?)),
+        m::TaskConfigure::NAME => run(|c, p| inbox::configure(c, &parse::<m::TaskConfigure>(p)?)),
         m::CliAdapterCreate::NAME => {
             run(|c, p| adapter::create(c, parse::<m::CliAdapterCreate>(p)?))
         }
@@ -205,8 +206,8 @@ fn list(conn: &Connection, table: &str) -> Result<Value> {
     use tako_db::repo::{
         agent::Agent, cli_adapter::CliAdapter, keybinding::Keybinding, project::Project,
         project_role_default::ProjectRoleDefault, prompt_template::PromptTemplate,
-        session::AgentSession, setting::Setting, task::Task, theme::Theme, work_mode::WorkMode,
-        workspace::Workspace,
+        session::AgentSession, setting::Setting, task::Task, task_type::TaskType, theme::Theme,
+        work_mode::WorkMode, workflow::WorkflowDefinition, workspace::Workspace,
     };
     fn all<T: Row>(conn: &Connection) -> Result<Value> {
         Ok(Value::Array(
@@ -224,6 +225,8 @@ fn list(conn: &Connection, table: &str) -> Result<Value> {
         "cli_adapter" => all::<CliAdapter>(conn),
         "theme" => all::<Theme>(conn),
         "keybinding" => all::<Keybinding>(conn),
+        "task_type" => all::<TaskType>(conn),
+        "workflow_definition" => all::<WorkflowDefinition>(conn),
         // Read by the app's command palette until the task and session screens get their own
         // queries (phase 7).
         "task" => all::<Task>(conn),

@@ -127,6 +127,8 @@ pub(crate) struct Workspace {
     pub(crate) agents: Vec<(String, String)>,
     /// The workspace it waits for.
     pub(crate) depends_on: Option<String>,
+    /// Where the dependency came from, when intake or you set it.
+    pub(crate) depends_origin: Option<Origin>,
 }
 
 /// The review card.
@@ -193,7 +195,22 @@ pub(crate) fn review(v: &IntakeView) -> Review {
             list.push((role, agent));
             continue;
         }
-        latest.insert((d.workspace.as_deref(), d.field.as_str()), d);
+        let key = (d.workspace.as_deref(), d.field.as_str());
+        if d.decided_by == "human" && d.value.is_null() {
+            // Your reset: the workflow goes back to the inherited one, anything else back to
+            // intake's value.
+            if d.field == "workflow" {
+                latest.remove(&key);
+            } else if let Some(ai) = v.decisions.iter().rev().find(|x| {
+                x.decided_by == "agent" && x.field == d.field && x.workspace == d.workspace
+            }) {
+                latest.insert(key, ai);
+            } else {
+                latest.remove(&key);
+            }
+            continue;
+        }
+        latest.insert(key, d);
     }
     let origin = |d: &tako_proto::setup::IntakeDecisionView| {
         if d.decided_by == "agent" {
@@ -240,6 +257,9 @@ pub(crate) fn review(v: &IntakeView) -> Review {
                 },
                 agents: agents.remove(w.code.as_str()).unwrap_or_default(),
                 depends_on: w.depends_on.clone(),
+                depends_origin: latest
+                    .get(&(Some(w.code.as_str()), "depends_on"))
+                    .map(|d| origin(d)),
             }
         })
         .collect();
@@ -392,6 +412,30 @@ pub(crate) mod tests {
         assert_eq!(fe.depends_on.as_deref(), Some("BE"));
         assert_eq!(fe.agents.len(), 2);
         assert!(r.questions.is_empty());
+    }
+
+    #[test]
+    fn a_reset_goes_back_to_intake_or_to_the_inherited_workflow() {
+        let mut v = auth();
+        let human = |field: &str, ws: Option<&str>, value: Value| IntakeDecisionView {
+            field: field.into(),
+            workspace: ws.map(Into::into),
+            value,
+            decided_by: "human".into(),
+            ..IntakeDecisionView::default()
+        };
+        v.decisions.push(human("priority", None, Value::Null));
+        v.decisions
+            .push(human("workflow", Some("FE"), json!("TDD")));
+        v.decisions.push(human("workflow", Some("FE"), Value::Null));
+        v.workspaces[1].level = Some("project_workspace".into());
+        let r = review(&v);
+        let p = r.priority.unwrap();
+        assert_eq!((p.value.as_str(), &p.origin), ("P1", &Origin::Ai(None)));
+        assert_eq!(
+            r.workspaces[1].workflow.origin,
+            Origin::Inherited("project + workspace".into())
+        );
     }
 
     #[test]

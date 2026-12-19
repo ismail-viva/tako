@@ -549,6 +549,26 @@ pub struct IntakeWorkspace {
     pub depends_on: Option<String>,
 }
 
+/// [`TaskConfigure`]'s parameters: one change to a workflow task's setup, recorded as your
+/// decision over intake's.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskConfigureParams {
+    /// The task's id or key.
+    pub id: String,
+    /// `type` (a type code), `priority` (0 to 4), `labels` (a list), `workflow` (a workflow's
+    /// name, per workspace), `agent` (`{"role", "agent"}` per workspace) or `depends_on` (a
+    /// workspace code, per workspace).
+    pub field: String,
+    /// The workspace's short code, for the per-workspace fields.
+    #[serde(default)]
+    pub workspace: Option<String>,
+    /// The new value; null resets it (type and priority back to intake's, the workflow back
+    /// to the inherited one, the dependency off).
+    #[serde(default)]
+    pub value: Value,
+}
+
 /// [`TaskMove`]'s parameters.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -826,6 +846,9 @@ methods! {
     TaskQueueMove = "task.queue_move" (TaskQueueMoveParams) -> Value;
     /// One workflow task's intake: its decisions and workspaces, for the Inbox review card.
     TaskIntake = "task.intake" (IdParams) -> IntakeView;
+    /// Changes one part of a workflow task's setup (type, priority, labels, a workspace's
+    /// workflow, agent or dependency) and records it as your decision.
+    TaskConfigure = "task.configure" (TaskConfigureParams) -> Value;
     /// Moves a workflow task between Inbox, Backlog, Ready and Archived as you decide
     /// (`approve`, `backlog`, `reject`), with a transition row.
     TaskMove = "task.move" (TaskMoveParams) -> Value;

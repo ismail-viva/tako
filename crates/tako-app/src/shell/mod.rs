@@ -439,6 +439,11 @@ impl TakoApp {
         if let Some(palette) = self.palette_view(cx) {
             root = root.child(palette);
         }
+        if self.on_inbox()
+            && let Some(sheet) = self.edit_view(cx)
+        {
+            root = root.child(sheet);
+        }
         if let Some(confirm) = self.confirm_view(cx) {
             root = root.child(confirm);
         }

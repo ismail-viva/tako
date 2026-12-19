@@ -5,8 +5,10 @@
 //! `task.intake` (the card, re-read after every change), and moves tasks with `task.move`.
 //!
 //! Keys (fixed on this screen): j/k or ↓/↑ move, a approves to Ready, b sends to Backlog,
-//! x rejects and d archives as a duplicate (both ask first), Enter opens the task.
+//! x rejects and d archives as a duplicate (both ask first), e edits its setup, Enter opens the
+//! task.
 
+pub(crate) mod edit;
 pub(crate) mod model;
 
 use std::sync::Arc;
@@ -16,6 +18,8 @@ use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, Keystroke,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
+#[cfg(test)]
+use tako_proto::setup::TaskConfigureParams;
 use tako_proto::setup::{IntakeView, TaskMoveParams};
 
 use self::model::{Item, Review, Status};
@@ -187,6 +191,7 @@ impl TakoApp {
             "b" => self.inbox_decide("backlog", cx),
             "x" => self.inbox_archive(false, cx),
             "d" => self.inbox_archive(true, cx),
+            "e" => self.edit_open(cx),
             "enter" => {
                 if let Some((_, item)) = self.inbox_selected() {
                     self.open_detail(item.key, cx);
@@ -505,6 +510,13 @@ impl TakoApp {
                     .shortcut("b")
                     .on_click(cx.listener(|app, _, _, cx| app.inbox_decide("backlog", cx))),
             )
+            .child(
+                Button::new(t, "inbox-edit", "Edit")
+                    .kind(ButtonKind::Plain)
+                    .icon(path::PENCIL)
+                    .shortcut("e")
+                    .on_click(cx.listener(|app, _, _, cx| app.edit_open(cx))),
+            )
             .child(div().flex_1())
             .child(
                 Button::new(t, "inbox-dup", "Duplicate")
@@ -731,5 +743,110 @@ mod tests {
                 reason: Some("duplicate".into()),
             })
         );
+    }
+
+    /// An override shows the Override chip and Backspace resets it (step 11.3's check).
+    #[gpui::test]
+    fn an_override_shows_and_backspace_resets_it(cx: &mut TestAppContext) {
+        let (tx, rx) = unbounded();
+        let (view, cx) = cx.add_window_view(move |window, cx| TakoApp::new(rx, None, window, cx));
+        let (control, mut asked) = Control::for_test();
+        view.update(cx, |app, _| app.control = Some(control));
+        let send = |u: Update| tx.unbounded_send(u).unwrap();
+        send(Update::Connected {
+            daemon_version: "0.1.0".into(),
+            counts: tako_proto::setup::Counts {
+                projects: 1,
+                seq: 1,
+                ..Default::default()
+            },
+        });
+        send(Update::Projects(vec![ProjectInfo {
+            id: "P1".into(),
+            name: "Shop".into(),
+            key: "SHOP".into(),
+            workspaces: 2,
+            ..ProjectInfo::default()
+        }]));
+        send(Update::Setup(Box::new(crate::store::Setup {
+            workflows: vec![
+                serde_json::json!({"name": "Standard Development", "scope": "global", "current_version_id": "V1"}),
+                serde_json::json!({"name": "TDD", "scope": "global", "current_version_id": "V2"}),
+            ],
+            ..crate::store::Setup::default()
+        })));
+        send(Update::Board(Board {
+            seq: 1,
+            now: 0,
+            tasks: vec![SummaryTask {
+                id: "T1".into(),
+                project_id: "P1".into(),
+                key: "SHOP-1".into(),
+                title: "Add login".into(),
+                engine: "workflow".into(),
+                lifecycle: "inbox".into(),
+                ai: true,
+                ..SummaryTask::default()
+            }],
+        }));
+        cx.run_until_parked();
+        view.update(cx, |app, cx| app.go(Destination::Inbox, cx));
+        cx.run_until_parked();
+        while asked.try_recv().is_ok() {}
+        let intake = |v: IntakeView| Update::Intake {
+            id: "T1".into(),
+            result: Ok(Box::new(v)),
+        };
+        let mut v = model::tests::auth();
+        v.id = "T1".into();
+        send(intake(v.clone()));
+        cx.simulate_keystrokes("e");
+        cx.run_until_parked();
+        while asked.try_recv().is_ok() {}
+        // w jumps to Backend's workflow; → picks the next workflow and saves it.
+        cx.simulate_keystrokes("w right");
+        assert_eq!(
+            asked.try_recv().unwrap(),
+            Request::Configure(TaskConfigureParams {
+                id: "T1".into(),
+                field: "workflow".into(),
+                workspace: Some("BE".into()),
+                value: serde_json::json!("TDD"),
+            })
+        );
+        // takod's next read has your pick: the row shows Override.
+        v.decisions.push(tako_proto::setup::IntakeDecisionView {
+            field: "workflow".into(),
+            workspace: Some("BE".into()),
+            value: serde_json::json!("TDD"),
+            decided_by: "human".into(),
+            ..Default::default()
+        });
+        v.workspaces[0].workflow = Some("TDD v1".into());
+        v.workspaces[0].level = Some("task".into());
+        send(intake(v.clone()));
+        cx.run_until_parked();
+        view.read_with(cx, |app, _| {
+            let rows = app.edit_rows().unwrap();
+            let focus = app.inbox_edit.as_ref().unwrap().focus;
+            assert_eq!(rows[focus].value, "TDD v1");
+            assert_eq!(
+                rows[focus].origin,
+                Some(crate::components::origin::Origin::Override)
+            );
+        });
+        cx.simulate_keystrokes("backspace");
+        assert_eq!(
+            asked.try_recv().unwrap(),
+            Request::Configure(TaskConfigureParams {
+                id: "T1".into(),
+                field: "workflow".into(),
+                workspace: Some("BE".into()),
+                value: serde_json::Value::Null,
+            })
+        );
+        // Escape closes the sheet.
+        cx.simulate_keystrokes("escape");
+        view.read_with(cx, |app, _| assert!(app.inbox_edit.is_none()));
     }
 }

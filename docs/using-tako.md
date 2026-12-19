@@ -68,6 +68,13 @@ reason), Inherited (and from which level) or Override (your change). Press a to 
 to Ready, b to send it to Backlog, x to reject it or d to archive it as a duplicate (both ask
 first: Enter confirms, Esc cancels), and Enter to open it.
 
+Press e (or Edit) to change the task's setup in a sheet: its type, priority and, per workspace,
+the workflow, the workspace it waits for and its agents by role. Move with j and k, change a
+value with ← and → (it saves at once and counts as your decision over intake's), and press
+Backspace on an Override to reset it: the type and priority go back to intake's and the workflow
+back to the one it inherits. Your pick of workflow is a task-level choice and never changes the
+shared workflow.
+
 ![Task detail](screenshots/task-detail.png)
 
 Enter opens a task: its goal, scope, acceptance criteria, definition of done, dependencies and

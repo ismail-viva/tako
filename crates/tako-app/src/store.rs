@@ -138,6 +138,10 @@ pub(crate) struct Setup {
     pub(crate) work_modes: Vec<Value>,
     /// Every prompt template row.
     pub(crate) templates: Vec<Value>,
+    /// Every task type row, global and per project.
+    pub(crate) task_types: Vec<Value>,
+    /// Every workflow definition row.
+    pub(crate) workflows: Vec<Value>,
 }
 
 /// Session and task rows, for the Agents screen's current work and history.

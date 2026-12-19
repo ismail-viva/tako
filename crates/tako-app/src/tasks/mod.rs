@@ -375,9 +375,10 @@ impl TakoApp {
     pub(crate) fn task_changed(&mut self, result: Result<String, String>, cx: &mut Context<Self>) {
         let text = match result {
             Ok(text) => text,
-            Err(e) => format!("Not moved: {e}"),
+            Err(e) => format!("Not changed: {e}"),
         };
         self.toast(text, cx);
+        self.inbox_refresh(cx);
     }
 
     /// The main area.

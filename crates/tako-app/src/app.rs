@@ -341,6 +341,8 @@ pub(crate) struct TakoApp {
     pub(crate) tasks: crate::tasks::TasksState,
     /// The Inbox screen.
     pub(crate) inbox: crate::inbox::InboxState,
+    /// The task setup sheet, while open.
+    pub(crate) inbox_edit: Option<crate::inbox::edit::EditState>,
     /// The task detail screen, while open.
     pub(crate) detail: Option<crate::detail::DetailState>,
     /// The Needs you screen.
@@ -534,6 +536,7 @@ impl TakoApp {
             active_only: false,
             tasks: crate::tasks::TasksState::new(),
             inbox: crate::inbox::InboxState::default(),
+            inbox_edit: None,
             detail: None,
             needs: crate::needs::NeedsState::default(),
             activity: crate::activity::ActivityState::default(),
