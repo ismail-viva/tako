@@ -2,19 +2,19 @@
 
 Plan: docs/PLAN.md  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
 
-Overall: 54 of 57 steps (95%) · Phase 7: App screens, 14 of 14 done · Phase 8: Hardening and release, 3 of 6 done · Multi-workspace flow (phases 9 to 13): 11 of 24 done
+Overall: 54 of 57 steps (95%) · Phase 7: App screens, 14 of 14 done · Phase 8: Hardening and release, 3 of 6 done · Multi-workspace flow (phases 9 to 13): 12 of 24 done
 
 ## Current
 
-Step: 10.7 Delivery pipeline
+Step: 10.8 Intake service
 Status: not started
 Branch: main (Ismail: push everything to main)
 
 Plan for phases 9 to 13: the Claude Doc "Tako multi-workspace flow plan" (not in the repo, which is public). Ismail chose to build this flow before 8.4 Security pass and the last release steps (8.4 to 8.6 wait for his fixes). Local note: the gate runs on Rust 1.97 with RUSTC_BOOTSTRAP=1 and rust-version lowered locally (not committed).
 
-Next action: run step 10.7 (the build thread runs phase 10 in one go). Prompt:
+Next action: run step 10.8 (the build thread runs phase 10 in one go). Prompt:
 
-> Tako step 10.7 Delivery pipeline. Read CLAUDE.md, PROGRESS.md and step 10.7 in the Claude Doc "Tako multi-workspace flow plan"; read only what the step needs. For a workflow-engine task's pending delivery_run (opened by orchestrator::parent when every track is done): snapshot the pipeline into pipeline_json, create delivery_step rows (changes ready, merge approval if on, merge per workspace in dependency order, deploy, release, cleanup, complete), merge approval gate (task -> Awaiting Approval), merges in workspace dependency order with CI and health checks, release tag, cleanup of branches and worktrees only after every merge and check succeeds, then Done; any failure -> Blocked with blocked_from_state. Reuse tako-git and the legacy orchestrator/delivery.rs merge code where it fits. Done when a failing second merge blocks and leaves both worktrees intact. Gate: cargo xtask ci, push to main once, wait for main CI green on Linux, Windows and macOS (skip macOS only if queued or paused). Update PROGRESS.md. Work quickly at medium effort.
+> Tako step 10.8 Intake service. Read CLAUDE.md, PROGRESS.md and step 10.8 in the Claude Doc "Tako multi-workspace flow plan"; read only what the step needs. A structured intake prompt and JSON schema for workflow-engine tasks (task text, type registry, workspace descriptions, agents, source metadata -> type, workspaces with reasons, acceptance criteria, workflow per workspace, agent per stage, priority, dependencies, open questions, confidence), each decision recorded in intake_decision, routing rules (Inbox, Backlog with Needs answer, Ready), and set task.engine = 'workflow' for tasks it takes. Done when fake-agent intake picks Backend + Frontend for the auth sample. Gate: cargo xtask ci, push to main once, wait for main CI green on Linux, Windows and macOS (skip macOS only if queued or paused). Update PROGRESS.md. Work quickly at medium effort.
 
 ## Log
 
@@ -23,6 +23,10 @@ Next action: run step 10.7 (the build thread runs phase 10 in one go). Prompt:
 Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
+
+### 10.7 Delivery pipeline - 2026-12-19 - see the step report for the commit - no tag
+Verified: cargo xtask ci green locally except the tako-app and stack-spike test binaries (no libxkbcommon here; CI runs them). New takod tests (session/tests/pipeline.rs, two real repos, Frontend depends on Backend): a conflicting second merge fails the delivery (merge@fe failed, merge@be still pending, cleanup and complete pending), blocks the task from In Progress, leaves both own worktrees and both main branches as they were, and isn't retried; a clean delivery merges both in order, tags release-SHOP-1 in each repo, removes the worktrees, marks both task workspaces merged and the task Done; with auto_merge off the task waits in Awaiting Approval with a merge approval and delivers once approved; changes requested cancels the delivery and opens run 2 (reason "changes requested") with one track per workspace, task In Progress. Manual security pass of the diff (the /security-review skill can't run in this container's layout): commands are argv with a time limit and TAKO_ variables removed, the tag name passes check-ref-format and goes after --end-of-options, cleanup only removes clean worktrees and merged branches.
+Notes: New `orchestrator::pipeline`, run after the scheduler on every queue tick (and on delivery.* events): begin (snapshot {merge_approval, workspaces with health command, release_tag, cleanup} into pipeline_json; steps changes_ready (passed), merge_approval, merge per workspace in dependency order, release, cleanup, complete), gate (your decision on the merge approval: approve, request changes = new run, reject = Archived), then plan / execute / record (the legacy merge_and_verify, now pub(crate) with the failing workspace in Outcome.failed; then health checks, release tag, cleanup; any failure fails the delivery and blocks the task). New settings delivery.health_command (per workspace) and delivery.release_tag (per project, {key} = task key), both empty by default; merge approval follows automation.auto_merge. No deploy step yet (no deploy setting; the Settings Delivery pane in 11.7 adds the toggles). tako-git gains branch::tag. orchestrator::parent::move_task is the shared lifecycle move with a transition row; scheduler::open_run opens one run (used for re-runs).
 
 ### 10.6 Parent orchestration - 2026-12-19 - see the step report for the commit - no tag
 Verified: cargo xtask ci green locally except the tako-app and stack-spike test binaries (no libxkbcommon here; CI runs them). New takod tests (session/tests/scheduler.rs): a two-workspace Build -> Test task goes Ready -> In Progress with progress 0, 50 after both Builds, 75 after Backend's Test, 100 when Frontend's Test passes, then its run succeeds and one pending delivery_run is queued while the task stays In Progress (a later pass adds nothing); a last Validate stage waits until both workspaces reach it, then both start; a parallel group starts its second member after the first passes and moves on to Test only when both passed.

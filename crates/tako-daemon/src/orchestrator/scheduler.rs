@@ -117,60 +117,77 @@ pub(crate) fn open_runs(c: &Connection, at: UnixMs) -> Result<(Vec<TaskId>, Vec<
     let (mut opened, mut changes) = (Vec::new(), Vec::new());
     for (task, project) in ids {
         let task: TaskId = task.parse()?;
-        let run_no: u32 = c.query_row(
-            "SELECT ifnull(max(run_no), 0) + 1 FROM execution_run WHERE task_id = ?1",
-            [task.to_string()],
-            |r| r.get(0),
-        )?;
-        let run = ExecutionRunId::from_parts(at, random_u128());
+        changes.push(open_run(c, task, project.parse()?, None, at)?);
+        opened.push(task);
+    }
+    Ok((opened, changes))
+}
+
+/// Opens `task`'s next run with one track per task workspace, each on the workflow version the
+/// resolver picks for it (snapshotted). `reason` defaults to first run or re-run.
+///
+/// # Errors
+///
+/// A database error, or a task workspace no workflow resolves for.
+pub(crate) fn open_run(
+    c: &Connection,
+    task: TaskId,
+    project: ProjectId,
+    reason: Option<&str>,
+    at: UnixMs,
+) -> Result<Change> {
+    let run_no: u32 = c.query_row(
+        "SELECT ifnull(max(run_no), 0) + 1 FROM execution_run WHERE task_id = ?1",
+        [task.to_string()],
+        |r| r.get(0),
+    )?;
+    let run = ExecutionRunId::from_parts(at, random_u128());
+    let reason = reason.unwrap_or(if run_no == 1 { "first run" } else { "re-run" });
+    repo::insert(
+        c,
+        run,
+        &ExecutionRun {
+            task_id: task,
+            run_no,
+            status: RunStatus::Running,
+            reason: Some(reason.to_owned()),
+            started_at: None,
+            finished_at: None,
+        },
+    )?;
+    let tws: Vec<String> = {
+        let mut stmt =
+            c.prepare("SELECT id FROM task_workspace WHERE task_id = ?1 ORDER BY rowid")?;
+        stmt.query_map([task.to_string()], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?
+    };
+    for tw in tws {
+        let tw: TaskWorkspaceId = tw.parse()?;
+        let resolved = tako_db::resolve::resolve(c, tw)?
+            .ok_or_else(|| anyhow!("no workflow resolves for task workspace {tw}"))?;
         repo::insert(
             c,
-            run,
-            &ExecutionRun {
-                task_id: task,
-                run_no,
-                status: RunStatus::Running,
-                reason: Some(if run_no == 1 { "first run" } else { "re-run" }.to_owned()),
+            WorkspaceExecutionId::from_parts(at, random_u128()),
+            &WorkspaceExecution {
+                run_id: run,
+                task_workspace_id: tw,
+                workflow_version_id: resolved.version_id,
+                resolved_from: resolved.level,
+                status: TrackStatus::Pending,
+                progress: 0,
+                current_stage_key: None,
                 started_at: None,
                 finished_at: None,
             },
         )?;
-        let tws: Vec<String> = {
-            let mut stmt =
-                c.prepare("SELECT id FROM task_workspace WHERE task_id = ?1 ORDER BY rowid")?;
-            stmt.query_map([task.to_string()], |r| r.get(0))?
-                .collect::<rusqlite::Result<_>>()?
-        };
-        for tw in tws {
-            let tw: TaskWorkspaceId = tw.parse()?;
-            let resolved = tako_db::resolve::resolve(c, tw)?
-                .ok_or_else(|| anyhow!("no workflow resolves for task workspace {tw}"))?;
-            repo::insert(
-                c,
-                WorkspaceExecutionId::from_parts(at, random_u128()),
-                &WorkspaceExecution {
-                    run_id: run,
-                    task_workspace_id: tw,
-                    workflow_version_id: resolved.version_id,
-                    resolved_from: resolved.level,
-                    status: TrackStatus::Pending,
-                    progress: 0,
-                    current_stage_key: None,
-                    started_at: None,
-                    finished_at: None,
-                },
-            )?;
-        }
-        changes.push(Change {
-            project_id: Some(project.parse()?),
-            entity_type: EntityType::Task,
-            entity_id: task.to_string(),
-            action: "run.opened",
-            data: Some(json!({ "run": run.to_string(), "run_no": run_no })),
-        });
-        opened.push(task);
     }
-    Ok((opened, changes))
+    Ok(Change {
+        project_id: Some(project),
+        entity_type: EntityType::Task,
+        entity_id: task.to_string(),
+        action: "run.opened",
+        data: Some(json!({ "run": run.to_string(), "run_no": run_no, "reason": reason })),
+    })
 }
 
 /// A waiting track, as [`picks`] reads it.

@@ -16,6 +16,8 @@
 "automation.notify_on" = ["approval", "blocker", "clarification", "failure"]
 
 "verify.command" = "make test"
+"delivery.health_command" = ""
+"delivery.release_tag" = ""
 "task.definition_of_done" = "- [ ] Tests added and passing\n- [ ] Reviewed by a reviewer agent\n- [ ] Docs updated"
 "task.default_work_mode" = "standard"
 "task.default_priority" = 2

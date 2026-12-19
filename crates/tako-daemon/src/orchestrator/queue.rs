@@ -132,6 +132,7 @@ fn tick(registry: &Arc<Registry>, layout: &Layout) {
     super::delivery::pass(registry, layout);
     super::assign::advance(registry, layout);
     super::scheduler::pass(registry, layout);
+    super::pipeline::pass(registry, layout);
 }
 
 /// Whether `action` may let a queued or planned task move, or change running work (a setting
@@ -147,6 +148,7 @@ fn wakes(action: &str) -> bool {
         // The scheduler starts the next stage when one ends or a run opens.
         || action.starts_with("stage.")
         || action.starts_with("run.")
+        || action.starts_with("delivery.")
 }
 
 /// Runs the queue now, whenever a task, approval, session or work item status changes, and

@@ -197,6 +197,8 @@ defs! {
     "automation.stall_minutes", Int { min: 1, max: 1440 }, "20", Project, "No progress for this long counts as stalled";
     "automation.notify_on", List(NOTIFY), r#"["approval","blocker","clarification","failure"]"#, Project, "What reaches you";
     "verify.command", Text { multiline: false }, r#""make test""#, Workspace, "Final verification per workspace, e.g. cargo test";
+    "delivery.health_command", Text { multiline: false }, r#""""#, Workspace, "Health check after a workflow task merges (empty: none)";
+    "delivery.release_tag", Text { multiline: false }, r#""""#, Project, "Release tag for a delivered workflow task, {key} is the task key (empty: none)";
     "task.definition_of_done", Text { multiline: true }, "\"- [ ] Tests added and passing\\n- [ ] Reviewed by a reviewer agent\\n- [ ] Docs updated\"", Project, "Checklist for new tasks, unless the work mode has one";
     "task.default_work_mode", Choice(MODES), r#""standard""#, Project, "When the planner does not pick one";
     "task.default_priority", Int { min: 0, max: 4 }, "2", Project, "0 is urgent, 4 is low";

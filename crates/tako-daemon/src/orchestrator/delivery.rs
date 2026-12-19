@@ -329,7 +329,7 @@ fn decided(c: &Connection, task: Record<Task>, found: &mut Found) -> Result<Vec<
 /// Ends a task's sessions and assignments: live sessions complete when `done` (else close),
 /// sessions that can't complete close, and every open assignment closes as finished.
 /// Returns sessions whose process should be killed.
-fn wind_down(
+pub(crate) fn wind_down(
     c: &Connection,
     task: &Record<Task>,
     done: bool,
@@ -387,30 +387,32 @@ fn wind_down(
 }
 
 /// One workspace of a task being delivered.
-struct Target {
-    tw: TaskWorkspaceId,
-    repo: PathBuf,
-    short: String,
-    branch: String,
-    into: String,
-    verify: String,
+pub(crate) struct Target {
+    pub(crate) tw: TaskWorkspaceId,
+    pub(crate) repo: PathBuf,
+    pub(crate) short: String,
+    pub(crate) branch: String,
+    pub(crate) into: String,
+    pub(crate) verify: String,
     /// `own`-mode agents' branches, merged into the task branch first.
-    own: Vec<String>,
+    pub(crate) own: Vec<String>,
 }
 
 /// What a delivery came to, per workspace.
-struct Outcome {
+pub(crate) struct Outcome {
     /// One line per workspace.
-    lines: Vec<String>,
+    pub(crate) lines: Vec<String>,
     /// Output tails of failed verifications.
-    details: Vec<String>,
+    pub(crate) details: Vec<String>,
     /// Merge commits per task workspace (None when nothing needed merging).
-    landed: Vec<(TaskWorkspaceId, Option<String>)>,
+    pub(crate) landed: Vec<(TaskWorkspaceId, Option<String>)>,
     /// Why it failed, if it did.
-    failure: Option<String>,
+    pub(crate) failure: Option<String>,
+    /// The workspace it failed in, if one did.
+    pub(crate) failed: Option<TaskWorkspaceId>,
 }
 
-fn targets(c: &Connection, task: &Record<Task>) -> Result<Vec<Target>> {
+pub(crate) fn targets(c: &Connection, task: &Record<Task>) -> Result<Vec<Target>> {
     let rows: Vec<(String, String, String, String, String, String)> = {
         let mut stmt = c.prepare(
             "SELECT tw.id, w.id, w.path, w.short_code, tw.branch, w.default_branch
@@ -502,12 +504,13 @@ fn deliver(registry: &Arc<Registry>, layout: &Layout, id: TaskId) -> Result<()> 
 }
 
 /// Git and verification, outside the database lock.
-fn merge_and_verify(layout: &Layout, key: &str, targets: &[Target]) -> Outcome {
+pub(crate) fn merge_and_verify(layout: &Layout, key: &str, targets: &[Target]) -> Outcome {
     let mut out = Outcome {
         lines: Vec::new(),
         details: Vec::new(),
         landed: Vec::new(),
         failure: None,
+        failed: None,
     };
     if targets.is_empty() {
         out.failure = Some("the task has no workspace to merge".into());
@@ -523,6 +526,7 @@ fn merge_and_verify(layout: &Layout, key: &str, targets: &[Target]) -> Outcome {
         };
         if let Err(failure) = merge_own_branches(layout, task, t, &mut out.lines) {
             out.failure = Some(failure);
+            out.failed = Some(t.tw);
             break;
         }
         match prepare_delivery(layout, task, &t.into) {
@@ -543,6 +547,7 @@ fn merge_and_verify(layout: &Layout, key: &str, targets: &[Target]) -> Outcome {
                             "final verification failed in {}: {}",
                             t.short, e.summary
                         ));
+                        out.failed = Some(t.tw);
                         discard(t, &c);
                         break;
                     }
@@ -558,11 +563,13 @@ fn merge_and_verify(layout: &Layout, key: &str, targets: &[Target]) -> Outcome {
                     "merging {} into {} in {} conflicts: {list}",
                     t.branch, t.into, t.short
                 ));
+                out.failed = Some(t.tw);
                 break;
             }
             Err(e) => {
                 out.lines.push(format!("{}: merge failed: {e}", t.short));
                 out.failure = Some(format!("merging in {} failed: {e}", t.short));
+                out.failed = Some(t.tw);
                 break;
             }
         }
@@ -584,6 +591,7 @@ fn merge_and_verify(layout: &Layout, key: &str, targets: &[Target]) -> Outcome {
                     out.lines
                         .push(format!("{}: {} not updated: {e}", t.short, t.into));
                     out.failure = Some(format!("updating {} in {} failed: {e}", t.into, t.short));
+                    out.failed = Some(t.tw);
                 }
             }
         }
@@ -742,7 +750,7 @@ fn verify(layout: &Layout, key: &str, t: &Target, dir: &Path) -> Result<(), Veri
 }
 
 /// Runs `program args` in `dir` (no shell), its output in `log`; true when it exits 0.
-fn run_logged(
+pub(crate) fn run_logged(
     program: &str,
     args: &[String],
     dir: &Path,
@@ -790,7 +798,7 @@ fn run_logged(
     }
 }
 
-fn tail(bytes: &[u8]) -> String {
+pub(crate) fn tail(bytes: &[u8]) -> String {
     let text = String::from_utf8_lossy(bytes);
     let text = text.trim();
     let count = text.chars().count();

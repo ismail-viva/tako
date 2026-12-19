@@ -14,10 +14,15 @@ use anyhow::Result;
 use rusqlite::{Connection, params};
 use serde_json::json;
 use tako_core::UnixMs;
-use tako_core::ids::{DeliveryRunId, ExecutionRunId, TaskId, WorkspaceExecutionId};
-use tako_core::status::{DeliveryRunStatus, EntityType, TrackStatus};
+use tako_core::ids::{
+    DeliveryRunId, ExecutionRunId, TaskId, TaskTransitionId, WorkspaceExecutionId,
+};
+use tako_core::machine::Guards;
+use tako_core::machine::lifecycle::{self, LifecycleEvent};
+use tako_core::status::{DeliveryRunStatus, EntityType, TrackStatus, TransitionActor};
 use tako_core::workflow::{Stage, StageType, WorkflowGraph};
 use tako_db::repo::execution::DeliveryRun;
+use tako_db::repo::task_flow::TaskTransition;
 use tako_db::repo::{self, task_flow};
 
 use super::executor;
@@ -155,4 +160,56 @@ pub(crate) fn pass(c: &Connection, at: UnixMs) -> Result<(Vec<TaskId>, Vec<Chang
         delivered.push(task);
     }
     Ok((delivered, changes))
+}
+
+/// Moves a workflow-engine task's lifecycle by `event` with a transition row (Block remembers
+/// the state it left). `None` when the event doesn't apply in the task's state.
+///
+/// # Errors
+///
+/// A database error.
+pub(crate) fn move_task(
+    c: &Connection,
+    task: TaskId,
+    event: LifecycleEvent,
+    actor: TransitionActor,
+    reason: &str,
+    at: UnixMs,
+) -> Result<Option<Change>> {
+    let Some(mut flow) = task_flow::flow(c, task)? else {
+        return Ok(None);
+    };
+    let from = flow.lifecycle_state;
+    let guards = Guards {
+        dependencies_done: true,
+        ..Guards::default()
+    };
+    let Ok(to) = lifecycle::transition(from, event, &guards) else {
+        return Ok(None);
+    };
+    flow.lifecycle_state = to;
+    if event == LifecycleEvent::Block {
+        flow.blocked_from_state = Some(from);
+    }
+    task_flow::set_flow(c, task, &flow)?;
+    repo::insert(
+        c,
+        TaskTransitionId::from_parts(at, random_u128()),
+        &TaskTransition {
+            task_id: task,
+            from_state: Some(from),
+            to_state: to,
+            event: event.as_str().to_owned(),
+            actor_kind: actor,
+            actor_id: None,
+            reason: Some(reason.to_owned()),
+        },
+    )?;
+    Ok(Some(Change {
+        project_id: None,
+        entity_type: EntityType::Task,
+        entity_id: task.to_string(),
+        action: "task.lifecycle_changed",
+        data: Some(json!({ "from": from.as_str(), "to": to.as_str(), "reason": reason })),
+    }))
 }

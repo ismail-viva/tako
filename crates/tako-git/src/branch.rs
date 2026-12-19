@@ -144,6 +144,18 @@ pub fn delete_merged(repo: &Path, branch: &str, into: &str) -> Result<Deleted, G
     Ok(Deleted::Gone)
 }
 
+/// Tags `commit` as `name` (a lightweight tag). Refuses a name git doesn't accept as a tag and a
+/// tag that already exists, so a release tag is never moved.
+///
+/// # Errors
+///
+/// [`GitError`] when the name is bad, the tag exists or git fails.
+pub fn tag(repo: &Path, name: &str, commit: &str) -> Result<(), GitError> {
+    crate::run(repo, &["check-ref-format", &format!("refs/tags/{name}")])?;
+    crate::run(repo, &["tag", "--end-of-options", name, commit])?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]

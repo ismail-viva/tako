@@ -9,6 +9,7 @@ pub(crate) mod executor;
 pub(crate) mod health;
 pub(crate) mod intake;
 pub(crate) mod parent;
+pub(crate) mod pipeline;
 pub(crate) mod qa;
 pub(crate) mod queue;
 pub(crate) mod scheduler;
