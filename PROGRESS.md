@@ -2,19 +2,19 @@
 
 Plan: docs/PLAN.md  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
 
-Overall: 54 of 57 steps (95%) · Phase 7: App screens, 14 of 14 done · Phase 8: Hardening and release, 3 of 6 done · Multi-workspace flow (phases 9 to 13): 1 of 24 done
+Overall: 54 of 57 steps (95%) · Phase 7: App screens, 14 of 14 done · Phase 8: Hardening and release, 3 of 6 done · Multi-workspace flow (phases 9 to 13): 2 of 24 done
 
 ## Current
 
-Step: 9.2 Task types and workflow graph types
+Step: 9.3 Migration 0006 config
 Status: not started
 Branch: main (Ismail: push everything to main)
 
 Plan for phases 9 to 13: the Claude Doc "Tako multi-workspace flow plan" (not in the repo, which is public). Ismail chose to build this flow before 8.4 Security pass and the last release steps (8.4 to 8.6 wait for his fixes). Local note: the gate runs on Rust 1.97 with RUSTC_BOOTSTRAP=1 and rust-version lowered locally (not committed).
 
-Next action: run step 9.2 when Ismail says so (the build thread runs phase 9 in one go). Prompt:
+Next action: run step 9.3 when Ismail says so (the build thread runs phase 9 in one go). Prompt:
 
-> Tako step 9.2 Task types and workflow graph types. Read CLAUDE.md, PROGRESS.md and step 9.2 in the Claude Doc "Tako multi-workspace flow plan"; read only what the step needs. Add TaskType and WorkflowGraph structs to tako-core with the pure validator (stages, transitions, parallel groups, loops with max attempts, approval gates) and the 7 built-in templates. Done when invalid graphs give named errors in unit tests. Gate: cargo xtask ci, push to main once, wait for main CI green on Linux, Windows and macOS (skip macOS only if queued or paused). Update PROGRESS.md, report in about 10 lines. Work quickly at medium effort.
+> Tako step 9.3 Migration 0006 config. Read CLAUDE.md, PROGRESS.md and step 9.3 in the Claude Doc "Tako multi-workspace flow plan"; read only what the step needs. Add migration 0006: task_type, workflow_definition, workflow_version (published rows immutable by trigger), workflow_mapping and the source and task setting scopes; seed the 10 task types and the workflow templates from tako-core; map work modes. Done when a database migrated from 0005 with data passes. Gate: cargo xtask ci, push to main once, wait for main CI green on Linux, Windows and macOS (skip macOS only if queued or paused). Update PROGRESS.md, report in about 10 lines. Work quickly at medium effort.
 
 ## Log
 
@@ -23,6 +23,10 @@ Next action: run step 9.2 when Ismail says so (the build thread runs phase 9 in 
 Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
+
+### 9.2 Task types and workflow graph types - 2026-12-19 - see the step report for the commit - no tag
+Verified: cargo xtask ci green. New tests: every template validates and round-trips through JSON, templates follow the spec's stage order, the TDD fix loop, parallel groups as one node, and one test per error family (format, keys, stages, inputs, groups, transitions, loops, reachability, conditional branches, unknown JSON fields); task types: the 10 built-ins valid with real templates, named definition errors, field value checks, work mode mapping.
+Notes: tako-core `workflow` (WorkflowGraph, Stage, Transition, ParallelGroup, Condition pass/fail/result, GraphError) and `task_type` (TaskType, FieldDef, BUILTIN, from_work_mode). Graph JSON format 1: stages in builder order; a stage without a pass transition goes to the next node, so a plain list is sequential; a group runs at its first member's place; transitions go between top-level nodes (never into a group member); "end" is reserved. Every cycle needs an edge with max_attempts (1 to 20); stage retries 0 to 10; Human Approval stages are manual with no role; skip-on-failure only on optional stages; inputs must come from an earlier node. `problems()` lists every error, flow checks run only when the rest is clean. Templates: the 7 from the spec plus `generic` (the resolver's fallback); Reproduce, Investigate and Generate Feedback are custom stages; fix loops allow 3 attempts. Work modes mixed kind and workflow, so `from_work_mode` gives both (standard/plan_first → Feature + Standard, tdd → Feature + TDD, ask → Research + Quick, review → Code Review + PR Review, hotfix → Hotfix + Quick). tako-core now depends on serde and serde_json (already workspace deps).
 
 ### 9.1 Lifecycle machine - 2026-12-19 - see the step report for the commit - no tag
 Verified: cargo xtask ci green. New tests: the lifecycle table checked against a hand-written edge list for every (state, event, guards) triple, each edge with its guard, the shape (all reachable, only Archived terminal), random event walks, unblock returning to each blockable state, the legacy status mapping; docs/state-machines.md regenerated with the Task lifecycle section first.
