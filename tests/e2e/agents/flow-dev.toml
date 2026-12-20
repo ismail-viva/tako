@@ -1,0 +1,77 @@
+# Dev, developer (step 13.1): Build writes feature.txt (v1); the second Build, after Tess's
+# failed test, writes v2. Both run in the same task + workspace session.
+[agent]
+idle_prompt = "\n> "
+transcript = "$DIRF/transcripts/{session_id}.jsonl"
+
+[[step]]
+action = "session_id"
+
+[[step]]
+action = "label"
+name = "read"
+
+[[step]]
+action = "idle"
+
+[[step]]
+action = "wait_input"
+
+[[step]]
+action = "goto"
+to = "fix"
+if_input_contains = "Stage: Build (Build), attempt 2"
+
+[[step]]
+action = "goto"
+to = "build"
+if_input_contains = "Stage: Build (Build)"
+
+[[step]]
+action = "goto"
+to = "read"
+
+[[step]]
+action = "label"
+name = "build"
+
+[[step]]
+action = "write_file"
+path = "feature.txt"
+text = "v1\n"
+
+[[step]]
+action = "goto"
+to = "commit"
+
+[[step]]
+action = "label"
+name = "fix"
+
+[[step]]
+action = "write_file"
+path = "feature.txt"
+text = "v2\n"
+
+[[step]]
+action = "label"
+name = "commit"
+
+[[step]]
+action = "run"
+argv = ["git", "add", "-A"]
+expect_code = 0
+
+[[step]]
+action = "run"
+argv = ["git", "commit", "-q", "-m", "feat: feature file"]
+expect_code = 0
+
+[[step]]
+action = "run"
+argv = ["$TAKO", "stage", "done", "Wrote feature.txt"]
+expect_code = 0
+
+[[step]]
+action = "goto"
+to = "read"

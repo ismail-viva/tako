@@ -1,0 +1,63 @@
+# Tess, tester (step 13.1): the first Test fails (the loop sends the track back to Build), the
+# second passes, then Validate passes; all three in one task + workspace session.
+[agent]
+idle_prompt = "\n> "
+transcript = "$DIRF/transcripts/{session_id}.jsonl"
+
+[[step]]
+action = "session_id"
+
+[[step]]
+action = "label"
+name = "read"
+
+[[step]]
+action = "idle"
+
+[[step]]
+action = "wait_input"
+
+[[step]]
+action = "goto"
+to = "pass"
+if_input_contains = "Stage: Test (Test), attempt 2"
+
+[[step]]
+action = "goto"
+to = "fail"
+if_input_contains = "Stage: Test (Test)"
+
+[[step]]
+action = "goto"
+to = "pass"
+if_input_contains = "Stage: Validate (Validate)"
+
+[[step]]
+action = "goto"
+to = "read"
+
+[[step]]
+action = "label"
+name = "fail"
+
+[[step]]
+action = "run"
+argv = ["$TAKO", "stage", "fail", "feature.txt still says v1"]
+expect_code = 0
+
+[[step]]
+action = "goto"
+to = "read"
+
+[[step]]
+action = "label"
+name = "pass"
+
+[[step]]
+action = "run"
+argv = ["$TAKO", "stage", "done", "Checked feature.txt"]
+expect_code = 0
+
+[[step]]
+action = "goto"
+to = "read"

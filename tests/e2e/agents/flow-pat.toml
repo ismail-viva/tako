@@ -1,0 +1,72 @@
+# Pat, planner (step 13.1): runs intake for the workflow task (be and fe on the Generic
+# workflow, with Pat as lead, Dev and Tess per workspace), then the Analyze stage of each track, holding both at the `analyze` gate so the
+# scenario sees the two tracks running at once.
+[agent]
+idle_prompt = "\n> "
+transcript = "$DIRF/transcripts/{session_id}.jsonl"
+
+[[step]]
+action = "session_id"
+
+[[step]]
+action = "label"
+name = "read"
+
+[[step]]
+action = "idle"
+
+[[step]]
+action = "wait_input"
+
+[[step]]
+action = "goto"
+to = "intake"
+if_input_contains = "running intake for"
+
+[[step]]
+action = "goto"
+to = "analyze"
+if_input_contains = "Stage: Analyze (Analyze)"
+
+[[step]]
+action = "goto"
+to = "read"
+
+[[step]]
+action = "label"
+name = "intake"
+
+[[step]]
+action = "run"
+argv = [
+    "$TAKO", "intake", "submit",
+    '{"type": "chore", "type_reason": "One file in each repo", "workspaces": [{"workspace": "be", "reason": "The API side", "workflow": "Generic", "agents": {"lead": "pat", "developer": "dev", "tester": "tess"}}, {"workspace": "fe", "reason": "The page side", "workflow": "Generic", "agents": {"lead": "pat", "developer": "dev", "tester": "tess"}}], "acceptance_criteria": ["Each repo has feature.txt"], "priority": 2, "depends_on": [], "open_questions": [], "confidence": 90}',
+]
+expect_code = 0
+
+[[step]]
+action = "run"
+argv = ["$TAKO", "done", "Intake sent."]
+expect_code = 0
+
+[[step]]
+action = "exit"
+code = 0
+
+[[step]]
+action = "label"
+name = "analyze"
+
+[[step]]
+action = "wait_file"
+path = "$GATES/analyze"
+timeout_ms = 120000
+
+[[step]]
+action = "run"
+argv = ["$TAKO", "stage", "done", "One feature file per repo"]
+expect_code = 0
+
+[[step]]
+action = "goto"
+to = "read"

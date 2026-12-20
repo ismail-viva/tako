@@ -1,0 +1,207 @@
+# Step 13.1: one workflow-engine task across two repos, headless: a real takod, the real
+# `tako` CLI and three scripted fake agents (tests/e2e/agents/flow-*.toml). No network: the
+# task comes from the project's manual source. Run it with `cargo xtask e2e workflow_two_repos`.
+#
+# Pat's intake picks be and fe on the Generic workflow (Analyze, Build, Test, Validate; a failed
+# Test goes back to Build). You approve it from the Inbox. Both tracks run in parallel; each
+# hands off between agents at every stage, fails its first Test and builds again, and reuses
+# one session per task + workspace + agent. Validate waits for both tracks, then delivery
+# merges both repos after your merge approval.
+description = "SHOP-1 on the workflow engine: intake, two tracks in parallel, handoffs, a failed test retried, session reuse, merge across two repos"
+kind = "daemon"
+time_limit_secs = 180
+
+[[repo]]
+name = "be"
+files = { "README.md" = "be\n" }
+
+[[repo]]
+name = "fe"
+files = { "README.md" = "fe\n" }
+
+[files]
+"config.toml" = """
+version = 1
+
+[settings]
+"automation.stall_minutes" = 20
+"automation.workflow_engine" = true
+
+[[cli_adapter]]
+code = "fake-pat"
+name = "Fake Pat"
+launch_cmd = "'$FAKE' --script '$AGENTS/flow-pat.toml' --session-id {resume_token}"
+resume_cmd = "'$FAKE' --script '$AGENTS/flow-pat.toml' --resume {resume_token}"
+resume_strategy = "flag"
+idle_pattern = '(?m)^>$'
+transcript_format = "claude_jsonl"
+transcript_locator = "$DIRF/transcripts/{resume_token}.jsonl"
+
+[[cli_adapter]]
+code = "fake-dev"
+name = "Fake Dev"
+launch_cmd = "'$FAKE' --script '$AGENTS/flow-dev.toml' --session-id {resume_token}"
+resume_cmd = "'$FAKE' --script '$AGENTS/flow-dev.toml' --resume {resume_token}"
+resume_strategy = "flag"
+idle_pattern = '(?m)^>$'
+transcript_format = "claude_jsonl"
+transcript_locator = "$DIRF/transcripts/{resume_token}.jsonl"
+
+[[cli_adapter]]
+code = "fake-tess"
+name = "Fake Tess"
+launch_cmd = "'$FAKE' --script '$AGENTS/flow-tess.toml' --session-id {resume_token}"
+resume_cmd = "'$FAKE' --script '$AGENTS/flow-tess.toml' --resume {resume_token}"
+resume_strategy = "flag"
+idle_pattern = '(?m)^>$'
+transcript_format = "claude_jsonl"
+transcript_locator = "$DIRF/transcripts/{resume_token}.jsonl"
+
+[[agent]]
+code_name = "pat"
+name = "Pat"
+role = "planner"
+status = "active"
+rank = 2
+cli_adapter = "fake-pat"
+default_worktree_mode = "shared"
+max_concurrent_sessions = 3
+capabilities = []
+permissions = {}
+
+[[agent]]
+code_name = "dev"
+name = "Dev"
+role = "developer"
+status = "active"
+rank = 2
+cli_adapter = "fake-dev"
+default_worktree_mode = "shared"
+max_concurrent_sessions = 3
+capabilities = []
+permissions = {}
+
+[[agent]]
+code_name = "tess"
+name = "Tess"
+role = "tester"
+status = "active"
+rank = 2
+cli_adapter = "fake-tess"
+default_worktree_mode = "shared"
+max_concurrent_sessions = 3
+capabilities = []
+permissions = {}
+"""
+
+[[step]]
+tako = ["project", "create", "name=Shop", "key_prefix=SHOP"]
+
+[[step]]
+tako = ["workspace", "add", "--project", "SHOP", "--name", "Backend", "--short-code", "be", "--description", "The API", "$REPO_be"]
+
+[[step]]
+tako = ["workspace", "add", "--project", "SHOP", "--name", "Frontend", "--short-code", "fe", "--description", "The web page", "$REPO_fe"]
+
+[[step]]
+tako = ["config", "import", "$DIR/config.toml"]
+
+# Delivery verifies each merge with verify.command: portable argv (git), no shell.
+[[step]]
+tako = ["config", "set", "verify.command", "git ls-files --error-unmatch feature.txt", "--workspace", "be"]
+
+[[step]]
+tako = ["config", "set", "verify.command", "git ls-files --error-unmatch feature.txt", "--workspace", "fe"]
+
+[[step]]
+tako = ["task", "new", "--project", "SHOP", "Add a feature file to both repos"]
+
+# Intake: Pat proposes be and fe on Generic; the manual source doesn't auto-approve, so the
+# task waits in the Inbox with both workspaces and the type Pat picked.
+[[step]]
+wait = """SELECT t.lifecycle_state, ty.code, group_concat(w.short_code, ',')
+          FROM task t JOIN task_type ty ON ty.id = t.task_type_id
+          JOIN task_workspace tw ON tw.task_id = t.id JOIN workspace w ON w.id = tw.workspace_id
+          WHERE t.key = 'SHOP-1' GROUP BY t.id"""
+equals = "inbox chore be,fe"
+
+# You approve it from the Inbox, as the app does.
+[[step]]
+rpc = "task.move"
+params = { id = "SHOP-1", action = "approve" }
+
+# One run, one track per workspace, both on the task's own Generic choice.
+[[step]]
+wait = """SELECT w.short_code, x.resolved_from, d.name FROM workspace_execution x
+          JOIN task_workspace tw ON tw.id = x.task_workspace_id JOIN workspace w ON w.id = tw.workspace_id
+          JOIN workflow_version v ON v.id = x.workflow_version_id
+          JOIN workflow_definition d ON d.id = v.definition_id ORDER BY w.short_code"""
+equals = "be task Generic\nfe task Generic"
+
+# Both tracks run at once: both Analyze stages are running before Pat may finish either.
+[[step]]
+wait = "SELECT count(*) FROM stage_execution WHERE stage_key = 'analyze' AND status = 'running'"
+equals = "2"
+
+[[step]]
+wait = "SELECT lifecycle_state FROM task WHERE key = 'SHOP-1'"
+equals = "in_progress"
+
+[[step]]
+gate = "analyze"
+
+# Delivery waits for your merge approval once both tracks are done.
+[[step]]
+wait = "SELECT type, status FROM approval WHERE task_id = (SELECT id FROM task WHERE key = 'SHOP-1') AND type = 'merge'"
+equals = "merge pending"
+timeout_secs = 120
+
+# Each track: Analyze, Build, a failed Test, Build again (the loop), Test attempt 2, Validate.
+[[step]]
+wait = """SELECT w.short_code, group_concat(s.stage_key || ':' || s.attempt || ':' || s.status, ' ')
+          FROM (SELECT * FROM stage_execution ORDER BY created_at, rowid) s
+          JOIN workspace_execution x ON x.id = s.workspace_execution_id
+          JOIN task_workspace tw ON tw.id = x.task_workspace_id JOIN workspace w ON w.id = tw.workspace_id
+          GROUP BY w.short_code ORDER BY w.short_code"""
+equals = "be analyze:1:passed build:1:passed test:1:failed build:2:passed test:2:passed validate:1:passed\nfe analyze:1:passed build:1:passed test:1:failed build:2:passed test:2:passed validate:1:passed"
+
+# Session reuse: one session per task + workspace + agent ran every stage of that agent.
+[[step]]
+wait = """SELECT w.short_code, a.code_name, count(*), count(DISTINCT s.session_id)
+          FROM stage_execution s JOIN agent a ON a.id = s.agent_id
+          JOIN workspace_execution x ON x.id = s.workspace_execution_id
+          JOIN task_workspace tw ON tw.id = x.task_workspace_id JOIN workspace w ON w.id = tw.workspace_id
+          GROUP BY 1, 2 ORDER BY 1, 2"""
+equals = "be dev 2 1\nbe pat 1 1\nbe tess 3 1\nfe dev 2 1\nfe pat 1 1\nfe tess 3 1"
+
+[[step]]
+wait = """SELECT a.code_name, count(*) FROM agent_session s JOIN agent a ON a.id = s.agent_id
+          WHERE s.task_workspace_id IS NOT NULL GROUP BY 1 ORDER BY 1"""
+equals = "dev 2\npat 2\ntess 2"
+
+# Handoffs: each change of agent on a track wrote one (Analyze to Build, Build to Test, Test to
+# Build, Build to Test), and none where the agent stayed (Test to Validate).
+[[step]]
+wait = "SELECT count(*) FROM agent_handoff"
+equals = "8"
+
+[[step]]
+decide = "SELECT id FROM approval WHERE type = 'merge' AND status = 'pending'"
+decision = "approve"
+
+[[step]]
+wait = "SELECT lifecycle_state FROM task WHERE key = 'SHOP-1'"
+equals = "done"
+timeout_secs = 120
+
+[[step]]
+git = { repo = "be", args = ["show", "main:feature.txt"] }
+expect_stdout = "v2"
+
+[[step]]
+git = { repo = "fe", args = ["show", "main:feature.txt"] }
+expect_stdout = "v2"
+
+[[step]]
+wait = "SELECT status FROM delivery_run"
+equals = "done"

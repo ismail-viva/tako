@@ -28,6 +28,9 @@ pub const ALL: &[&str] = &[
     crate::work::Note::NAME,
     crate::work::Status::NAME,
     crate::work::Done::NAME,
+    crate::work::StageDone::NAME,
+    crate::work::StageFail::NAME,
+    crate::work::IntakeSubmit::NAME,
     crate::claim::Claim::NAME,
     crate::claim::Claims::NAME,
     crate::claim::Release::NAME,
@@ -258,4 +261,16 @@ impl Method for Answers {
 pub struct AnswersParams {
     /// The caller's message, like `m81`.
     pub message: String,
+}
+
+#[cfg(test)]
+mod tests {
+    /// Every work and claim method is callable in agent mode (step 13.1 found `tako stage
+    /// done|fail` and `tako intake submit` refused because they were missing here).
+    #[test]
+    fn agent_mode_has_every_work_and_claim_method() {
+        for method in crate::work::ALL.iter().chain(crate::claim::ALL) {
+            assert!(super::ALL.contains(method), "{method} is not in agent mode");
+        }
+    }
 }

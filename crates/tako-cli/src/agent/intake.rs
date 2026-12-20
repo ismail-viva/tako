@@ -18,8 +18,9 @@ pub(crate) enum IntakeCmd {
 #[derive(Debug, Args)]
 pub(crate) struct SubmitArgs {
     /// The proposal as one JSON object; `-` reads it from stdin.
-    #[arg(required = true, num_args = 1..)]
-    pub(crate) json: Vec<String>,
+    // Not `json`: that name is the global `--json` flag's, and clap panics on the clash.
+    #[arg(required = true, num_args = 1.., value_name = "JSON")]
+    pub(crate) proposal: Vec<String>,
 }
 
 /// The line printed for an outcome.
@@ -29,7 +30,7 @@ pub(crate) fn outcome_text(o: &IntakeOutcome) -> String {
 
 pub(crate) async fn run(client: &mut Client, cmd: &IntakeCmd, json: bool) -> Result<()> {
     let IntakeCmd::Submit(args) = cmd;
-    let text = body(&args.json)?;
+    let text = body(&args.proposal)?;
     let proposal: IntakeProposal =
         serde_json::from_str(&text).context("the proposal isn't valid intake JSON")?;
     let outcome = client.call::<IntakeSubmit>(&proposal).await?;

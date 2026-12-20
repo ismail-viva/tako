@@ -56,7 +56,25 @@ create_agent = { code_name = "lyra", name = "Lyra", role = "reviewer", rank = 2 
 cli_adapter = "SELECT id FROM cli_adapter WHERE code = 'fake-lyra'"           # its CLI's id
 [[step]]
 feed = true             # activity.feed shows every activity_log entry, newest first
+[[step]]
+rpc = "task.move"       # a user RPC by name, as the app calls it (task.move, task.configure,
+params = { id = "SHOP-1", action = "approve" }  # workflow_mapping.set, stage.action)
+# a string param that starts with `SELECT ` is replaced by that query's result
 ```
+
+## Workflow engine scenarios (step 13.1)
+
+`workflow_two_repos.toml` runs one task on the workflow engine across two repos with
+the agents in `agents/flow-*.toml`: AI intake, your Inbox approval, both tracks in
+parallel, a handoff at every change of agent, a failed Test sent back to Build and
+retried, one session per task + workspace + agent, and delivery merging both repos
+after your merge approval. `workflow_inheritance.toml` needs no agents: it checks
+which level picks each task workspace's workflow (source, workspace, project, then
+the task type's global default) as mappings are added. Neither touches the network:
+tasks come from the project's manual source.
+
+Set `TAKO_E2E_KEEP=<dir>` to copy a failed run's folder (with `tako.db` and takod's
+log) there.
 
 Placeholders: `$TAKO`, `$FAKE`, `$DIR`, `$AGENTS`, `$GATES` and
 `$REPO_<name>`. When a step fails the runner prints the tasks, work items,

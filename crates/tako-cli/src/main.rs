@@ -141,3 +141,17 @@ fn main() -> ExitCode {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory as _;
+
+    use super::Cli;
+
+    /// Clap's own checks over every subcommand, e.g. an argument named like a global flag
+    /// (step 13.1 found `tako intake submit` panicking on its `json` argument).
+    #[test]
+    fn the_command_line_is_well_formed() {
+        Cli::command().debug_assert();
+    }
+}

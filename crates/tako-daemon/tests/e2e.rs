@@ -25,7 +25,10 @@ use tako_client::Client;
 use tako_proto::PROTOCOL_VERSION;
 use tako_proto::approval::{Decide, DecideParams};
 use tako_proto::methods::HelloParams;
-use tako_proto::setup::{ActivityFeed, AgentCreate, CreateParams, FeedParams, Fields};
+use tako_proto::setup::{
+    ActivityFeed, AgentCreate, CreateParams, FeedParams, Fields, StageAction, TaskConfigure,
+    TaskMove, WorkflowMappingSet,
+};
 use tako_proto::usage::{ReportParams, UsageReport};
 use tako_testkit::{TempRepo, scaled, temp_dir, workspace_bin, write_file};
 
@@ -59,7 +62,7 @@ struct RepoSpec {
 }
 
 /// One step; exactly one of `tako`, `wait`, `gate`, `restart`, `decide`, `create_agent`, `feed`,
-/// `usage` and `git` is set.
+/// `usage`, `rpc` and `git` is set.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Step {
@@ -93,6 +96,10 @@ struct Step {
     /// `cli_adapter` is an SQL query that finds its CLI's id.
     create_agent: Option<Fields>,
     cli_adapter: Option<String>,
+    /// An RPC method called as the user, as the app does (step 13.1), with `params`; a string
+    /// param that starts with `SELECT ` is replaced by that query's result.
+    rpc: Option<String>,
+    params: Option<toml::Table>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -248,6 +255,22 @@ impl Run {
         out
     }
 
+    /// With `TAKO_E2E_KEEP=<dir>`, copies this run's folder there to look at after a failure.
+    fn keep(&self) {
+        if let Some(to) = std::env::var_os("TAKO_E2E_KEEP") {
+            let status = Command::new("cp")
+                .arg("-R")
+                .arg(&self.dir)
+                .arg(&to)
+                .status();
+            println!(
+                "kept {} in {}: {status:?}",
+                self.dir.display(),
+                Path::new(&to).display()
+            );
+        }
+    }
+
     fn start(&mut self) -> Result<(), String> {
         self.daemon = Some(Daemon::start(&self.home, &self.dir.join("takod.stderr"))?);
         Ok(())
@@ -338,6 +361,51 @@ impl Run {
                 .await
                 .map_err(|e| format!("{}: {e}", M::NAME))
         })
+    }
+
+    /// `params` as JSON, placeholders filled in and `SELECT ` strings replaced by their result.
+    fn params(&self, table: Option<&toml::Table>) -> Result<serde_json::Value, String> {
+        fn fill(run: &Run, v: &toml::Value) -> Result<serde_json::Value, String> {
+            Ok(match v {
+                toml::Value::String(s) if s.starts_with("SELECT ") => {
+                    serde_json::Value::String(run.query(s)?)
+                }
+                toml::Value::String(s) => serde_json::Value::String(run.expand(s, false)),
+                toml::Value::Array(a) => serde_json::Value::Array(
+                    a.iter().map(|v| fill(run, v)).collect::<Result<_, _>>()?,
+                ),
+                toml::Value::Table(t) => serde_json::Value::Object(
+                    t.iter()
+                        .map(|(k, v)| Ok((k.clone(), fill(run, v)?)))
+                        .collect::<Result<_, String>>()?,
+                ),
+                other => serde_json::to_value(other).map_err(|e| e.to_string())?,
+            })
+        }
+        fill(
+            self,
+            &toml::Value::Table(table.cloned().unwrap_or_default()),
+        )
+    }
+
+    /// One user RPC by name, its result as JSON text.
+    fn rpc_named(&self, method: &str, params: serde_json::Value) -> Result<String, String> {
+        fn call<M: tako_proto::methods::Method>(
+            run: &Run,
+            params: serde_json::Value,
+        ) -> Result<String, String> {
+            let params: M::Params =
+                serde_json::from_value(params).map_err(|e| format!("{} params: {e}", M::NAME))?;
+            let out = run.rpc::<M>(&params)?;
+            serde_json::to_string(&out).map_err(|e| e.to_string())
+        }
+        match method {
+            "task.move" => call::<TaskMove>(self, params),
+            "task.configure" => call::<TaskConfigure>(self, params),
+            "workflow_mapping.set" => call::<WorkflowMappingSet>(self, params),
+            "stage.action" => call::<StageAction>(self, params),
+            other => Err(format!("the runner has no rpc step for {other}")),
+        }
     }
 
     fn decide(&self, id: &str, decision: &str, note: Option<&str>) -> Result<(), String> {
@@ -548,6 +616,11 @@ impl Run {
         if step.usage {
             return self.check_usage(step);
         }
+        if let Some(method) = &step.rpc {
+            let params = self.params(step.params.as_ref())?;
+            let out = self.rpc_named(method, params)?;
+            return expect_stdout(&out, step.expect_stdout.as_deref());
+        }
         if let Some(git) = &step.git {
             let repo = self
                 .repos
@@ -557,7 +630,7 @@ impl Run {
             return expect_stdout(&out, step.expect_stdout.as_deref());
         }
         Err(
-            "a step needs one of tako, wait, gate, restart, decide, create_agent, feed, usage or git"
+            "a step needs one of tako, wait, gate, restart, decide, create_agent, feed, usage, rpc or git"
                 .into(),
         )
     }
@@ -704,6 +777,7 @@ fn run_scenario(path: &Path) -> Result<(), String> {
     for (i, step) in scenario.steps.iter().enumerate() {
         let at = Instant::now();
         if let Err(e) = run.step(step) {
+            run.keep();
             return Err(fail(format!("step {} failed: {e}\n{}", i + 1, run.dump())));
         }
         println!(

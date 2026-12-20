@@ -1,0 +1,137 @@
+# Step 13.1: workflow resolution by inheritance, headless (a real takod and the `tako` CLI, no
+# agents, no network). Each task workspace resolves on its own, first match wins: the task's
+# source, the workspace, the project, then the task type's global default. Three feature tasks
+# on workspaces a and b, approved from the Inbox, show each level as the mappings are added.
+# Run it with `cargo xtask e2e workflow_inheritance`.
+description = "Workflow inheritance: global, then project and workspace, then source, per task workspace"
+kind = "daemon"
+time_limit_secs = 120
+
+[[repo]]
+name = "a"
+files = { "README.md" = "a\n" }
+
+[[repo]]
+name = "b"
+files = { "README.md" = "b\n" }
+
+[files]
+"config.toml" = """
+version = 1
+
+[settings]
+"automation.workflow_engine" = true
+"""
+
+[[step]]
+tako = ["project", "create", "name=Shop", "key_prefix=SHOP"]
+
+[[step]]
+tako = ["workspace", "add", "--project", "SHOP", "--name", "Alpha", "--short-code", "a", "$REPO_a"]
+
+[[step]]
+tako = ["workspace", "add", "--project", "SHOP", "--name", "Beta", "--short-code", "b", "$REPO_b"]
+
+[[step]]
+tako = ["config", "import", "$DIR/config.toml"]
+
+# No mappings yet: both workspaces get the feature type's global default.
+
+[[step]]
+tako = ["task", "new", "--project", "SHOP", "--workspace", "a", "--workspace", "b", "First feature"]
+
+[[step]]
+wait = "SELECT lifecycle_state FROM task WHERE key = 'SHOP-1'"
+equals = "inbox"
+
+[[step]]
+rpc = "task.configure"
+params = { id = "SHOP-1", field = "type", value = "feature" }
+
+[[step]]
+rpc = "task.move"
+params = { id = "SHOP-1", action = "approve" }
+
+[[step]]
+wait = """SELECT w.short_code, x.resolved_from, d.name FROM workspace_execution x
+          JOIN task_workspace tw ON tw.id = x.task_workspace_id JOIN workspace w ON w.id = tw.workspace_id
+          JOIN task t ON t.id = tw.task_id
+          JOIN workflow_version v ON v.id = x.workflow_version_id
+          JOIN workflow_definition d ON d.id = v.definition_id
+          WHERE t.key = 'SHOP-1' ORDER BY w.short_code"""
+equals = "a global Standard Development\nb global Standard Development"
+
+# A project default and a workspace default for b: b's own wins over the project's.
+
+[[step]]
+rpc = "workflow_mapping.set"
+params = { level = "project", scope_id = "SELECT id FROM project WHERE key_prefix = 'SHOP'", task_type_id = "SELECT id FROM task_type WHERE code = 'feature'", workflow_definition_id = "SELECT id FROM workflow_definition WHERE name = 'Quick Task'" }
+
+[[step]]
+rpc = "workflow_mapping.set"
+params = { level = "workspace", scope_id = "SELECT id FROM workspace WHERE short_code = 'b'", task_type_id = "SELECT id FROM task_type WHERE code = 'feature'", workflow_definition_id = "SELECT id FROM workflow_definition WHERE name = 'Debug'" }
+
+[[step]]
+tako = ["task", "new", "--project", "SHOP", "--workspace", "a", "--workspace", "b", "Second feature"]
+
+[[step]]
+wait = "SELECT lifecycle_state FROM task WHERE key = 'SHOP-2'"
+equals = "inbox"
+
+[[step]]
+rpc = "task.configure"
+params = { id = "SHOP-2", field = "type", value = "feature" }
+
+[[step]]
+rpc = "task.move"
+params = { id = "SHOP-2", action = "approve" }
+
+[[step]]
+wait = """SELECT w.short_code, x.resolved_from, d.name FROM workspace_execution x
+          JOIN task_workspace tw ON tw.id = x.task_workspace_id JOIN workspace w ON w.id = tw.workspace_id
+          JOIN task t ON t.id = tw.task_id
+          JOIN workflow_version v ON v.id = x.workflow_version_id
+          JOIN workflow_definition d ON d.id = v.definition_id
+          WHERE t.key = 'SHOP-2' ORDER BY w.short_code"""
+equals = "a project Quick Task\nb workspace Debug"
+
+# The manual source's override wins over both, for every workspace of its tasks.
+
+[[step]]
+rpc = "workflow_mapping.set"
+params = { level = "source", scope_id = "SELECT id FROM task_source WHERE kind = 'manual'", task_type_id = "SELECT id FROM task_type WHERE code = 'feature'", workflow_definition_id = "SELECT id FROM workflow_definition WHERE name = 'Refactoring'" }
+
+[[step]]
+tako = ["task", "new", "--project", "SHOP", "--workspace", "a", "--workspace", "b", "Third feature"]
+
+[[step]]
+wait = "SELECT lifecycle_state FROM task WHERE key = 'SHOP-3'"
+equals = "inbox"
+
+[[step]]
+rpc = "task.configure"
+params = { id = "SHOP-3", field = "type", value = "feature" }
+
+[[step]]
+rpc = "task.move"
+params = { id = "SHOP-3", action = "approve" }
+
+[[step]]
+wait = """SELECT w.short_code, x.resolved_from, d.name FROM workspace_execution x
+          JOIN task_workspace tw ON tw.id = x.task_workspace_id JOIN workspace w ON w.id = tw.workspace_id
+          JOIN task t ON t.id = tw.task_id
+          JOIN workflow_version v ON v.id = x.workflow_version_id
+          JOIN workflow_definition d ON d.id = v.definition_id
+          WHERE t.key = 'SHOP-3' ORDER BY w.short_code"""
+equals = "a source Refactoring\nb source Refactoring"
+
+# A running track keeps the version it started on: SHOP-1 still runs the global default.
+
+[[step]]
+wait = """SELECT w.short_code, x.resolved_from, d.name FROM workspace_execution x
+          JOIN task_workspace tw ON tw.id = x.task_workspace_id JOIN workspace w ON w.id = tw.workspace_id
+          JOIN task t ON t.id = tw.task_id
+          JOIN workflow_version v ON v.id = x.workflow_version_id
+          JOIN workflow_definition d ON d.id = v.definition_id
+          WHERE t.key = 'SHOP-1' ORDER BY w.short_code"""
+equals = "a global Standard Development\nb global Standard Development"
