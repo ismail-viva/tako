@@ -19,8 +19,8 @@ pub(crate) struct Section {
     pub(crate) desc: &'static str,
 }
 
-/// Settings part one's sections, in the design's order.
-pub(crate) const SECTIONS: [Section; 11] = [
+/// Settings' sections, in the design's order (step 11.7: the flow's panes after Automation).
+pub(crate) const SECTIONS: [Section; 14] = [
     Section {
         name: "General",
         desc: "How Tako looks and how it starts.",
@@ -30,13 +30,34 @@ pub(crate) const SECTIONS: [Section; 11] = [
         desc: "How far Tako goes before it asks you. Pick a scope to override the global defaults.",
     },
     Section {
-        name: "Work modes",
-        desc: "How a task is run. Built-ins can be changed, duplicated or reset. A project row \
-               with the same code overrides the global one.",
+        name: "Task types",
+        desc: "What kind of work a task is, and which workflow each kind runs at every level. \
+               Built-ins can be edited but not archived; a project row with the same code \
+               overrides the global one.",
+    },
+    Section {
+        name: "Workflows",
+        desc: "The stages a task's workspace goes through. Templates are read only: make a copy, \
+               edit its draft, then publish. Running tasks keep the version they started on.",
+    },
+    Section {
+        name: "Sources",
+        desc: "Where this project's tasks come from. New items land in the state you pick and \
+               go through intake.",
+    },
+    Section {
+        name: "Delivery",
+        desc: "What happens after every workspace of a task is done: approval, merge, checks, \
+               deploy, release and cleanup. Workspaces can override these in Projects.",
     },
     Section {
         name: "Prompt templates",
         desc: "Text Tako gives to agents or shows you. One template per kind is active.",
+    },
+    Section {
+        name: "Work modes",
+        desc: "How a classic task (workflow engine off) is run. Built-ins can be changed, \
+               duplicated or reset. A project row with the same code overrides the global one.",
     },
     Section {
         name: "Agent CLIs",
@@ -65,35 +86,36 @@ pub(crate) const SECTIONS: [Section; 11] = [
         name: "Data and daemon",
         desc: "The background daemon, its event readers, backups, and every table Tako keeps.",
     },
-    Section {
-        name: "Workflows",
-        desc: "The stages a task's workspace goes through. Templates are read only: make a copy, \
-               edit its draft, then publish. Running tasks keep the version they started on.",
-    },
 ];
 
 /// The sections that are lists of setting rows.
 pub(crate) const GENERAL: usize = 0;
 /// Automation.
 pub(crate) const AUTOMATION: usize = 1;
-/// Work modes.
-pub(crate) const MODES: usize = 2;
-/// Prompt templates.
-pub(crate) const TEMPLATES: usize = 3;
-/// Agent CLIs.
-pub(crate) const CLIS: usize = 4;
-/// Sessions and terminal.
-pub(crate) const SESSIONS: usize = 5;
-/// Watch and transcripts.
-pub(crate) const WATCH: usize = 6;
-/// Keybindings.
-pub(crate) const KEYS: usize = 7;
-/// Themes.
-pub(crate) const THEMES: usize = 8;
-/// Data and daemon.
-pub(crate) const DATA: usize = 9;
+/// Task types and the workflow each uses per level (step 11.7).
+pub(crate) const TYPES: usize = 2;
 /// The workflow builder (step 11.5).
-pub(crate) const WORKFLOWS: usize = 10;
+pub(crate) const WORKFLOWS: usize = 3;
+/// Task sources (step 11.7).
+pub(crate) const SOURCES: usize = 4;
+/// The delivery pipeline (step 11.7).
+pub(crate) const DELIVERY: usize = 5;
+/// Prompt templates.
+pub(crate) const TEMPLATES: usize = 6;
+/// Work modes (the classic engine).
+pub(crate) const MODES: usize = 7;
+/// Agent CLIs.
+pub(crate) const CLIS: usize = 8;
+/// Sessions and terminal.
+pub(crate) const SESSIONS: usize = 9;
+/// Watch and transcripts.
+pub(crate) const WATCH: usize = 10;
+/// Keybindings.
+pub(crate) const KEYS: usize = 11;
+/// Themes.
+pub(crate) const THEMES: usize = 12;
+/// Data and daemon.
+pub(crate) const DATA: usize = 13;
 
 /// What kind of control a key gets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,6 +137,10 @@ pub(crate) enum Kind {
     Choice(&'static [&'static str]),
     /// A font installed on the system (or bundled), picked from a list.
     Font,
+    /// One line of text, edited in a small form.
+    Text,
+    /// A list of names, edited as comma separated text.
+    Names,
 }
 
 /// A setting the screen edits; `default` is takod's schema default, as JSON.
@@ -231,7 +257,7 @@ pub(crate) const APP: [Key; 2] = [
 ];
 
 /// Automation: the policy switches.
-pub(crate) const POLICY: [Key; 4] = [
+pub(crate) const POLICY: [Key; 5] = [
     key(
         "automation.auto_queue",
         "Queue valid tasks without me",
@@ -260,10 +286,17 @@ pub(crate) const POLICY: [Key; 4] = [
         Kind::Bool,
         "false",
     ),
+    key(
+        "automation.workflow_engine",
+        "Run new tasks on workflows",
+        "Structured intake, task types and per-workspace workflows",
+        Kind::Bool,
+        "false",
+    ),
 ];
 
 /// Automation: the limits.
-pub(crate) const LIMITS: [Key; 4] = [
+pub(crate) const LIMITS: [Key; 5] = [
     key(
         "automation.max_parallel_tasks",
         "Tasks running at once",
@@ -307,6 +340,17 @@ pub(crate) const LIMITS: [Key; 4] = [
             by: 1,
         },
         "20",
+    ),
+    key(
+        "automation.max_active_stages",
+        "Workflow stages at once",
+        "Across all projects, 1 to 100; always global",
+        Kind::Int {
+            min: 1,
+            max: 100,
+            by: 1,
+        },
+        "8",
     ),
 ];
 
@@ -506,6 +550,70 @@ pub(crate) const TRANSCRIPTS: [Key; 2] = [
     ),
 ];
 
+/// Delivery: the pipeline's steps.
+pub(crate) const PIPELINE: [Key; 4] = [
+    key(
+        "automation.auto_merge",
+        "Merge without my approval",
+        "Off adds the merge approval step",
+        Kind::Bool,
+        "false",
+    ),
+    key(
+        "delivery.health_command",
+        "Health check",
+        "Runs in each repo after the merge; empty skips it",
+        Kind::Text,
+        r#""""#,
+    ),
+    key(
+        "delivery.deploy_command",
+        "Deploy command",
+        "Runs in each repo after the health check; empty skips deploy",
+        Kind::Text,
+        r#""""#,
+    ),
+    key(
+        "delivery.release_tag",
+        "Release tag",
+        "Tag on each merge commit, {key} is the task key; empty skips it",
+        Kind::Text,
+        r#""""#,
+    ),
+];
+
+/// Delivery: how branches land.
+pub(crate) const MERGE: [Key; 4] = [
+    key(
+        "delivery.merge_strategy",
+        "Merge strategy",
+        "How a task branch lands on its target",
+        Kind::Choice(&["merge", "squash", "rebase"]),
+        r#""merge""#,
+    ),
+    key(
+        "delivery.target_branch",
+        "Target branch",
+        "Empty uses each workspace's default branch",
+        Kind::Text,
+        r#""""#,
+    ),
+    key(
+        "delivery.ci_checks",
+        "Required CI checks",
+        "Check names, comma separated",
+        Kind::Names,
+        "[]",
+    ),
+    key(
+        "delivery.deploy_env",
+        "Deploy environment",
+        "Given to the deploy command as TAKO_DEPLOY_ENV",
+        Kind::Text,
+        r#""""#,
+    ),
+];
+
 /// A section's titled groups of setting rows: title, the hint beside it, the rows.
 pub(crate) fn groups(at: usize) -> Vec<(&'static str, &'static str, &'static [Key])> {
     match at {
@@ -513,6 +621,10 @@ pub(crate) fn groups(at: usize) -> Vec<(&'static str, &'static str, &'static [Ke
         AUTOMATION => vec![
             ("Policy", "space flips", &POLICY),
             ("Limits", "− + change", &LIMITS),
+        ],
+        DELIVERY => vec![
+            ("Pipeline", "enter edits", &PIPELINE),
+            ("Merge and deploy", "", &MERGE),
         ],
         SESSIONS => vec![
             ("Resume", "", &RESUME),
@@ -598,6 +710,12 @@ pub(crate) fn resolve(setup: &Setup, key: &Key, scope: &Scope) -> (Value, Source
         serde_json::from_str(key.default).unwrap_or(Value::Null),
         Source::Default,
     )
+}
+
+/// Whether `key` follows the scope card (global or this project); the rest are global only.
+pub(crate) fn scoped(key: &str) -> bool {
+    (key.starts_with("automation.") || key.starts_with("delivery."))
+        && key != "automation.max_active_stages"
 }
 
 /// `setting.set` for `key` at `scope`.
@@ -859,6 +977,36 @@ pub(crate) enum Field {
     Locator,
     /// The transcript format.
     Format,
+    /// A task type's icon name.
+    Icon,
+    /// A hex colour.
+    Color,
+    /// A workflow, picked from the definitions (step 11.7).
+    Workflow,
+    /// A source's GitHub repository.
+    Repo,
+    /// A source's label filter, comma separated.
+    Labels,
+    /// Whether a source imports pull requests too.
+    IncludePrs,
+    /// A source's sync interval in minutes.
+    Sync,
+    /// The state a source's new items start in.
+    Initial,
+    /// A source's default task type.
+    DefaultType,
+    /// A source's default priority.
+    Priority,
+    /// Approve imported items that intake is sure about.
+    AutoApprove,
+    /// Start approved items without waiting.
+    AutoStart,
+    /// Let intake pick workspaces.
+    Detect,
+    /// Let intake pick agents.
+    AutoAssign,
+    /// A setting's text value.
+    Value,
 }
 
 impl Field {
@@ -885,6 +1033,21 @@ impl Field {
             Self::Interrupt => "Interrupt",
             Self::Locator => "Transcript",
             Self::Format => "Format",
+            Self::Icon => "Icon",
+            Self::Color => "Colour",
+            Self::Workflow => "Workflow",
+            Self::Repo => "Repository",
+            Self::Labels => "Labels",
+            Self::IncludePrs => "Pull requests",
+            Self::Sync => "Sync every",
+            Self::Initial => "New items start in",
+            Self::DefaultType => "Default type",
+            Self::Priority => "Default priority",
+            Self::AutoApprove => "Auto-approve",
+            Self::AutoStart => "Auto-start",
+            Self::Detect => "Detect workspaces",
+            Self::AutoAssign => "Assign agents",
+            Self::Value => "Value",
         }
     }
 
@@ -907,7 +1070,25 @@ impl Field {
             Self::Clear => "None, e.g. ^/clear",
             Self::Interrupt => "None, e.g. escape",
             Self::Locator => "None, e.g. ~/.claude/projects/{cwd_slug}/{resume_token}.jsonl",
-            Self::Approval | Self::CodeChanges | Self::Strategy | Self::Format => "",
+            Self::Icon => "bug, spark, flask…",
+            Self::Color => "#3fcad8",
+            Self::Repo => "owner/name",
+            Self::Labels => "None: every issue, e.g. tako, bug",
+            Self::Sync => "5",
+            Self::Value => "Empty turns it off",
+            Self::Approval
+            | Self::CodeChanges
+            | Self::Strategy
+            | Self::Format
+            | Self::Workflow
+            | Self::IncludePrs
+            | Self::Initial
+            | Self::DefaultType
+            | Self::Priority
+            | Self::AutoApprove
+            | Self::AutoStart
+            | Self::Detect
+            | Self::AutoAssign => "",
         }
     }
 
@@ -915,7 +1096,19 @@ impl Field {
     pub(crate) fn choice(self) -> bool {
         matches!(
             self,
-            Self::Approval | Self::CodeChanges | Self::Strategy | Self::Format
+            Self::Approval
+                | Self::CodeChanges
+                | Self::Strategy
+                | Self::Format
+                | Self::Workflow
+                | Self::IncludePrs
+                | Self::Initial
+                | Self::DefaultType
+                | Self::Priority
+                | Self::AutoApprove
+                | Self::AutoStart
+                | Self::Detect
+                | Self::AutoAssign
         )
     }
 
@@ -940,6 +1133,11 @@ impl Field {
                 | Self::Clear
                 | Self::Interrupt
                 | Self::Locator
+                | Self::Icon
+                | Self::Color
+                | Self::Repo
+                | Self::Labels
+                | Self::Value
         )
     }
 
@@ -950,6 +1148,13 @@ impl Field {
             Self::CodeChanges => &["yes", "no"],
             Self::Strategy => &STRATEGIES,
             Self::Format => &FORMATS,
+            Self::IncludePrs
+            | Self::AutoApprove
+            | Self::AutoStart
+            | Self::Detect
+            | Self::AutoAssign => &["yes", "no"],
+            Self::Initial => &["inbox", "backlog", "ready"],
+            Self::Priority => &["none", "0", "1", "2", "3", "4"],
             _ => &[],
         }
     }
@@ -982,6 +1187,37 @@ pub(crate) enum FormKind {
         /// Its id.
         id: String,
     },
+    /// A new task type: global, or one project's override of a code.
+    NewType {
+        /// The project, when it is a project row.
+        project: Option<String>,
+    },
+    /// Editing a task type.
+    EditType {
+        /// Its id.
+        id: String,
+    },
+    /// A new GitHub source for a project.
+    NewSource {
+        /// The project.
+        project: String,
+    },
+    /// Editing a source.
+    EditSource {
+        /// Its id.
+        id: String,
+        /// Manual sources have no repository or filters.
+        manual: bool,
+    },
+    /// A text setting at a scope.
+    SettingText {
+        /// The key.
+        key: &'static str,
+        /// Where it's written.
+        scope: Scope,
+        /// A list of names (comma separated in the field).
+        names: bool,
+    },
 }
 
 /// Why a form can't be sent yet.
@@ -1006,6 +1242,8 @@ pub(crate) struct Form {
     pub(crate) error: Option<Invalid>,
     /// Sent; waiting for takod.
     pub(crate) submitting: bool,
+    /// Choices read from takod's rows (workflows, task types): (field, [(value, label)]).
+    pub(crate) dynamic: Vec<(Field, Vec<(String, String)>)>,
 }
 
 fn joined(items: &[String]) -> String {
@@ -1021,6 +1259,11 @@ fn split(text: &str) -> Vec<String> {
 }
 
 impl Form {
+    /// A form of `kind` with `fields`, nothing focused past the first.
+    pub(super) fn blank(kind: FormKind, fields: Vec<(Field, String)>) -> Self {
+        Self::new(kind, fields)
+    }
+
     fn new(kind: FormKind, fields: Vec<(Field, String)>) -> Self {
         Self {
             kind,
@@ -1028,6 +1271,7 @@ impl Form {
             focus: 0,
             error: None,
             submitting: false,
+            dynamic: Vec::new(),
         }
     }
 
@@ -1107,6 +1351,11 @@ impl Form {
             FormKind::EditTemplate { .. } => "Edit template",
             FormKind::NewAdapter => "New agent CLI",
             FormKind::EditAdapter { .. } => "Edit agent CLI",
+            FormKind::NewType { .. } => "New task type",
+            FormKind::EditType { .. } => "Edit task type",
+            FormKind::NewSource { .. } => "New GitHub source",
+            FormKind::EditSource { .. } => "Edit source",
+            FormKind::SettingText { .. } => "Edit setting",
         }
     }
 
@@ -1170,6 +1419,19 @@ impl Form {
         self.error = None;
     }
 
+    /// The options of choice field `f` as (value, label): takod's rows for the dynamic ones.
+    pub(crate) fn choices(&self, f: Field) -> Vec<(String, String)> {
+        self.dynamic.iter().find(|(x, _)| *x == f).map_or_else(
+            || {
+                f.options()
+                    .iter()
+                    .map(|o| ((*o).to_owned(), (*o).to_owned()))
+                    .collect()
+            },
+            |(_, list)| list.clone(),
+        )
+    }
+
     /// Moves a choice field to its previous or next option.
     pub(crate) fn step(&mut self, back: bool) {
         let f = self.focused();
@@ -1177,7 +1439,9 @@ impl Form {
             return;
         }
         let now = self.get(f).to_owned();
-        self.set(f, cycle(f.options(), &now, back).to_owned());
+        let values: Vec<String> = self.choices(f).into_iter().map(|(v, _)| v).collect();
+        let refs: Vec<&str> = values.iter().map(String::as_str).collect();
+        self.set(f, cycle(&refs, &now, back).to_owned());
     }
 
     /// Picks `option` for choice field `field`.
@@ -1199,11 +1463,23 @@ impl Form {
             field,
             message: message.to_owned(),
         };
+        if let FormKind::SettingText { key, scope, names } = &self.kind {
+            let text = self.get(Field::Value).trim();
+            let value = if *names {
+                json!(split(text))
+            } else {
+                json!(text)
+            };
+            return Ok(set(key, scope, value));
+        }
         let name = self.get(Field::Name).trim();
         if name.is_empty() {
             return Err(bad(Field::Name, "give it a name"));
         }
         match &self.kind {
+            FormKind::SettingText { .. } => Err(bad(Field::Value, "not a row")),
+            FormKind::NewType { .. } | FormKind::EditType { .. } => self.type_call(name),
+            FormKind::NewSource { .. } | FormKind::EditSource { .. } => self.source_call(name),
             FormKind::NewAdapter | FormKind::EditAdapter { .. } => self.adapter_call(),
             FormKind::NewTemplate { kind } => {
                 let mut f = Map::new();
@@ -1275,6 +1551,11 @@ impl Form {
 }
 
 impl Form {
+    /// The new row's code, checked.
+    pub(super) fn checked_code(&self) -> Result<&str, Invalid> {
+        self.code()
+    }
+
     /// The new row's code, checked.
     fn code(&self) -> Result<&str, Invalid> {
         let code = self.get(Field::Code).trim();

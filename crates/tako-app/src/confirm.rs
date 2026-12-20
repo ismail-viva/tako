@@ -50,6 +50,8 @@ pub(crate) enum ConfirmAction {
         /// The backup file.
         path: String,
     },
+    /// A setup call that archives or removes something (a task type, a source, a mapping).
+    Setup(SetupCall),
 }
 
 /// An open question.
@@ -113,6 +115,9 @@ impl TakoApp {
             ConfirmAction::DiscardDraft { id } => self.wf_discard(id, cx),
             ConfirmAction::RestoreBackup { path } => {
                 self.projects_send(SetupCall::Restore(RestoreParams { path }), cx);
+            }
+            ConfirmAction::Setup(call) => {
+                self.projects_send(call, cx);
             }
         }
         cx.notify();

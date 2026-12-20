@@ -376,7 +376,7 @@ impl TakoApp {
                     .as_ref()
                     .and_then(|d| d.workspaces.get(self.projects_ui.workspace));
                 if let Some(card) = card {
-                    let form = Form::verify(card);
+                    let form = Form::workspace(card, model::Field::Verify);
                     self.projects_open(form, cx);
                 }
             }

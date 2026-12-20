@@ -88,6 +88,12 @@ pub struct SettingGetParams {
     /// The agent, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_id: Option<String>,
+    /// The task source, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_id: Option<String>,
+    /// The task, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
 }
 
 /// [`SettingGet`]'s result.
@@ -154,6 +160,57 @@ pub struct Preview {
     /// Every variable a template can use.
     #[serde(default)]
     pub known: Vec<String>,
+}
+
+/// [`SourcePreview`]'s parameters: a source as the form holds it, saved or not.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SourcePreviewParams {
+    /// `manual` or `github`.
+    pub kind: String,
+    /// Connection details, e.g. `{"repo": "owner/name"}`.
+    #[serde(default)]
+    pub config: Value,
+    /// Import filters, e.g. `{"labels": ["bug"], "include_prs": false}`.
+    #[serde(default)]
+    pub filters: Value,
+}
+
+/// One item a source's filters let through, as [`SourcePreview`] shows it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PreviewItem {
+    /// The issue number.
+    pub external_id: String,
+    /// Its title.
+    pub title: String,
+    /// Its labels.
+    pub labels: Vec<String>,
+    /// Already imported as a task of this source.
+    #[serde(default)]
+    pub known: bool,
+}
+
+/// What [`SourcePreview`] found.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourcePreviewResult {
+    /// Open items that match, newest first, at most 50.
+    pub items: Vec<PreviewItem>,
+    /// Open items the filters leave out.
+    pub skipped: usize,
+}
+
+/// [`WorkflowMappingSet`]'s parameters.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MappingSetParams {
+    /// `source`, `project_workspace`, `workspace` or `project`.
+    pub level: String,
+    /// The source, workspace or project id the level names.
+    pub scope_id: String,
+    /// The task type.
+    pub task_type_id: String,
+    /// The workflow definition it uses there.
+    pub workflow_definition_id: String,
 }
 
 /// [`WorkModeReset`]'s parameters: a built-in global work mode.
@@ -905,6 +962,30 @@ methods! {
     WorkModeUpdate = "work_mode.update" (UpdateParams) -> Value;
     /// Puts a built-in work mode back as Tako ships it.
     WorkModeReset = "work_mode.reset" (WorkModeResetParams) -> Value;
+    /// Creates a task type (`project_id`, `code`, `name`, `description`, `icon`, `color`,
+    /// `default_workflow_id`, `required_workspace_ids_json`, `fields_schema_json`).
+    TaskTypeCreate = "task_type.create" (CreateParams) -> Value;
+    /// Changes a task type; `code` and `project_id` never change.
+    TaskTypeUpdate = "task_type.update" (UpdateParams) -> Value;
+    /// Archives a custom task type; built-ins can't be archived.
+    TaskTypeArchive = "task_type.archive" (IdParams) -> Value;
+    /// Creates a task source (`project_id`, `kind`, `name`, `config_json`, `filters_json`,
+    /// `initial_state`, `default_type_id`, `default_workflow_id`, `default_priority`,
+    /// `policies_json`). Each project has one manual source already.
+    SourceCreate = "source.create" (CreateParams) -> Value;
+    /// Changes a task source; `kind` and `project_id` never change.
+    SourceUpdate = "source.update" (UpdateParams) -> Value;
+    /// Archives a source: it stops syncing; its tasks stay. The manual source stays.
+    SourceArchive = "source.archive" (IdParams) -> Value;
+    /// The open items a source's filters would import now (GitHub through `gh`), nothing saved.
+    SourcePreview = "source.preview" (SourcePreviewParams) -> SourcePreviewResult;
+    /// Sets which workflow a task type uses at one level, replacing that level's row.
+    WorkflowMappingSet = "workflow_mapping.set" (MappingSetParams) -> Value;
+    /// Removes a mapping; the level below applies again. Answers whether it existed.
+    WorkflowMappingRemove = "workflow_mapping.remove" (IdParams) -> bool;
+    /// Changes a workspace's `name`, `description` (read by intake), `color`,
+    /// `default_branch` or `remote_url`.
+    WorkspaceUpdate = "workspace.update" (UpdateParams) -> Value;
     /// The configuration as TOML (keybindings, themes, templates, policy).
     ConfigExport = "config.export" (()) -> String;
     /// Checks a TOML config file and applies it in one transaction.

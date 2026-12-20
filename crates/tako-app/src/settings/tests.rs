@@ -88,7 +88,7 @@ fn settings_round_trip_from_the_keys(cx: &mut TestAppContext) {
     );
 
     // Automation: + on Tasks running at once sends 3 globally, then 3 for Shop after g.
-    cx.simulate_keystrokes("2 j j j j +");
+    cx.simulate_keystrokes("2 j j j j j +");
     let SetupCall::SetSetting(p) = next_call(&mut asked) else {
         panic!("not setting.set");
     };
@@ -111,7 +111,7 @@ fn settings_round_trip_from_the_keys(cx: &mut TestAppContext) {
     );
 
     // Work modes: e opens the form; ⏎ sends work_mode.update with takod's columns.
-    cx.simulate_keystrokes("3 e");
+    cx.simulate_keystrokes("8 e");
     // The form opens inside the pane: the section stays, and its form pane is drawn.
     let in_pane = |view: &gpui::Entity<TakoApp>, cx: &mut gpui::VisualTestContext| {
         view.update(cx, |app, _| {
@@ -137,7 +137,7 @@ fn settings_round_trip_from_the_keys(cx: &mut TestAppContext) {
     view.update(cx, |app, _| assert!(app.settings_ui.form.is_none()));
 
     // Templates: the chosen body is sent for a preview; takod's answer shows.
-    cx.simulate_keystrokes("4");
+    cx.simulate_keystrokes("7");
     cx.run_until_parked();
     let mut previewed = None;
     while let Ok(r) = asked.try_recv() {
@@ -236,7 +236,7 @@ fn settings_part_two_round_trips(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     // Agent CLIs: e opens the form, ⏎ sends cli_adapter.update with empty fields cleared.
-    cx.simulate_keystrokes("5 e");
+    cx.simulate_keystrokes("9 e");
     view.update(cx, |app, _| assert!(app.settings_ui.form.is_some()));
     cx.simulate_keystrokes("enter");
     let SetupCall::UpdateAdapter(p) = one(&mut asked) else {
@@ -259,12 +259,12 @@ fn settings_part_two_round_trips(cx: &mut TestAppContext) {
     );
 
     // Sessions and terminal, then Watch and transcripts: plain setting rows.
-    cx.simulate_keystrokes("6 space");
+    cx.simulate_keystrokes("0 space");
     let SetupCall::SetSetting(p) = one(&mut asked) else {
         panic!("not setting.set");
     };
     assert_eq!((p.key.as_str(), p.value), ("resume.on_start", json!(false)));
-    cx.simulate_keystrokes("7 space");
+    cx.simulate_keystrokes("0 ] space");
     let SetupCall::SetSetting(p) = one(&mut asked) else {
         panic!("not setting.set");
     };
@@ -274,7 +274,7 @@ fn settings_part_two_round_trips(cx: &mut TestAppContext) {
     );
 
     // Keybindings: ⏎ records the next keys; Esc cancels; x turns a row off; p flips presets.
-    cx.simulate_keystrokes("8 enter escape");
+    cx.simulate_keystrokes("0 ] ] enter escape");
     view.update(cx, |app, _| assert!(app.settings_ui.recording.is_none()));
     assert!(calls(&mut asked).0.is_empty());
     cx.simulate_keystrokes("enter alt-9");
@@ -302,7 +302,7 @@ fn settings_part_two_round_trips(cx: &mut TestAppContext) {
     view.update(cx, |app, _| assert_eq!(app.settings_key_rows().len(), 1));
 
     // Themes: ⏎ uses the focused theme.
-    cx.simulate_keystrokes("9 enter");
+    cx.simulate_keystrokes("0 ] ] ] enter");
     let SetupCall::SetSetting(p) = one(&mut asked) else {
         panic!("not setting.set");
     };
@@ -310,7 +310,7 @@ fn settings_part_two_round_trips(cx: &mut TestAppContext) {
     assert!(p.value.is_string());
 
     // Data and daemon: asks takod's status, backs up, restores on the second press, exports.
-    cx.simulate_keystrokes("0");
+    cx.simulate_keystrokes("0 ] ] ] ]");
     cx.run_until_parked();
     assert_eq!(calls(&mut asked).1, 1, "daemon.status asked once");
     tx.unbounded_send(Update::Daemon(Ok(Box::new(
@@ -366,7 +366,7 @@ fn template_form_previews_as_you_type(cx: &mut TestAppContext) {
     tx.unbounded_send(Update::Setup(Box::new(setup()))).unwrap();
     cx.run_until_parked();
     view.update(cx, |app, cx| app.go(Destination::Settings, cx));
-    cx.simulate_keystrokes("4 e");
+    cx.simulate_keystrokes("7 e");
     cx.run_until_parked();
     cx.simulate_keystrokes("!");
     let mut bodies = Vec::new();
@@ -407,8 +407,100 @@ fn keys_match_takods_schema() {
                 assert_eq!(mine, *theirs, "{}", k.key);
             }
             (Kind::Bool, SettingType::Bool)
-            | (Kind::Theme | Kind::Font, SettingType::Choice(_)) => {}
+            | (Kind::Theme | Kind::Font, SettingType::Choice(_))
+            | (Kind::Text, SettingType::Text { .. })
+            | (Kind::Names, SettingType::List([])) => {}
             (kind, ty) => panic!("{}: {kind:?} vs {ty:?}", k.key),
         }
     }
+}
+
+/// Step 11.7's panes: a type is edited, a source and a mapping go only after the popup,
+/// and a Delivery text row is edited inline.
+#[gpui::test]
+fn the_flow_panes_edit_types_sources_and_delivery(cx: &mut TestAppContext) {
+    let (tx, rx) = unbounded();
+    let (control, mut asked) = Control::for_test();
+    let (view, cx) = cx.add_window_view(move |window, cx| {
+        let mut app = TakoApp::new(rx, None, window, cx);
+        app.control = Some(control);
+        app
+    });
+    tx.unbounded_send(Update::Connected {
+        daemon_version: "0.1.0".into(),
+        counts: tako_proto::setup::Counts::default(),
+    })
+    .unwrap();
+    tx.unbounded_send(Update::Projects(vec![ProjectInfo {
+        id: "p1".into(),
+        name: "Shop".into(),
+        ..ProjectInfo::default()
+    }]))
+    .unwrap();
+    let mut rows = setup();
+    rows.task_types = vec![
+        json!({"id": "ty1", "project_id": null, "code": "feature", "name": "Feature",
+               "icon": "sparkles", "color": "#3fcad8", "is_builtin": 1}),
+        json!({"id": "ty2", "project_id": null, "code": "spike", "name": "Spike",
+               "icon": "flask", "color": "#c892ff", "is_builtin": 0}),
+    ];
+    rows.workflows = vec![json!({"id": "w1", "name": "Standard", "current_version_id": "v1"})];
+    rows.sources = vec![
+        json!({"id": "s0", "project_id": "p1", "kind": "manual", "name": "Manual",
+               "config_json": "{}", "filters_json": "{}", "policies_json": "{}",
+               "initial_state": "inbox"}),
+        json!({"id": "s1", "project_id": "p1", "kind": "github", "name": "Issues",
+               "config_json": "{\"repo\":\"acme/shop\"}", "filters_json": "{}",
+               "policies_json": "{}", "initial_state": "inbox"}),
+    ];
+    tx.unbounded_send(Update::Setup(Box::new(rows))).unwrap();
+    cx.run_until_parked();
+    view.update(cx, |app, cx| {
+        app.shell.project = Some("p1".into());
+        app.go(Destination::Settings, cx);
+    });
+    cx.run_until_parked();
+
+    // Task types: a built-in can't be archived; e then ⏎ saves; x on a custom one asks first.
+    cx.simulate_keystrokes("3 x");
+    view.update(cx, |app, _| assert!(app.confirm.is_none()));
+    cx.simulate_keystrokes("e enter");
+    let SetupCall::UpdateType(p) = next_call(&mut asked) else {
+        panic!("not task_type.update");
+    };
+    assert_eq!(p.id, "ty1");
+    tx.unbounded_send(Update::SetupDone(Ok("saved".into())))
+        .unwrap();
+    cx.run_until_parked();
+    cx.simulate_keystrokes("j x");
+    view.update(cx, |app, _| assert!(app.confirm.is_some()));
+    assert!(asked.try_recv().is_err(), "nothing sent before the popup");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        next_call(&mut asked),
+        SetupCall::ArchiveType(tako_proto::setup::IdParams { id: "ty2".into() })
+    );
+
+    // Sources: the manual source stays; the GitHub one is archived after the popup.
+    cx.simulate_keystrokes("5 x");
+    view.update(cx, |app, _| assert!(app.confirm.is_none()));
+    cx.simulate_keystrokes("j x enter");
+    assert_eq!(
+        next_call(&mut asked),
+        SetupCall::ArchiveSource(tako_proto::setup::IdParams { id: "s1".into() })
+    );
+    cx.simulate_keystrokes("p");
+    let req = asked.try_recv().unwrap();
+    assert!(matches!(req, Request::SourcePreview(p) if p.config["repo"] == "acme/shop"));
+
+    // Delivery: the health check row opens inline and saves for the project after g.
+    cx.simulate_keystrokes("6 g j enter");
+    cx.simulate_keystrokes("m a k e enter");
+    let SetupCall::SetSetting(p) = next_call(&mut asked) else {
+        panic!("not setting.set");
+    };
+    assert_eq!(
+        (p.key.as_str(), p.scope.as_str(), p.value),
+        ("delivery.health_command", "project", json!("make"))
+    );
 }

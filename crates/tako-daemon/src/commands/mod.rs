@@ -10,6 +10,7 @@ mod board;
 mod dashboard;
 mod data;
 mod detail;
+mod flow;
 mod inbox;
 mod keybinding;
 mod project;
@@ -69,6 +70,12 @@ pub(crate) fn dispatch(
             let restored = parse::<m::DataRestore>(params.unwrap_or(Value::Null))
                 .and_then(|p| data::restore(shared, &p));
             return Some(answer(restored));
+        }
+        // GitHub is asked through gh before any lock is taken.
+        m::SourcePreview::NAME => {
+            let found = parse::<m::SourcePreview>(params.unwrap_or(Value::Null))
+                .and_then(|p| flow::preview(&crate::orchestrator::sources::GhCli, &p));
+            return Some(answer(found));
         }
         _ => {}
     }
@@ -176,6 +183,25 @@ pub(crate) fn dispatch(
         m::KeybindingPreset::NAME => {
             run(|c, p| keybinding::preset(c, &parse::<m::KeybindingPreset>(p)?))
         }
+        m::TaskTypeCreate::NAME => run(|c, p| flow::type_create(c, parse::<m::TaskTypeCreate>(p)?)),
+        m::TaskTypeUpdate::NAME => run(|c, p| flow::type_update(c, parse::<m::TaskTypeUpdate>(p)?)),
+        m::TaskTypeArchive::NAME => {
+            run(|c, p| flow::type_archive(c, &parse::<m::TaskTypeArchive>(p)?))
+        }
+        m::SourceCreate::NAME => run(|c, p| flow::source_create(c, parse::<m::SourceCreate>(p)?)),
+        m::SourceUpdate::NAME => run(|c, p| flow::source_update(c, parse::<m::SourceUpdate>(p)?)),
+        m::SourceArchive::NAME => {
+            run(|c, p| flow::source_archive(c, &parse::<m::SourceArchive>(p)?))
+        }
+        m::WorkflowMappingSet::NAME => {
+            run(|c, p| flow::mapping_set(c, &parse::<m::WorkflowMappingSet>(p)?))
+        }
+        m::WorkflowMappingRemove::NAME => {
+            run(|c, p| flow::mapping_remove(c, &parse::<m::WorkflowMappingRemove>(p)?))
+        }
+        m::WorkspaceUpdate::NAME => {
+            run(|c, p| flow::workspace_update(c, parse::<m::WorkspaceUpdate>(p)?))
+        }
         m::ConfigExport::NAME => run(|c, _| Ok((json!(tako_config::toml_io::export(c)?), vec![]))),
         m::ConfigImport::NAME => run(|c, p| config_import(c, parse::<m::ConfigImport>(p)?)),
         _ => Err(anyhow!("no setup method {method}")),
@@ -229,10 +255,21 @@ fn config_import(c: &Connection, p: m::ConfigImportParams) -> Result<(Value, Vec
 /// Every row of a setup table as JSON.
 fn list(conn: &Connection, table: &str) -> Result<Value> {
     use tako_db::repo::{
-        agent::Agent, cli_adapter::CliAdapter, keybinding::Keybinding, project::Project,
-        project_role_default::ProjectRoleDefault, prompt_template::PromptTemplate,
-        session::AgentSession, setting::Setting, task::Task, task_type::TaskType, theme::Theme,
-        work_mode::WorkMode, workflow::WorkflowDefinition, workspace::Workspace,
+        agent::Agent,
+        cli_adapter::CliAdapter,
+        keybinding::Keybinding,
+        project::Project,
+        project_role_default::ProjectRoleDefault,
+        prompt_template::PromptTemplate,
+        session::AgentSession,
+        setting::Setting,
+        task::Task,
+        task_source::TaskSource,
+        task_type::TaskType,
+        theme::Theme,
+        work_mode::WorkMode,
+        workflow::{WorkflowDefinition, WorkflowMapping},
+        workspace::Workspace,
     };
     fn all<T: Row>(conn: &Connection) -> Result<Value> {
         Ok(Value::Array(
@@ -252,6 +289,8 @@ fn list(conn: &Connection, table: &str) -> Result<Value> {
         "keybinding" => all::<Keybinding>(conn),
         "task_type" => all::<TaskType>(conn),
         "workflow_definition" => all::<WorkflowDefinition>(conn),
+        "task_source" => all::<TaskSource>(conn),
+        "workflow_mapping" => all::<WorkflowMapping>(conn),
         // Read by the app's command palette until the task and session screens get their own
         // queries (phase 7).
         "task" => all::<Task>(conn),

@@ -19,6 +19,14 @@
 "verify.command" = "make test"
 "delivery.health_command" = ""
 "delivery.release_tag" = ""
+"delivery.deploy_command" = ""
+"delivery.deploy_env" = ""
+"delivery.merge_strategy" = "merge"
+"delivery.target_branch" = ""
+"delivery.ci_checks" = []
+"workspace.branch_pattern" = "tako/{key}"
+"workspace.agents_available" = []
+"workspace.agents_preferred" = []
 "task.definition_of_done" = "- [ ] Tests added and passing\n- [ ] Reviewed by a reviewer agent\n- [ ] Docs updated"
 "task.default_work_mode" = "standard"
 "task.default_priority" = 2

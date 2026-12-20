@@ -433,6 +433,10 @@ impl TakoApp {
                         app.dry_run_result(result, cx);
                         return;
                     }
+                    if let Update::SourcePreview(result) = update {
+                        app.sources_preview_result(result, cx);
+                        return;
+                    }
                     if let Update::Intake { id, result } = update {
                         app.inbox_result(&id, result, cx);
                         return;

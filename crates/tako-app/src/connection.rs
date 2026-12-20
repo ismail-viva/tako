@@ -110,6 +110,8 @@ pub(crate) enum Request {
     Preview(String),
     /// Settings' `daemon.status`; answered with [`Update::Daemon`].
     Daemon,
+    /// Settings' `source.preview`; answered with [`Update::SourcePreview`].
+    SourcePreview(tako_proto::setup::SourcePreviewParams),
 }
 
 /// A Projects screen change, as takod's setup methods take it.
@@ -171,6 +173,26 @@ pub(crate) enum SetupCall {
     Export(String),
     /// `daemon.stop`; with [`Control::restart`] the thread starts takod again.
     StopDaemon,
+    /// `task_type.create`.
+    CreateType(CreateParams),
+    /// `task_type.update`.
+    UpdateType(UpdateParams),
+    /// `task_type.archive`.
+    ArchiveType(IdParams),
+    /// `source.create`.
+    CreateSource(CreateParams),
+    /// `source.update`.
+    UpdateSource(UpdateParams),
+    /// `source.archive`.
+    ArchiveSource(IdParams),
+    /// `workflow_mapping.set`.
+    SetMapping(tako_proto::setup::MappingSetParams),
+    /// `workflow_mapping.remove`.
+    RemoveMapping(IdParams),
+    /// `workspace.update`.
+    UpdateWorkspace(UpdateParams),
+    /// Several calls in order, as one save; stops at the first refusal.
+    Batch(Vec<SetupCall>),
 }
 
 /// Watch mode's query, kept across reconnects.
@@ -667,6 +689,12 @@ async fn answer(client: &mut Client, request: Request, tx: &UnboundedSender<Upda
         }
         Request::Term(request) => Update::Term(term(client, request).await),
         Request::Setup(call) => Update::SetupDone(setup_call(client, call).await),
+        Request::SourcePreview(p) => Update::SourcePreview(
+            client
+                .call::<tako_proto::setup::SourcePreview>(&p)
+                .await
+                .map_err(|e| e.to_string()),
+        ),
         Request::Daemon => Update::Daemon(
             client
                 .call::<DaemonStatus>(&())
@@ -693,6 +721,18 @@ async fn answer(client: &mut Client, request: Request, tx: &UnboundedSender<Upda
 
 /// Makes a Projects screen change; answers what changed, as one line for a toast.
 async fn setup_call(client: &mut Client, call: SetupCall) -> Result<String, String> {
+    let SetupCall::Batch(calls) = call else {
+        return one_call(client, call).await;
+    };
+    let mut last = String::new();
+    for c in calls {
+        last = one_call(client, c).await?;
+    }
+    Ok(last)
+}
+
+async fn one_call(client: &mut Client, call: SetupCall) -> Result<String, String> {
+    use tako_proto::setup as m;
     let text = |row: &Value, k: &str| {
         row.get(k)
             .and_then(Value::as_str)
@@ -830,6 +870,43 @@ async fn setup_call(client: &mut Client, call: SetupCall) -> Result<String, Stri
             .call::<DaemonStop>(&())
             .await
             .map(|_| "Restarting takod…".to_owned()),
+        SetupCall::CreateType(p) => client
+            .call::<m::TaskTypeCreate>(&p)
+            .await
+            .map(|r| format!("{} task type added", text(&r, "name"))),
+        SetupCall::UpdateType(p) => client
+            .call::<m::TaskTypeUpdate>(&p)
+            .await
+            .map(|r| format!("{} saved", text(&r, "name"))),
+        SetupCall::ArchiveType(p) => client
+            .call::<m::TaskTypeArchive>(&p)
+            .await
+            .map(|r| format!("{} archived", text(&r, "name"))),
+        SetupCall::CreateSource(p) => client
+            .call::<m::SourceCreate>(&p)
+            .await
+            .map(|r| format!("{} source added · it syncs shortly", text(&r, "name"))),
+        SetupCall::UpdateSource(p) => client
+            .call::<m::SourceUpdate>(&p)
+            .await
+            .map(|r| format!("{} saved", text(&r, "name"))),
+        SetupCall::ArchiveSource(p) => client
+            .call::<m::SourceArchive>(&p)
+            .await
+            .map(|r| format!("{} archived · its tasks stay", text(&r, "name"))),
+        SetupCall::SetMapping(p) => client
+            .call::<m::WorkflowMappingSet>(&p)
+            .await
+            .map(|_| "Workflow set".to_owned()),
+        SetupCall::RemoveMapping(p) => client
+            .call::<m::WorkflowMappingRemove>(&p)
+            .await
+            .map(|_| "Back to the inherited workflow".to_owned()),
+        SetupCall::UpdateWorkspace(p) => client
+            .call::<m::WorkspaceUpdate>(&p)
+            .await
+            .map(|r| format!("{} saved", text(&r, "name"))),
+        SetupCall::Batch(_) => return Err("a batch can't hold another batch".to_owned()),
     };
     out.map_err(|e| e.to_string())
 }
@@ -1076,6 +1153,14 @@ async fn read_projects(client: &mut Client) -> Result<(Vec<ProjectInfo>, Setup),
             .unwrap_or_default(),
         workflows: client
             .call::<SetupList>(&list("workflow_definition"))
+            .await
+            .unwrap_or_default(),
+        sources: client
+            .call::<SetupList>(&list("task_source"))
+            .await
+            .unwrap_or_default(),
+        mappings: client
+            .call::<SetupList>(&list("workflow_mapping"))
             .await
             .unwrap_or_default(),
         projects,

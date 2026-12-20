@@ -21,6 +21,7 @@ use crate::components::look::ws_color;
 use crate::components::segmented::Segmented;
 use crate::components::tooltip::Tooltip;
 use crate::components::wash;
+use crate::connection::SetupCall;
 use crate::shell::actions::key;
 use crate::theme::Theme;
 
@@ -213,7 +214,7 @@ impl TakoApp {
                         path::FOLDER_OPEN,
                         "Workspaces",
                         "one git checkout each",
-                        &[("[ ]", "pick"), ("v", "verify"), ("w", "add")],
+                        &[("[ ]", "pick"), ("v", "edit"), ("w", "add")],
                     ))
                     .child(self.workspace_grid(t, d))
                     .child(section_title(
@@ -693,28 +694,91 @@ impl TakoApp {
             .child(ws_row(t, "Path", fixed(&w.path, "", true, None, "path")))
             .child(ws_row(
                 t,
-                "Branch",
-                fixed(&w.branch, "", true, Some(120.0), "branch"),
+                "Name",
+                self.ws_field(t, w, i, Field::WorkspaceName, &w.name, true),
             ))
-            .child(ws_row(t, "Verify", self.verify_field(t, w, i, picked)))
             .child(ws_row(
                 t,
                 "About",
-                fixed(
-                    &w.about,
-                    "The planner reads this to pick workspaces",
-                    false,
-                    None,
-                    "about",
-                ),
+                self.ws_field(t, w, i, Field::About, &w.about, true),
+            ))
+            .child(ws_row(
+                t,
+                "Branch",
+                self.ws_field(t, w, i, Field::Branch, &w.branch, true),
+            ))
+            .child(ws_row(
+                t,
+                "Verify",
+                self.ws_field(t, w, i, Field::Verify, &w.verify, w.verify_own),
             ))
             .child(ws_row(t, "Worktrees", self.worktree_seg(t, w, i)))
-            .child(ws_row(t, "Colour", self.colour_swatches(t, w, i)));
+            .child(ws_row(t, "Colour", self.colour_swatches(t, w, i)))
+            .child(ws_group(t, "Branches and merge"));
+        let mut grid = grid;
+        for (field, value, own) in &w.extra {
+            if *field == Field::Available {
+                grid = grid.child(ws_group(t, "Agents"));
+            }
+            if *field == Field::Health {
+                grid = grid.child(ws_group(t, "After merge"));
+            }
+            grid = grid.child(ws_row(
+                t,
+                field.label(),
+                self.ws_field(t, w, i, *field, value, *own),
+            ));
+        }
+        let open_types = self.projects_click(|app, cx| {
+            app.settings_ui.section = crate::settings::model::TYPES;
+            app.go(crate::shell::nav::Destination::Settings, cx);
+        });
+        let flows = if w.workflows.is_empty() {
+            "Each type inherits".to_owned()
+        } else {
+            w.workflows
+                .iter()
+                .map(|(ty, wf)| format!("{ty} → {wf}"))
+                .collect::<Vec<_>>()
+                .join(" · ")
+        };
+        let grid = grid.child(ws_group(t, "Workflows")).child(ws_row(
+            t,
+            "Per type",
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .w_full()
+                .min_w_0()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(hsla(if w.workflows.is_empty() {
+                            t.c.fg3
+                        } else {
+                            t.c.fg
+                        }))
+                        .child(flows),
+                )
+                .child(
+                    Button::new(
+                        t,
+                        SharedString::from(format!("ws-flows-{i}")),
+                        "Set in Task types",
+                    )
+                    .kind(ButtonKind::Secondary)
+                    .on_click(move |e, w, cx| open_types(e, w, cx)),
+                ),
+        ));
         let editing = self
             .projects_ui
             .form
             .as_ref()
-            .filter(|f| matches!(&f.kind, FormKind::Verify { id, .. } if *id == w.id));
+            .filter(|f| matches!(&f.kind, FormKind::Workspace { id, .. } if *id == w.id));
         div()
             .id(("ws-card", i))
             .relative()
@@ -832,23 +896,35 @@ impl TakoApp {
     }
 
     /// The verify command: a click (or v) edits it in place.
-    fn verify_field(&self, t: &Arc<Theme>, w: &WorkspaceCard, i: usize, picked: bool) -> Div {
+    /// One editable row of the workspace sheet: the shown value, or the sheet's input while
+    /// its form is open. A click opens the form on this field.
+    fn ws_field(
+        &self,
+        t: &Arc<Theme>,
+        w: &WorkspaceCard,
+        i: usize,
+        field: Field,
+        shown: &str,
+        own: bool,
+    ) -> Div {
         let c = &t.c;
         let form = self
             .projects_ui
             .form
             .as_ref()
-            .filter(|f| matches!(&f.kind, FormKind::Verify { id, .. } if *id == w.id));
-        let text = form.map_or(w.verify.as_str(), |f| f.get(Field::Verify));
+            .filter(|f| matches!(&f.kind, FormKind::Workspace { id, .. } if *id == w.id));
+        let text = form.map_or(shown, |f| f.get(field));
+        let focused = form.is_some_and(|f| f.focused() == field);
         let card = w.clone();
         let edit = self.projects_click(move |app, cx| {
             app.projects_ui.workspace = i;
             let open =
-                app.projects_ui.form.as_ref().is_some_and(
-                    |f| matches!(&f.kind, FormKind::Verify { id, .. } if *id == card.id),
+                app.projects_ui.form.as_mut().filter(
+                    |f| matches!(&f.kind, FormKind::Workspace { id, .. } if *id == card.id),
                 );
-            if !open {
-                app.projects_open(Form::verify(&card), cx);
+            match open {
+                Some(f) => f.focus_on(field),
+                None => app.projects_open(Form::workspace(&card, field), cx),
             }
         });
         div()
@@ -860,35 +936,26 @@ impl TakoApp {
             .min_w_0()
             .child(
                 div()
-                    .id(("ws-verify", i))
+                    .id(SharedString::from(format!("ws-{}-{i}", field.label())))
                     .flex_1()
                     .min_w_0()
                     .cursor_text()
                     .on_click(edit)
                     .child(
-                        input(
-                            t,
-                            text,
-                            "Command that must pass before merge",
-                            form.is_some(),
-                            true,
-                        )
-                        .font(t.fonts.mono.clone())
-                        .when(form.is_none() && !w.verify_own, |d| {
-                            d.text_color(hsla(c.fg3))
-                        }),
+                        input(t, text, field.placeholder(), focused, true)
+                            .when(field.mono(), |d| d.font(t.fonts.mono.clone()))
+                            .when(form.is_none() && !own, |d| d.text_color(hsla(c.fg3))),
                     ),
             )
-            .when(form.is_none() && !w.verify_own, |d| {
+            .when(form.is_none() && !own && !shown.is_empty(), |d| {
                 d.child(
                     div()
                         .flex_none()
                         .text_size(px(11.0))
                         .text_color(hsla(c.fg3))
-                        .child("default"),
+                        .child("inherited"),
                 )
             })
-            .when(picked && form.is_none(), |d| d.child(Kbd::new(t, "v")))
     }
 
     /// own, shared, shared_aware.
@@ -921,9 +988,18 @@ impl TakoApp {
         for (j, hex) in model::WS_COLOURS.iter().enumerate() {
             let on = w.color.eq_ignore_ascii_case(hex);
             let shown = ws_color(t, hex);
-            let name = w.name.clone();
+            let id = w.id.clone();
             let set = self.projects_click(move |app, cx| {
-                app.projects_workspace_change(&name, "colour", cx);
+                app.projects_send(
+                    SetupCall::UpdateWorkspace(tako_proto::setup::UpdateParams {
+                        id: id.clone(),
+                        fields: serde_json::Map::from_iter([(
+                            "color".to_owned(),
+                            serde_json::json!(hex),
+                        )]),
+                    }),
+                    cx,
+                );
             });
             row = row.child(
                 div()
@@ -1216,6 +1292,19 @@ fn small_label(t: &Arc<Theme>, text: &'static str, keys: &'static str) -> Div {
 }
 
 /// A workspace card's row: a 74 px caption, then the control.
+/// A small heading between groups of workspace rows.
+fn ws_group(t: &Theme, title: &'static str) -> Div {
+    div()
+        .mt(px(6.0))
+        .pt(px(8.0))
+        .border_t_1()
+        .border_color(hsla(t.c.line))
+        .text_size(px(11.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(hsla(t.c.fg3))
+        .child(title.to_uppercase())
+}
+
 fn ws_row(t: &Theme, label: &'static str, control: impl IntoElement) -> Div {
     div()
         .flex()
@@ -1224,7 +1313,7 @@ fn ws_row(t: &Theme, label: &'static str, control: impl IntoElement) -> Div {
         .gap(px(10.0))
         .child(
             div()
-                .w(px(74.0))
+                .w(px(96.0))
                 .flex_none()
                 .text_color(hsla(t.c.fg2))
                 .child(label),

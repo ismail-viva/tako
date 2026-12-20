@@ -413,9 +413,11 @@ pub(crate) struct Outcome {
 }
 
 pub(crate) fn targets(c: &Connection, task: &Record<Task>) -> Result<Vec<Target>> {
-    let rows: Vec<(String, String, String, String, String, String)> = {
+    type Row = (String, String, String, String, String, String, bool);
+    let rows: Vec<Row> = {
         let mut stmt = c.prepare(
-            "SELECT tw.id, w.id, w.path, w.short_code, tw.branch, w.default_branch
+            "SELECT tw.id, w.id, w.path, w.short_code, tw.branch,
+                    ifnull(tw.target_branch, w.default_branch), tw.target_branch IS NOT NULL
              FROM task_workspace tw JOIN workspace w ON w.id = tw.workspace_id
              WHERE tw.task_id = ?1 AND tw.status <> 'abandoned' ORDER BY tw.rowid",
         )?;
@@ -427,12 +429,13 @@ pub(crate) fn targets(c: &Connection, task: &Record<Task>) -> Result<Vec<Target>
                 r.get(3)?,
                 r.get(4)?,
                 r.get(5)?,
+                r.get(6)?,
             ))
         })?
         .collect::<rusqlite::Result<_>>()?
     };
     rows.into_iter()
-        .map(|(tw, ws, path, short, branch, into)| {
+        .map(|(tw, ws, path, short, branch, mut into, task_set)| {
             let ws: WorkspaceId = ws.parse()?;
             let ctx = Context {
                 project: Some(task.data.project_id),
@@ -444,6 +447,13 @@ pub(crate) fn targets(c: &Connection, task: &Record<Task>) -> Result<Vec<Target>
                 .as_str()
                 .unwrap_or_default()
                 .to_owned();
+            // The task's own target wins, then `delivery.target_branch` (step 11.7).
+            if !task_set {
+                let set = lookup::get(c, "delivery.target_branch", ctx)?.value;
+                if let Some(b) = set.as_str().map(str::trim).filter(|b| !b.is_empty()) {
+                    b.clone_into(&mut into);
+                }
+            }
             let own = {
                 let mut stmt = c.prepare(
                     "SELECT s.branch FROM agent_session s
@@ -757,6 +767,18 @@ pub(crate) fn run_logged(
     log: &Path,
     limit: Duration,
 ) -> Result<bool> {
+    run_logged_env(program, args, dir, log, limit, &[])
+}
+
+/// [`run_logged`] with extra environment variables, set after Tako's own are removed.
+pub(crate) fn run_logged_env(
+    program: &str,
+    args: &[String],
+    dir: &Path,
+    log: &Path,
+    limit: Duration,
+    env: &[(&str, &str)],
+) -> Result<bool> {
     if let Some(parent) = log.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -780,6 +802,9 @@ pub(crate) fn run_logged(
         if var.to_string_lossy().starts_with("TAKO_") {
             cmd.env_remove(var);
         }
+    }
+    for (var, value) in env {
+        cmd.env(var, value);
     }
     let mut child = cmd
         .spawn()

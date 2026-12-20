@@ -419,7 +419,7 @@ pub(crate) struct DeliveryRow {
     pub(crate) merge: String,
     /// Merge commit or error.
     pub(crate) merge_note: String,
-    /// Deploy: not set up until the Delivery settings pane (11.7).
+    /// Deploy step status, or `off` when the workspace has no deploy command.
     pub(crate) deploy: String,
     /// Release step status.
     pub(crate) release: String,
@@ -460,6 +460,10 @@ fn note_of(s: &DetailDeliveryStep) -> String {
     if let Some(n) = v.get("note").and_then(Value::as_str) {
         return n.to_owned();
     }
+    if let Some(lines) = v.get("lines").and_then(Value::as_array) {
+        let lines: Vec<&str> = lines.iter().filter_map(Value::as_str).collect();
+        return lines.join("; ");
+    }
     String::new()
 }
 
@@ -476,7 +480,7 @@ pub(crate) fn delivery(d: &Detail) -> Delivery {
                     checks: "not_started".into(),
                     merge: "not_started".into(),
                     merge_note: String::new(),
-                    deploy: "not set up".into(),
+                    deploy: "not_started".into(),
                     release: "not_started".into(),
                     cleanup: "not_started".into(),
                 })
@@ -496,10 +500,12 @@ pub(crate) fn delivery(d: &Detail) -> Delivery {
         .filter(|s| s.step == "merge")
         .filter_map(|s| {
             let code = s.workspace.clone()?;
-            let health = serde_json::from_str::<Value>(&s.detail_json)
-                .ok()
-                .and_then(|v| v.get("health").and_then(Value::as_str).map(str::to_owned))
-                .unwrap_or_default();
+            let detail = serde_json::from_str::<Value>(&s.detail_json).unwrap_or(Value::Null);
+            let health = detail
+                .get("health")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
             let branch = d
                 .workspaces
                 .iter()
@@ -517,7 +523,7 @@ pub(crate) fn delivery(d: &Detail) -> Delivery {
                 },
                 merge: s.status.clone(),
                 merge_note: note_of(s),
-                deploy: "not set up".into(),
+                deploy: task_step("deploy"),
                 release: task_step("release"),
                 cleanup: task_step("cleanup"),
                 workspace: code,

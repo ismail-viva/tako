@@ -3,7 +3,7 @@
 
 use rusqlite::Connection;
 use serde_json::Value;
-use tako_core::ids::{AgentId, ProjectId, WorkspaceId};
+use tako_core::ids::{AgentId, ProjectId, TaskId, TaskSourceId, WorkspaceId};
 use tako_core::status::SettingScope;
 use tako_db::repo::{self, setting::Setting};
 
@@ -18,6 +18,10 @@ pub struct Context {
     pub workspace: Option<WorkspaceId>,
     /// The agent.
     pub agent: Option<AgentId>,
+    /// The task's source.
+    pub source: Option<TaskSourceId>,
+    /// The task.
+    pub task: Option<TaskId>,
 }
 
 /// A resolved value and where it came from.
@@ -29,8 +33,10 @@ pub struct Resolved {
     pub from: Option<SettingScope>,
 }
 
-/// Lookup order, most specific first.
-pub const ORDER: [SettingScope; 4] = [
+/// Lookup order, most specific first: the task's own row, its source's, then the agent's.
+pub const ORDER: [SettingScope; 6] = [
+    SettingScope::Task,
+    SettingScope::Source,
     SettingScope::Agent,
     SettingScope::Workspace,
     SettingScope::Project,
@@ -97,6 +103,7 @@ pub fn scope_id(scope: SettingScope, ctx: Context) -> Option<String> {
         SettingScope::Project => ctx.project.map(|id| id.to_string()),
         SettingScope::Workspace => ctx.workspace.map(|id| id.to_string()),
         SettingScope::Agent => ctx.agent.map(|id| id.to_string()),
-        SettingScope::Source | SettingScope::Task => None,
+        SettingScope::Source => ctx.source.map(|id| id.to_string()),
+        SettingScope::Task => ctx.task.map(|id| id.to_string()),
     }
 }

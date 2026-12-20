@@ -52,6 +52,19 @@ pub(crate) struct Item {
     pub(crate) open: bool,
 }
 
+/// Whether `item` passes a source's filters: every label named, and pull requests only when
+/// `include_prs`.
+pub(crate) fn passes(filters: &Value, item: &Item) -> bool {
+    let prs = filters["include_prs"].as_bool().unwrap_or(false);
+    (!item.is_pr || prs)
+        && filters["labels"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .all(|l| item.labels.iter().any(|x| x == l))
+}
+
 /// What Tako needs from GitHub.
 pub(crate) trait GitHub {
     /// Issues of `repo` updated at or after `since` (all when none), any state.
@@ -94,7 +107,7 @@ pub(crate) fn parse_issues(json: &str) -> Result<Vec<Item>> {
 /// GitHub through the `gh` CLI.
 pub(crate) struct GhCli;
 
-fn valid_repo(repo: &str) -> Result<()> {
+pub(crate) fn valid_repo(repo: &str) -> Result<()> {
     let ok = repo.split_once('/').is_some_and(|(o, n)| {
         let part = |s: &str| {
             !s.is_empty()
@@ -258,13 +271,6 @@ pub(crate) fn import(
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
     )?;
     let filters: Value = serde_json::from_str(&filters)?;
-    let labels: Vec<&str> = filters["labels"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect();
-    let prs = filters["include_prs"].as_bool().unwrap_or(false);
     let (mut created, mut updated, mut changes) = (0, 0, Vec::new());
     let mut cursor: Option<&str> = None;
     for item in items {
@@ -306,10 +312,7 @@ pub(crate) fn import(
             }
             continue;
         }
-        if !item.open
-            || (item.is_pr && !prs)
-            || !labels.iter().all(|l| item.labels.iter().any(|x| x == l))
-        {
+        if !item.open || !passes(&filters, item) {
             continue;
         }
         let (row, more) = super::intake::create(

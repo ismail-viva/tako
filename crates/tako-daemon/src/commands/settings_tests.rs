@@ -188,3 +188,297 @@ fn a_backup_restores() {
     let refused = call(&s, "data.restore", json!({"path": outside}));
     assert!(refused.unwrap_err().contains("only a .db file"));
 }
+
+/// One issue for [`Fixed`].
+fn issue(n: &str, labels: &[&str], is_pr: bool, open: bool) -> crate::orchestrator::sources::Item {
+    crate::orchestrator::sources::Item {
+        external_id: n.into(),
+        title: format!("Issue {n}"),
+        body: String::new(),
+        url: String::new(),
+        labels: labels.iter().map(|l| (*l).to_owned()).collect(),
+        updated_at: format!("2026-12-0{n}T00:00:00Z"),
+        is_pr,
+        open,
+    }
+}
+
+struct Fixed(Vec<crate::orchestrator::sources::Item>);
+
+impl crate::orchestrator::sources::GitHub for Fixed {
+    fn issues(
+        &self,
+        _repo: &str,
+        _since: Option<&str>,
+    ) -> anyhow::Result<Vec<crate::orchestrator::sources::Item>> {
+        Ok(self.0.clone())
+    }
+    fn close(&self, _repo: &str, _number: &str, _comment: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn flow_setup_types_sources_mappings_and_workspaces() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = shared(dir.path());
+    let project = call(
+        &s,
+        "project.create",
+        json!({"fields": {"name": "Shop", "key_prefix": "SHOP"}}),
+    )
+    .unwrap();
+    let pid = project["id"].as_str().unwrap();
+
+    // Task types: a custom one is made, edited and archived; built-ins only edited.
+    assert!(
+        call(
+            &s,
+            "task_type.create",
+            json!({"fields": {"code": "Bad Code", "name": "X", "icon": "x", "color": "#112233"}})
+        )
+        .is_err()
+    );
+    let ty = call(
+        &s,
+        "task_type.create",
+        json!({"fields": {"project_id": pid, "code": "spike", "name": "Spike",
+                          "icon": "flask", "color": "#3fcad8"}}),
+    )
+    .unwrap();
+    let tid = ty["id"].as_str().unwrap();
+    let ty = call(
+        &s,
+        "task_type.update",
+        json!({"id": tid, "fields": {"description": "A short look", "color": "#c892ff"}}),
+    )
+    .unwrap();
+    assert_eq!(ty["color"], "#c892ff");
+    assert!(
+        call(
+            &s,
+            "task_type.update",
+            json!({"id": tid, "fields": {"code": "other"}})
+        )
+        .is_err()
+    );
+    let builtin = rows(&s, "task_type")
+        .into_iter()
+        .find(|r| r["is_builtin"] == 1)
+        .unwrap();
+    let err = call(&s, "task_type.archive", json!({"id": builtin["id"]})).unwrap_err();
+    assert!(err.contains("built in"), "{err}");
+    let archived = call(&s, "task_type.archive", json!({"id": tid})).unwrap();
+    assert!(archived["archived_at"].is_i64());
+
+    // Sources: GitHub needs an owner/name repo; the manual one can't go.
+    let manual = rows(&s, "task_source")
+        .into_iter()
+        .find(|r| r["project_id"] == pid && r["kind"] == "manual")
+        .unwrap();
+    assert!(call(&s, "source.archive", json!({"id": manual["id"]})).is_err());
+    assert!(
+        call(
+            &s,
+            "source.create",
+            json!({"fields": {"project_id": pid, "kind": "github", "name": "Issues",
+                              "config_json": {"repo": "not a repo"}}})
+        )
+        .is_err()
+    );
+    let src = call(
+        &s,
+        "source.create",
+        json!({"fields": {"project_id": pid, "kind": "github", "name": "Issues",
+                          "config_json": {"repo": "acme/shop"},
+                          "filters_json": {"labels": ["tako"]},
+                          "policies_json": {"sync_minutes": 10, "auto_approve": true}}}),
+    )
+    .unwrap();
+    let sid = src["id"].as_str().unwrap();
+    assert!(
+        call(
+            &s,
+            "source.update",
+            json!({"id": sid, "fields": {"initial_state": "in_progress"}})
+        )
+        .is_err()
+    );
+    assert!(
+        call(
+            &s,
+            "source.update",
+            json!({"id": sid, "fields": {"policies_json": {"sync_minutes": 0}}})
+        )
+        .is_err()
+    );
+    let src = call(
+        &s,
+        "source.update",
+        json!({"id": sid, "fields": {"initial_state": "backlog", "default_priority": 1}}),
+    )
+    .unwrap();
+    assert_eq!(src["initial_state"], "backlog");
+
+    // A source setting: a flow key may be set per source, others not.
+    call(
+        &s,
+        "setting.set",
+        json!({"scope": "source", "scope_id": sid, "key": "delivery.health_command",
+               "value": "make smoke"}),
+    )
+    .unwrap();
+    assert!(
+        call(
+            &s,
+            "setting.set",
+            json!({"scope": "source", "scope_id": sid, "key": "verify.command", "value": "x"})
+        )
+        .is_err()
+    );
+    let got = call(
+        &s,
+        "setting.get",
+        json!({"key": "delivery.health_command", "project_id": pid, "source_id": sid}),
+    )
+    .unwrap();
+    assert_eq!(got["value"], "make smoke");
+    assert_eq!(got["from"], "source");
+
+    // Mappings: one row per level, scope and type; setting again replaces it.
+    let feature = rows(&s, "task_type")
+        .into_iter()
+        .find(|r| r["code"] == "feature" && r["project_id"].is_null())
+        .unwrap();
+    let flows = rows(&s, "workflow_definition");
+    let set = |level: &str, scope: &str, wf: &Value| {
+        call(
+            &s,
+            "workflow_mapping.set",
+            json!({"level": level, "scope_id": scope,
+                   "task_type_id": feature["id"], "workflow_definition_id": wf["id"]}),
+        )
+    };
+    let m1 = set("project", pid, &flows[0]).unwrap();
+    let m2 = set("project", pid, &flows[1]).unwrap();
+    assert_eq!(m1["id"], m2["id"]);
+    assert_eq!(m2["workflow_definition_id"], flows[1]["id"]);
+    assert!(set("source", sid, &flows[0]).is_ok());
+    assert!(set("workspace", "nope", &flows[0]).is_err());
+    assert_eq!(rows(&s, "workflow_mapping").len(), 2);
+    assert_eq!(
+        call(&s, "workflow_mapping.remove", json!({"id": m1["id"]})).unwrap(),
+        json!(true)
+    );
+    assert_eq!(
+        call(&s, "workflow_mapping.remove", json!({"id": m1["id"]})).unwrap(),
+        json!(false)
+    );
+
+    // Archiving the source keeps its row.
+    let gone = call(&s, "source.archive", json!({"id": sid})).unwrap();
+    assert!(gone["archived_at"].is_i64());
+}
+
+#[test]
+fn workspace_update_changes_only_its_editable_fields() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = shared(dir.path());
+    let project = call(
+        &s,
+        "project.create",
+        json!({"fields": {"name": "Shop", "key_prefix": "SHOP"}}),
+    )
+    .unwrap();
+    let repo = dir.path().join("be");
+    std::fs::create_dir(&repo).unwrap();
+    for args in [
+        &["init", "-q", "-b", "main"][..],
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "x",
+        ],
+    ] {
+        assert!(
+            std::process::Command::new("git")
+                .args(args)
+                .current_dir(&repo)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    let ws = call(
+        &s,
+        "workspace.add",
+        json!({"project_id": project["id"], "path": repo, "name": "Backend", "description": "API"}),
+    )
+    .unwrap();
+    let id = ws["id"].as_str().unwrap();
+    let ws = call(
+        &s,
+        "workspace.update",
+        json!({"id": id, "fields": {"description": "The Rails API: orders and payments"}}),
+    )
+    .unwrap();
+    assert_eq!(ws["description"], "The Rails API: orders and payments");
+    assert!(
+        call(
+            &s,
+            "workspace.update",
+            json!({"id": id, "fields": {"path": "/x"}})
+        )
+        .is_err()
+    );
+    assert!(
+        call(
+            &s,
+            "workspace.update",
+            json!({"id": id, "fields": {"name": " "}})
+        )
+        .is_err()
+    );
+    call(
+        &s,
+        "setting.set",
+        json!({"scope": "workspace", "scope_id": id, "key": "workspace.agents_preferred",
+               "value": ["ada"]}),
+    )
+    .unwrap();
+}
+
+#[test]
+fn preview_lists_open_items_the_filters_let_through() {
+    let gh = Fixed(vec![
+        issue("1", &["tako", "bug"], false, true),
+        issue("2", &["bug"], false, true),
+        issue("3", &["tako"], true, true),
+        issue("4", &["tako"], false, false),
+    ]);
+    let p = tako_proto::setup::SourcePreviewParams {
+        kind: "github".into(),
+        config: json!({"repo": "acme/shop"}),
+        filters: json!({"labels": ["tako"]}),
+    };
+    let found = super::flow::preview(&gh, &p).unwrap();
+    let ids: Vec<&str> = found.items.iter().map(|i| i.external_id.as_str()).collect();
+    assert_eq!(ids, ["1"]);
+    assert_eq!(found.skipped, 2);
+    let with_prs = tako_proto::setup::SourcePreviewParams {
+        filters: json!({"labels": ["tako"], "include_prs": true}),
+        ..p.clone()
+    };
+    assert_eq!(super::flow::preview(&gh, &with_prs).unwrap().items.len(), 2);
+    let bad = tako_proto::setup::SourcePreviewParams {
+        config: json!({"repo": "../x"}),
+        ..p
+    };
+    assert!(super::flow::preview(&gh, &bad).is_err());
+}

@@ -140,6 +140,47 @@ pub(crate) struct WorkspaceCard {
     pub(crate) about: String,
     /// `active`, `missing` or `archived`.
     pub(crate) status: String,
+    /// The flow's per-workspace settings (step 11.7): field, value as shown, and whether the
+    /// workspace sets it itself (else it is inherited).
+    pub(crate) extra: Vec<(Field, String, bool)>,
+    /// Workflows the workspace sets per task type: (type name, workflow name).
+    pub(crate) workflows: Vec<(String, String)>,
+}
+
+/// The workspace sheet's flow settings: field, setting key, whether it is a list (takod's
+/// schema defaults are empty but for [`DEFAULTS`]).
+pub(crate) const EXTRA: [(Field, &str, bool); 9] = [
+    (Field::BranchPattern, "workspace.branch_pattern", false),
+    (Field::TargetBranch, "delivery.target_branch", false),
+    (Field::Strategy, "delivery.merge_strategy", false),
+    (Field::CiChecks, "delivery.ci_checks", true),
+    (Field::Available, "workspace.agents_available", true),
+    (Field::Preferred, "workspace.agents_preferred", true),
+    (Field::Health, "delivery.health_command", false),
+    (Field::Deploy, "delivery.deploy_command", false),
+    (Field::DeployEnv, "delivery.deploy_env", false),
+];
+
+/// takod's schema defaults that aren't empty (checked against tako-config by a test).
+pub(crate) const DEFAULTS: [(&str, &str); 2] = [
+    ("workspace.branch_pattern", "tako/{key}"),
+    ("delivery.merge_strategy", "merge"),
+];
+
+/// The merge strategies takod knows.
+pub(crate) const STRATEGIES: [&str; 3] = ["merge", "squash", "rebase"];
+
+/// A setting value as the sheet shows it: text, or a list joined with commas.
+fn shown(v: &Value) -> String {
+    match v {
+        Value::Array(items) => items
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(", "),
+        Value::String(s) => s.clone(),
+        _ => String::new(),
+    }
 }
 
 /// One role's default agents, in the order they are tried.
@@ -248,6 +289,40 @@ pub(crate) fn detail(setup: &Setup, id: &str) -> Option<Detail> {
             let wid = text(w, "id");
             let own = setting(setup, "verify.command", "workspace", Some(&wid))
                 .and_then(|v| v.as_str().map(str::to_owned));
+            let extra = EXTRA
+                .iter()
+                .map(|(field, key, _)| {
+                    let mine = setting(setup, key, "workspace", Some(&wid));
+                    let value = mine
+                        .clone()
+                        .or_else(|| setting(setup, key, "project", Some(id)))
+                        .or_else(|| setting(setup, key, "global", None))
+                        .or_else(|| {
+                            DEFAULTS
+                                .iter()
+                                .find(|(k, _)| k == key)
+                                .map(|(_, v)| json!(v))
+                        })
+                        .unwrap_or(Value::Null);
+                    (*field, shown(&value), mine.is_some())
+                })
+                .collect();
+            let workflows = setup
+                .mappings
+                .iter()
+                .filter(|m| text(m, "level") == "workspace" && text(m, "scope_id") == wid)
+                .map(|m| {
+                    let name_of = |rows: &[Value], id: String| {
+                        rows.iter()
+                            .find(|r| text(r, "id") == id)
+                            .map_or_else(|| "?".to_owned(), |r| text(r, "name"))
+                    };
+                    (
+                        name_of(&setup.task_types, text(m, "task_type_id")),
+                        name_of(&setup.workflows, text(m, "workflow_definition_id")),
+                    )
+                })
+                .collect();
             WorkspaceCard {
                 name: text(w, "name"),
                 short_code: text(w, "short_code"),
@@ -258,6 +333,8 @@ pub(crate) fn detail(setup: &Setup, id: &str) -> Option<Detail> {
                 verify: own.unwrap_or_else(|| global_verify.clone()),
                 about: text(w, "description"),
                 status: text(w, "status"),
+                extra,
+                workflows,
                 id: wid,
             }
         })
@@ -357,6 +434,24 @@ pub(crate) enum Field {
     Verify,
     /// What the planner reads about the workspace.
     About,
+    /// A task branch's name pattern.
+    BranchPattern,
+    /// The branch tasks merge into.
+    TargetBranch,
+    /// Merge, squash or rebase.
+    Strategy,
+    /// CI checks that must pass, comma separated.
+    CiChecks,
+    /// Agents that may work here, comma separated.
+    Available,
+    /// Agents intake picks first, comma separated.
+    Preferred,
+    /// The health check after merging.
+    Health,
+    /// The deploy command.
+    Deploy,
+    /// The deploy environment.
+    DeployEnv,
 }
 
 impl Field {
@@ -371,6 +466,15 @@ impl Field {
             Self::Branch => "Branch",
             Self::Verify => "Verify",
             Self::About => "About",
+            Self::BranchPattern => "Task branches",
+            Self::TargetBranch => "Merges into",
+            Self::Strategy => "Merge strategy",
+            Self::CiChecks => "CI checks",
+            Self::Available => "Agents",
+            Self::Preferred => "Preferred",
+            Self::Health => "Health check",
+            Self::Deploy => "Deploy",
+            Self::DeployEnv => "Environment",
         }
     }
 
@@ -386,6 +490,15 @@ impl Field {
             Self::Branch => "The repo's default branch",
             Self::Verify => "Command that must pass before merge, like cargo test",
             Self::About => "The planner reads this to pick workspaces",
+            Self::BranchPattern => "tako/{key}",
+            Self::TargetBranch => "Empty: the branch above",
+            Self::Strategy => "merge, squash or rebase",
+            Self::CiChecks => "None, e.g. build, lint",
+            Self::Available => "Any agent; or code names, comma separated",
+            Self::Preferred => "None; or code names intake picks first",
+            Self::Health => "None, e.g. ./scripts/smoke",
+            Self::Deploy => "None, e.g. ./scripts/deploy",
+            Self::DeployEnv => "None, e.g. staging",
         }
     }
 
@@ -393,7 +506,20 @@ impl Field {
     pub(crate) const fn mono(self) -> bool {
         matches!(
             self,
-            Self::KeyPrefix | Self::Path | Self::ShortCode | Self::Branch | Self::Verify
+            Self::KeyPrefix
+                | Self::Path
+                | Self::ShortCode
+                | Self::Branch
+                | Self::Verify
+                | Self::BranchPattern
+                | Self::TargetBranch
+                | Self::Strategy
+                | Self::CiChecks
+                | Self::Available
+                | Self::Preferred
+                | Self::Health
+                | Self::Deploy
+                | Self::DeployEnv
         )
     }
 }
@@ -416,11 +542,13 @@ pub(crate) enum FormKind {
         project: String,
     },
     /// A workspace's verify command.
-    Verify {
+    Workspace {
         /// The workspace.
         id: String,
         /// Its short code, for the title.
         code: String,
+        /// The fields as they were, so only changes are sent.
+        before: Vec<(Field, String)>,
     },
 }
 
@@ -486,16 +614,29 @@ impl Form {
         )
     }
 
-    /// A verify command form for `w`.
-    pub(crate) fn verify(w: &WorkspaceCard) -> Self {
-        let mut f = Self::with(
-            FormKind::Verify {
+    /// The workspace sheet's form for `w`, focused on `focus`.
+    pub(crate) fn workspace(w: &WorkspaceCard, focus: Field) -> Self {
+        let mut fields = vec![
+            (Field::WorkspaceName, w.name.clone()),
+            (Field::About, w.about.clone()),
+            (Field::Branch, w.branch.clone()),
+            (Field::Verify, w.verify.clone()),
+        ];
+        for (field, value, _) in &w.extra {
+            fields.push((*field, value.clone()));
+        }
+        let mut f = Self {
+            kind: FormKind::Workspace {
                 id: w.id.clone(),
                 code: w.short_code.clone(),
+                before: fields.clone(),
             },
-            &[Field::Verify],
-        );
-        f.fields[0].1.clone_from(&w.verify);
+            fields,
+            focus: 0,
+            error: None,
+            submitting: false,
+        };
+        f.focus_on(focus);
         f
     }
 
@@ -645,21 +786,104 @@ impl Form {
                     verify_command: (!verify.is_empty()).then_some(verify),
                 }))
             }
-            FormKind::Verify { id, .. } => {
-                let verify = get(Field::Verify);
-                if verify.is_empty() {
-                    return Err(bad(
-                        Field::Verify,
-                        "Give a command that must pass, like cargo test.",
-                    ));
-                }
-                Ok(SetupCall::SetSetting(SettingSetParams {
-                    key: "verify.command".into(),
-                    scope: "workspace".into(),
-                    scope_id: Some(id.clone()),
-                    value: json!(verify),
-                }))
+            FormKind::Workspace { id, before, .. } => self.workspace_call(id, before),
+        }
+    }
+}
+
+impl Form {
+    /// The workspace sheet's save: `workspace.update` for its own columns, then one
+    /// `setting.set` per changed setting, as one batch.
+    fn workspace_call(&self, id: &str, before: &[(Field, String)]) -> Result<SetupCall, Invalid> {
+        let get = |f: Field| self.get(f).trim().to_owned();
+        let bad = |field: Field, message: &str| Invalid {
+            field,
+            message: message.to_owned(),
+        };
+        let was = |f: Field| {
+            before
+                .iter()
+                .find(|(x, _)| *x == f)
+                .map_or("", |(_, v)| v.trim())
+                .to_owned()
+        };
+        let changed = |f: Field| get(f) != was(f);
+        let name = get(Field::WorkspaceName);
+        if name.is_empty() {
+            return Err(bad(Field::WorkspaceName, "A workspace needs a name."));
+        }
+        let branch = get(Field::Branch);
+        if !is_branch_name(&branch) {
+            return Err(bad(Field::Branch, "That isn't a branch name."));
+        }
+        let target = get(Field::TargetBranch);
+        if !target.is_empty() && !is_branch_name(&target) {
+            return Err(bad(Field::TargetBranch, "That isn't a branch name."));
+        }
+        if get(Field::Verify).is_empty() {
+            return Err(bad(
+                Field::Verify,
+                "Give a command that must pass, like cargo test.",
+            ));
+        }
+        if !STRATEGIES.contains(&get(Field::Strategy).as_str()) {
+            return Err(bad(Field::Strategy, "Use merge, squash or rebase."));
+        }
+        if !get(Field::BranchPattern).contains("{key}") {
+            return Err(bad(
+                Field::BranchPattern,
+                "Put {key} in it, so each task gets its own branch.",
+            ));
+        }
+        let mut calls = Vec::new();
+        let mut row = Map::new();
+        for (field, column) in [
+            (Field::WorkspaceName, "name"),
+            (Field::About, "description"),
+            (Field::Branch, "default_branch"),
+        ] {
+            if changed(field) {
+                row.insert(column.into(), json!(get(field)));
             }
+        }
+        if !row.is_empty() {
+            calls.push(SetupCall::UpdateWorkspace(UpdateParams {
+                id: id.to_owned(),
+                fields: row,
+            }));
+        }
+        let set = |key: &str, value: Value| {
+            SetupCall::SetSetting(SettingSetParams {
+                key: key.into(),
+                scope: "workspace".into(),
+                scope_id: Some(id.to_owned()),
+                value,
+            })
+        };
+        if changed(Field::Verify) {
+            calls.push(set("verify.command", json!(get(Field::Verify))));
+        }
+        for (field, key, list) in EXTRA {
+            if !changed(field) {
+                continue;
+            }
+            let text = get(field);
+            let value = if list {
+                json!(
+                    text.split(',')
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .collect::<Vec<_>>()
+                )
+            } else {
+                json!(text)
+            };
+            calls.push(set(key, value));
+        }
+        match calls.len() {
+            0 => Err(bad(self.focused(), "Nothing changed yet.")),
+            1 => Ok(calls.remove(0)),
+            _ => Ok(SetupCall::Batch(calls)),
         }
     }
 }
@@ -898,6 +1122,18 @@ mod tests {
     }
 
     #[test]
+    fn the_sheet_defaults_match_takods_schema() {
+        for (field, key, list) in EXTRA {
+            let def = tako_config::schema::find(key).unwrap();
+            let ours = DEFAULTS.iter().find(|(k, _)| *k == key).map_or_else(
+                || if list { json!([]) } else { json!("") },
+                |(_, v)| json!(v),
+            );
+            assert_eq!(def.default_value(), ours, "{field:?}");
+        }
+    }
+
+    #[test]
     fn the_verify_form_sets_the_workspace_setting() {
         let card = WorkspaceCard {
             id: "w1".into(),
@@ -910,9 +1146,23 @@ mod tests {
             verify_own: false,
             about: String::new(),
             status: "active".into(),
+            extra: EXTRA
+                .iter()
+                .map(|(f, _, _)| {
+                    let v = match f {
+                        Field::BranchPattern => "tako/{key}",
+                        Field::Strategy => "merge",
+                        _ => "",
+                    };
+                    (*f, v.to_owned(), false)
+                })
+                .collect(),
+            workflows: Vec::new(),
         };
-        let mut f = Form::verify(&card);
+        let mut f = Form::workspace(&card, Field::Verify);
+        assert_eq!(f.focused(), Field::Verify);
         assert_eq!(f.get(Field::Verify), "make test");
+        assert_eq!(f.validate().unwrap_err().message, "Nothing changed yet.");
         for _ in 0..9 {
             f.backspace();
         }
@@ -927,6 +1177,23 @@ mod tests {
                 value: json!("cargo test"),
             })
         );
+        // Several changes go as one batch: the row, then each setting.
+        f.focus_on(Field::About);
+        f.type_text("Orders API");
+        f.focus_on(Field::Preferred);
+        f.type_text("ada, bo");
+        f.focus_on(Field::Strategy);
+        f.backspace();
+        assert_eq!(f.validate().unwrap_err().field, Field::Strategy);
+        f.type_text("e");
+        let SetupCall::Batch(calls) = f.validate().unwrap() else {
+            panic!("not a batch");
+        };
+        assert_eq!(calls.len(), 3);
+        assert!(matches!(&calls[0], SetupCall::UpdateWorkspace(p)
+            if p.fields["description"] == "Orders API"));
+        assert!(matches!(&calls[2], SetupCall::SetSetting(p)
+            if p.key == "workspace.agents_preferred" && p.value == json!(["ada", "bo"])));
     }
 
     fn setup() -> Setup {

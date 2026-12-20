@@ -57,6 +57,9 @@ pub enum Scopes {
     Workspace,
     /// Global, per project and per agent.
     Agent,
+    /// Global, per project, per workspace, per source and per task: settings of the workflow
+    /// flow that a source's or a task's own row may override.
+    Flow,
 }
 
 impl Scopes {
@@ -66,10 +69,9 @@ impl Scopes {
         match scope {
             SettingScope::Global => true,
             SettingScope::Project => !matches!(self, Self::Global),
-            SettingScope::Workspace => matches!(self, Self::Workspace),
+            SettingScope::Workspace => matches!(self, Self::Workspace | Self::Flow),
             SettingScope::Agent => matches!(self, Self::Agent),
-            // No setting is read per source or task yet (the flow's later steps add some).
-            SettingScope::Source | SettingScope::Task => false,
+            SettingScope::Source | SettingScope::Task => matches!(self, Self::Flow),
         }
     }
 }
@@ -110,7 +112,13 @@ impl SettingDef {
             }),
             SettingType::List(values) => value.as_array().is_some_and(|items| {
                 items.iter().enumerate().all(|(i, item)| {
-                    item.as_str().is_some_and(|s| values.contains(&s)) && !items[..i].contains(item)
+                    item.as_str().is_some_and(|s| {
+                        if values.is_empty() {
+                            !s.trim().is_empty()
+                        } else {
+                            values.contains(&s)
+                        }
+                    }) && !items[..i].contains(item)
                 })
             }),
         };
@@ -130,6 +138,7 @@ impl SettingDef {
             SettingType::Text { .. } => "text".into(),
             SettingType::Choice([]) => "a name".into(),
             SettingType::Choice(values) => format!("one of {}", values.join(", ")),
+            SettingType::List([]) => "a list of distinct names".into(),
             SettingType::List(values) => {
                 format!("a list of distinct values from {}", values.join(", "))
             }
@@ -193,13 +202,21 @@ defs! {
     "automation.max_parallel_tasks", Int { min: 1, max: 50 }, "2", Project, "Tasks running at once per project";
     "automation.workflow_engine", Bool, "false", Project, "New tasks go through structured intake and run on workflows";
     "automation.max_active_stages", Int { min: 1, max: 100 }, "8", Global, "Workflow stages running at once across all projects";
-    "automation.max_retries", Int { min: 0, max: 10 }, "2", Project, "Retries of a work item before reassigning";
+    "automation.max_retries", Int { min: 0, max: 10 }, "2", Flow, "Retries of a work item before reassigning";
     "automation.max_qa_iterations", Int { min: 1, max: 50 }, "5", Project, "QA cycles before the task is blocked";
     "automation.stall_minutes", Int { min: 1, max: 1440 }, "20", Project, "No progress for this long counts as stalled";
     "automation.notify_on", List(NOTIFY), r#"["approval","blocker","clarification","failure"]"#, Project, "What reaches you";
     "verify.command", Text { multiline: false }, r#""make test""#, Workspace, "Final verification per workspace, e.g. cargo test";
-    "delivery.health_command", Text { multiline: false }, r#""""#, Workspace, "Health check after a workflow task merges (empty: none)";
+    "delivery.health_command", Text { multiline: false }, r#""""#, Flow, "Health check after a workflow task merges (empty: none)";
     "delivery.release_tag", Text { multiline: false }, r#""""#, Project, "Release tag for a delivered workflow task, {key} is the task key (empty: none)";
+    "delivery.deploy_command", Text { multiline: false }, r#""""#, Flow, "Deploy command after the health check, run in the repo (empty: no deploy)";
+    "delivery.deploy_env", Text { multiline: false }, r#""""#, Flow, "Environment the deploy goes to, given to the command as TAKO_DEPLOY_ENV";
+    "delivery.merge_strategy", Choice(&["merge", "squash", "rebase"]), r#""merge""#, Workspace, "How a task branch lands on the target branch";
+    "delivery.target_branch", Text { multiline: false }, r#""""#, Workspace, "Branch a task merges into (empty: the workspace's default branch)";
+    "delivery.ci_checks", List(ANY_NAME), "[]", Workspace, "CI checks that must pass before a merge";
+    "workspace.branch_pattern", Text { multiline: false }, r#""tako/{key}""#, Workspace, "Name of a task branch; {key} is the task key";
+    "workspace.agents_available", List(ANY_NAME), "[]", Workspace, "Agents that may work here (empty: any)";
+    "workspace.agents_preferred", List(ANY_NAME), "[]", Workspace, "Agents intake picks first";
     "task.definition_of_done", Text { multiline: true }, "\"- [ ] Tests added and passing\\n- [ ] Reviewed by a reviewer agent\\n- [ ] Docs updated\"", Project, "Checklist for new tasks, unless the work mode has one";
     "task.default_work_mode", Choice(MODES), r#""standard""#, Project, "When the planner does not pick one";
     "task.default_priority", Int { min: 0, max: 4 }, "2", Project, "0 is urgent, 4 is low";

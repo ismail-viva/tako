@@ -6,6 +6,7 @@
 //! settings when it uses them, so a change applies at once. The list refreshes from takod's
 //! `setting` events like the Projects and Agents screens.
 
+mod flow;
 pub(crate) mod model;
 mod panes;
 #[cfg(test)]
@@ -72,6 +73,17 @@ pub(crate) struct SettingsState {
     pub(crate) font_picker: Option<&'static str>,
     /// Fonts installed on this computer (and the bundled one), read once.
     fonts: Vec<String>,
+    /// The chosen task type's id (step 11.7).
+    pub(crate) task_type: Option<String>,
+    /// The chosen source's id.
+    pub(crate) source: Option<String>,
+    /// The level row whose workflow list is open on Task types.
+    pub(crate) level_pick: Option<String>,
+    /// The source a preview was asked for, and its answer once it came (`None` while waiting).
+    pub(crate) preview_import: Option<(
+        String,
+        Option<Result<tako_proto::setup::SourcePreviewResult, String>>,
+    )>,
 }
 
 /// The choices a font setting offers: `System` for the interface font, the bundled Nerd
@@ -144,28 +156,29 @@ impl TakoApp {
         self.themes.all().iter().map(|t| t.name.clone()).collect()
     }
 
-    /// Sends `setting.set` for `key` at its scope.
-    fn settings_write(&mut self, key: &Key, value: Value, cx: &mut Context<Self>) {
-        let scope = if key.key.starts_with("automation.") {
+    /// Where `key` is written and read: the scope card's choice for project-level keys.
+    fn key_scope(&self, key: &Key) -> Scope {
+        if model::scoped(key.key) {
             self.settings_scope()
         } else {
             Scope::Global
-        };
+        }
+    }
+
+    /// Sends `setting.set` for `key` at its scope.
+    fn settings_write(&mut self, key: &Key, value: Value, cx: &mut Context<Self>) {
+        let scope = self.key_scope(key);
         self.projects_send(model::set(key.key, &scope, value), cx);
     }
 
     /// The value of `key` as shown, with its source note.
     fn settings_value(&self, key: &Key) -> (Value, &'static str) {
-        let scope = if key.key.starts_with("automation.") {
-            self.settings_scope()
-        } else {
-            Scope::Global
-        };
+        let scope = self.key_scope(key);
         match self.store.setup.as_deref() {
             Some(s) => {
                 let (v, src) = model::resolve(s, key, &scope);
-                // Only Automation has scopes, so only it says where a value comes from.
-                let note = if key.key.starts_with("automation.") {
+                // Only scoped keys say where a value comes from.
+                let note = if model::scoped(key.key) {
                     src.note(&scope)
                 } else {
                     ""
@@ -205,6 +218,11 @@ impl TakoApp {
                     back
                 )))
             }
+            Kind::Text | Kind::Names => {
+                let scope = self.key_scope(key);
+                self.settings_open(Form::setting_text(key, scope, &now), cx);
+                None
+            }
         };
         if let Some(v) = to {
             self.settings_write(key, v, cx);
@@ -224,8 +242,10 @@ impl TakoApp {
     fn settings_new(&mut self, cx: &mut Context<Self>) {
         match self.settings_ui.section {
             model::CLIS => self.settings_open(Form::new_adapter(None), cx),
-            2 => self.settings_open(Form::new_mode(None), cx),
-            3 => {
+            model::TYPES => self.types_new(false, cx),
+            model::SOURCES => self.sources_new(cx),
+            model::MODES => self.settings_open(Form::new_mode(None), cx),
+            model::TEMPLATES => {
                 let kind = self
                     .chosen_template()
                     .map_or_else(|| "launch".to_owned(), |t| t.kind);
@@ -242,12 +262,14 @@ impl TakoApp {
                     self.settings_open(f, cx);
                 }
             }
-            2 => {
+            model::TYPES => self.types_edit(cx),
+            model::SOURCES => self.sources_edit(cx),
+            model::MODES => {
                 if let Some(m) = self.chosen_mode() {
                     self.settings_open(Form::edit_mode(&m), cx);
                 }
             }
-            3 => {
+            model::TEMPLATES => {
                 if let Some(t) = self.chosen_template() {
                     self.settings_open(Form::edit_template(&t), cx);
                 }
@@ -263,12 +285,13 @@ impl TakoApp {
                     self.settings_open(f, cx);
                 }
             }
-            2 => {
+            model::TYPES => self.types_new(true, cx),
+            model::MODES => {
                 if let Some(m) = self.chosen_mode() {
                     self.settings_open(Form::new_mode(Some(&m)), cx);
                 }
             }
-            3 => {
+            model::TEMPLATES => {
                 if let Some(t) = self.chosen_template() {
                     self.projects_send(model::duplicate_template(&t), cx);
                 }
@@ -281,8 +304,8 @@ impl TakoApp {
         let call = match self.settings_ui.section {
             model::CLIS => self.reset_adapter(),
             model::KEYS => self.reset_key(),
-            2 => self.chosen_mode().and_then(|m| model::reset_mode(&m)),
-            3 => self
+            model::MODES => self.chosen_mode().and_then(|m| model::reset_mode(&m)),
+            model::TEMPLATES => self
                 .chosen_template()
                 .and_then(|t| model::reset_template(&t)),
             _ => None,
@@ -380,7 +403,7 @@ impl TakoApp {
         if let Some(form) = &self.settings_ui.form {
             return form.body().map(str::to_owned);
         }
-        (self.settings_ui.section == 3)
+        (self.settings_ui.section == model::TEMPLATES)
             .then(|| self.chosen_template().map(|t| t.body))
             .flatten()
     }
@@ -470,6 +493,8 @@ impl TakoApp {
                 let n = n.parse::<usize>().unwrap_or(1);
                 self.settings_go(if n == 0 { 9 } else { n - 1 });
             }
+            "]" => self.settings_go(section + 1),
+            "[" => self.settings_go(section.saturating_sub(1)),
             "j" | "down" | "k" | "up" => {
                 let down = matches!(key.as_str(), "j" | "down");
                 self.settings_move(down);
@@ -511,7 +536,7 @@ impl TakoApp {
                     "space" | " " | "enter" => self.settings_poke(k, false, cx),
                     "-" | "left" | "h" => self.settings_poke(k, true, cx),
                     "+" | "=" | "right" | "l" => self.settings_poke(k, false, cx),
-                    "g" if section == 1 => {
+                    "g" if section == model::AUTOMATION || section == model::DELIVERY => {
                         self.settings_ui.for_project = !self.settings_ui.for_project;
                     }
                     _ => return false,
@@ -521,7 +546,10 @@ impl TakoApp {
             "e" | "enter" => self.settings_edit(cx),
             "d" => self.settings_duplicate(cx),
             "R" => self.settings_reset(cx),
-            "a" if section == 3 => self.settings_activate(cx),
+            "a" if section == model::TEMPLATES => self.settings_activate(cx),
+            "x" if section == model::TYPES => self.types_archive(cx),
+            "x" if section == model::SOURCES => self.sources_archive(cx),
+            "p" if section == model::SOURCES => self.sources_preview(cx),
             _ => return false,
         }
         self.settings_ask_preview();
@@ -538,7 +566,9 @@ impl TakoApp {
             }
         };
         match self.settings_ui.section {
-            2 => {
+            model::TYPES => self.types_move(down),
+            model::SOURCES => self.sources_move(down),
+            model::MODES => {
                 let all = self.settings_modes();
                 let at = self
                     .chosen_mode()
@@ -546,7 +576,7 @@ impl TakoApp {
                     .unwrap_or(0);
                 self.settings_ui.mode = all.get(step(at, all.len())).map(|m| m.id.clone());
             }
-            3 => {
+            model::TEMPLATES => {
                 let all = self.settings_templates();
                 let at = self
                     .chosen_template()
@@ -639,6 +669,8 @@ impl TakoApp {
         let body = match (self.store.setup.as_deref(), at) {
             (None, _) => StateView::loading(&t, "Reading settings…").into_any_element(),
             (Some(_), model::MODES) => self.settings_modes_view(&t),
+            (Some(_), model::TYPES) => self.types_view(&t),
+            (Some(_), model::SOURCES) => self.sources_view(&t),
             (Some(_), model::TEMPLATES) => self.settings_templates_view(&t),
             (Some(_), model::CLIS) => self.settings_clis_view(&t),
             (Some(_), model::KEYS) => self.settings_keymap_view(&t),
@@ -647,7 +679,8 @@ impl TakoApp {
             (Some(_), model::WORKFLOWS) => self.workflows_view(&t, cx),
             (Some(_), _) => self.settings_keys_view(&t, at),
         };
-        let scope = (at == 1).then(|| self.settings_scope_view(&t));
+        let scope = (at == model::AUTOMATION || at == model::DELIVERY)
+            .then(|| self.settings_scope_view(&t));
         let header = div().flex().flex_row().items_end().gap(px(16.0)).child(
             div()
                 .flex()
@@ -961,6 +994,7 @@ impl TakoApp {
                     )
                     .into_any_element()
             }
+            Kind::Text | Kind::Names => self.text_setting_cell(t, k, &value, index),
             Kind::Font => {
                 let now = value.as_str().unwrap_or_default().to_owned();
                 let which = k.key;
@@ -1454,6 +1488,9 @@ impl TakoApp {
             FormKind::NewMode | FormKind::EditMode { .. } => model::MODES,
             FormKind::NewTemplate { .. } | FormKind::EditTemplate { .. } => model::TEMPLATES,
             FormKind::NewAdapter | FormKind::EditAdapter { .. } => model::CLIS,
+            FormKind::NewType { .. } | FormKind::EditType { .. } => model::TYPES,
+            FormKind::NewSource { .. } | FormKind::EditSource { .. } => model::SOURCES,
+            FormKind::SettingText { .. } => model::DELIVERY,
         };
         (at == self.settings_ui.section).then_some(form)
     }
@@ -1463,7 +1500,11 @@ impl TakoApp {
         self.pane_form().is_some_and(|f| {
             matches!(
                 f.kind,
-                FormKind::NewMode | FormKind::NewTemplate { .. } | FormKind::NewAdapter
+                FormKind::NewMode
+                    | FormKind::NewTemplate { .. }
+                    | FormKind::NewAdapter
+                    | FormKind::NewType { .. }
+                    | FormKind::NewSource { .. }
             )
         })
     }
@@ -1534,6 +1575,15 @@ impl TakoApp {
                 "Commands take {model}, {args} and {resume_token}; patterns are regular \
                  expressions read from the terminal. Empty fields are left out."
             }
+            FormKind::NewType { .. } | FormKind::EditType { .. } => {
+                "The code is what tasks and intake use and never changes. The colour is a hex \
+                 value like #3fcad8; the workflow is the global default for this type."
+            }
+            FormKind::NewSource { .. } | FormKind::EditSource { .. } => {
+                "GitHub is read through the gh CLI, so sign in with gh auth login once. Labels \
+                 are comma separated: an issue needs all of them."
+            }
+            FormKind::SettingText { .. } => return None,
         };
         Some(
             div()
@@ -1566,15 +1616,15 @@ impl TakoApp {
         let control = if f.choice() {
             chips(
                 t,
-                f.options().iter().map(|o| {
-                    let on = value == o;
+                form.choices(f).into_iter().map(|(o, label)| {
+                    let on = *value == o;
                     let pick = self.settings_click(move |app, _| {
                         if let Some(form) = app.settings_ui.form.as_mut() {
                             form.focus_on(f);
-                            form.pick(f, o);
+                            form.pick(f, &o);
                         }
                     });
-                    (SharedString::from(*o), on, focus == f && on, pick)
+                    (SharedString::from(label), on, focus == f && on, pick)
                 }),
             )
         } else {
@@ -1887,18 +1937,21 @@ pub(crate) fn choice_pill(
 
 /// Each section's icon in the side list, after the design's `SET_SECTIONS`.
 fn section_icon(i: usize) -> Glyph {
-    const ICONS: [Glyph; 11] = [
+    const ICONS: [Glyph; 14] = [
         path::SETTINGS,
         path::ROCKET,
-        path::REFRESH,
+        path::TAG,
+        path::MERGE,
+        path::INTAKE,
+        path::PULL,
         path::DOC,
+        path::REFRESH,
         path::SESSIONS,
         path::HISTORY,
         path::WATCH,
         path::KEYBOARD,
         path::THEME,
         path::DATABASE,
-        path::MERGE,
     ];
     ICONS.get(i).copied().unwrap_or(path::SETTINGS)
 }

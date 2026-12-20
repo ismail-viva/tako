@@ -11,7 +11,7 @@ use tako_config::schema::{self, SETTINGS};
 use tako_config::toml_io::{self, Action};
 use tako_config::{ConfigError, template};
 use tako_core::UnixMs;
-use tako_core::ids::{AgentId, ProjectId, WorkspaceId};
+use tako_core::ids::{AgentId, ProjectId, TaskId, TaskSourceId, WorkspaceId};
 use tako_core::status::SettingScope;
 use tako_db::repo::{self, prompt_template::PromptTemplate, setting::Setting, theme::Theme};
 
@@ -72,6 +72,7 @@ fn lookup_goes_agent_workspace_project_global_default() {
         project: Some(project),
         workspace: Some(workspace),
         agent: Some(agent),
+        ..Context::default()
     };
     let global = row(SettingScope::Global, "", json!("g"));
     let proj = row(SettingScope::Project, &project.to_string(), json!("p"));
@@ -121,6 +122,51 @@ fn lookup_goes_agent_workspace_project_global_default() {
     // Without a project in context, a project row doesn't apply.
     let got = lookup::resolve(&rows[..1], "template.launch", Context::default()).unwrap();
     assert_eq!(got.from, None);
+}
+
+#[test]
+fn flow_settings_go_task_source_workspace_project_global() {
+    let task = TaskId::from_parts(NOW, 4);
+    let source = TaskSourceId::from_parts(NOW, 5);
+    let workspace = WorkspaceId::from_parts(NOW, 2);
+    let ctx = Context {
+        workspace: Some(workspace),
+        source: Some(source),
+        task: Some(task),
+        ..Context::default()
+    };
+    let flow = |scope, id: &str, v: &str| Setting {
+        scope,
+        scope_id: id.into(),
+        key: "delivery.health_command".into(),
+        value_json: json!(v).to_string(),
+    };
+    let ws = flow(SettingScope::Workspace, &workspace.to_string(), "w");
+    let src = flow(SettingScope::Source, &source.to_string(), "s");
+    let own = flow(SettingScope::Task, &task.to_string(), "t");
+    let at = |rows: Vec<Setting>| {
+        lookup::resolve(&rows, "delivery.health_command", ctx)
+            .unwrap()
+            .value
+    };
+    assert_eq!(at(vec![ws.clone(), src.clone(), own]), json!("t"));
+    assert_eq!(at(vec![ws.clone(), src]), json!("s"));
+    assert_eq!(at(vec![ws]), json!("w"));
+    // A key without the flow scopes ignores a task row.
+    let def = schema::find("verify.command").unwrap();
+    assert!(def.validate(SettingScope::Task, &json!("x")).is_err());
+    assert!(
+        schema::find("delivery.health_command")
+            .unwrap()
+            .validate(SettingScope::Source, &json!("make check"))
+            .is_ok()
+    );
+    assert!(
+        schema::find("workspace.agents_preferred")
+            .unwrap()
+            .validate(SettingScope::Workspace, &json!(["ada", "ada"]))
+            .is_err()
+    );
 }
 
 #[test]

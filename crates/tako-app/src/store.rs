@@ -142,6 +142,10 @@ pub(crate) struct Setup {
     pub(crate) task_types: Vec<Value>,
     /// Every workflow definition row.
     pub(crate) workflows: Vec<Value>,
+    /// Every task source row, archived ones too.
+    pub(crate) sources: Vec<Value>,
+    /// Every workflow mapping row (which workflow a type uses per level).
+    pub(crate) mappings: Vec<Value>,
 }
 
 /// Session and task rows, for the Agents screen's current work and history.
@@ -212,6 +216,8 @@ pub(crate) enum Update {
     WorkflowDone(Result<(String, String), String>),
     /// A dry run's answer.
     DryRun(Result<tako_proto::setup::DryRun, String>),
+    /// A source import preview's answer.
+    SourcePreview(Result<tako_proto::setup::SourcePreviewResult, String>),
     /// The Inbox review card's read of one task (by the id or key asked for).
     Intake {
         /// What was asked for.
@@ -451,7 +457,8 @@ impl Store {
             | Update::Intake { .. }
             | Update::Workflow(_)
             | Update::WorkflowDone(_)
-            | Update::DryRun(_) => {}
+            | Update::DryRun(_)
+            | Update::SourcePreview(_) => {}
         }
         *self != before
     }

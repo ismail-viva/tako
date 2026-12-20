@@ -25,6 +25,8 @@ pub(super) fn get(c: &Connection, p: SettingGetParams) -> Result<(Value, Vec<Cha
         project: id(p.project_id)?,
         workspace: id(p.workspace_id)?,
         agent: id(p.agent_id)?,
+        source: id(p.source_id)?,
+        task: id(p.task_id)?,
     };
     let r = lookup::get(c, &p.key, ctx)?;
     let out = SettingValue {

@@ -285,6 +285,43 @@ fn a_clean_delivery_merges_in_order_tags_cleans_up_and_completes() {
 }
 
 #[test]
+fn a_deploy_step_runs_after_the_merge_and_a_failed_one_blocks() {
+    let t = setup();
+    {
+        let conn = t.f.db.lock().unwrap();
+        global(&conn, "delivery.deploy_command", r#""git tag deployed""#);
+        global(&conn, "delivery.deploy_env", r#""staging""#);
+    }
+    run(&t);
+    assert_eq!(delivery_status(&t), "done");
+    assert_eq!(
+        steps(&t),
+        [
+            "changes_ready=passed",
+            "merge@be=passed",
+            "merge@fe=passed",
+            "deploy=passed",
+            "cleanup=passed",
+            "complete=passed",
+        ]
+    );
+    for repo in &t.repos {
+        assert!(repo.git(["rev-parse", "deployed"]).is_ok());
+    }
+
+    let t = setup();
+    global(
+        &t.f.db.lock().unwrap(),
+        "delivery.deploy_command",
+        r#""git rev-parse --verify no-such-ref""#,
+    );
+    run(&t);
+    assert_eq!(delivery_status(&t), "failed");
+    assert!(steps(&t).contains(&"deploy=failed".to_owned()));
+    assert_eq!(lifecycle(&t).0, LifecycleState::Blocked);
+}
+
+#[test]
 fn the_merge_approval_gate_waits_for_you() {
     let t = setup();
     global(&t.f.db.lock().unwrap(), "automation.auto_merge", "false");

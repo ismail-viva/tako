@@ -12,7 +12,9 @@
 //! [`deliver`] does the git work outside the database lock, reusing the legacy merge: each task
 //! branch (own branches first) is merged into its default branch in a short-lived worktree and
 //! verified with `verify.command`; only when every workspace merged and verified do the default
-//! branches move. Then `delivery.health_command` runs in each repo, the release tag goes on each
+//! branches move. Then `delivery.health_command` runs in each repo, then
+//! `delivery.deploy_command` (step 11.7, with `TAKO_DEPLOY_ENV` from `delivery.deploy_env`),
+//! the release tag goes on each
 //! merge commit, and only after all of that succeeded are the task's worktrees and merged
 //! branches cleaned up and the task Done. Any failure fails the delivery and blocks the task
 //! (remembering In Progress), with every worktree left as it was.
@@ -52,6 +54,8 @@ const SCHEDULER: TransitionActor = TransitionActor::Scheduler;
 
 /// How long `delivery.health_command` may run in one workspace.
 const HEALTH_LIMIT: Duration = Duration::from_secs(10 * 60);
+/// How long `delivery.deploy_command` may run in one workspace.
+const DEPLOY_LIMIT: Duration = Duration::from_secs(30 * 60);
 
 fn text(c: &Connection, project: ProjectId, key: &str) -> Result<String> {
     Ok(setting(c, project, key)?
@@ -148,6 +152,12 @@ pub(crate) fn begin(c: &Connection, at: UnixMs) -> Result<(Vec<DeliveryRunId>, V
             .unwrap_or(false);
         let release_tag = text(c, project, "delivery.release_tag")?;
         let order = in_order(c, task)?;
+        let source: Option<String> = c.query_row(
+            "SELECT source_id FROM task WHERE id = ?1",
+            [task.to_string()],
+            |r| r.get(0),
+        )?;
+        let source = source.map(|s| s.parse()).transpose()?;
         let mut workspaces = Vec::new();
         for tw in &order {
             let ws: String = c.query_row(
@@ -158,14 +168,23 @@ pub(crate) fn begin(c: &Connection, at: UnixMs) -> Result<(Vec<DeliveryRunId>, V
             let ctx = tako_config::lookup::Context {
                 project: Some(project),
                 workspace: Some(ws.parse()?),
+                source,
+                task: Some(task),
                 ..Default::default()
             };
-            let health = tako_config::lookup::get(c, "delivery.health_command", ctx)?
-                .value
-                .as_str()
-                .unwrap_or_default()
-                .to_owned();
-            workspaces.push(json!({ "task_workspace": tw.to_string(), "health": health }));
+            let read = |key: &str| -> Result<String> {
+                Ok(tako_config::lookup::get(c, key, ctx)?
+                    .value
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned())
+            };
+            workspaces.push(json!({
+                "task_workspace": tw.to_string(),
+                "health": read("delivery.health_command")?,
+                "deploy": read("delivery.deploy_command")?,
+                "deploy_env": read("delivery.deploy_env")?,
+            }));
         }
         let pipeline = json!({
             "merge_approval": approval,
@@ -196,6 +215,12 @@ pub(crate) fn begin(c: &Connection, at: UnixMs) -> Result<(Vec<DeliveryRunId>, V
         for (i, (tw, w)) in order.iter().zip(&workspaces).enumerate() {
             let pos = 10 + u32::try_from(i).unwrap_or(u32::MAX - 10);
             step(c, id, Some(*tw), DeliveryStepKind::Merge, pos, w, at)?;
+        }
+        if workspaces
+            .iter()
+            .any(|w| !w["deploy"].as_str().unwrap_or_default().trim().is_empty())
+        {
+            step(c, id, None, DeliveryStepKind::Deploy, 800, &json!({}), at)?;
         }
         if !release_tag.is_empty() {
             step(c, id, None, DeliveryStepKind::Release, 900, &json!({}), at)?;
@@ -416,6 +441,8 @@ pub(crate) struct Plan {
     pub(crate) targets: Vec<Target>,
     /// Per target, its health command (may be empty).
     pub(crate) health: Vec<String>,
+    /// Per target, its deploy command (may be empty) and environment.
+    pub(crate) deploy: Vec<(String, String)>,
     pub(crate) release_tag: String,
 }
 
@@ -455,11 +482,16 @@ pub(crate) fn plan(c: &Connection, delivery: DeliveryRunId) -> Result<Plan> {
     let mut all = delivery::targets(c, &task)?;
     let mut targets = Vec::new();
     let mut health = Vec::new();
+    let mut deploy = Vec::new();
     for w in pipeline["workspaces"].as_array().into_iter().flatten() {
         let tw = w["task_workspace"].as_str().unwrap_or_default();
         if let Some(i) = all.iter().position(|t| t.tw.to_string() == tw) {
             targets.push(all.remove(i));
             health.push(w["health"].as_str().unwrap_or_default().to_owned());
+            deploy.push((
+                w["deploy"].as_str().unwrap_or_default().to_owned(),
+                w["deploy_env"].as_str().unwrap_or_default().to_owned(),
+            ));
         }
     }
     Ok(Plan {
@@ -467,6 +499,7 @@ pub(crate) fn plan(c: &Connection, delivery: DeliveryRunId) -> Result<Plan> {
         task,
         targets,
         health,
+        deploy,
         release_tag: pipeline["release_tag"]
             .as_str()
             .unwrap_or_default()
@@ -481,6 +514,7 @@ pub(crate) struct Done {
     pub(crate) health: Vec<(TaskWorkspaceId, String)>,
     pub(crate) failure: Option<(Option<TaskWorkspaceId>, DeliveryStepKind, String)>,
     pub(crate) tags: Vec<String>,
+    pub(crate) deploys: Vec<String>,
     pub(crate) cleanup: Vec<String>,
 }
 
@@ -496,6 +530,7 @@ pub(crate) fn execute(layout: &Layout, plan: &Plan) -> Done {
         merge,
         health: Vec::new(),
         tags: Vec::new(),
+        deploys: Vec::new(),
         cleanup: Vec::new(),
     };
     if done.failure.is_some() {
@@ -511,6 +546,26 @@ pub(crate) fn execute(layout: &Layout, plan: &Plan) -> Done {
         if let Err(e) = ok {
             done.failure = Some((Some(t.tw), DeliveryStepKind::Merge, e));
             return done;
+        }
+    }
+    for (t, (cmd, env)) in plan.targets.iter().zip(&plan.deploy) {
+        if cmd.trim().is_empty() {
+            continue;
+        }
+        match run_in_repo(layout, &key, t, cmd, "deploy", env, DEPLOY_LIMIT) {
+            Ok(()) => done.deploys.push(format!(
+                "{}: deployed{}",
+                t.short,
+                if env.is_empty() {
+                    String::new()
+                } else {
+                    format!(" to {env}")
+                }
+            )),
+            Err(e) => {
+                done.failure = Some((None, DeliveryStepKind::Deploy, e));
+                return done;
+            }
         }
     }
     if !plan.release_tag.is_empty() {
@@ -562,26 +617,43 @@ pub(crate) fn execute(layout: &Layout, plan: &Plan) -> Done {
     done
 }
 
-/// Runs `cmd` (argv, no shell) in the workspace repo with a time limit.
+/// Runs the health check `cmd` in the workspace repo.
 fn health(layout: &Layout, key: &str, t: &Target, cmd: &str) -> Result<(), String> {
+    run_in_repo(layout, key, t, cmd, "health check", "", HEALTH_LIMIT)
+}
+
+/// Runs `cmd` (argv, no shell) in the workspace repo with a time limit; a deploy gets its
+/// environment as `TAKO_DEPLOY_ENV`.
+fn run_in_repo(
+    layout: &Layout,
+    key: &str,
+    t: &Target,
+    cmd: &str,
+    what: &str,
+    env: &str,
+    limit: Duration,
+) -> Result<(), String> {
     let words = delivery::argv(cmd).map_err(|e| format!("{e:#}"))?;
     let Some((program, args)) = words.split_first() else {
         return Ok(());
     };
     let log = layout.task_dir(key).join(format!(
-        ".health-{}.log",
+        ".{}-{}.log",
+        what.split(' ').next().unwrap_or("run"),
         tako_git::branch::slug(&t.short, 60)
     ));
-    let result = delivery::run_logged(program, args, &t.repo, &log, HEALTH_LIMIT);
+    let vars: Vec<(&str, &str)> = if env.is_empty() {
+        Vec::new()
+    } else {
+        vec![("TAKO_DEPLOY_ENV", env)]
+    };
+    let result = delivery::run_logged_env(program, args, &t.repo, &log, limit, &vars);
     let output = delivery::tail(&std::fs::read(&log).unwrap_or_default());
     let _ = std::fs::remove_file(&log);
     match result {
         Ok(true) => Ok(()),
-        Ok(false) => Err(format!(
-            "health check `{cmd}` failed in {}: {output}",
-            t.short
-        )),
-        Err(e) => Err(format!("health check `{cmd}` in {}: {e:#}", t.short)),
+        Ok(false) => Err(format!("{what} `{cmd}` failed in {}: {output}", t.short)),
+        Err(e) => Err(format!("{what} `{cmd}` in {}: {e:#}", t.short)),
     }
 }
 
@@ -659,6 +731,17 @@ pub(crate) fn record(
             "UPDATE task_workspace SET status = 'merged', merged_at = ?2,
                  merge_commit = ifnull(?3, merge_commit) WHERE id = ?1",
             params![tw.to_string(), at.as_millis(), commit],
+        )?;
+    }
+    if plan.deploy.iter().any(|(cmd, _)| !cmd.trim().is_empty()) {
+        set_steps(
+            c,
+            id,
+            DeliveryStepKind::Deploy,
+            None,
+            DeliveryStepStatus::Passed,
+            Some(&json!({ "lines": done.deploys })),
+            at,
         )?;
     }
     if !plan.release_tag.is_empty() {
