@@ -8,7 +8,8 @@ has the work tested and reviewed, and asks you before anything is merged.
 
 | | |
 |---|---|
-| ![Tasks board](docs/screenshots/tasks.png) | ![Task detail](docs/screenshots/task-detail.png) |
+| ![Tasks board](docs/screenshots/tasks.png) | ![Inbox](docs/screenshots/inbox.png) |
+| ![Task detail](docs/screenshots/task-detail.png) | ![Inbox, in Tako Light](docs/screenshots/inbox-light.png) |
 | ![Projects and workspaces](docs/screenshots/projects.png) | ![Agents](docs/screenshots/agents.png) |
 | ![Activity](docs/screenshots/activity.png) | ![Command palette](docs/screenshots/palette.png) |
 
@@ -26,7 +27,7 @@ app and the `tako` CLI talk to it over JSON-RPC on a local socket.
 
 - [Using Tako](docs/using-tako.md): the app's screens, with screenshots
 - [CLI walkthrough](docs/cli-walkthrough.md): one task from request to merge with the CLI
-- [State machines](docs/state-machines.md) and [adapters](docs/adapters.md)
+- [State machines](docs/state-machines.md), [data model](docs/data-model.md) and [adapters](docs/adapters.md)
 - [Architecture decisions](docs/adr/)
 
 ## Build

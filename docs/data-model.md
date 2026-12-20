@@ -1,0 +1,40 @@
+# Data model: the multi-workspace flow
+
+The tables the workflow engine adds (migrations 0006 to 0009 in `crates/tako-db/migrations`), on top of the projects, workspaces, tasks, agents and sessions from phases 1 to 8. Columns are in the migrations; this page says what each table is for and how they connect. Decisions are in [ADR 3](adr/0003-workflow-engine.md), statuses in [state machines](state-machines.md).
+
+## Configuration (0006)
+
+| Table | Holds |
+| --- | --- |
+| `task_type` | Kinds of work (feature, bug fix, chore...): name, icon, colour, default workflow, required workspaces, custom fields. Built-ins are seeded from tako-core. |
+| `workflow_definition` | A workflow by name, global or project-scoped, with its current published version. One built-in definition per template. |
+| `workflow_version` | One immutable version of a definition's graph (stages and transitions as JSON): draft, published or retired. |
+| `workflow_mapping` | Which workflow a task type uses at a level: `source`, `project_workspace`, `workspace` or `project`. |
+| `setting` | Gains the `source` and `task` scopes, so a setting resolves from the most specific scope that sets it (task, source, agent, workspace, project, then global). |
+
+## Tasks and intake (0007, 0009)
+
+| Table or column | Holds |
+| --- | --- |
+| `task_source` | Where tasks come from: manual (one per project), GitHub, GitLab, Slack, Planio; config (never tokens), filters, policies such as `auto_approve`, sync cursor. |
+| `task_external_ref` | The issue or message a task was imported from, for re-sync and write-back. |
+| `task.lifecycle_state`, `blocked_from_state`, `needs_answer`, `progress`, `labels_json`, `fields_json` | The board state and card fields. |
+| `task.task_type_id`, `task.source_id`, `task.engine` | The task's type, source and engine (`legacy` or `workflow`). |
+| `task_transition` | Every lifecycle move: from, to, event, who (you, an agent, a rule, the scheduler, a source or a migration) and why. |
+| `intake_decision` | Each field intake decided (type, workspaces, workflow, agents, priority...), by the agent or by you, with reason and confidence. Your newest decision wins. |
+| `task_workspace.workflow_override_id`, `depends_on_task_workspace_id`, `target_branch`, `recommended_by` | Per-workspace override, the workspace it waits for, where it merges, and who picked it. |
+
+## Execution and delivery (0008)
+
+| Table | Holds |
+| --- | --- |
+| `execution_run` | One attempt at the whole task (a new one after you request changes). At most one active run per task. |
+| `workspace_execution` | A track: one task workspace in a run, with the workflow version it snapshotted, the level it resolved from, status, progress and current stage. |
+| `stage_execution` | One attempt of one stage on a track: agent, session, inputs, outputs, artifacts, result, deadline. Retries and loops add attempts. |
+| `agent_handoff` | The summary passed when the next stage on a track runs with another agent. |
+| `delivery_run` | Delivery of a finished run: the pipeline snapshot (merge approval, release tag, cleanup, per-workspace health and deploy) and its status. |
+| `delivery_step` | One step of a delivery run (changes ready, merge approval, a merge per workspace, deploy, release, cleanup, complete) with its result. |
+| `work_item.stage_execution_id`, `check_run.stage_execution_id` | The stage that made the item or check. |
+| `agent_session` | Now unique per live task + workspace + agent, so stages reuse one session. |
+
+The legacy pipeline is seeded as the `legacy` workflow, and tasks that were running when the flow changed got run 1 on it, so the Runs tab shows them too.

@@ -56,7 +56,11 @@ workspace, priority, label, source and agent. Switch between Board and List with
 /, and drag queued cards in Ready (or use the queue keys) to change what starts next. Ctrl+N (Cmd+N on a Mac,
 or Space n) opens the New task form in place of the current screen; Ctrl+Enter creates the task.
 
+![Tasks board, in Tako Light](screenshots/tasks-light.png)
+
 ## Inbox
+
+![Inbox: reviewing intake's proposal for a task](screenshots/inbox.png)
 
 New workflow tasks (from a source or quick capture) wait in the Inbox, under Tasks in the
 sidebar, until you review them. The list shows each task's type, source and where intake

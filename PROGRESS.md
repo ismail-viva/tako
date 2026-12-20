@@ -2,19 +2,17 @@
 
 Plan: docs/PLAN.md  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
 
-Overall: 53 of 57 steps (93%) · Phase 7: App screens, 14 of 14 done · Phase 8: Hardening and release, 3 of 6 done · Multi-workspace flow (phases 9 to 13): 23 of 24 done (9.1 to 13.1; counts corrected on 2026-12-20)
+Overall: 54 of 57 steps (95%) · Phase 7: App screens, 14 of 14 done · Phase 8: Hardening and release, 3 of 6 done · Multi-workspace flow (phases 9 to 13): 24 of 24 done (9.1 to 13.2; counts corrected on 2026-12-20)
 
 ## Current
 
-Step: 13.2 Docs and cleanup
-Status: not started
+Step: none running. The multi-workspace flow (phases 9 to 13) is done.
+Status: waiting for Ismail
 Branch: main (Ismail: push everything to main)
 
-Plan for phases 9 to 13: the Claude Doc "Tako multi-workspace flow plan" (not in the repo, which is public). Ismail chose to build this flow before 8.4 Security pass and the last release steps (8.4 to 8.6 wait for his fixes). Local note: the gate runs on Rust 1.97 with RUSTC_BOOTSTRAP=1 and rust-version lowered locally (not committed).
+Plan for phases 9 to 13: the Claude Doc "Tako multi-workspace flow plan" (not in the repo, which is public). Ismail chose to build this flow before 8.4 Security pass and the last release steps (8.4 to 8.6 wait for his fixes). Local note: the gate runs on Rust 1.97 with RUSTC_BOOTSTRAP=1, rust-version lowered locally and a rustc wrapper that enables two newer library features for registry crates only (not committed).
 
-Next action: run step 13.2. Prompt:
-
-> Tako step 13.2 Docs and cleanup. Read CLAUDE.md, PROGRESS.md and step 13.2 in the Claude Doc "Tako multi-workspace flow plan"; read only what the step needs. Update docs/using-tako.md, the data model doc and state-machines.md for the workflow engine (lifecycle states, tracks, stages, delivery runs, resolution levels), add an ADR for the workflow engine, and retake the README screenshots of the new board and Inbox under Xvfb in dark and light (TAKO_HOME seeded, never real data). Dropping the legacy `task.status` column needs Ismail's word on decision 3 first: ask before doing it. Done when README screenshots show the new board and Inbox. Gate: cargo xtask ci, push to main once, wait for main CI green on all three (skip macOS only if queued or paused). Update PROGRESS.md. Work quickly at medium effort.
+Next action: Ismail's fixes and improvements, then 8.4 Security pass and the release steps when he says so. Open from the flow, for him to pick: drop the legacy `task.status` (plan decision 3: read-only for one release, and the legacy engine still uses it), start a workflow task whose workspaces have no assigned agents (today it waits silently), and the stored settings not read yet (merge strategy, CI checks, branch pattern, agent lists, auto-start, workspace detection, agent assignment).
 
 ## Log
 
@@ -24,7 +22,11 @@ Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
 
-### 13.1 End-to-end suite - 2026-12-20 - see the step report for the commit - no tag
+### 13.2 Docs and cleanup - 2026-12-20 - see the step report for the commit - no tag
+Verified: cargo xtask ci green locally. README and docs/using-tako.md show the new board and the Inbox, taken under Xvfb from the real app against a throwaway TAKO_HOME: three tasks went through real intake (a fake planner running `tako intake submit`), the rest were placed in Backlog, Ready, In Progress, Awaiting Approval, Blocked and Done; docs/screenshots/tasks.png and inbox.png (Tako Dark), tasks-light.png and inbox-light.png (Tako Light).
+Notes: New docs/adr/0003-workflow-engine.md (lifecycle, two engines side by side, sources and intake, versioned workflows, resolution per workspace, execution, delivery, consequences) and docs/data-model.md (the tables of migrations 0006 to 0009 and what each holds). state-machines.md is generated from tako-core's tables and already has the task lifecycle. The legacy `task.status` stays: plan decision 3 keeps it read-only for one release and legacy tasks still run on it; dropping it is its own migration with the legacy reactors, when Ismail says.
+
+### 13.1 End-to-end suite - 2026-12-20 - commit 44db816 - no tag
 Verified: cargo xtask ci green locally. Two new daemon scenarios run in the gate's e2e step on every OS: `workflow_two_repos` (a real takod, the `tako` CLI and fake agents Pat, Dev and Tess in tests/e2e/agents/flow-*.toml: AI intake with `tako intake submit`, Inbox approval over task.move, both tracks' Analyze running at once, Build, a failed Test looping back to Build, Test attempt 2, Validate after both tracks, 8 handoffs, one session per task + workspace + agent for every stage of that agent, merge approval, both repos merged and verified, delivery run done, task Done) and `workflow_inheritance` (no agents: tracks resolve global, then project and workspace, then source as mappings are added, and a running track keeps its version). New tests: tako-proto agent::tests::agent_mode_has_every_work_and_claim_method, tako-cli tests::the_command_line_is_well_formed.
 Notes: The suite found two bugs, both fixed: agents were refused `agent.stage_done`, `agent.stage_fail` and `agent.intake_submit` (missing from tako-proto's agent-mode list, so no workflow stage could ever finish over the socket), and `tako intake submit` panicked because its argument was named like the global `--json` flag. The runner (crates/tako-daemon/tests/e2e.rs) gained an `rpc` step (task.move, task.configure, workflow_mapping.set, stage.action; `SELECT ` params are looked up) and `TAKO_E2E_KEEP=<dir>` to keep a failed run's folder. Open: a workflow task whose workspaces have no assigned agents never starts and says nothing (the scheduler only picks agents assigned on the task workspace; intake or the Inbox setup sheet must name them, and the saved agent-assignment setting from 11.7 is still unused); sources other than manual are covered by their recorded-fixture tests from 10.9 and 12.1, not by an e2e scenario, since takod's live adapters call gh, glab and curl.
 
