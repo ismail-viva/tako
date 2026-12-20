@@ -318,13 +318,28 @@ fn step(conn: &mut Connection, r: &Run, stage: &str, passed: bool, text: &str) -
     finish(conn, s.session.session().id, passed, text)
 }
 
+/// Every attempt in the order they were made (ids made in one millisecond don't sort by
+/// time, so this goes by rowid).
 fn attempts(conn: &Connection, r: &Run) -> Vec<(String, u32, StageStatus)> {
-    let mut all =
-        repo::list_by::<StageExecution>(conn, "workspace_execution_id", &r.track).unwrap();
-    all.sort_by_key(|s| s.id);
-    all.into_iter()
-        .map(|s| (s.data.stage_key, s.data.attempt, s.data.status))
-        .collect()
+    let mut stmt = conn
+        .prepare(
+            "SELECT stage_key, attempt, status FROM stage_execution \
+             WHERE workspace_execution_id = ?1 ORDER BY rowid",
+        )
+        .unwrap();
+    stmt.query_map([r.track.to_string()], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, u32>(1)?,
+            row.get::<_, String>(2)?,
+        ))
+    })
+    .unwrap()
+    .map(|x| {
+        let (k, n, st) = x.unwrap();
+        (k, n, st.parse().unwrap())
+    })
+    .collect()
 }
 
 fn lifecycle_of(conn: &Connection, r: &Run) -> (LifecycleState, Option<LifecycleState>) {

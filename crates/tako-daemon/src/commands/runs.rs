@@ -76,7 +76,7 @@ pub(crate) fn read(c: &Connection, id: &str) -> Result<Flow> {
                    s.status, s.result, s.inputs_json, s.outputs_json, s.artifacts_json, s.error,
                    s.started_at, s.finished_at
                  FROM stage_execution s LEFT JOIN agent a ON a.id = s.agent_id
-                 WHERE s.workspace_execution_id = ?1 ORDER BY s.id",
+                 WHERE s.workspace_execution_id = ?1 ORDER BY s.rowid",
                 &[tid],
             )?;
             track.handoffs = rows(
@@ -86,7 +86,7 @@ pub(crate) fn read(c: &Connection, id: &str) -> Result<Flow> {
                    (SELECT name FROM agent WHERE id = h.to_agent_id) AS to_agent,
                    h.summary, h.created_at
                  FROM agent_handoff h JOIN stage_execution s ON s.id = h.from_stage_execution_id
-                 WHERE s.workspace_execution_id = ?1 ORDER BY h.id",
+                 WHERE s.workspace_execution_id = ?1 ORDER BY h.rowid",
                 &[tid],
             )?;
         }
