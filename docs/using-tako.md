@@ -299,9 +299,9 @@ a chip, a switch or a button does the same as its key.
 
 ## Settings
 
-Settings (Ctrl+, or Cmd+, on a Mac) has eleven sections on the left: General, Automation, Work
-modes, Prompt templates, Agent CLIs, Sessions and terminal, Watch and transcripts, Keybindings,
-Themes, Data and daemon, and Workflows. Every change goes to `takod` straight away and applies at once:
+Settings (Ctrl+, or Cmd+, on a Mac) has fourteen sections on the left: General, Automation, Task
+types, Workflows, Sources, Delivery, Prompt templates, Work modes, Agent CLIs, Sessions and
+terminal, Watch and transcripts, Keybindings, Themes, and Data and daemon. Every change goes to `takod` straight away and applies at once:
 takod reads a setting each time it uses it, so there is nothing to save or restart.
 
 ![Settings: Automation](screenshots/settings.png)
