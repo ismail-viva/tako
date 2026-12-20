@@ -39,6 +39,7 @@ mod terminal;
 mod theme;
 mod usage;
 mod watch;
+mod workflow_graph;
 mod workflows;
 
 use std::time::Instant;

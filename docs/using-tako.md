@@ -394,6 +394,15 @@ a sample task goes through when every stage passes and when the first one that c
 once, with any problem that would stop the publish. D duplicates the workflow and X drops the
 draft (Tako asks first).
 
+Ctrl+Shift+G (Cmd+Shift+G on a Mac), or Graph above the stages, shows the same workflow as a
+graph: one box per stage or group of stages that run together, in run order, with each box's
+branches and loops listed under it. ← and → move between boxes, ↓ and ↑ pick one of its edges,
+and Enter goes back to the list to edit that stage. g runs the box together with the next one,
+Shift+G splits a group again, e adds an edge (on fail first), and on a picked edge ← → change
+where it goes, c changes when it is taken (on pass, on fail or on a named result) and − + change
+a loop's limit. a adds an approval gate after the box and x deletes the picked edge or stage
+(Tako asks first). Switching between list and graph never changes the workflow.
+
 ## On your desktop
 
 Tako fits in with the rest of your system:

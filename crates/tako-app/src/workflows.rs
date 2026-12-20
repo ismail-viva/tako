@@ -118,6 +118,12 @@ pub(crate) struct WorkflowsUi {
     pub(crate) typing: Option<String>,
     /// The last dry run.
     pub(crate) dry: Option<DryRun>,
+    /// Graph mode (step 11.6) instead of the stage list.
+    pub(crate) graph_mode: bool,
+    /// The focused node in graph mode.
+    pub(crate) node: usize,
+    /// The focused edge of that node, if any.
+    pub(crate) edge: Option<usize>,
 }
 
 /// One row of the list.
@@ -394,7 +400,11 @@ impl TakoApp {
     }
 
     /// Changes the open graph and saves the draft.
-    fn wf_edit(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut WorkflowGraph, &mut usize)) {
+    pub(crate) fn wf_edit(
+        &mut self,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut WorkflowGraph, &mut usize),
+    ) {
         let Some(open) = self.workflows.open.as_ref() else {
             return;
         };
@@ -493,6 +503,13 @@ impl TakoApp {
             cx.notify();
             return true;
         }
+        if (m.platform || m.control) && m.shift && k == "g" {
+            if self.workflows.open.is_some() {
+                self.workflows.editing = true;
+                self.wf_toggle_graph(cx);
+            }
+            return true;
+        }
         if (m.platform || m.control) && k == "enter" {
             if let Some(id) = self.workflows.open.as_ref().map(|o| o.id.clone()) {
                 self.wf_send(Request::Workflow(Call::Publish(id)), cx);
@@ -516,6 +533,14 @@ impl TakoApp {
             }
             cx.notify();
             return true;
+        }
+        if self.workflows.graph_mode {
+            if self.graph_key(ks, cx) {
+                return true;
+            }
+            if !matches!(k, "t" | "D" | "u" | "U" | "X") {
+                return false;
+            }
         }
         let stages = self.workflows.graph.as_ref().map_or(0, |g| g.stages.len());
         let field = Field::ALL[self.workflows.field];
@@ -601,7 +626,7 @@ impl TakoApp {
         true
     }
 
-    fn wf_ask_delete(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn wf_ask_delete(&mut self, cx: &mut Context<Self>) {
         let Some(open) = self.workflows.open.as_ref() else {
             return;
         };
@@ -843,12 +868,36 @@ impl TakoApp {
                         .child(format!("{} running on their version", open.running)),
                 )
             });
+        let weak = cx.entity().downgrade();
+        let mode = crate::components::segmented::Segmented::new(
+            t,
+            "wf-mode",
+            ["List", "Graph"],
+            usize::from(self.workflows.graph_mode),
+        )
+        .on_select(move |i, _, cx| {
+            let _gone = weak.update(cx, |app, cx| {
+                if (i == 1) != app.workflows.graph_mode {
+                    app.workflows.editing = true;
+                    app.wf_toggle_graph(cx);
+                }
+            });
+        });
         let actions = div()
             .flex()
             .flex_row()
             .flex_wrap()
             .items_center()
             .gap(px(8.0))
+            .child(mode)
+            .child(div().text_size(px(11.0)).text_color(hsla(c.fg3)).child(
+                if cfg!(target_os = "macos") {
+                    "⌘⇧G"
+                } else {
+                    "Ctrl+Shift+G"
+                },
+            ))
+            .child(div().w(px(6.0)))
             .child(
                 Button::new(t, "wf-dry", "Dry run")
                     .kind(ButtonKind::Secondary)
@@ -992,16 +1041,25 @@ impl TakoApp {
                     .text_color(hsla(c.fg3))
                     .child("a add · c copy · x delete · Alt+↑↓ move"),
             );
-        let panel = self.stage_panel_view(t, g);
-        let mut body = div().flex().flex_col().gap(px(12.0)).child(header).child(
+        let main = if self.workflows.graph_mode {
+            self.graph_view(t, g, cx)
+        } else {
+            let panel = self.stage_panel_view(t, g);
             div()
                 .flex()
                 .flex_row()
                 .items_start()
                 .gap(px(12.0))
                 .child(list)
-                .child(div().flex_1().min_w_0().child(panel)),
-        );
+                .child(div().flex_1().min_w_0().child(panel))
+                .into_any_element()
+        };
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .child(header)
+            .child(main);
         if let Some(d) = &self.workflows.dry {
             body = body.child(dry_view(t, d));
         }
