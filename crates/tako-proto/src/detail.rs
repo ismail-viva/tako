@@ -311,6 +311,252 @@ pub struct Detail {
     pub approvals: Vec<DetailApproval>,
     /// What happened to it, newest first.
     pub timeline: Vec<SummaryActivity>,
+    /// Its workflow runs, newest first (step 11.4; empty on the old engine).
+    #[serde(default)]
+    pub runs: Vec<DetailRun>,
+    /// Its newest delivery run's steps, in pipeline order.
+    #[serde(default)]
+    pub delivery: Option<DetailDelivery>,
+    /// Its lifecycle moves, newest first.
+    #[serde(default)]
+    pub transitions: Vec<DetailTransition>,
+    /// Intake's and your decisions about it, newest first.
+    #[serde(default)]
+    pub decisions: Vec<DetailDecision>,
+}
+
+/// One execution run of a workflow task.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DetailRun {
+    /// Id.
+    pub id: String,
+    /// 1, 2, 3...
+    pub run_no: u32,
+    /// `running`, `succeeded`, `failed`, `cancelled`, `superseded`.
+    pub status: String,
+    /// Why it started (re-run, changes requested).
+    pub reason: Option<String>,
+    /// Unix ms.
+    pub started_at: Option<i64>,
+    /// Unix ms.
+    pub finished_at: Option<i64>,
+    /// One track per workspace.
+    #[serde(default)]
+    pub tracks: Vec<DetailTrack>,
+}
+
+/// One workspace's track in a run.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DetailTrack {
+    /// Id (the workspace execution).
+    pub id: String,
+    /// The workspace's short code.
+    pub workspace: String,
+    /// The workflow's name.
+    pub workflow: String,
+    /// Its version number.
+    pub version: u32,
+    /// Which resolution level picked it.
+    pub resolved_from: String,
+    /// `pending`, `running`, `waiting`, `blocked`, `done`, `failed`, `cancelled`.
+    pub status: String,
+    /// Percent of required stages done.
+    pub progress: u32,
+    /// The stage or group it is on.
+    pub current_stage_key: Option<String>,
+    /// The snapshotted graph's stages, in order.
+    #[serde(default)]
+    pub stages: Vec<DetailStage>,
+    /// The loop edges of the graph.
+    #[serde(default)]
+    pub loops: Vec<DetailLoop>,
+    /// Every attempt of every stage, oldest first.
+    #[serde(default)]
+    pub attempts: Vec<DetailAttempt>,
+    /// Handoffs between its attempts, oldest first.
+    #[serde(default)]
+    pub handoffs: Vec<DetailHandoff>,
+}
+
+/// A stage of a track's workflow.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DetailStage {
+    /// Its key.
+    pub key: String,
+    /// Its name.
+    pub name: String,
+    /// Its type (`build`, `test`, `review`...).
+    pub kind: String,
+    /// The role that runs it.
+    pub role: Option<String>,
+    /// The track may finish without it.
+    pub optional: bool,
+    /// Waits for you to start it.
+    pub manual: bool,
+    /// The parallel group it runs in.
+    pub group: Option<String>,
+    /// Retries allowed on failure.
+    pub retries: u32,
+}
+
+/// A loop edge: back from `from` to `to`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DetailLoop {
+    /// Stage or group key.
+    pub from: String,
+    /// Stage or group key it returns to.
+    pub to: String,
+    /// When it is taken (`fail`, `pass`, a result name).
+    pub on: String,
+    /// How many times it may be taken.
+    pub max_attempts: Option<u32>,
+}
+
+/// One attempt of a stage.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DetailAttempt {
+    /// Id (the stage execution).
+    pub id: String,
+    /// The stage's key.
+    pub stage_key: String,
+    /// 1, 2, 3...
+    pub attempt: u32,
+    /// The agent's name.
+    pub agent: Option<String>,
+    /// The session that ran it.
+    pub session_id: Option<String>,
+    /// That session's handle (`nova@SHOP-42.be`).
+    pub session: Option<String>,
+    /// `pending`, `running`, `waiting`, `passed`, `failed`, `skipped`, `cancelled`,
+    /// `timed_out`.
+    pub status: String,
+    /// The named result it reported.
+    pub result: Option<String>,
+    /// JSON object text.
+    pub inputs_json: String,
+    /// JSON object text.
+    pub outputs_json: String,
+    /// JSON array text.
+    pub artifacts_json: String,
+    /// Why it failed or stopped.
+    pub error: Option<String>,
+    /// Unix ms.
+    pub started_at: Option<i64>,
+    /// Unix ms.
+    pub finished_at: Option<i64>,
+}
+
+/// A handoff from one attempt to the next.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DetailHandoff {
+    /// The attempt that handed off.
+    pub from_id: String,
+    /// The attempt that took it.
+    pub to_id: Option<String>,
+    /// Who handed off.
+    pub from_agent: Option<String>,
+    /// Who took it.
+    pub to_agent: Option<String>,
+    /// The note.
+    pub summary: String,
+    /// Unix ms.
+    pub created_at: i64,
+}
+
+/// A task's newest delivery run.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DetailDelivery {
+    /// Id.
+    pub id: String,
+    /// `pending`, `running`, `awaiting_approval`, `done`, `failed`, `cancelled`.
+    pub status: String,
+    /// Unix ms.
+    pub started_at: Option<i64>,
+    /// Unix ms.
+    pub finished_at: Option<i64>,
+    /// Its steps, in pipeline order.
+    #[serde(default)]
+    pub steps: Vec<DetailDeliveryStep>,
+}
+
+/// One delivery step, for one workspace or the whole task.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DetailDeliveryStep {
+    /// The workspace's short code; none for a coordinated step of the whole task.
+    pub workspace: Option<String>,
+    /// `changes_ready`, `merge_approval`, `merge`, `deploy`, `release`, `cleanup`,
+    /// `complete`.
+    pub step: String,
+    /// Order in the run.
+    pub position: u32,
+    /// `pending`, `running`, `passed`, `failed`, `skipped`.
+    pub status: String,
+    /// JSON object text (health command, commit, error...).
+    pub detail_json: String,
+    /// The branch it merges into (the workspace's default branch).
+    #[serde(default)]
+    pub target_branch: Option<String>,
+    /// Unix ms.
+    pub started_at: Option<i64>,
+    /// Unix ms.
+    pub finished_at: Option<i64>,
+}
+
+/// A lifecycle move.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DetailTransition {
+    /// The state it left (none for the first row).
+    pub from_state: Option<String>,
+    /// The state it entered.
+    pub to_state: String,
+    /// The lifecycle event.
+    pub event: String,
+    /// `human`, `agent`, `rule`, `scheduler`.
+    pub actor_kind: String,
+    /// The agent's name when an agent moved it.
+    pub actor: Option<String>,
+    /// Why.
+    pub reason: Option<String>,
+    /// Unix ms.
+    pub created_at: i64,
+}
+
+/// A decision about the task's setup, by intake or by you.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DetailDecision {
+    /// What was decided (`type`, `workflow`, `agent`...).
+    pub field: String,
+    /// The workspace's short code, for per-workspace decisions.
+    pub workspace: Option<String>,
+    /// JSON text.
+    pub value_json: String,
+    /// Why.
+    pub reason: Option<String>,
+    /// Percent, for agent decisions.
+    pub confidence: Option<u32>,
+    /// `agent`, `human`, `rule`.
+    pub decided_by: String,
+    /// It replaced an earlier decision.
+    #[serde(deserialize_with = "flag")]
+    pub overrides: bool,
+    /// Unix ms.
+    pub created_at: i64,
+}
+
+/// [`crate::setup::StageAction`]'s parameters: a change to one stage of a running workflow.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StageActionParams {
+    /// `retry`, `skip`, `reassign` or `resume`.
+    pub action: String,
+    /// The track (workspace execution) id.
+    pub track: String,
+    /// The stage's key (for resume: the track's current stage when empty).
+    #[serde(default)]
+    pub stage: String,
+    /// The agent's code name, for reassign.
+    #[serde(default)]
+    pub agent: Option<String>,
 }
 
 /// One session [`crate::session::SessionLaunch`] dealt with.

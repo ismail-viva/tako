@@ -15,7 +15,11 @@ use crate::lifecycle::now;
 const TIMELINE: i64 = 100;
 
 /// Rows of `sql` as `T`s, its column names as the fields.
-fn rows<T: DeserializeOwned>(c: &Connection, sql: &str, args: &[&dyn ToSql]) -> Result<Vec<T>> {
+pub(super) fn rows<T: DeserializeOwned>(
+    c: &Connection,
+    sql: &str,
+    args: &[&dyn ToSql],
+) -> Result<Vec<T>> {
     let mut stmt = c.prepare(sql)?;
     let names: Vec<String> = stmt.column_names().map(str::to_owned).collect();
     let mut out = Vec::new();
@@ -50,7 +54,7 @@ pub(crate) fn detail(c: &Connection, p: &TaskRef) -> Result<Detail> {
         )
         .map_err(|_| anyhow!("no task {}", p.task))?;
     let id = &id as &dyn ToSql;
-    let task = rows(
+    let task: tako_proto::detail::DetailTask = rows(
         c,
         "SELECT t.id, t.project_id, pr.name AS project, t.key, t.title, t.description, t.goal,
            t.scope, t.acceptance_criteria, t.definition_of_done, t.risks, t.status,
@@ -170,6 +174,7 @@ pub(crate) fn detail(c: &Connection, p: &TaskRef) -> Result<Detail> {
          ORDER BY l.seq DESC LIMIT ?2",
         &[id, &TIMELINE],
     )?;
+    let flow = super::runs::read(c, &task.id)?;
     Ok(Detail {
         seq: seq(c)?,
         now: now().into(),
@@ -184,6 +189,10 @@ pub(crate) fn detail(c: &Connection, p: &TaskRef) -> Result<Detail> {
         checks,
         approvals,
         timeline,
+        runs: flow.runs,
+        delivery: flow.delivery,
+        transitions: flow.transitions,
+        decisions: flow.decisions,
     })
 }
 

@@ -78,6 +78,8 @@ pub(crate) enum Request {
     Configure(TaskConfigureParams),
     /// `task.move` (approve, backlog, reject); answered with [`Update::TaskChanged`].
     MoveTask(TaskMoveParams),
+    /// `stage.action` (retry, skip, reassign, resume); answered with [`Update::TaskChanged`].
+    StageAction(tako_proto::detail::StageActionParams),
     /// Watch one task's `task.detail` (sent now and after every event), or stop watching.
     /// Answered with [`Update::Detail`].
     OpenDetail(Option<String>),
@@ -553,6 +555,23 @@ async fn answer(client: &mut Client, request: Request, tx: &UnboundedSender<Upda
                     (field, false) => format!("{} saved", field.replace('_', " ")),
                 };
                 format!("{key}: {what}")
+            }))
+        }
+        Request::StageAction(params) => {
+            let out = client.call::<tako_proto::setup::StageAction>(&params).await;
+            Update::TaskChanged(out.map_err(|e| e.to_string()).map(|row| {
+                let stage = row.get("stage").and_then(Value::as_str).unwrap_or_default();
+                match params.action.as_str() {
+                    "retry" => format!("Retrying {stage}"),
+                    "skip" => format!("Skipped {stage}"),
+                    "reassign" => format!(
+                        "{stage} goes to {}",
+                        row.get("agent")
+                            .and_then(Value::as_str)
+                            .unwrap_or("the new agent")
+                    ),
+                    _ => format!("Resumed at {stage}"),
+                }
             }))
         }
         Request::MoveTask(params) => {

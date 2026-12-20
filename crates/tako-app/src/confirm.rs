@@ -28,6 +28,8 @@ pub(crate) enum ConfirmAction {
         /// Why.
         reason: String,
     },
+    /// Retry, skip or reassign a stage whose attempt is still going.
+    Stage(tako_proto::detail::StageActionParams),
     /// Replace everything with a backup.
     RestoreBackup {
         /// The backup file.
@@ -90,6 +92,7 @@ impl TakoApp {
                 self.toast(format!("Not saved: takod can't archive {name} yet"), cx);
             }
             ConfirmAction::RejectTask { id, reason } => self.inbox_reject(id, &reason, cx),
+            ConfirmAction::Stage(params) => self.stage_send(params, cx),
             ConfirmAction::RestoreBackup { path } => {
                 self.projects_send(SetupCall::Restore(RestoreParams { path }), cx);
             }

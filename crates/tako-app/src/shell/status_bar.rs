@@ -39,7 +39,20 @@ fn hints(app: &TakoApp) -> &'static [(&'static str, &'static str)] {
         return &[("↑ ↓", "move"), ("⏎", "run"), ("esc", "close")];
     }
     if app.on_detail() {
+        let tab = app.detail.as_ref().map(|d| d.tab).unwrap_or_default();
+        if tab == crate::detail::runs::Tab::Runs {
+            return &[
+                ("j k", "stage"),
+                ("[ ]", "run"),
+                ("r", "retry"),
+                ("⇧R", "reassign"),
+                ("x", "skip"),
+                ("u", "resume"),
+                ("1–3", "tabs"),
+            ];
+        }
         return &[
+            ("1–3", "tabs"),
             ("j k", "work item"),
             ("⏎", "watch"),
             ("tab", "sessions"),

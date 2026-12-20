@@ -13,6 +13,7 @@ mod detail;
 mod inbox;
 mod keybinding;
 mod project;
+pub(crate) mod runs;
 mod setting;
 mod template;
 pub(crate) mod work;
@@ -131,6 +132,7 @@ pub(crate) fn dispatch(
         }),
         m::TaskMove::NAME => run(|c, p| inbox::move_to(c, &parse::<m::TaskMove>(p)?)),
         m::TaskConfigure::NAME => run(|c, p| inbox::configure(c, &parse::<m::TaskConfigure>(p)?)),
+        m::StageAction::NAME => run(|c, p| runs::action(c, &parse::<m::StageAction>(p)?)),
         m::CliAdapterCreate::NAME => {
             run(|c, p| adapter::create(c, parse::<m::CliAdapterCreate>(p)?))
         }

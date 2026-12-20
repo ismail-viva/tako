@@ -6,6 +6,7 @@
 //! approve (r, Needs you). Escape goes back.
 
 pub(crate) mod model;
+pub(crate) mod runs;
 mod view;
 
 use std::sync::Arc;
@@ -32,6 +33,14 @@ pub(crate) struct DetailState {
     /// The screen it opened over; it shows while that screen is the destination.
     pub(crate) from: Destination,
     scroll: ScrollHandle,
+    /// The tab on show.
+    pub(crate) tab: runs::Tab,
+    /// The run chosen on the Runs tab (0 = newest).
+    pub(crate) run: usize,
+    /// The focused stage on the Runs tab.
+    pub(crate) focus: usize,
+    /// The reassign picker's row, while open.
+    pub(crate) picker: Option<usize>,
 }
 
 impl TakoApp {
@@ -42,6 +51,10 @@ impl TakoApp {
             task: task.clone(),
             from: self.shell.destination,
             scroll: ScrollHandle::new(),
+            tab: runs::Tab::default(),
+            run: 0,
+            focus: 0,
+            picker: None,
         });
         if !self
             .control
@@ -249,6 +262,13 @@ impl TakoApp {
             .icon(path::CHECK)
             .when_some(hint("approval.open@task"), Button::shortcut)
             .on_click(cx.listener(|app, _, _, cx| app.needs_open_from_detail(cx)));
+        let tab = state.tab;
+        let tabs = self.detail_tabs(tab, cx);
+        let body: Vec<AnyElement> = match tab {
+            runs::Tab::Overview => self.detail_main(&m),
+            runs::Tab::Runs => self.runs_view(cx),
+            runs::Tab::Delivery => self.delivery_view(),
+        };
         let buttons = div()
             .flex()
             .flex_row()
@@ -280,7 +300,8 @@ impl TakoApp {
                             .px(px(26.0))
                             .pb(px(30.0))
                             .child(self.detail_header(&m, buttons))
-                            .children(self.detail_main(&m)),
+                            .child(div().flex().flex_row().child(tabs))
+                            .children(body),
                     ),
             )
             .child(self.detail_side(&m))

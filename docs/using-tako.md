@@ -83,6 +83,16 @@ its worktrees, o shows that worktree in Finder (File Explorer, or your file mana
 in your editor and Esc goes back. The editor is `$TAKO_EDITOR` if you set it (for example
 `code --wait`), else the first of zed, cursor, code, subl or idea on your PATH.
 
+A workflow task's detail has three tabs: Overview (1), Runs (2) and Delivery (3, or d). Runs
+shows one lane per workspace with its stages left to right (stages that run together stack, and
+a loop shows how often it went back). Pick a run with [ and ], move between stages with j and k
+(or click one) and read its agent, session, times, inputs, outputs, artifacts, attempts and the
+handoff note it got. r retries the stage, Shift+R gives it to another agent, x skips an optional
+stage and u resumes a blocked track; Tako asks first when that would stop an attempt that is
+still running. Delivery lists each workspace's branch, checks, merge, deploy, release and cleanup,
+then the steps the whole task shares (changes ready, merge approval, release, cleanup, complete).
+The Overview timeline also shows the task's lifecycle moves and who decided what: intake or you.
+
 ## Needs you
 
 ![Needs you](screenshots/needs-you.png)

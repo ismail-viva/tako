@@ -849,6 +849,8 @@ methods! {
     /// Changes one part of a workflow task's setup (type, priority, labels, a workspace's
     /// workflow, agent or dependency) and records it as your decision.
     TaskConfigure = "task.configure" (TaskConfigureParams) -> Value;
+    /// Retries, skips, reassigns or resumes one stage of a running workflow track.
+    StageAction = "stage.action" (crate::detail::StageActionParams) -> Value;
     /// Moves a workflow task between Inbox, Backlog, Ready and Archived as you decide
     /// (`approve`, `backlog`, `reject`), with a transition row.
     TaskMove = "task.move" (TaskMoveParams) -> Value;

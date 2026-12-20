@@ -604,23 +604,89 @@ fn people(d: &Detail) -> Vec<Person> {
     sessions.chain(agents).collect()
 }
 
+/// The activity log with the lifecycle moves and setup decisions (who decided: intake or you)
+/// mixed in, newest first.
 fn timeline(d: &Detail) -> Vec<Event> {
-    d.timeline
-        .iter()
-        .map(|e| Event {
-            who: e
-                .actor
-                .clone()
-                .unwrap_or_else(|| match e.actor_type.as_str() {
-                    "user" => "You".into(),
-                    "daemon" => "Tako".into(),
-                    other => other.to_owned(),
-                }),
-            text: describe(&e.action, None, e.data_json.as_deref()),
-            age: age(d.now, e.created_at),
-            action: e.action.clone(),
-        })
-        .collect()
+    let moves = d.transitions.iter().map(|tr| {
+        let who = tr
+            .actor
+            .clone()
+            .unwrap_or_else(|| match tr.actor_kind.as_str() {
+                "human" => "You".into(),
+                "rule" => "A rule".into(),
+                "scheduler" => "Tako".into(),
+                other => other.to_owned(),
+            });
+        let to = status_label(&tr.to_state);
+        let text = match (&tr.from_state, &tr.reason) {
+            (Some(f), Some(r)) => format!("moved it {} → {to}: {r}", status_label(f)),
+            (Some(f), None) => format!("moved it {} → {to}", status_label(f)),
+            (None, _) => format!("started it in {to}"),
+        };
+        (
+            tr.created_at,
+            Event {
+                who,
+                text,
+                age: age(d.now, tr.created_at),
+                action: format!("lifecycle.{}", tr.event),
+            },
+        )
+    });
+    let decisions = d.decisions.iter().map(|x| {
+        let who = match x.decided_by.as_str() {
+            "agent" => "Intake (AI)".to_owned(),
+            "human" => "You".to_owned(),
+            other => status_label(other),
+        };
+        let value = serde_json::from_str::<serde_json::Value>(&x.value_json)
+            .ok()
+            .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_owned))
+            .unwrap_or_default();
+        let field = x.field.replace('_', " ");
+        let place = x
+            .workspace
+            .as_ref()
+            .map_or_else(String::new, |w| format!(" in {w}"));
+        let mut text = if x.overrides {
+            format!("overrode {field}{place}: {value}")
+        } else {
+            format!("chose {field}{place}: {value}")
+        };
+        if let Some(c) = x.confidence {
+            text.push_str(&format!(" ({c}% sure)"));
+        }
+        (
+            x.created_at,
+            Event {
+                who,
+                text,
+                age: age(d.now, x.created_at),
+                action: format!("decision.{}", x.decided_by),
+            },
+        )
+    });
+    let log = d.timeline.iter().map(|e| {
+        (
+            e.created_at,
+            Event {
+                who: e
+                    .actor
+                    .clone()
+                    .unwrap_or_else(|| match e.actor_type.as_str() {
+                        "user" => "You".into(),
+                        "daemon" => "Tako".into(),
+                        other => other.to_owned(),
+                    }),
+                text: describe(&e.action, None, e.data_json.as_deref()),
+                age: age(d.now, e.created_at),
+                action: e.action.clone(),
+            },
+        )
+    });
+    let mut all: Vec<(i64, Event)> = log.chain(moves).chain(decisions).collect();
+    all.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+    all.into_iter().map(|(_, e)| e).collect()
 }
 
 /// The first 8 characters of a commit.
@@ -769,6 +835,25 @@ pub(crate) mod tests {
                 created_at: 97 * H,
                 ..SummaryActivity::default()
             }],
+            transitions: vec![tako_proto::detail::DetailTransition {
+                from_state: Some("ready".into()),
+                to_state: "in_progress".into(),
+                event: "start".into(),
+                actor_kind: "scheduler".into(),
+                reason: Some("first track started".into()),
+                created_at: 98 * H,
+                ..tako_proto::detail::DetailTransition::default()
+            }],
+            decisions: vec![tako_proto::detail::DetailDecision {
+                field: "workflow".into(),
+                workspace: Some("be".into()),
+                value_json: "\"TDD\"".into(),
+                decided_by: "human".into(),
+                overrides: true,
+                created_at: 96 * H,
+                ..tako_proto::detail::DetailDecision::default()
+            }],
+            ..Detail::default()
         }
     }
 
@@ -891,7 +976,9 @@ pub(crate) mod tests {
             "Answer: Yes",
             "Note: Keep it small",
             "decided 5h ago",
-            // timeline
+            // timeline, with lifecycle moves and decisions mixed in
+            "moved it Ready → In progress: first track started",
+            "overrode workflow in be: TDD",
             "work_item.done",
         ] {
             assert!(all.contains(want), "{want:?} is missing from:\n{all}");
@@ -920,6 +1007,8 @@ pub(crate) mod tests {
         d.checks.clear();
         d.approvals.clear();
         d.timeline.clear();
+        d.transitions.clear();
+        d.decisions.clear();
         let m = build(&d);
         assert_eq!(m.stage, "Backlog");
         assert_eq!(m.lead, None);

@@ -503,3 +503,126 @@ fn a_named_result_takes_its_branch() {
     tx.commit().unwrap();
     assert_eq!(answer["next"], "hotfix");
 }
+
+// ---------- step 11.4: the Runs tab's read and stage actions ----------
+
+fn act(conn: &mut Connection, r: &Run, action: &str, stage: &str, agent: Option<&str>) -> Value {
+    let tx = conn.transaction().unwrap();
+    let p = tako_proto::detail::StageActionParams {
+        action: action.into(),
+        track: r.track.to_string(),
+        stage: stage.into(),
+        agent: agent.map(str::to_owned),
+    };
+    let (answer, _) = crate::commands::runs::action(&tx, &p).unwrap();
+    tx.commit().unwrap();
+    answer
+}
+
+#[test]
+fn a_looping_run_shows_attempts_handoffs_and_takes_actions() {
+    let r = setup_with(&fix_loop(2));
+    let mut conn = r.f.db.lock().unwrap();
+    step(&mut conn, &r, "build", true, "built");
+    let test = start(&mut conn, &r, "test", r.rex, "rex@SHOP-1.be").unwrap();
+    assert_eq!(
+        finish(&mut conn, test.session.session().id, false, "2 fail")["next"],
+        "fix"
+    );
+    step(&mut conn, &r, "fix", true, "fixed");
+    start(&mut conn, &r, "test", r.rex, "rex@SHOP-1.be").unwrap();
+
+    let flow = crate::commands::runs::read(&conn, &r.f.task.to_string()).unwrap();
+    let t = &flow.runs[0].tracks[0];
+    assert_eq!((flow.runs[0].run_no, t.workspace.as_str()), (1, "be"));
+    assert_eq!(
+        t.stages.iter().map(|s| s.key.as_str()).collect::<Vec<_>>(),
+        ["build", "test", "fix"]
+    );
+    assert!(t.stages[2].optional);
+    assert_eq!(
+        (t.loops[0].from.as_str(), t.loops[0].to.as_str()),
+        ("fix", "test")
+    );
+    assert_eq!(t.loops[0].max_attempts, Some(2));
+    let tries: Vec<_> = t
+        .attempts
+        .iter()
+        .map(|a| (a.stage_key.as_str(), a.attempt, a.status.as_str()))
+        .collect();
+    assert_eq!(
+        tries,
+        [
+            ("build", 1, "passed"),
+            ("test", 1, "failed"),
+            ("fix", 1, "passed"),
+            ("test", 2, "running")
+        ]
+    );
+    assert_eq!(t.attempts[3].session.as_deref(), Some("rex@SHOP-1.be"));
+    assert!(t.handoffs.len() >= 2, "{:?}", t.handoffs);
+    assert_eq!(t.handoffs[0].to_agent.as_deref(), Some("Rex"));
+
+    // Retry cancels the running attempt; the track waits for the scheduler on test.
+    assert_eq!(act(&mut conn, &r, "retry", "test", None)["action"], "retry");
+    assert_eq!(attempts(&conn, &r)[3].2, StageStatus::Cancelled);
+    let tr = track(&conn, &r);
+    assert_eq!(
+        (tr.status, tr.current_stage_key.as_deref()),
+        (TrackStatus::Running, Some("test"))
+    );
+    // Reassign moves the stage's assignment to Nova.
+    let code: String = conn
+        .query_row(
+            "SELECT code_name FROM agent WHERE id = ?1",
+            [r.f.agent.to_string()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let answer = act(&mut conn, &r, "reassign", "test", Some(&code));
+    assert_eq!(answer["action"], "reassign");
+    let on: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM task_workspace_agent WHERE task_workspace_id = ?1 \
+             AND agent_id = ?2 AND unassigned_at IS NULL",
+            params![r.tw.to_string(), r.f.agent.to_string()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(on, 1);
+    // Skip only takes optional stages.
+    let tx = conn.transaction().unwrap();
+    let p = tako_proto::detail::StageActionParams {
+        action: "skip".into(),
+        track: r.track.to_string(),
+        stage: "build".into(),
+        agent: None,
+    };
+    assert!(crate::commands::runs::action(&tx, &p).is_err());
+}
+
+#[test]
+fn resume_unblocks_a_used_up_loop() {
+    let r = setup_with(&fix_loop(1));
+    let mut conn = r.f.db.lock().unwrap();
+    step(&mut conn, &r, "build", true, "built");
+    step(&mut conn, &r, "test", false, "fails");
+    step(&mut conn, &r, "fix", true, "fixed");
+    step(&mut conn, &r, "test", false, "still fails");
+    assert_eq!(
+        step(&mut conn, &r, "fix", true, "again")["track"],
+        "blocked"
+    );
+    assert_eq!(lifecycle_of(&conn, &r).0, LifecycleState::Blocked);
+
+    act(&mut conn, &r, "resume", "", None);
+    let tr = track(&conn, &r);
+    assert_eq!(
+        (tr.status, tr.current_stage_key.as_deref()),
+        (TrackStatus::Running, Some("fix"))
+    );
+    assert_eq!(lifecycle_of(&conn, &r).0, LifecycleState::InProgress);
+    let flow = crate::commands::runs::read(&conn, &r.f.task.to_string()).unwrap();
+    assert_eq!(flow.transitions[0].event, "unblock_in_progress");
+    assert_eq!(flow.transitions[0].actor_kind, "human");
+}
