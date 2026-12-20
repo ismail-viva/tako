@@ -133,7 +133,7 @@ fn tick(registry: &Arc<Registry>, layout: &Layout) {
     super::assign::advance(registry, layout);
     super::scheduler::pass(registry, layout);
     super::pipeline::pass(registry, layout);
-    super::sources::pass(registry, &super::sources::GhCli);
+    super::sources::pass(registry, &super::sources::Live);
 }
 
 /// Whether `action` may let a queued or planned task move, or change running work (a setting

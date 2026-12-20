@@ -166,7 +166,7 @@ pub struct Preview {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SourcePreviewParams {
-    /// `manual` or `github`.
+    /// `manual`, `github`, `gitlab`, `slack` or `planio`.
     pub kind: String,
     /// Connection details, e.g. `{"repo": "owner/name"}`.
     #[serde(default)]

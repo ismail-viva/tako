@@ -928,6 +928,9 @@ pub(crate) fn active_name(setup: &Setup, kind: &str) -> String {
         .unwrap_or_else(|| "default".to_owned())
 }
 
+/// The kinds of source a project can add (the manual one comes with it).
+pub(crate) const SOURCE_KINDS: [&str; 4] = ["github", "gitlab", "slack", "planio"];
+
 /// The work item kinds a mode's order may list.
 pub(crate) const ITEM_KINDS: [&str; 5] = ["implement", "test", "review", "fix", "verify"];
 
@@ -983,8 +986,16 @@ pub(crate) enum Field {
     Color,
     /// A workflow, picked from the definitions (step 11.7).
     Workflow,
-    /// A source's GitHub repository.
+    /// A source's kind: github, gitlab, slack or planio (new sources only, step 12.1).
+    Kind,
+    /// Where a source reads: a GitHub repository, GitLab or Planio project, or Slack channel.
     Repo,
+    /// A GitLab or Planio host.
+    Host,
+    /// The `TAKO_` environment variable that holds a Slack or Planio token.
+    TokenEnv,
+    /// The Planio status a Done issue moves to.
+    DoneStatus,
     /// A source's label filter, comma separated.
     Labels,
     /// Whether a source imports pull requests too.
@@ -1036,7 +1047,11 @@ impl Field {
             Self::Icon => "Icon",
             Self::Color => "Colour",
             Self::Workflow => "Workflow",
+            Self::Kind => "Kind",
             Self::Repo => "Repository",
+            Self::Host => "Host",
+            Self::TokenEnv => "Token variable",
+            Self::DoneStatus => "Done status",
             Self::Labels => "Labels",
             Self::IncludePrs => "Pull requests",
             Self::Sync => "Sync every",
@@ -1073,7 +1088,10 @@ impl Field {
             Self::Icon => "bug, spark, flask…",
             Self::Color => "#3fcad8",
             Self::Repo => "owner/name",
-            Self::Labels => "None: every issue, e.g. tako, bug",
+            Self::Host => "gitlab.com",
+            Self::TokenEnv => "TAKO_SLACK_TOKEN",
+            Self::DoneStatus => "None: a note only, e.g. 5",
+            Self::Labels => "All, or e.g. tako, bug",
             Self::Sync => "5",
             Self::Value => "Empty turns it off",
             Self::Approval
@@ -1081,6 +1099,7 @@ impl Field {
             | Self::Strategy
             | Self::Format
             | Self::Workflow
+            | Self::Kind
             | Self::IncludePrs
             | Self::Initial
             | Self::DefaultType
@@ -1101,6 +1120,7 @@ impl Field {
                 | Self::Strategy
                 | Self::Format
                 | Self::Workflow
+                | Self::Kind
                 | Self::IncludePrs
                 | Self::Initial
                 | Self::DefaultType
@@ -1136,6 +1156,9 @@ impl Field {
                 | Self::Icon
                 | Self::Color
                 | Self::Repo
+                | Self::Host
+                | Self::TokenEnv
+                | Self::DoneStatus
                 | Self::Labels
                 | Self::Value
         )
@@ -1154,6 +1177,7 @@ impl Field {
             | Self::Detect
             | Self::AutoAssign => &["yes", "no"],
             Self::Initial => &["inbox", "backlog", "ready"],
+            Self::Kind => &SOURCE_KINDS,
             Self::Priority => &["none", "0", "1", "2", "3", "4"],
             _ => &[],
         }
@@ -1197,7 +1221,7 @@ pub(crate) enum FormKind {
         /// Its id.
         id: String,
     },
-    /// A new GitHub source for a project.
+    /// A new source for a project.
     NewSource {
         /// The project.
         project: String,
@@ -1206,6 +1230,8 @@ pub(crate) enum FormKind {
     EditSource {
         /// Its id.
         id: String,
+        /// Its kind, which doesn't change.
+        kind: String,
         /// Manual sources have no repository or filters.
         manual: bool,
     },
@@ -1353,7 +1379,7 @@ impl Form {
             FormKind::EditAdapter { .. } => "Edit agent CLI",
             FormKind::NewType { .. } => "New task type",
             FormKind::EditType { .. } => "Edit task type",
-            FormKind::NewSource { .. } => "New GitHub source",
+            FormKind::NewSource { .. } => "New source",
             FormKind::EditSource { .. } => "Edit source",
             FormKind::SettingText { .. } => "Edit setting",
         }
@@ -1371,6 +1397,9 @@ impl Form {
     pub(crate) fn set(&mut self, field: Field, value: String) {
         if let Some((_, v)) = self.fields.iter_mut().find(|(f, _)| *f == field) {
             *v = value;
+        }
+        if field == Field::Kind {
+            self.reshape_source();
         }
     }
 

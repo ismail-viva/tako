@@ -1,28 +1,39 @@
-//! Step 10.9, task sources: the manual source and GitHub Issues.
+//! Steps 10.9 and 12.1, task sources: the manual source, GitHub and GitLab issues, Slack
+//! messages and Planio issues.
 //!
-//! A manual task (`task.create`) belongs to its project's manual source. A GitHub source
-//! (`config_json` `{"repo": "owner/name"}`, `filters_json` `{"labels": [...], "include_prs":
-//! false}`, `policies_json` `{"sync_minutes": 5, "auto_approve": false}`) is synced on the queue
-//! tick: the issues changed since its cursor (the newest `updated_at` seen) that pass its filters
-//! become workflow-engine tasks in the source's initial state, with its default type and
-//! priority, keyed by `task_external_ref` (source, issue number), so a re-sync updates a task's
-//! title and description instead of adding a second one. Intake then runs as for any new task.
-//! When a GitHub task is Done, the source writes back once: a comment with the merge commits,
-//! then the issue is closed.
+//! A manual task (`task.create`) belongs to its project's manual source. Every other source has
+//! an [`Adapter`] for its kind, reached through [`Adapters`]: it fetches the items changed since
+//! the source's cursor and writes back once when an item's task is Done. On the queue tick each
+//! source whose sync interval (`policies_json` `sync_minutes`, default 5) has passed is synced:
+//! the items that pass its filters (`filters_json` `labels`, all of which an item must carry,
+//! and `include_prs` for GitHub) become workflow-engine tasks in the source's initial state, with
+//! its default type and priority, keyed by `task_external_ref` (source, item id), so a re-sync
+//! updates a task's title and description instead of adding a second one. Intake then runs as
+//! for any new task. When such a task is Done, the source writes back once: a comment with the
+//! merge commits, then the item is closed (see each adapter).
 //!
-//! GitHub is reached through the `gh` CLI ([`GhCli`], argv, never a shell), so the token stays in
-//! gh's own credential store and never in Tako's database or logs. Tests use [`GitHub`] with a
-//! recorded fixture.
+//! | kind | `config_json` | labels | write-back |
+//! | --- | --- | --- | --- |
+//! | github | `repo` (owner/name) | issue labels | comment, close |
+//! | gitlab | `project` (group/name), `host` | issue labels | note, close |
+//! | slack | `channel`, `token_env` | reactions | thread reply, check mark |
+//! | planio | `host` (*.plan.io), `project`, `token_env`, `done_status_id` | tracker, category | note, done status |
+//!
+//! GitHub and GitLab are reached through the `gh` and `glab` CLIs (argv, never a shell), so their
+//! tokens stay in those tools' credential stores. Slack and Planio take a token from the
+//! environment variable that `token_env` names (`TAKO_*` only), sent to `curl` on its standard
+//! input, so no token is kept in Tako's database or logs or shows in a process list. Tests use
+//! recorded fixtures.
 
-use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex};
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Result, anyhow};
 use rusqlite::{Connection, OptionalExtension as _, params};
 use serde_json::{Value, json};
 use tako_core::UnixMs;
 use tako_core::ids::{TaskExternalRefId, TaskId, TaskSourceId};
-use tako_core::status::EntityType;
+use tako_core::status::{EntityType, TaskSourceKind};
 use tako_db::repo;
 use tako_db::repo::task_flow::TaskExternalRef;
 use tako_proto::setup::TaskCreateParams;
@@ -32,21 +43,30 @@ use crate::command::{self, Actor, Change};
 use crate::lifecycle::{now, random_u128};
 use crate::session::actor::Registry;
 
+mod cli;
+pub(crate) mod github;
+pub(crate) mod gitlab;
+pub(crate) mod planio;
+pub(crate) mod slack;
+
+#[cfg(test)]
+pub(crate) use github::{parse_issues, valid_repo};
+
 const DAEMON: Actor = Actor::daemon();
 
-/// How often a GitHub source syncs when its policies don't say.
+/// How often a source syncs when its policies don't say.
 const SYNC_MINUTES: i64 = 5;
 
-/// One issue (or pull request) from a source.
+/// One item from a source: an issue, a pull request or a message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Item {
-    /// The issue number.
+    /// The issue number or message id.
     pub(crate) external_id: String,
     pub(crate) title: String,
     pub(crate) body: String,
     pub(crate) url: String,
     pub(crate) labels: Vec<String>,
-    /// ISO time, the sync cursor.
+    /// The sync cursor: an ISO time, or a Slack message time.
     pub(crate) updated_at: String,
     pub(crate) is_pr: bool,
     pub(crate) open: bool,
@@ -65,187 +85,117 @@ pub(crate) fn passes(filters: &Value, item: &Item) -> bool {
             .all(|l| item.labels.iter().any(|x| x == l))
 }
 
-/// What Tako needs from GitHub.
-pub(crate) trait GitHub {
-    /// Issues of `repo` updated at or after `since` (all when none), any state.
-    fn issues(&self, repo: &str, since: Option<&str>) -> Result<Vec<Item>>;
-    /// Comments `comment` on issue `number`, then closes it.
-    fn close(&self, repo: &str, number: &str, comment: &str) -> Result<()>;
+/// What Tako needs from one kind of source.
+pub(crate) trait Adapter {
+    /// Checks a source's `config_json` before it is saved.
+    ///
+    /// # Errors
+    ///
+    /// What is missing or malformed.
+    fn check(&self, config: &Value) -> Result<()>;
+    /// The items changed at or after the cursor `since` (all when none), any state, oldest
+    /// first.
+    ///
+    /// # Errors
+    ///
+    /// The service or its CLI failed.
+    fn fetch(&self, config: &Value, since: Option<&str>) -> Result<Vec<Item>>;
+    /// Writes back once on Done: `comment` on item `external_id`, then closes it.
+    ///
+    /// # Errors
+    ///
+    /// The service or its CLI failed.
+    fn write_back(&self, config: &Value, external_id: &str, comment: &str) -> Result<()>;
 }
 
-/// Parses the GitHub REST answer for a list of issues.
+/// The adapter for each source kind.
+pub(crate) trait Adapters: Sync {
+    /// `None` for the manual source, which has nothing to fetch.
+    fn adapter(&self, kind: TaskSourceKind) -> Option<&dyn Adapter>;
+}
+
+/// The real services: `gh`, `glab`, and Slack and Planio over `curl`.
+pub(crate) struct Live;
+
+impl Adapters for Live {
+    fn adapter(&self, kind: TaskSourceKind) -> Option<&dyn Adapter> {
+        match kind {
+            TaskSourceKind::Manual => None,
+            TaskSourceKind::Github => Some(&github::GhCli),
+            TaskSourceKind::Gitlab => Some(&gitlab::GlabCli),
+            TaskSourceKind::Slack => Some(&slack::SlackApi),
+            TaskSourceKind::Planio => Some(&planio::PlanioApi),
+        }
+    }
+}
+
+/// Checks a source's kind and `config_json`.
 ///
 /// # Errors
 ///
-/// When the JSON isn't a list of issues.
-pub(crate) fn parse_issues(json: &str) -> Result<Vec<Item>> {
-    let rows: Vec<Value> = serde_json::from_str(json)?;
-    rows.iter()
-        .map(|r| {
-            let number = r["number"]
-                .as_u64()
-                .ok_or_else(|| anyhow!("an issue without a number"))?;
-            Ok(Item {
-                external_id: number.to_string(),
-                title: r["title"].as_str().unwrap_or_default().to_owned(),
-                body: r["body"].as_str().unwrap_or_default().to_owned(),
-                url: r["html_url"].as_str().unwrap_or_default().to_owned(),
-                labels: r["labels"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|l| l["name"].as_str().map(str::to_owned))
-                    .collect(),
-                updated_at: r["updated_at"].as_str().unwrap_or_default().to_owned(),
-                is_pr: r.get("pull_request").is_some_and(|p| !p.is_null()),
-                open: r["state"].as_str() != Some("closed"),
-            })
-        })
-        .collect()
+/// What is wrong with the config.
+pub(crate) fn check(adapters: &dyn Adapters, kind: TaskSourceKind, config: &Value) -> Result<()> {
+    adapters.adapter(kind).map_or(Ok(()), |a| a.check(config))
 }
 
-/// GitHub through the `gh` CLI.
-pub(crate) struct GhCli;
-
-pub(crate) fn valid_repo(repo: &str) -> Result<()> {
-    let ok = repo.split_once('/').is_some_and(|(o, n)| {
-        let part = |s: &str| {
-            !s.is_empty()
-                && !s.starts_with('.')
-                && s.chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-        };
-        part(o) && part(n)
-    });
-    if ok {
-        Ok(())
-    } else {
-        bail!("{repo:?} isn't an owner/name GitHub repository")
-    }
-}
-
-fn gh(args: &[String], input: Option<&str>) -> Result<String> {
-    use std::io::Write as _;
-    let mut child = Command::new("gh")
-        .args(args)
-        .stdin(if input.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| anyhow!("can't run gh (install the GitHub CLI and sign in): {e}"))?;
-    if let (Some(text), Some(mut stdin)) = (input, child.stdin.take()) {
-        stdin.write_all(text.as_bytes())?;
-    }
-    let out = child.wait_with_output()?;
-    if !out.status.success() {
-        bail!(
-            "gh {} failed: {}",
-            args.first().map_or("", String::as_str),
-            String::from_utf8_lossy(&out.stderr).trim()
-        );
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-}
-
-impl GitHub for GhCli {
-    fn issues(&self, repo: &str, since: Option<&str>) -> Result<Vec<Item>> {
-        valid_repo(repo)?;
-        let mut path =
-            format!("repos/{repo}/issues?state=all&sort=updated&direction=asc&per_page=100");
-        if let Some(s) = since {
-            path.push_str("&since=");
-            path.push_str(&s.replace('+', "%2B"));
-        }
-        let out = gh(
-            &["api".into(), "--paginate".into(), "--slurp".into(), path],
-            None,
-        )?;
-        // --slurp wraps the pages in one array.
-        let pages: Vec<Value> = serde_json::from_str(&out)?;
-        let mut items = Vec::new();
-        for page in pages {
-            items.extend(parse_issues(&page.to_string())?);
-        }
-        Ok(items)
-    }
-
-    fn close(&self, repo: &str, number: &str, comment: &str) -> Result<()> {
-        valid_repo(repo)?;
-        if !number.chars().all(|c| c.is_ascii_digit()) || number.is_empty() {
-            bail!("{number:?} isn't an issue number");
-        }
-        let body = json!({ "body": comment }).to_string();
-        gh(
-            &[
-                "api".into(),
-                "--method".into(),
-                "POST".into(),
-                format!("repos/{repo}/issues/{number}/comments"),
-                "--input".into(),
-                "-".into(),
-            ],
-            Some(&body),
-        )?;
-        gh(
-            &[
-                "api".into(),
-                "--method".into(),
-                "PATCH".into(),
-                format!("repos/{repo}/issues/{number}"),
-                "--input".into(),
-                "-".into(),
-            ],
-            Some(r#"{"state":"closed","state_reason":"completed"}"#),
-        )?;
-        Ok(())
-    }
-}
-
-/// A GitHub source due to sync.
+/// A source due to sync.
 pub(crate) struct Due {
     pub(crate) id: TaskSourceId,
-    pub(crate) repo: String,
+    pub(crate) kind: TaskSourceKind,
+    pub(crate) name: String,
+    pub(crate) config: Value,
     pub(crate) cursor: Option<String>,
+    /// Its sync interval.
+    pub(crate) every_ms: i64,
 }
 
-/// The GitHub sources whose sync interval has passed.
+/// The sources (all but manual ones) whose sync interval has passed.
 ///
 /// # Errors
 ///
-/// A database error, or a source without a repository.
+/// A database error, or a source whose config isn't JSON.
 pub(crate) fn due(c: &Connection, at: UnixMs) -> Result<Vec<Due>> {
-    type Row = (String, String, Option<String>, Option<i64>, Option<i64>);
+    type Row = (
+        String,
+        String,
+        String,
+        String,
+        Option<String>,
+        Option<i64>,
+        Option<i64>,
+    );
     let rows: Vec<Row> = {
         let mut stmt = c.prepare(
-            "SELECT id, json_extract(config_json, '$.repo'), sync_cursor, last_synced_at,
+            "SELECT id, kind, name, config_json, sync_cursor, last_synced_at,
                     json_extract(policies_json, '$.sync_minutes')
-             FROM task_source WHERE kind = 'github' AND archived_at IS NULL ORDER BY rowid",
+             FROM task_source WHERE kind <> 'manual' AND archived_at IS NULL ORDER BY rowid",
         )?;
         stmt.query_map([], |r| {
             Ok((
                 r.get(0)?,
-                r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                r.get(1)?,
                 r.get(2)?,
                 r.get(3)?,
                 r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
             ))
         })?
         .collect::<rusqlite::Result<_>>()?
     };
     let mut out = Vec::new();
-    for (id, repo, cursor, last, minutes) in rows {
+    for (id, kind, name, config, cursor, last, minutes) in rows {
         let every = minutes.unwrap_or(SYNC_MINUTES).max(1) * 60_000;
         if last.is_some_and(|l| at.as_millis() - l < every) {
             continue;
         }
         out.push(Due {
             id: id.parse()?,
-            repo,
+            kind: kind.parse()?,
+            name,
+            config: serde_json::from_str(&config)?,
             cursor,
+            every_ms: every,
         });
     }
     Ok(out)
@@ -363,38 +313,47 @@ pub(crate) fn import(
     Ok(((created, updated), changes))
 }
 
-/// A Done GitHub task not yet written back: its task, repo, issue and comment.
+/// A Done task from a source, not yet written back: its task, source and comment.
 pub(crate) struct WriteBack {
     pub(crate) task: TaskId,
     pub(crate) project: String,
-    pub(crate) repo: String,
-    pub(crate) number: String,
+    pub(crate) kind: TaskSourceKind,
+    pub(crate) config: Value,
+    pub(crate) external_id: String,
     pub(crate) comment: String,
 }
 
-/// The Done GitHub tasks still to write back.
+/// The Done tasks from sources still to write back.
 ///
 /// # Errors
 ///
 /// A database error.
 pub(crate) fn write_backs(c: &Connection) -> Result<Vec<WriteBack>> {
-    let rows: Vec<(String, String, String, String, String)> = {
+    type Row = (String, String, String, String, String, String);
+    let rows: Vec<Row> = {
         let mut stmt = c.prepare(
-            "SELECT t.id, t.project_id, t.key, json_extract(s.config_json, '$.repo'), r.external_id
+            "SELECT t.id, t.project_id, t.key, s.kind, s.config_json, r.external_id
              FROM task t JOIN task_external_ref r ON r.task_id = t.id
              JOIN task_source s ON s.id = r.source_id
-             WHERE s.kind = 'github' AND t.engine = 'workflow' AND t.lifecycle_state = 'done'
+             WHERE s.kind <> 'manual' AND t.engine = 'workflow' AND t.lifecycle_state = 'done'
                AND NOT EXISTS (SELECT 1 FROM activity_log l WHERE l.entity_type = 'task'
                                AND l.entity_id = t.id AND l.action = 'source.written_back')
              ORDER BY t.rowid",
         )?;
         stmt.query_map([], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+            ))
         })?
         .collect::<rusqlite::Result<_>>()?
     };
     let mut out = Vec::new();
-    for (task, project, key, repo, number) in rows {
+    for (task, project, key, kind, config, external_id) in rows {
         let merges: Vec<String> = {
             let mut stmt = c.prepare(
                 "SELECT w.name || ': ' || ifnull(tw.merge_commit, 'no changes')
@@ -414,8 +373,9 @@ pub(crate) fn write_backs(c: &Connection) -> Result<Vec<WriteBack>> {
         out.push(WriteBack {
             task: task.parse()?,
             project,
-            repo,
-            number,
+            kind: kind.parse()?,
+            config: serde_json::from_str(&config)?,
+            external_id,
             comment,
         });
     }
@@ -435,13 +395,41 @@ pub(crate) fn written_back(w: &WriteBack) -> Result<((), Vec<Change>)> {
             entity_type: EntityType::Task,
             entity_id: w.task.to_string(),
             action: "source.written_back",
-            data: Some(json!({ "issue": w.number, "repo": w.repo })),
+            data: Some(json!({ "kind": w.kind.to_string(), "item": w.external_id })),
         }],
     ))
 }
 
-/// One sources pass: sync the due GitHub sources, then write back Done tasks.
-pub(crate) fn pass(registry: &Arc<Registry>, gh: &dyn GitHub) {
+/// When a source's sync or a task's write-back last failed, by id. A failure is retried after
+/// the source's interval (a write-back after [`SYNC_MINUTES`]) instead of on every tick, and is
+/// kept out of the database so the source's health still shows when it last synced.
+static FAILED: LazyLock<Mutex<HashMap<String, i64>>> = LazyLock::new(Mutex::default);
+
+/// Whether `id` failed less than `every_ms` ago; forgets it otherwise.
+fn backing_off(id: &str, every_ms: i64) -> bool {
+    let at = now().as_millis();
+    let mut failed = FAILED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    match failed.get(id) {
+        Some(t) if at - t < every_ms => true,
+        Some(_) => {
+            failed.remove(id);
+            false
+        }
+        None => false,
+    }
+}
+
+fn failed(id: String) {
+    FAILED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(id, now().as_millis());
+}
+
+/// One sources pass: sync the due sources, then write back Done tasks.
+pub(crate) fn pass(registry: &Arc<Registry>, adapters: &dyn Adapters) {
     let due = match due(&command::lock(registry.db()), now()) {
         Ok(d) => d,
         Err(e) => {
@@ -450,18 +438,17 @@ pub(crate) fn pass(registry: &Arc<Registry>, gh: &dyn GitHub) {
         }
     };
     for d in due {
-        let items = match gh.issues(&d.repo, d.cursor.as_deref()) {
+        let Some(adapter) = adapters.adapter(d.kind) else {
+            continue;
+        };
+        if backing_off(&d.id.to_string(), d.every_ms) {
+            continue;
+        }
+        let items = match adapter.fetch(&d.config, d.cursor.as_deref()) {
             Ok(items) => items,
             Err(e) => {
-                warn!(repo = %d.repo, "sources: sync failed: {e:#}");
-                // Try again after the interval, not on every tick.
-                let _ = command::run(registry.db(), registry.events(), &DAEMON, |c| {
-                    c.execute(
-                        "UPDATE task_source SET last_synced_at = ?2 WHERE id = ?1",
-                        params![d.id.to_string(), now().as_millis()],
-                    )?;
-                    Ok(((), Vec::new()))
-                });
+                warn!(source = %d.name, kind = %d.kind, "sources: sync failed: {e:#}");
+                failed(d.id.to_string());
                 continue;
             }
         };
@@ -469,10 +456,10 @@ pub(crate) fn pass(registry: &Arc<Registry>, gh: &dyn GitHub) {
             import(c, d.id, &items, now())
         }) {
             Ok((n, u)) if n + u > 0 => {
-                info!(repo = %d.repo, created = n, updated = u, "sources: synced")
+                info!(source = %d.name, created = n, updated = u, "sources: synced")
             }
             Ok(_) => {}
-            Err(e) => warn!(repo = %d.repo, "sources: import failed: {e:#}"),
+            Err(e) => warn!(source = %d.name, "sources: import failed: {e:#}"),
         }
     }
     let backs = match write_backs(&command::lock(registry.db())) {
@@ -483,7 +470,13 @@ pub(crate) fn pass(registry: &Arc<Registry>, gh: &dyn GitHub) {
         }
     };
     for w in backs {
-        match gh.close(&w.repo, &w.number, &w.comment) {
+        let Some(adapter) = adapters.adapter(w.kind) else {
+            continue;
+        };
+        if backing_off(&w.task.to_string(), SYNC_MINUTES * 60_000) {
+            continue;
+        }
+        match adapter.write_back(&w.config, &w.external_id, &w.comment) {
             Ok(()) => {
                 if let Err(e) = command::run(registry.db(), registry.events(), &DAEMON, |_| {
                     written_back(&w)
@@ -491,7 +484,10 @@ pub(crate) fn pass(registry: &Arc<Registry>, gh: &dyn GitHub) {
                     warn!("sources: recording a write-back failed: {e:#}");
                 }
             }
-            Err(e) => warn!(repo = %w.repo, issue = %w.number, "sources: write-back failed: {e:#}"),
+            Err(e) => {
+                warn!(kind = %w.kind, item = %w.external_id, "sources: write-back failed: {e:#}");
+                failed(w.task.to_string());
+            }
         }
     }
 }

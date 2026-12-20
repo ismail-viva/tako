@@ -1,0 +1,30 @@
+[
+  {
+    "iid": 7,
+    "title": "Rate-limit the orders API",
+    "description": "Bursts from one client slow everyone down.",
+    "web_url": "https://gitlab.com/acme/web/shop/-/issues/7",
+    "state": "opened",
+    "labels": ["tako", "api"],
+    "updated_at": "2026-12-18T08:00:00.000Z"
+  },
+  {
+    "iid": 8,
+    "title": "Tidy the README",
+    "description": null,
+    "web_url": "https://gitlab.com/acme/web/shop/-/issues/8",
+    "state": "opened",
+    "labels": [],
+    "updated_at": "2026-12-18T09:00:00.000Z"
+  }
+][
+  {
+    "iid": 9,
+    "title": "Old migration",
+    "description": "Done by hand.",
+    "web_url": "https://gitlab.com/acme/web/shop/-/issues/9",
+    "state": "closed",
+    "labels": ["tako"],
+    "updated_at": "2026-12-18T10:00:00.000Z"
+  }
+]

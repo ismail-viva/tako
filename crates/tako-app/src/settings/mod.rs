@@ -1580,8 +1580,26 @@ impl TakoApp {
                  value like #3fcad8; the workflow is the global default for this type."
             }
             FormKind::NewSource { .. } | FormKind::EditSource { .. } => {
-                "GitHub is read through the gh CLI, so sign in with gh auth login once. Labels \
-                 are comma separated: an issue needs all of them."
+                match self.pane_form().map_or("", |f| f.source_kind()) {
+                    "gitlab" => {
+                        "GitLab is read through the glab CLI, so sign in with glab auth login \
+                         once. Labels are comma separated: an issue needs all of them."
+                    }
+                    "slack" => {
+                        "Put a bot token with channels:history, chat:write and reactions:write \
+                         in the token variable before takod starts. A message is imported once \
+                         it has every reaction named."
+                    }
+                    "planio" => {
+                        "Put your Planio API key in the token variable before takod starts. \
+                         Trackers and categories are comma separated: an issue needs all of them."
+                    }
+                    "manual" => "The manual source holds the tasks you write.",
+                    _ => {
+                        "GitHub is read through the gh CLI, so sign in with gh auth login once. \
+                         Labels are comma separated: an issue needs all of them."
+                    }
+                }
             }
             FormKind::SettingText { .. } => return None,
         };
@@ -1628,7 +1646,7 @@ impl TakoApp {
                 }),
             )
         } else {
-            text_box(t, value, f.placeholder(), focus == f, f.multiline())
+            text_box(t, value, form.placeholder(f), focus == f, f.multiline())
         };
         let input = div()
             .id(SharedString::from(format!("settings-form-{}", f.label())))
@@ -1673,7 +1691,7 @@ impl TakoApp {
             div()
                 .text_size(px(12.0))
                 .text_color(hsla(c.red))
-                .child(format!("{}: {}", e.field.label(), e.message))
+                .child(format!("{}: {}", form.label(e.field), e.message))
         });
         let cancel = self.settings_click(|app, cx| app.settings_close(cx));
         let submit = self.settings_click(|app, cx| app.settings_submit(cx));

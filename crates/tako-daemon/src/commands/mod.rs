@@ -71,10 +71,10 @@ pub(crate) fn dispatch(
                 .and_then(|p| data::restore(shared, &p));
             return Some(answer(restored));
         }
-        // GitHub is asked through gh before any lock is taken.
+        // The source's service is asked before any lock is taken.
         m::SourcePreview::NAME => {
             let found = parse::<m::SourcePreview>(params.unwrap_or(Value::Null))
-                .and_then(|p| flow::preview(&crate::orchestrator::sources::GhCli, &p));
+                .and_then(|p| flow::preview(&crate::orchestrator::sources::Live, &p));
             return Some(answer(found));
         }
         _ => {}

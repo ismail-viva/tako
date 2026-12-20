@@ -1,0 +1,28 @@
+{
+  "ok": true,
+  "messages": [
+    {
+      "type": "message",
+      "subtype": "channel_join",
+      "user": "U0000JOIN",
+      "text": "<@U0000JOIN> has joined the channel",
+      "ts": "1734530400.000300"
+    },
+    {
+      "type": "message",
+      "user": "U0123ABCD",
+      "text": "Anyone else seeing slow page loads on mobile?",
+      "ts": "1734526800.000200",
+      "reactions": [{"name": "eyes", "count": 1, "users": ["U0456EFGH"]}]
+    },
+    {
+      "type": "message",
+      "user": "U0123ABCD",
+      "text": "Checkout button overlaps the total on small phones\nSeen on iPhone SE in portrait, both themes.",
+      "ts": "1734523200.000100",
+      "reactions": [{"name": "tako", "count": 1, "users": ["U0456EFGH"]}]
+    }
+  ],
+  "has_more": false,
+  "response_metadata": {"next_cursor": ""}
+}

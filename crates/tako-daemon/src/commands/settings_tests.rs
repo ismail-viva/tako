@@ -205,16 +205,28 @@ fn issue(n: &str, labels: &[&str], is_pr: bool, open: bool) -> crate::orchestrat
 
 struct Fixed(Vec<crate::orchestrator::sources::Item>);
 
-impl crate::orchestrator::sources::GitHub for Fixed {
-    fn issues(
+impl crate::orchestrator::sources::Adapter for Fixed {
+    fn check(&self, config: &serde_json::Value) -> anyhow::Result<()> {
+        crate::orchestrator::sources::valid_repo(config["repo"].as_str().unwrap_or_default())
+    }
+    fn fetch(
         &self,
-        _repo: &str,
+        _config: &serde_json::Value,
         _since: Option<&str>,
     ) -> anyhow::Result<Vec<crate::orchestrator::sources::Item>> {
         Ok(self.0.clone())
     }
-    fn close(&self, _repo: &str, _number: &str, _comment: &str) -> anyhow::Result<()> {
+    fn write_back(&self, _: &serde_json::Value, _: &str, _: &str) -> anyhow::Result<()> {
         Ok(())
+    }
+}
+
+impl crate::orchestrator::sources::Adapters for Fixed {
+    fn adapter(
+        &self,
+        kind: tako_core::status::TaskSourceKind,
+    ) -> Option<&dyn crate::orchestrator::sources::Adapter> {
+        (kind != tako_core::status::TaskSourceKind::Manual).then_some(self as _)
     }
 }
 
@@ -481,4 +493,37 @@ fn preview_lists_open_items_the_filters_let_through() {
         ..p
     };
     assert!(super::flow::preview(&gh, &bad).is_err());
+}
+
+#[test]
+fn gitlab_slack_and_planio_sources_are_checked_before_saving() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = shared(dir.path());
+    let project = call(
+        &s,
+        "project.create",
+        json!({"fields": {"name": "Shop", "key_prefix": "SHOP"}}),
+    )
+    .unwrap();
+    let pid = project["id"].as_str().unwrap();
+    let create = |kind: &str, config: Value| {
+        call(
+            &s,
+            "source.create",
+            json!({"fields": {"project_id": pid, "kind": kind, "name": config.to_string(),
+                              "config_json": config}}),
+        )
+    };
+    assert!(create("gitlab", json!({"project": "acme/web/shop"})).is_ok());
+    assert!(create("gitlab", json!({"project": "shop"})).is_err());
+    assert!(create("slack", json!({"channel": "C0123ABCD"})).is_ok());
+    let err = create(
+        "slack",
+        json!({"channel": "C0123ABCD", "token_env": "HOME"}),
+    )
+    .unwrap_err();
+    assert!(err.contains("TAKO_"), "{err}");
+    assert!(create("planio", json!({"host": "acme.plan.io", "project": "shop"})).is_ok());
+    let err = create("planio", json!({"host": "example.com", "project": "shop"})).unwrap_err();
+    assert!(err.contains("plan.io"), "{err}");
 }

@@ -19,7 +19,7 @@ use tako_proto::setup::{
 use super::{change, done, insert, new_id, read_back, update as update_row};
 use crate::command::Change;
 use crate::lifecycle::now;
-use crate::orchestrator::sources::{self, GitHub};
+use crate::orchestrator::sources::{self, Adapters};
 
 const TYPE_EDIT: &[&str] = &[
     "name",
@@ -134,7 +134,7 @@ pub(super) fn source_archive(c: &Connection, p: &IdParams) -> Result<(Value, Vec
     done(&r, source_entry(&r, "source.archived"))
 }
 
-/// Checks what the sync reads: the initial state, a GitHub repo, the filters and policies.
+/// Checks what the sync reads: the initial state, the kind's config, the filters and policies.
 fn checked_source(
     r: tako_db::repo::Record<TaskSource>,
 ) -> Result<tako_db::repo::Record<TaskSource>> {
@@ -145,12 +145,8 @@ fn checked_source(
             d.initial_state
         );
     }
-    if d.kind == TaskSourceKind::Github {
-        let config: Value = serde_json::from_str(&d.config_json)?;
-        sources::valid_repo(config["repo"].as_str().unwrap_or_default())?;
-    } else if !matches!(d.kind, TaskSourceKind::Manual) {
-        bail!("{} sources come in a later step", d.kind);
-    }
+    let config: Value = serde_json::from_str(&d.config_json)?;
+    sources::check(&sources::Live, d.kind, &config)?;
     let filters: Value = serde_json::from_str(&d.filters_json)?;
     if !filters["labels"].is_null() && !filters["labels"].is_array() {
         bail!("filters.labels is a list of label names");
@@ -171,17 +167,18 @@ fn source_entry(r: &tako_db::repo::Record<TaskSource>, action: &'static str) -> 
 /// The most items a preview lists.
 const PREVIEW_MAX: usize = 50;
 
-/// Fetches a GitHub source's issues through `gh` (no database lock held) and keeps the open
+/// Fetches a source's items through its adapter (no database lock held) and keeps the open
 /// ones its filters let through, as the sync would.
-pub(super) fn preview(gh: &dyn GitHub, p: &SourcePreviewParams) -> Result<SourcePreviewResult> {
-    match p.kind.as_str() {
-        "manual" => return Ok(SourcePreviewResult::default()),
-        "github" => {}
-        other => bail!("{other} sources come in a later step"),
-    }
-    let repo = p.config["repo"].as_str().unwrap_or_default();
-    sources::valid_repo(repo)?;
-    let mut items = gh.issues(repo, None)?;
+pub(super) fn preview(
+    adapters: &dyn Adapters,
+    p: &SourcePreviewParams,
+) -> Result<SourcePreviewResult> {
+    let kind: TaskSourceKind = p.kind.parse()?;
+    let Some(adapter) = adapters.adapter(kind) else {
+        return Ok(SourcePreviewResult::default());
+    };
+    adapter.check(&p.config)?;
+    let mut items = adapter.fetch(&p.config, None)?;
     items.retain(|i| i.open);
     items.reverse();
     let before = items.len();

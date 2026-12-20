@@ -1,0 +1,35 @@
+{
+  "issues": [
+    {
+      "id": 101,
+      "project": {"id": 3, "name": "Shop"},
+      "tracker": {"id": 1, "name": "Bug"},
+      "status": {"id": 1, "name": "New", "is_closed": false},
+      "category": {"id": 4, "name": "Checkout"},
+      "subject": "Coupon codes ignore the minimum order",
+      "description": "A 10 EUR coupon applies to a 5 EUR order.",
+      "updated_on": "2026-12-18T07:00:00Z"
+    },
+    {
+      "id": 102,
+      "project": {"id": 3, "name": "Shop"},
+      "tracker": {"id": 2, "name": "Feature"},
+      "status": {"id": 2, "name": "In Progress", "is_closed": false},
+      "subject": "Gift wrapping option",
+      "description": "",
+      "updated_on": "2026-12-18T08:00:00Z"
+    },
+    {
+      "id": 103,
+      "project": {"id": 3, "name": "Shop"},
+      "tracker": {"id": 1, "name": "Bug"},
+      "status": {"id": 5, "name": "Closed", "is_closed": true},
+      "subject": "Typo on the about page",
+      "description": "Fixed.",
+      "updated_on": "2026-12-18T09:00:00Z"
+    }
+  ],
+  "total_count": 3,
+  "offset": 0,
+  "limit": 100
+}

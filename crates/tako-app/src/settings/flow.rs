@@ -106,7 +106,17 @@ pub(crate) struct SourceRow {
     pub(crate) id: String,
     pub(crate) kind: String,
     pub(crate) name: String,
+    /// Where it reads: the GitHub repository, GitLab or Planio project, or Slack channel.
     pub(crate) repo: String,
+    /// The GitLab or Planio host.
+    pub(crate) host: String,
+    /// The Slack or Planio token variable.
+    pub(crate) token_env: String,
+    /// The Planio status a Done issue moves to.
+    pub(crate) done_status: Option<i64>,
+    /// `config_json` and `filters_json` as stored, for the preview.
+    pub(crate) config: Value,
+    pub(crate) filters: Value,
     pub(crate) labels: Vec<String>,
     pub(crate) include_prs: bool,
     pub(crate) sync_minutes: i64,
@@ -122,8 +132,44 @@ pub(crate) struct SourceRow {
     pub(crate) archived: bool,
 }
 
-/// How often a GitHub source syncs when its policies don't say (takod's default).
+/// How often a source syncs when its policies don't say (takod's default).
 const SYNC_MINUTES: i64 = 5;
+
+/// A source kind's name in the app.
+pub(crate) fn kind_name(kind: &str) -> &'static str {
+    match kind {
+        "github" => "GitHub",
+        "gitlab" => "GitLab",
+        "slack" => "Slack",
+        "planio" => "Planio",
+        _ => "Manual",
+    }
+}
+
+/// The `config_json` key that says where a source of `kind` reads.
+fn where_key(kind: &str) -> &'static str {
+    match kind {
+        "slack" => "channel",
+        "gitlab" | "planio" => "project",
+        _ => "repo",
+    }
+}
+
+/// The token variable takod reads when a source doesn't name one.
+pub(crate) fn default_token_env(kind: &str) -> &'static str {
+    match kind {
+        "planio" => "TAKO_PLANIO_TOKEN",
+        _ => "TAKO_SLACK_TOKEN",
+    }
+}
+
+/// A new source's name.
+fn default_name(kind: &str) -> String {
+    match kind {
+        "slack" => "Slack messages".to_owned(),
+        k => format!("{} issues", kind_name(k)),
+    }
+}
 
 /// `project`'s sources: the manual one first, archived ones last.
 pub(crate) fn source_rows(setup: &Setup, project: &str) -> Vec<SourceRow> {
@@ -140,7 +186,16 @@ pub(crate) fn source_rows(setup: &Setup, project: &str) -> Vec<SourceRow> {
                 id: text(v, "id").to_owned(),
                 kind: text(v, "kind").to_owned(),
                 name: text(v, "name").to_owned(),
-                repo: config["repo"].as_str().unwrap_or_default().to_owned(),
+                repo: config[where_key(text(v, "kind"))]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+                host: config["host"].as_str().unwrap_or_default().to_owned(),
+                token_env: config["token_env"]
+                    .as_str()
+                    .unwrap_or(default_token_env(text(v, "kind")))
+                    .to_owned(),
+                done_status: config["done_status_id"].as_i64(),
                 labels: filters["labels"]
                     .as_array()
                     .into_iter()
@@ -160,11 +215,22 @@ pub(crate) fn source_rows(setup: &Setup, project: &str) -> Vec<SourceRow> {
                 auto_assign: flag("auto_assign", true),
                 last_synced: v.get("last_synced_at").and_then(Value::as_i64),
                 archived: v.get("archived_at").is_some_and(|a| !a.is_null()),
+                config,
+                filters,
             }
         })
         .collect();
     out.sort_by_key(|r| (r.archived, r.kind != "manual"));
     out
+}
+
+/// What to check when a source of `kind` stops syncing.
+fn fix_hint(kind: &str, token_env: &str) -> String {
+    match kind {
+        "gitlab" => "check glab auth status".to_owned(),
+        "github" => "check gh auth status".to_owned(),
+        _ => format!("check {token_env} is set for takod"),
+    }
 }
 
 /// A source's connection health in words, and whether it is fine.
@@ -190,7 +256,7 @@ pub(crate) fn health(s: &SourceRow, now_ms: i64) -> (String, bool) {
                 if ok {
                     format!("Synced {ago}")
                 } else {
-                    format!("Last synced {ago}: check gh auth status")
+                    format!("Last synced {ago}: {}", fix_hint(&s.kind, &s.token_env))
                 },
                 ok,
             )
@@ -446,14 +512,37 @@ impl Form {
         }
     }
 
-    fn source_fields(s: &SourceRow) -> Vec<(Field, String)> {
-        vec![
-            (Field::Name, s.name.clone()),
-            (Field::Repo, s.repo.clone()),
-            (Field::Labels, s.labels.join(", ")),
-            (Field::IncludePrs, yes(s.include_prs)),
-            (Field::Sync, s.sync_minutes.to_string()),
-            (Field::Initial, s.initial.clone()),
+    /// The form fields for source `s`; `new` adds the kind picker.
+    fn source_fields(s: &SourceRow, new: bool) -> Vec<(Field, String)> {
+        let k = s.kind.as_str();
+        let mut out = vec![(Field::Name, s.name.clone())];
+        if k == "manual" {
+            out.push((Field::Initial, s.initial.clone()));
+        } else {
+            if new {
+                out.push((Field::Kind, s.kind.clone()));
+            }
+            out.push((Field::Repo, s.repo.clone()));
+            if matches!(k, "gitlab" | "planio") {
+                out.push((Field::Host, s.host.clone()));
+            }
+            if matches!(k, "slack" | "planio") {
+                out.push((Field::TokenEnv, s.token_env.clone()));
+            }
+            if k == "planio" {
+                out.push((
+                    Field::DoneStatus,
+                    s.done_status.map(|n| n.to_string()).unwrap_or_default(),
+                ));
+            }
+            out.push((Field::Labels, s.labels.join(", ")));
+            if k == "github" {
+                out.push((Field::IncludePrs, yes(s.include_prs)));
+            }
+            out.push((Field::Sync, s.sync_minutes.to_string()));
+            out.push((Field::Initial, s.initial.clone()));
+        }
+        out.extend([
             (
                 Field::DefaultType,
                 s.default_type.clone().unwrap_or_default(),
@@ -468,7 +557,197 @@ impl Form {
             (Field::AutoStart, yes(s.auto_start)),
             (Field::Detect, yes(s.detect)),
             (Field::AutoAssign, yes(s.auto_assign)),
-        ]
+        ]);
+        out
+    }
+
+    /// A new source of `kind`'s defaults.
+    fn source_defaults(kind: &str) -> SourceRow {
+        SourceRow {
+            kind: kind.to_owned(),
+            name: default_name(kind),
+            token_env: default_token_env(kind).to_owned(),
+            sync_minutes: SYNC_MINUTES,
+            initial: "inbox".into(),
+            auto_start: true,
+            detect: true,
+            auto_assign: true,
+            ..SourceRow::default()
+        }
+    }
+
+    /// After the kind picker changed on a new source: that kind's fields, keeping what was typed
+    /// into fields every kind shares (a default name follows the kind).
+    pub(super) fn reshape_source(&mut self) {
+        if !matches!(self.kind, FormKind::NewSource { .. }) {
+            return;
+        }
+        let kind = self.get(Field::Kind).to_owned();
+        let old = std::mem::take(&mut self.fields);
+        let was_default = |v: &str| {
+            super::model::SOURCE_KINDS
+                .iter()
+                .any(|k| default_name(k) == v || default_token_env(k) == v)
+        };
+        self.fields = Self::source_fields(&Self::source_defaults(&kind), true)
+            .into_iter()
+            .map(|(f, v)| {
+                let kept = old
+                    .iter()
+                    .find(|(x, _)| *x == f && !matches!(f, Field::Repo | Field::Kind))
+                    .map(|(_, v)| v.clone())
+                    .filter(|v| !(matches!(f, Field::Name | Field::TokenEnv) && was_default(v)));
+                (f, kept.unwrap_or(v))
+            })
+            .collect();
+        self.focus_on(Field::Kind);
+    }
+
+    /// The source kind this form is for.
+    pub(crate) fn source_kind(&self) -> &str {
+        match &self.kind {
+            FormKind::EditSource { kind, .. } => kind,
+            FormKind::NewSource { .. } => self.get(Field::Kind),
+            _ => "",
+        }
+    }
+
+    /// `f`'s label in this form: where a source reads is named for its kind.
+    pub(crate) fn label(&self, f: Field) -> &'static str {
+        match (f, self.source_kind()) {
+            (Field::Repo, "slack") => "Channel",
+            (Field::Repo, "gitlab" | "planio") => "Project",
+            (Field::Labels, "slack") => "Reactions",
+            (Field::Labels, "planio") => "Trackers",
+            _ => f.label(),
+        }
+    }
+
+    /// The hint in `f` when it is empty, for this source's kind.
+    pub(crate) fn placeholder(&self, f: Field) -> &'static str {
+        match (f, self.source_kind()) {
+            (Field::Repo, "gitlab") => "group/name",
+            (Field::Repo, "slack") => "C0123ABCD",
+            (Field::Repo, "planio") => "shop",
+            (Field::Host, "planio") => "acme.plan.io",
+            (Field::TokenEnv, "planio") => "TAKO_PLANIO_TOKEN",
+            (Field::Labels, "slack") => "All, or e.g. tako",
+            (Field::Labels, "planio") => "All, or e.g. Bug",
+            _ => f.placeholder(),
+        }
+    }
+
+    /// The kind, `config_json` and `filters_json` the form describes, checked as takod will.
+    pub(crate) fn source_config(&self) -> Result<(String, Value, Value), Invalid> {
+        let bad = |field, message: &str| Invalid {
+            field,
+            message: message.to_owned(),
+        };
+        let kind = self.source_kind().to_owned();
+        let at = self.get(Field::Repo).trim();
+        let host = self.get(Field::Host).trim();
+        let token = self.get(Field::TokenEnv).trim();
+        let name_part = |p: &str| {
+            !p.is_empty()
+                && !p.starts_with('.')
+                && p.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        };
+        let token_ok = token.len() > 5
+            && token.starts_with("TAKO_")
+            && token
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+        let mut config = Map::new();
+        match kind.as_str() {
+            "github" => {
+                let ok = at
+                    .split_once('/')
+                    .is_some_and(|(o, n)| name_part(o) && name_part(n));
+                if !ok {
+                    return Err(bad(Field::Repo, "owner/name, e.g. acme/shop"));
+                }
+                config.insert("repo".into(), json!(at));
+            }
+            "gitlab" => {
+                let parts: Vec<&str> = at.split('/').collect();
+                if parts.len() < 2 || !parts.iter().all(|p| name_part(p)) {
+                    return Err(bad(Field::Repo, "group/name, e.g. acme/web/shop"));
+                }
+                config.insert("project".into(), json!(at));
+                if !host.is_empty() {
+                    if host.contains(['/', ' ']) {
+                        return Err(bad(Field::Host, "a host name like gitlab.acme.dev"));
+                    }
+                    config.insert("host".into(), json!(host));
+                }
+            }
+            "slack" => {
+                let ok = at.len() >= 9
+                    && at.starts_with(['C', 'G', 'D'])
+                    && at
+                        .chars()
+                        .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit());
+                if !ok {
+                    return Err(bad(
+                        Field::Repo,
+                        "a channel id like C0123ABCD, from the channel's details",
+                    ));
+                }
+                config.insert("channel".into(), json!(at));
+            }
+            "planio" => {
+                if !host
+                    .strip_suffix(".plan.io")
+                    .is_some_and(|n| !n.is_empty() && !n.starts_with('.'))
+                {
+                    return Err(bad(Field::Host, "your Planio host, like acme.plan.io"));
+                }
+                let ok = !at.is_empty()
+                    && at.chars().all(|c| {
+                        c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_')
+                    });
+                if !ok {
+                    return Err(bad(
+                        Field::Repo,
+                        "the project identifier from its URL, e.g. shop",
+                    ));
+                }
+                config.insert("host".into(), json!(host));
+                config.insert("project".into(), json!(at));
+                let done = self.get(Field::DoneStatus).trim();
+                if !done.is_empty() {
+                    let n: u64 = done
+                        .parse()
+                        .ok()
+                        .filter(|n| *n > 0)
+                        .ok_or_else(|| bad(Field::DoneStatus, "a status number, or empty"))?;
+                    config.insert("done_status_id".into(), json!(n));
+                }
+            }
+            _ => return Ok((kind, json!({}), json!({}))),
+        }
+        if matches!(kind.as_str(), "slack" | "planio") {
+            if !token_ok {
+                return Err(bad(
+                    Field::TokenEnv,
+                    "a TAKO_ variable name in capitals, e.g. TAKO_SLACK_TOKEN",
+                ));
+            }
+            config.insert("token_env".into(), json!(token));
+        }
+        let labels: Vec<String> = self
+            .get(Field::Labels)
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect();
+        let mut filters = json!({ "labels": labels });
+        if kind == "github" {
+            filters["include_prs"] = json!(self.get(Field::IncludePrs) == "yes");
+        }
+        Ok((kind, Value::Object(config), filters))
     }
 
     fn source_choices(
@@ -486,23 +765,25 @@ impl Form {
         ]
     }
 
-    /// A new GitHub source for `project`.
+    /// A new source for `project`, GitHub until another kind is picked.
     pub(crate) fn new_source(
         project: String,
         types: &[TypeRow],
         workflows: &[(String, String)],
     ) -> Self {
-        let base = SourceRow {
-            name: "GitHub issues".into(),
-            sync_minutes: SYNC_MINUTES,
-            initial: "inbox".into(),
-            auto_start: true,
-            detect: true,
-            auto_assign: true,
-            ..SourceRow::default()
-        };
-        let mut f = Self::blank(FormKind::NewSource { project }, Self::source_fields(&base));
+        let base = Self::source_defaults("github");
+        let mut f = Self::blank(
+            FormKind::NewSource { project },
+            Self::source_fields(&base, true),
+        );
         f.dynamic = Self::source_choices(types, workflows);
+        f.dynamic.push((
+            Field::Kind,
+            super::model::SOURCE_KINDS
+                .iter()
+                .map(|k| ((*k).to_owned(), kind_name(k).to_owned()))
+                .collect(),
+        ));
         f
     }
 
@@ -516,18 +797,11 @@ impl Form {
         let mut f = Self::blank(
             FormKind::EditSource {
                 id: s.id.clone(),
+                kind: s.kind.clone(),
                 manual,
             },
-            Self::source_fields(s),
+            Self::source_fields(s, false),
         );
-        if manual {
-            f.fields.retain(|(x, _)| {
-                !matches!(
-                    x,
-                    Field::Repo | Field::Labels | Field::IncludePrs | Field::Sync
-                )
-            });
-        }
         f.dynamic = Self::source_choices(types, workflows);
         f
     }
@@ -543,14 +817,10 @@ impl Form {
         let mut f = Map::new();
         f.insert("name".into(), json!(name));
         let mut policies = Map::new();
+        let mut kind = String::new();
         if !manual {
-            let repo = self.get(Field::Repo).trim();
-            let ok = repo.split_once('/').is_some_and(|(o, n)| {
-                !o.is_empty() && !n.is_empty() && !n.contains('/') && !repo.contains(' ')
-            });
-            if !ok {
-                return Err(bad(Field::Repo, "owner/name, e.g. acme/shop"));
-            }
+            let (k, config, filters) = self.source_config()?;
+            kind = k;
             let sync: i64 = self
                 .get(Field::Sync)
                 .trim()
@@ -558,18 +828,8 @@ impl Form {
                 .ok()
                 .filter(|m| (1..=1440).contains(m))
                 .ok_or_else(|| bad(Field::Sync, "minutes, 1 to 1440"))?;
-            let labels: Vec<String> = self
-                .get(Field::Labels)
-                .split(',')
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-                .collect();
-            f.insert("config_json".into(), json!({ "repo": repo }));
-            f.insert(
-                "filters_json".into(),
-                json!({ "labels": labels, "include_prs": is(Field::IncludePrs) }),
-            );
+            f.insert("config_json".into(), config);
+            f.insert("filters_json".into(), filters);
             policies.insert("sync_minutes".into(), json!(sync));
         }
         policies.insert("auto_approve".into(), json!(is(Field::AutoApprove)));
@@ -597,7 +857,7 @@ impl Form {
             })),
             FormKind::NewSource { project } => {
                 f.insert("project_id".into(), json!(project));
-                f.insert("kind".into(), json!("github"));
+                f.insert("kind".into(), json!(kind));
                 Ok(SetupCall::CreateSource(CreateParams { fields: f }))
             }
             _ => Err(bad(Field::Name, "not a source")),
@@ -796,27 +1056,27 @@ impl TakoApp {
             )
         });
         let (id, params) = if let Some(f) = form {
-            let labels: Vec<String> = f
-                .get(Field::Labels)
-                .split(',')
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-                .collect();
             let id = match &f.kind {
                 FormKind::EditSource { id, .. } => id.clone(),
                 _ => "new".to_owned(),
             };
+            let (kind, config, filters) = match f.source_config() {
+                Ok(c) => c,
+                Err(e) => {
+                    let msg = format!("{}: {}", f.label(e.field), e.message);
+                    if let Some(form) = self.settings_ui.form.as_mut() {
+                        form.error = Some(e);
+                    }
+                    self.toast(msg, cx);
+                    return;
+                }
+            };
             (
                 id,
                 SourcePreviewParams {
-                    kind: if f.fields.iter().any(|(x, _)| *x == Field::Repo) {
-                        "github".into()
-                    } else {
-                        "manual".into()
-                    },
-                    config: json!({ "repo": f.get(Field::Repo).trim() }),
-                    filters: json!({ "labels": labels, "include_prs": f.get(Field::IncludePrs) == "yes" }),
+                    kind,
+                    config,
+                    filters,
                 },
             )
         } else {
@@ -827,8 +1087,8 @@ impl TakoApp {
                 s.id.clone(),
                 SourcePreviewParams {
                     kind: s.kind.clone(),
-                    config: json!({ "repo": s.repo }),
-                    filters: json!({ "labels": s.labels, "include_prs": s.include_prs }),
+                    config: s.config.clone(),
+                    filters: s.filters.clone(),
                 },
             )
         };
@@ -1497,40 +1757,131 @@ impl TakoApp {
             _ => "Inbox",
         };
         let mut connection = setcard(t).children(self.settings_id_rows(t));
+        // A new source's form picks its kind; the rows follow the picked one.
+        let kind = self
+            .pane_form()
+            .map(|f| f.source_kind().to_owned())
+            .filter(|k| !k.is_empty())
+            .unwrap_or_else(|| s.kind.clone());
         if !manual {
-            connection = connection
-                .child(srow(
-                    t,
-                    "Repository",
-                    "Read through the gh CLI",
-                    "",
-                    cell(Field::Repo, plain(s.repo.clone())),
-                    false,
-                ))
-                .child(srow(
-                    t,
+            let (where_label, where_note, labels_label, labels_note) = match kind.as_str() {
+                "gitlab" => (
+                    "Project",
+                    "group/name, read through the glab CLI",
                     "Labels",
                     "An issue needs every one; none takes all",
+                ),
+                "slack" => (
+                    "Channel",
+                    "Its id, from the channel's details",
+                    "Reactions",
+                    "Emoji names a message needs, e.g. tako",
+                ),
+                "planio" => (
+                    "Project",
+                    "The identifier in its URL",
+                    "Trackers",
+                    "Tracker or category names, e.g. Bug",
+                ),
+                _ => (
+                    "Repository",
+                    "owner/name, read through the gh CLI",
+                    "Labels",
+                    "An issue needs every one; none takes all",
+                ),
+            };
+            if fresh {
+                connection = connection.child(srow(
+                    t,
+                    "Kind",
+                    "Where the items come from",
                     "",
-                    cell(Field::Labels, plain(s.labels.join(", "))),
+                    cell(Field::Kind, plain(kind_name(&kind).to_owned())),
                     false,
-                ))
-                .child(srow(
+                ));
+            }
+            connection = connection.child(srow(
+                t,
+                where_label,
+                where_note,
+                "",
+                cell(Field::Repo, plain(s.repo.clone())),
+                false,
+            ));
+            if matches!(kind.as_str(), "gitlab" | "planio") {
+                let (note, shown) = if kind == "gitlab" {
+                    (
+                        "Empty for gitlab.com",
+                        if s.host.is_empty() {
+                            "gitlab.com".to_owned()
+                        } else {
+                            s.host.clone()
+                        },
+                    )
+                } else {
+                    ("Your account, like acme.plan.io", s.host.clone())
+                };
+                connection = connection.child(srow(
+                    t,
+                    "Host",
+                    note,
+                    "",
+                    cell(Field::Host, plain(shown)),
+                    false,
+                ));
+            }
+            if matches!(kind.as_str(), "slack" | "planio") {
+                connection = connection.child(srow(
+                    t,
+                    "Token variable",
+                    "takod reads the token from it; Tako never stores it",
+                    "",
+                    cell(Field::TokenEnv, plain(s.token_env.clone())),
+                    false,
+                ));
+            }
+            if kind == "planio" {
+                connection = connection.child(srow(
+                    t,
+                    "Done status",
+                    "Status number a Done issue moves to",
+                    "",
+                    cell(
+                        Field::DoneStatus,
+                        plain(
+                            s.done_status
+                                .map_or_else(|| "A note only".to_owned(), |n| n.to_string()),
+                        ),
+                    ),
+                    false,
+                ));
+            }
+            connection = connection.child(srow(
+                t,
+                labels_label,
+                labels_note,
+                "",
+                cell(Field::Labels, plain(s.labels.join(", "))),
+                false,
+            ));
+            if kind == "github" {
+                connection = connection.child(srow(
                     t,
                     "Pull requests",
                     "Import them as tasks too",
                     "",
                     cell(Field::IncludePrs, yes_no(s.include_prs)),
                     false,
-                ))
-                .child(srow(
-                    t,
-                    "Sync every",
-                    "Minutes, 1 to 1440",
-                    "",
-                    cell(Field::Sync, plain(format!("{} min", s.sync_minutes))),
-                    true,
                 ));
+            }
+            connection = connection.child(srow(
+                t,
+                "Sync every",
+                "Minutes, 1 to 1440",
+                "",
+                cell(Field::Sync, plain(format!("{} min", s.sync_minutes))),
+                true,
+            ));
         } else if !fresh {
             connection = connection.child(srow(
                 t,
@@ -1631,13 +1982,13 @@ impl TakoApp {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(hsla(c.fg))
                     .child(if fresh {
-                        "New GitHub source".to_owned()
+                        "New source".to_owned()
                     } else {
                         s.name.clone()
                     }),
             )
             .when(!fresh, |d| {
-                d.child(mono_pill(t, &s.kind)).child(pill(
+                d.child(mono_pill(t, kind_name(&s.kind))).child(pill(
                     t,
                     &health_note,
                     if ok {
@@ -1682,7 +2033,7 @@ impl TakoApp {
             })
             .child(div().flex_1())
             .child(
-                Button::new(t, "sources-new", "New GitHub source")
+                Button::new(t, "sources-new", "New source")
                     .kind(ButtonKind::Secondary)
                     .shortcut("n")
                     .on_click(move |e, w, cx| new(e, w, cx)),
@@ -1726,7 +2077,7 @@ impl TakoApp {
                             .px(px(4.0))
                             .text_size(px(11.5))
                             .text_color(hsla(c.fg3))
-                            .child(format!("{} · GitHub through gh", project.name)),
+                            .child(format!("{} · GitHub, GitLab, Slack, Planio", project.name)),
                     ),
             )
             .child(
@@ -1758,7 +2109,7 @@ impl TakoApp {
             return None;
         }
         let body = match result {
-            None => StateView::loading(t, "Asking GitHub…").into_any_element(),
+            None => StateView::loading(t, "Fetching items…").into_any_element(),
             Some(Err(e)) => div()
                 .text_color(hsla(c.red))
                 .child(e.clone())
@@ -1996,6 +2347,94 @@ mod tests {
             panic!("not an update");
         };
         assert!(p.fields.get("config_json").is_none());
+    }
+
+    #[test]
+    fn the_kind_picker_reshapes_the_form_for_gitlab_slack_and_planio() {
+        let s = setup();
+        let types = type_rows(&s, Some("p1"));
+        let wfs = usable_workflows(&s);
+        let mut f = Form::new_source("p1".into(), &types, &wfs);
+        assert_eq!(f.choices(Field::Kind)[2], ("slack".into(), "Slack".into()));
+        f.set(Field::Labels, "tako".into());
+        f.set(Field::Repo, "acme/shop".into());
+
+        f.pick(Field::Kind, "slack");
+        let has = |f: &Form, x| f.fields.iter().any(|(y, _)| *y == x);
+        assert!(has(&f, Field::TokenEnv) && !has(&f, Field::IncludePrs) && !has(&f, Field::Host));
+        assert_eq!(
+            f.get(Field::Name),
+            "Slack messages",
+            "a default name follows the kind"
+        );
+        assert_eq!(f.get(Field::Labels), "tako", "typed values stay");
+        assert_eq!(f.get(Field::Repo), "", "where it reads starts over");
+        assert_eq!(f.label(Field::Repo), "Channel");
+        f.set(Field::Repo, "general".into());
+        assert_eq!(f.validate().unwrap_err().field, Field::Repo);
+        f.set(Field::Repo, "C0123ABCD".into());
+        f.set(Field::TokenEnv, "HOME".into());
+        assert_eq!(f.validate().unwrap_err().field, Field::TokenEnv);
+        f.set(Field::TokenEnv, "TAKO_SLACK_TOKEN".into());
+        let SetupCall::CreateSource(p) = f.validate().unwrap() else {
+            panic!("not a create");
+        };
+        assert_eq!(p.fields["kind"], "slack");
+        assert_eq!(
+            p.fields["config_json"],
+            json!({"channel": "C0123ABCD", "token_env": "TAKO_SLACK_TOKEN"})
+        );
+        assert_eq!(p.fields["filters_json"], json!({"labels": ["tako"]}));
+
+        f.pick(Field::Kind, "planio");
+        assert_eq!(f.get(Field::TokenEnv), "TAKO_PLANIO_TOKEN");
+        f.set(Field::Repo, "shop".into());
+        f.set(Field::Host, "evil.example".into());
+        assert_eq!(f.validate().unwrap_err().field, Field::Host);
+        f.set(Field::Host, "acme.plan.io".into());
+        f.set(Field::DoneStatus, "5".into());
+        let (kind, config, _) = f.source_config().unwrap();
+        assert_eq!(kind, "planio");
+        assert_eq!(
+            config,
+            json!({"host": "acme.plan.io", "project": "shop", "done_status_id": 5,
+                   "token_env": "TAKO_PLANIO_TOKEN"})
+        );
+
+        f.pick(Field::Kind, "gitlab");
+        f.set(Field::Repo, "acme/web/shop".into());
+        f.set(Field::Host, String::new());
+        let (_, config, filters) = f.source_config().unwrap();
+        assert_eq!(config, json!({"project": "acme/web/shop"}));
+        assert!(filters.get("include_prs").is_none());
+    }
+
+    #[test]
+    fn a_saved_slack_source_edits_its_own_fields() {
+        let mut s = setup();
+        s.sources.push(
+            json!({"id": "s2", "project_id": "p1", "kind": "slack", "name": "Bugs",
+            "config_json": "{\"channel\":\"C0123ABCD\"}", "filters_json": "{}",
+            "policies_json": "{}", "initial_state": "inbox"}),
+        );
+        let row = source_rows(&s, "p1")
+            .into_iter()
+            .find(|r| r.id == "s2")
+            .unwrap();
+        assert_eq!(
+            (row.repo.as_str(), row.token_env.as_str()),
+            ("C0123ABCD", "TAKO_SLACK_TOKEN")
+        );
+        let f = Form::edit_source(&row, &[], &[]);
+        assert!(
+            f.fields.iter().all(|(x, _)| *x != Field::Kind),
+            "the kind doesn't change"
+        );
+        assert_eq!(f.label(Field::Labels), "Reactions");
+        let SetupCall::UpdateSource(p) = f.validate().unwrap() else {
+            panic!("not an update");
+        };
+        assert_eq!(p.fields["config_json"]["channel"], "C0123ABCD");
     }
 
     #[test]
