@@ -20,7 +20,7 @@ pub(crate) struct Section {
 }
 
 /// Settings part one's sections, in the design's order.
-pub(crate) const SECTIONS: [Section; 10] = [
+pub(crate) const SECTIONS: [Section; 11] = [
     Section {
         name: "General",
         desc: "How Tako looks and how it starts.",
@@ -65,6 +65,11 @@ pub(crate) const SECTIONS: [Section; 10] = [
         name: "Data and daemon",
         desc: "The background daemon, its event readers, backups, and every table Tako keeps.",
     },
+    Section {
+        name: "Workflows",
+        desc: "The stages a task's workspace goes through. Templates are read only: make a copy, \
+               edit its draft, then publish. Running tasks keep the version they started on.",
+    },
 ];
 
 /// The sections that are lists of setting rows.
@@ -87,6 +92,8 @@ pub(crate) const KEYS: usize = 7;
 pub(crate) const THEMES: usize = 8;
 /// Data and daemon.
 pub(crate) const DATA: usize = 9;
+/// The workflow builder (step 11.5).
+pub(crate) const WORKFLOWS: usize = 10;
 
 /// What kind of control a key gets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

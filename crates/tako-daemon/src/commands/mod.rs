@@ -18,6 +18,7 @@ mod setting;
 mod template;
 pub(crate) mod work;
 mod work_mode;
+pub(crate) mod workflows;
 pub(crate) mod workspace;
 
 use anyhow::{Context as _, Result, anyhow, bail};
@@ -133,6 +134,28 @@ pub(crate) fn dispatch(
         m::TaskMove::NAME => run(|c, p| inbox::move_to(c, &parse::<m::TaskMove>(p)?)),
         m::TaskConfigure::NAME => run(|c, p| inbox::configure(c, &parse::<m::TaskConfigure>(p)?)),
         m::StageAction::NAME => run(|c, p| runs::action(c, &parse::<m::StageAction>(p)?)),
+        m::WorkflowGet::NAME => run(|c, p| {
+            Ok((
+                json!(workflows::get(c, &parse::<m::WorkflowGet>(p)?)?),
+                vec![],
+            ))
+        }),
+        m::WorkflowSave::NAME => run(|c, p| workflows::save(c, &parse::<m::WorkflowSave>(p)?)),
+        m::WorkflowPublish::NAME => {
+            run(|c, p| workflows::publish(c, &parse::<m::WorkflowPublish>(p)?))
+        }
+        m::WorkflowDiscard::NAME => {
+            run(|c, p| workflows::discard(c, &parse::<m::WorkflowDiscard>(p)?))
+        }
+        m::WorkflowDuplicate::NAME => {
+            run(|c, p| workflows::duplicate(c, &parse::<m::WorkflowDuplicate>(p)?))
+        }
+        m::WorkflowDryRun::NAME => run(|c, p| {
+            Ok((
+                json!(workflows::dry_run(c, &parse::<m::WorkflowDryRun>(p)?)?),
+                vec![],
+            ))
+        }),
         m::CliAdapterCreate::NAME => {
             run(|c, p| adapter::create(c, parse::<m::CliAdapterCreate>(p)?))
         }

@@ -295,9 +295,9 @@ a chip, a switch or a button does the same as its key.
 
 ## Settings
 
-Settings (Ctrl+, or Cmd+, on a Mac) has ten sections on the left: General, Automation, Work
+Settings (Ctrl+, or Cmd+, on a Mac) has eleven sections on the left: General, Automation, Work
 modes, Prompt templates, Agent CLIs, Sessions and terminal, Watch and transcripts, Keybindings,
-Themes, and Data and daemon. Every change goes to `takod` straight away and applies at once:
+Themes, Data and daemon, and Workflows. Every change goes to `takod` straight away and applies at once:
 takod reads a setting each time it uses it, so there is nothing to save or restart.
 
 ![Settings: Automation](screenshots/settings.png)
@@ -378,6 +378,21 @@ the same file `tako config export` makes. Restart daemon (Shift+R) stops takod a
 In a form, Tab moves between fields, ← and → pick an option, Shift+Enter starts a new line in a
 long field, Enter saves and Esc closes. Work item and check lists are comma separated; empty CLI
 fields are left out.
+
+### Workflows
+
+Workflows lists the built-in templates (read only) and your own workflows. Enter opens one: its
+stages as cards on the left and the selected stage's settings on the right (name, type, agent
+role, whether it starts by itself, optional, instructions, success criteria, retry limit, timeout
+and what happens on failure). On a template, u makes a global copy and U one for the current
+project. In your own workflow, j and k pick a stage, Tab picks a setting, ← and → change it and
+Enter types a new name, role, instructions or criteria (separate criteria with ;). a adds a
+stage, c copies it, x deletes it (Tako asks first) and Alt+↑ or Alt+↓ moves it. Every change is
+kept as a draft; Ctrl+Enter (Cmd+Enter on a Mac) publishes it as the next version, which new
+runs use. Tasks already running keep the version they started on. t shows a dry run: the stages
+a sample task goes through when every stage passes and when the first one that can fail fails
+once, with any problem that would stop the publish. D duplicates the workflow and X drops the
+draft (Tako asks first).
 
 ## On your desktop
 

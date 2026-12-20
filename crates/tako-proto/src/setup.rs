@@ -549,6 +549,84 @@ pub struct IntakeWorkspace {
     pub depends_on: Option<String>,
 }
 
+/// One workflow definition with its versions, for the workflow builder (step 11.5).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkflowView {
+    /// Id.
+    pub id: String,
+    /// Name.
+    pub name: String,
+    /// Description.
+    pub description: String,
+    /// `global`, `project`, `workspace`, `source` or `task`.
+    pub scope: String,
+    /// The scope's row id (empty for global).
+    pub scope_id: String,
+    /// The built-in template it is or came from.
+    pub template_code: Option<String>,
+    /// One of the built-in templates (they can't be edited, only used as a template).
+    pub is_builtin: bool,
+    /// The version new runs use.
+    pub current_version: Option<u32>,
+    /// Every version, newest first.
+    pub versions: Vec<WorkflowVersionView>,
+    /// The draft's graph if there is one, else the current version's (tako-core JSON).
+    pub graph: Value,
+    /// The graph shown is an unpublished draft.
+    pub is_draft: bool,
+    /// Tracks of running runs on any version of it.
+    pub running: u32,
+}
+
+/// One version of a workflow.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkflowVersionView {
+    /// Id.
+    pub id: String,
+    /// 1, 2, 3...
+    pub version: u32,
+    /// `draft`, `published` or `retired`.
+    pub status: String,
+    /// Unix ms.
+    pub published_at: Option<i64>,
+}
+
+/// [`WorkflowSave`]'s parameters: the draft's whole graph.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowSaveParams {
+    /// The definition's id.
+    pub id: String,
+    /// The tako-core graph JSON.
+    pub graph: Value,
+}
+
+/// [`WorkflowDuplicate`]'s parameters.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowDuplicateParams {
+    /// The definition to copy.
+    pub id: String,
+    /// The copy's name.
+    pub name: String,
+    /// `global` or `project`.
+    pub scope: String,
+    /// The project's id for `project`.
+    #[serde(default)]
+    pub scope_id: String,
+}
+
+/// [`WorkflowDryRun`]'s answer: the stages a sample task goes through.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DryRun {
+    /// Every stage passing, in order (groups as `lint + docs`).
+    pub happy: Vec<String>,
+    /// The first stage failing once, then every stage passing.
+    pub with_failure: Vec<String>,
+    /// Problems the graph has (empty when it would publish).
+    pub problems: Vec<String>,
+}
+
 /// [`TaskConfigure`]'s parameters: one change to a workflow task's setup, recorded as your
 /// decision over intake's.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -851,6 +929,19 @@ methods! {
     TaskConfigure = "task.configure" (TaskConfigureParams) -> Value;
     /// Retries, skips, reassigns or resumes one stage of a running workflow track.
     StageAction = "stage.action" (crate::detail::StageActionParams) -> Value;
+    /// One workflow definition with its versions and its draft (or current) graph.
+    WorkflowGet = "workflow.get" (IdParams) -> WorkflowView;
+    /// Saves a definition's draft graph (a new draft version when there is none).
+    WorkflowSave = "workflow.save" (WorkflowSaveParams) -> Value;
+    /// Publishes the draft as an immutable version that new runs use; running tracks keep
+    /// the version they started on.
+    WorkflowPublish = "workflow.publish" (IdParams) -> Value;
+    /// Drops the draft.
+    WorkflowDiscard = "workflow.discard" (IdParams) -> Value;
+    /// Copies a definition (a template, or any other) into a new global or project one.
+    WorkflowDuplicate = "workflow.duplicate" (WorkflowDuplicateParams) -> Value;
+    /// Walks the draft (or current) graph as a sample task would, passing and failing once.
+    WorkflowDryRun = "workflow.dry_run" (IdParams) -> DryRun;
     /// Moves a workflow task between Inbox, Backlog, Ready and Archived as you decide
     /// (`approve`, `backlog`, `reject`), with a transition row.
     TaskMove = "task.move" (TaskMoveParams) -> Value;

@@ -206,6 +206,12 @@ pub(crate) enum Update {
     /// The watched task's detail, read when opened and after any event, or why takod refused
     /// it (the task is gone).
     Detail(Result<Box<Detail>, String>),
+    /// A workflow definition for the builder, or why takod refused it.
+    Workflow(Result<Box<tako_proto::setup::WorkflowView>, String>),
+    /// A builder change went through: the definition to read again and a toast.
+    WorkflowDone(Result<(String, String), String>),
+    /// A dry run's answer.
+    DryRun(Result<tako_proto::setup::DryRun, String>),
     /// The Inbox review card's read of one task (by the id or key asked for).
     Intake {
         /// What was asked for.
@@ -442,7 +448,10 @@ impl Store {
             | Update::Transcript { .. }
             | Update::Feed { .. }
             | Update::Usage { .. }
-            | Update::Intake { .. } => {}
+            | Update::Intake { .. }
+            | Update::Workflow(_)
+            | Update::WorkflowDone(_)
+            | Update::DryRun(_) => {}
         }
         *self != before
     }

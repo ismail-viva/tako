@@ -458,6 +458,9 @@ impl TakoApp {
 
     /// A key on Settings; true when it was used.
     pub(crate) fn settings_key(&mut self, ks: &Keystroke, cx: &mut Context<Self>) -> bool {
+        if self.settings_ui.section == model::WORKFLOWS && self.workflows_key(ks, cx) {
+            return true;
+        }
         let Some(key) = plain_key(ks) else {
             return false;
         };
@@ -641,6 +644,7 @@ impl TakoApp {
             (Some(_), model::KEYS) => self.settings_keymap_view(&t),
             (Some(_), model::THEMES) => self.settings_themes_view(&t),
             (Some(_), model::DATA) => self.settings_data_view(&t),
+            (Some(_), model::WORKFLOWS) => self.workflows_view(&t, cx),
             (Some(_), _) => self.settings_keys_view(&t, at),
         };
         let scope = (at == 1).then(|| self.settings_scope_view(&t));
@@ -675,7 +679,11 @@ impl TakoApp {
                         .flex()
                         .flex_col()
                         .gap(px(14.0))
-                        .max_w(px(860.0))
+                        .max_w(px(if at == model::WORKFLOWS {
+                            1120.0
+                        } else {
+                            860.0
+                        }))
                         .px(px(28.0))
                         .py(px(22.0))
                         .child(header)
@@ -701,41 +709,44 @@ impl TakoApp {
         for (i, s) in SECTIONS.iter().enumerate() {
             let on = i == at;
             let pick = self.settings_click(move |app, _| app.settings_go(i));
-            list = list.child(
-                div()
-                    .id(("settings-section", i))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(8.0))
-                    .h(px(30.0))
-                    .px(px(10.0))
-                    .rounded(px(t.radii.control))
-                    .when(on, |d| d.bg(hsla(c.accent_soft)))
-                    .when(!on, |d| d.hover(|s| s.bg(hsla(c.hover))))
-                    .cursor_pointer()
-                    .on_click(pick)
-                    .child(
-                        Icon::new(section_icon(i), if on { c.accent_fg } else { c.fg2 }).size(16.0),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .font_weight(if on {
-                                FontWeight::MEDIUM
+            list =
+                list.child(
+                    div()
+                        .id(("settings-section", i))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .h(px(30.0))
+                        .px(px(10.0))
+                        .rounded(px(t.radii.control))
+                        .when(on, |d| d.bg(hsla(c.accent_soft)))
+                        .when(!on, |d| d.hover(|s| s.bg(hsla(c.hover))))
+                        .cursor_pointer()
+                        .on_click(pick)
+                        .child(
+                            Icon::new(section_icon(i), if on { c.accent_fg } else { c.fg2 })
+                                .size(16.0),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .font_weight(if on {
+                                    FontWeight::MEDIUM
+                                } else {
+                                    FontWeight::NORMAL
+                                })
+                                .text_color(hsla(if on { c.accent_fg } else { c.fg }))
+                                .child(s.name),
+                        )
+                        .child(div().text_size(px(11.0)).text_color(hsla(c.fg3)).child(
+                            if i < 10 {
+                                ((i + 1) % 10).to_string()
                             } else {
-                                FontWeight::NORMAL
-                            })
-                            .text_color(hsla(if on { c.accent_fg } else { c.fg }))
-                            .child(s.name),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(hsla(c.fg3))
-                            .child(((i + 1) % 10).to_string()),
-                    ),
-            );
+                                String::new()
+                            },
+                        )),
+                );
         }
         div()
             .flex()
@@ -1876,7 +1887,7 @@ pub(crate) fn choice_pill(
 
 /// Each section's icon in the side list, after the design's `SET_SECTIONS`.
 fn section_icon(i: usize) -> Glyph {
-    const ICONS: [Glyph; 10] = [
+    const ICONS: [Glyph; 11] = [
         path::SETTINGS,
         path::ROCKET,
         path::REFRESH,
@@ -1887,6 +1898,7 @@ fn section_icon(i: usize) -> Glyph {
         path::KEYBOARD,
         path::THEME,
         path::DATABASE,
+        path::MERGE,
     ];
     ICONS.get(i).copied().unwrap_or(path::SETTINGS)
 }

@@ -30,6 +30,16 @@ pub(crate) enum ConfirmAction {
     },
     /// Retry, skip or reassign a stage whose attempt is still going.
     Stage(tako_proto::detail::StageActionParams),
+    /// Delete a stage from the open workflow draft.
+    DeleteStage {
+        /// Its index.
+        at: usize,
+    },
+    /// Drop a workflow's draft.
+    DiscardDraft {
+        /// The definition.
+        id: String,
+    },
     /// Replace everything with a backup.
     RestoreBackup {
         /// The backup file.
@@ -93,6 +103,8 @@ impl TakoApp {
             }
             ConfirmAction::RejectTask { id, reason } => self.inbox_reject(id, &reason, cx),
             ConfirmAction::Stage(params) => self.stage_send(params, cx),
+            ConfirmAction::DeleteStage { at } => self.wf_delete(at, cx),
+            ConfirmAction::DiscardDraft { id } => self.wf_discard(id, cx),
             ConfirmAction::RestoreBackup { path } => {
                 self.projects_send(SetupCall::Restore(RestoreParams { path }), cx);
             }

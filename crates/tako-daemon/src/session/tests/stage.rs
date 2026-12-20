@@ -641,3 +641,101 @@ fn resume_unblocks_a_used_up_loop() {
     assert_eq!(flow.transitions[0].event, "unblock_in_progress");
     assert_eq!(flow.transitions[0].actor_kind, "human");
 }
+
+// ---------- step 11.5: the workflow builder ----------
+
+#[test]
+fn a_published_edit_does_not_change_a_running_task() {
+    use crate::commands::workflows;
+    use tako_proto::setup::{IdParams, WorkflowDuplicateParams, WorkflowSaveParams};
+    let r = setup();
+    let mut conn = r.f.db.lock().unwrap();
+    let tdd: String = conn
+        .query_row(
+            "SELECT id FROM workflow_definition WHERE is_builtin = 1 AND name = 'TDD'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let id = |p: &str| IdParams { id: p.to_owned() };
+    // Templates are read only.
+    let tx = conn.transaction().unwrap();
+    let view = workflows::get(&tx, &id(&tdd)).unwrap();
+    assert!(view.is_builtin && !view.is_draft);
+    assert!(
+        workflows::save(
+            &tx,
+            &WorkflowSaveParams {
+                id: tdd.clone(),
+                graph: view.graph.clone()
+            }
+        )
+        .is_err()
+    );
+    // Use template: a global copy with a draft v1, published.
+    let (copy, _) = workflows::duplicate(
+        &tx,
+        &WorkflowDuplicateParams {
+            id: tdd.clone(),
+            name: "Our TDD".into(),
+            scope: "global".into(),
+            scope_id: String::new(),
+        },
+    )
+    .unwrap();
+    let copy = copy["id"].as_str().unwrap().to_owned();
+    assert!(workflows::get(&tx, &id(&copy)).unwrap().is_draft);
+    let dry = workflows::dry_run(&tx, &id(&copy)).unwrap();
+    assert!(dry.problems.is_empty(), "{:?}", dry.problems);
+    assert_eq!(dry.happy.last().map(String::as_str), Some("Done"));
+    assert!(dry.with_failure.iter().any(|s| s.ends_with(" fails")));
+    assert_eq!(workflows::publish(&tx, &id(&copy)).unwrap().0["version"], 1);
+    let v1: String = tx
+        .query_row(
+            "SELECT current_version_id FROM workflow_definition WHERE id = ?1",
+            [&copy],
+            |r| r.get(0),
+        )
+        .unwrap();
+    // A running track snapshots v1.
+    tx.execute(
+        "UPDATE workspace_execution SET workflow_version_id = ?2 WHERE id = ?1",
+        params![r.track.to_string(), v1],
+    )
+    .unwrap();
+    // Edit: drop the last stage, publish v2.
+    let mut graph = workflows::get(&tx, &id(&copy)).unwrap().graph;
+    let before = graph["stages"].as_array().unwrap().len();
+    graph["stages"].as_array_mut().unwrap().pop();
+    graph["transitions"] = serde_json::json!([]);
+    workflows::save(
+        &tx,
+        &WorkflowSaveParams {
+            id: copy.clone(),
+            graph,
+        },
+    )
+    .unwrap();
+    assert_eq!(workflows::publish(&tx, &id(&copy)).unwrap().0["version"], 2);
+    let view = workflows::get(&tx, &id(&copy)).unwrap();
+    assert_eq!(view.current_version, Some(2));
+    assert_eq!(view.running, 1);
+    assert_eq!(view.versions[1].status, "retired");
+    // The running track still reads v1's whole graph.
+    let (row, g) = executor::track_graph(&tx, r.track).unwrap();
+    assert_eq!(row.data.workflow_version_id.to_string(), v1);
+    assert_eq!(g.stages.len(), before);
+    // A draft can be dropped; publishing needs one.
+    assert!(workflows::publish(&tx, &id(&copy)).is_err());
+    let g = workflows::get(&tx, &id(&copy)).unwrap().graph;
+    workflows::save(
+        &tx,
+        &WorkflowSaveParams {
+            id: copy.clone(),
+            graph: g,
+        },
+    )
+    .unwrap();
+    workflows::discard(&tx, &id(&copy)).unwrap();
+    assert!(!workflows::get(&tx, &id(&copy)).unwrap().is_draft);
+}

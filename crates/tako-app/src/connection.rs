@@ -78,6 +78,12 @@ pub(crate) enum Request {
     Configure(TaskConfigureParams),
     /// `task.move` (approve, backlog, reject); answered with [`Update::TaskChanged`].
     MoveTask(TaskMoveParams),
+    /// `workflow.get`; answered with [`Update::Workflow`].
+    WorkflowGet(String),
+    /// A workflow builder change; answered with [`Update::WorkflowDone`].
+    Workflow(crate::workflows::Call),
+    /// `workflow.dry_run`; answered with [`Update::DryRun`].
+    WorkflowDryRun(String),
     /// `stage.action` (retry, skip, reassign, resume); answered with [`Update::TaskChanged`].
     StageAction(tako_proto::detail::StageActionParams),
     /// Watch one task's `task.detail` (sent now and after every event), or stop watching.
@@ -556,6 +562,69 @@ async fn answer(client: &mut Client, request: Request, tx: &UnboundedSender<Upda
                 };
                 format!("{key}: {what}")
             }))
+        }
+        Request::WorkflowGet(id) => Update::Workflow(
+            client
+                .call::<tako_proto::setup::WorkflowGet>(&IdParams { id })
+                .await
+                .map(Box::new)
+                .map_err(|e| e.to_string()),
+        ),
+        Request::WorkflowDryRun(id) => Update::DryRun(
+            client
+                .call::<tako_proto::setup::WorkflowDryRun>(&IdParams { id })
+                .await
+                .map_err(|e| e.to_string()),
+        ),
+        Request::Workflow(call) => {
+            use crate::workflows::Call;
+            let id_of = |v: &Value, fallback: &str| {
+                v.get("id")
+                    .and_then(Value::as_str)
+                    .unwrap_or(fallback)
+                    .to_owned()
+            };
+            let name_of = |v: &Value| {
+                v.get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("The workflow")
+                    .to_owned()
+            };
+            let out = match call {
+                Call::Save(p) => client
+                    .call::<tako_proto::setup::WorkflowSave>(&p)
+                    .await
+                    .map(|v| (id_of(&v, &p.id), String::new())),
+                Call::Publish(id) => client
+                    .call::<tako_proto::setup::WorkflowPublish>(&IdParams { id: id.clone() })
+                    .await
+                    .map(|v| {
+                        let n = v.get("version").and_then(Value::as_u64).unwrap_or(0);
+                        (
+                            id_of(&v, &id),
+                            format!("{} v{n} published: new runs use it", name_of(&v)),
+                        )
+                    }),
+                Call::Discard(id) => client
+                    .call::<tako_proto::setup::WorkflowDiscard>(&IdParams { id: id.clone() })
+                    .await
+                    .map(|v| {
+                        (
+                            id_of(&v, &id),
+                            format!("Dropped the draft of {}", name_of(&v)),
+                        )
+                    }),
+                Call::Duplicate(p) => client
+                    .call::<tako_proto::setup::WorkflowDuplicate>(&p)
+                    .await
+                    .map(|v| {
+                        (
+                            id_of(&v, &p.id),
+                            format!("Made {}: a draft to edit", name_of(&v)),
+                        )
+                    }),
+            };
+            Update::WorkflowDone(out.map_err(|e| e.to_string()))
         }
         Request::StageAction(params) => {
             let out = client.call::<tako_proto::setup::StageAction>(&params).await;

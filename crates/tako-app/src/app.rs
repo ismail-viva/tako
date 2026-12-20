@@ -343,6 +343,8 @@ pub(crate) struct TakoApp {
     pub(crate) inbox: crate::inbox::InboxState,
     /// The task setup sheet, while open.
     pub(crate) inbox_edit: Option<crate::inbox::edit::EditState>,
+    /// The Settings Workflows pane (the workflow builder).
+    pub(crate) workflows: crate::workflows::WorkflowsUi,
     /// The task detail screen, while open.
     pub(crate) detail: Option<crate::detail::DetailState>,
     /// The Needs you screen.
@@ -417,6 +419,18 @@ impl TakoApp {
                     }
                     if let Update::Feed { params, result } = update {
                         app.activity_result(&params, result, cx);
+                        return;
+                    }
+                    if let Update::Workflow(result) = update {
+                        app.workflow_result(result, cx);
+                        return;
+                    }
+                    if let Update::WorkflowDone(result) = update {
+                        app.workflow_done(result, cx);
+                        return;
+                    }
+                    if let Update::DryRun(result) = update {
+                        app.dry_run_result(result, cx);
                         return;
                     }
                     if let Update::Intake { id, result } = update {
@@ -537,6 +551,7 @@ impl TakoApp {
             tasks: crate::tasks::TasksState::new(),
             inbox: crate::inbox::InboxState::default(),
             inbox_edit: None,
+            workflows: crate::workflows::WorkflowsUi::default(),
             detail: None,
             needs: crate::needs::NeedsState::default(),
             activity: crate::activity::ActivityState::default(),
