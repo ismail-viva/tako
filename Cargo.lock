@@ -5812,7 +5812,6 @@ dependencies = [
 name = "tako-git"
 version = "0.0.0"
 dependencies = [
- "tako-core",
  "tempfile",
  "thiserror 2.0.21",
 ]

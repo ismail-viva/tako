@@ -9,8 +9,8 @@
 //! reads your decision: approve goes on, request changes opens a new run (In Progress), reject
 //! archives the task.
 //!
-//! [`deliver`] does the git work outside the database lock, reusing the legacy merge: each task
-//! branch (own branches first) is merged into its default branch in a short-lived worktree and
+//! [`deliver`] does the git work outside the database lock ([`super::delivery`]): each task
+//! branch is merged into its default branch in a short-lived worktree and
 //! verified with `verify.command`; only when every workspace merged and verified do the default
 //! branches move. Then `delivery.health_command` runs in each repo, then
 //! `delivery.deploy_command` (step 11.7, with `TAKO_DEPLOY_ENV` from `delivery.deploy_env`),

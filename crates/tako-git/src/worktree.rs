@@ -1,12 +1,9 @@
-//! Worktrees under `~/.tako/wt/KEY/`: `<ws>-<agent>` on the agent's own branch in `own` mode,
-//! and one `<ws>` checkout of the task branch shared by every agent in `shared` and
-//! `shared_aware` mode.
+//! Worktrees under `~/.tako/wt/KEY/`: one `<ws>` checkout of the task branch per workspace,
+//! shared by every agent on that workspace's track (one stage runs at a time on a track).
 
 use std::path::{Path, PathBuf};
 
-use tako_core::status::WorktreeMode;
-
-use crate::branch::{self, Deleted};
+use crate::branch;
 use crate::{GitError, run};
 
 /// Where worktrees go.
@@ -34,13 +31,6 @@ impl Layout {
         self.root.join(part(key))
     }
 
-    /// An `own`-mode agent's worktree: `KEY/<ws>-<agent>`.
-    #[must_use]
-    pub fn own_path(&self, key: &str, workspace: &str, agent: &str) -> PathBuf {
-        self.task_dir(key)
-            .join(format!("{}-{}", part(workspace), part(agent)))
-    }
-
     /// The worktree that agents share in a workspace: `KEY/<ws>`.
     #[must_use]
     pub fn shared_path(&self, key: &str, workspace: &str) -> PathBuf {
@@ -54,15 +44,13 @@ fn part(name: &str) -> String {
     if s.is_empty() { "x".to_owned() } else { s }
 }
 
-/// A checkout an agent works in.
+/// A checkout agents work in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Checkout {
     /// The worktree's folder.
     pub path: PathBuf,
-    /// The branch checked out there.
+    /// The branch checked out there: the task branch.
     pub branch: String,
-    /// How it is shared.
-    pub mode: WorktreeMode,
 }
 
 /// One task in one workspace, as the daemon plans it.
@@ -78,32 +66,17 @@ pub struct TaskRepo<'a> {
     pub task_branch: &'a str,
 }
 
-/// Makes (or finds) an agent's checkout for a task in one workspace. The task branch must
-/// exist ([`branch::create`]). In `own` mode the agent's branch starts at the task branch's
-/// current head.
+/// Makes (or finds) the checkout of a task's branch in one workspace, `KEY/<ws>`. The task
+/// branch must exist ([`branch::create`]).
 ///
 /// # Errors
 ///
 /// [`GitError`] when git fails or the folder is taken by something else.
-pub fn prepare(
-    layout: &Layout,
-    task: TaskRepo<'_>,
-    mode: WorktreeMode,
-    agent: &str,
-) -> Result<Checkout, GitError> {
-    let (path, branch) = match mode {
-        WorktreeMode::Own => {
-            let own = branch::own_branch(task.task_branch, agent)?;
-            branch::create(task.repo, &own, task.task_branch)?;
-            (layout.own_path(task.key, task.workspace, agent), own)
-        }
-        WorktreeMode::Shared | WorktreeMode::SharedAware => (
-            layout.shared_path(task.key, task.workspace),
-            task.task_branch.to_owned(),
-        ),
-    };
+pub fn prepare(layout: &Layout, task: TaskRepo<'_>) -> Result<Checkout, GitError> {
+    let path = layout.shared_path(task.key, task.workspace);
+    let branch = task.task_branch.to_owned();
     add(task.repo, &path, &branch)?;
-    Ok(Checkout { path, branch, mode })
+    Ok(Checkout { path, branch })
 }
 
 /// A worktree git knows of.
@@ -197,29 +170,24 @@ pub struct Cleanup {
     pub removed: Vec<PathBuf>,
     /// Worktrees kept because they hold uncommitted changes.
     pub dirty: Vec<PathBuf>,
-    /// Own branches kept because they hold commits the task branch lacks.
-    pub kept_branches: Vec<String>,
 }
 
-/// Cleans up a task in one workspace when it is archived: removes its clean worktrees and
-/// deletes own branches already merged into the task branch. Nothing with uncommitted changes
-/// or unmerged commits is lost; those are listed instead. The task branch stays.
+/// Cleans up a task in one workspace after delivery: removes its clean worktrees on the task
+/// branch. Nothing with uncommitted changes is lost; those are listed instead. The task branch
+/// stays (delivery deletes it once merged).
 ///
 /// # Errors
 ///
 /// [`GitError`] when git fails.
 pub fn cleanup(layout: &Layout, task: TaskRepo<'_>) -> Result<Cleanup, GitError> {
     let dir = layout.task_dir(task.key);
-    let own_prefix = format!("{}--", task.task_branch);
     let mut done = Cleanup::default();
-    let mut own = Vec::new();
     for wt in list(task.repo)?.into_iter().skip(1) {
-        let Some(b) = wt.branch.as_deref() else {
+        if wt.branch.as_deref() != Some(task.task_branch) {
             continue;
-        };
+        }
         let inside = wt.path.canonicalize().ok().zip(dir.canonicalize().ok());
-        let ours = b == task.task_branch || b.starts_with(&own_prefix);
-        if !ours || !inside.is_some_and(|(p, d)| p.starts_with(d)) {
+        if !inside.is_some_and(|(p, d)| p.starts_with(d)) {
             continue;
         }
         let status = run(&wt.path, &["status", "--porcelain"])?;
@@ -239,22 +207,6 @@ pub fn cleanup(layout: &Layout, task: TaskRepo<'_>) -> Result<Cleanup, GitError>
         }
     }
     run(task.repo, &["worktree", "prune"])?;
-    let refs = run(
-        task.repo,
-        &[
-            "for-each-ref",
-            "--format=%(refname:short)",
-            &format!("refs/heads/{own_prefix}*"),
-        ],
-    )?;
-    own.extend(refs.lines().map(str::to_owned));
-    for b in own {
-        if find_branch(task.repo, &b)?.is_some()
-            || branch::delete_merged(task.repo, &b, task.task_branch)? == Deleted::Kept
-        {
-            done.kept_branches.push(b);
-        }
-    }
     // Only goes when empty, so another workspace's worktrees for the task are left alone.
     let _ = std::fs::remove_dir(&dir);
     Ok(done)

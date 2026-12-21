@@ -1,5 +1,6 @@
-//! Merging an `own`-mode agent's branch into the task branch before review. A conflict is
-//! reported with its files and the merge is aborted; Tako never resolves one by itself.
+//! Delivering a task branch: it is merged into a copy of its target branch for final
+//! verification ([`prepare_delivery`]). A conflict is reported with its files and the merge is
+//! aborted; Tako never resolves one by itself.
 
 use std::path::{Path, PathBuf};
 
@@ -8,9 +9,7 @@ use crate::{GitError, output, run};
 
 /// How a merge went.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum MergeOutcome {
-    /// The task branch already has every commit of the own branch.
-    UpToDate,
+enum MergeOutcome {
     /// Merged; the task branch's new head.
     Merged {
         /// The merge commit.
@@ -21,52 +20,6 @@ pub enum MergeOutcome {
         /// The conflicting files, relative to the repo's top.
         files: Vec<String>,
     },
-}
-
-/// Merges `own` into the task branch. It merges where the task branch is checked out (the
-/// shared worktree), or else in a short-lived worktree under the task's folder.
-///
-/// # Errors
-///
-/// [`GitError`] when git fails other than by conflicting, for example when uncommitted changes
-/// in the shared worktree are in the way.
-pub fn merge_own(layout: &Layout, task: TaskRepo<'_>, own: &str) -> Result<MergeOutcome, GitError> {
-    let ancestor = output(
-        task.repo,
-        &[
-            "merge-base",
-            "--is-ancestor",
-            &format!("refs/heads/{own}"),
-            &format!("refs/heads/{}", task.task_branch),
-        ],
-    )?;
-    if ancestor.status.success() {
-        return Ok(MergeOutcome::UpToDate);
-    }
-    if let Some(dir) = find_branch(task.repo, task.task_branch)? {
-        return merge_in(&dir, task.task_branch, own);
-    }
-    let tmp = layout.task_dir(task.key).join(format!(
-        ".merge-{}",
-        crate::branch::slug(task.workspace, 60)
-    ));
-    run(task.repo, &["worktree", "prune"])?;
-    run(
-        task.repo,
-        &[
-            "worktree".as_ref(),
-            "add".as_ref(),
-            "--quiet".as_ref(),
-            "--".as_ref(),
-            tmp.as_os_str(),
-            task.task_branch.as_ref(),
-        ],
-    )?;
-    let outcome = merge_in(&tmp, task.task_branch, own);
-    let removed = remove_tmp(task.repo, &tmp);
-    let outcome = outcome?;
-    removed?;
-    Ok(outcome)
 }
 
 fn remove_tmp(repo: &Path, tmp: &Path) -> Result<(), GitError> {
@@ -83,9 +36,9 @@ fn remove_tmp(repo: &Path, tmp: &Path) -> Result<(), GitError> {
     Ok(())
 }
 
-/// Merges `own` in a worktree that has the task branch checked out.
-fn merge_in(dir: &Path, task_branch: &str, own: &str) -> Result<MergeOutcome, GitError> {
-    let message = format!("Merge {own} into {task_branch}");
+/// Merges `branch` in a worktree that has `into` checked out.
+fn merge_in(dir: &Path, into: &str, branch: &str) -> Result<MergeOutcome, GitError> {
+    let message = format!("Merge {branch} into {into}");
     let mut args: Vec<&str> = Vec::new();
     // A merge commit needs an author; use Tako's when the user has set none.
     let has_identity = output(dir, &["config", "user.email"])?.status.success();
@@ -99,7 +52,7 @@ fn merge_in(dir: &Path, task_branch: &str, own: &str) -> Result<MergeOutcome, Gi
         "-m",
         &message,
         "--end-of-options",
-        own,
+        branch,
     ]);
     match run(dir, &args) {
         Ok(_) => Ok(MergeOutcome::Merged {
@@ -197,7 +150,6 @@ pub fn prepare_delivery(
     }
     match merge_in(&dir, into, task.task_branch) {
         Ok(MergeOutcome::Merged { commit }) => Ok(Delivery::Ready(candidate(commit))),
-        Ok(MergeOutcome::UpToDate) => Ok(Delivery::Ready(candidate(base.clone()))),
         Ok(MergeOutcome::Conflict { files }) => {
             remove_tmp(task.repo, &dir)?;
             Ok(Delivery::Conflict { files })

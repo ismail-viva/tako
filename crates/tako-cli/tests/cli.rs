@@ -197,7 +197,7 @@ fn setting_up_a_project_end_to_end() {
             "role=developer",
             "rank=1",
             "cli_adapter_id=claude",
-            "default_worktree_mode=own",
+            "default_worktree_mode=shared",
         ]);
     }
     assert_eq!(env.json(&["agent", "list"]).as_array().unwrap().len(), 5);

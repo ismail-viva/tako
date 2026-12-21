@@ -8,7 +8,7 @@ Usage: tako agent [OPTIONS] <COMMAND>
 
 Commands:
   list    Every agent
-  create  A new agent, e.g. `tako agent create name=Nova code_name=nova role=developer rank=1 cli_adapter_id=claude default_worktree_mode=own`
+  create  A new agent, e.g. `tako agent create name=Nova code_name=nova role=developer rank=1 cli_adapter_id=claude default_worktree_mode=shared`
   update  Changes an agent, named by its code name or id
   retire  Retires an agent for good
   help    Print this message or the help of the given subcommand(s)

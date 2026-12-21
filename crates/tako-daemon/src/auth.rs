@@ -243,7 +243,7 @@ mod tests {
                 project: "SHOP".into(),
                 task: None,
                 workspace: None,
-                worktree_mode: "own".into(),
+                worktree_mode: "shared".into(),
                 role: None,
                 lead: false,
                 permissions: vec![],

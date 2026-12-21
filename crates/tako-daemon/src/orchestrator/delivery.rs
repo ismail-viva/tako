@@ -10,7 +10,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow, bail};
-use rusqlite::{Connection, params};
+use rusqlite::Connection;
 use tako_config::lookup::{self, Context};
 use tako_core::ids::{SessionId, TaskWorkspaceId, WorkspaceId};
 use tako_core::machine::session::SessionEvent;
@@ -18,7 +18,7 @@ use tako_core::status::{SessionStatus, StatusChangeActor, StopReason, Unassigned
 use tako_db::repo::session::AgentSession;
 use tako_db::repo::task::{Assignment, Task};
 use tako_db::repo::{self, Record};
-use tako_git::merge::{Candidate, Delivery, MergeOutcome, prepare_delivery};
+use tako_git::merge::{Candidate, Delivery, prepare_delivery};
 use tako_git::worktree::{Layout, TaskRepo};
 use tracing::warn;
 
@@ -127,8 +127,6 @@ pub(crate) struct Target {
     pub(crate) branch: String,
     pub(crate) into: String,
     pub(crate) verify: String,
-    /// `own`-mode agents' branches, merged into the task branch first.
-    pub(crate) own: Vec<String>,
 }
 
 /// What a delivery came to, per workspace.
@@ -187,17 +185,6 @@ pub(crate) fn targets(c: &Connection, task: &Record<Task>) -> Result<Vec<Target>
                     b.clone_into(&mut into);
                 }
             }
-            let own = {
-                let mut stmt = c.prepare(
-                    "SELECT s.branch FROM agent_session s
-                     JOIN task_workspace_agent twa ON twa.id = s.assignment_id
-                     WHERE twa.task_workspace_id = ?1 AND s.worktree_mode = 'own'
-                       AND s.branch <> ?2
-                     GROUP BY s.branch ORDER BY MIN(s.rowid)",
-                )?;
-                stmt.query_map(params![tw, branch], |r| r.get::<_, String>(0))?
-                    .collect::<rusqlite::Result<Vec<_>>>()?
-            };
             Ok(Target {
                 tw: tw.parse()?,
                 repo: PathBuf::from(path),
@@ -205,7 +192,6 @@ pub(crate) fn targets(c: &Connection, task: &Record<Task>) -> Result<Vec<Target>
                 branch,
                 into,
                 verify,
-                own,
             })
         })
         .collect()
@@ -232,11 +218,6 @@ pub(crate) fn merge_and_verify(layout: &Layout, key: &str, targets: &[Target]) -
             key,
             task_branch: &t.branch,
         };
-        if let Err(failure) = merge_own_branches(layout, task, t, &mut out.lines) {
-            out.failure = Some(failure);
-            out.failed = Some(t.tw);
-            break;
-        }
         match prepare_delivery(layout, task, &t.into) {
             Ok(Delivery::Ready(c)) => {
                 let run = verify(layout, key, t, &c.dir);
@@ -388,45 +369,6 @@ pub(crate) fn argv(line: &str) -> Result<Vec<String>> {
         words.push(word);
     }
     Ok(words)
-}
-
-/// Merges each `own`-mode agent's branch into the task branch, so the delivery carries their
-/// commits. A branch that is gone is skipped; a conflict stops the delivery.
-fn merge_own_branches(
-    layout: &Layout,
-    task: TaskRepo<'_>,
-    t: &Target,
-    lines: &mut Vec<String>,
-) -> Result<(), String> {
-    for own in &t.own {
-        match tako_git::branch::exists(&t.repo, own) {
-            Ok(true) => {}
-            Ok(false) => continue,
-            Err(e) => {
-                lines.push(format!("{}: merge failed: {e}", t.short));
-                return Err(format!("merging {own} in {} failed: {e}", t.short));
-            }
-        }
-        match tako_git::merge::merge_own(layout, task, own) {
-            Ok(MergeOutcome::UpToDate | MergeOutcome::Merged { .. }) => {}
-            Ok(MergeOutcome::Conflict { files }) => {
-                let list = files.join(", ");
-                lines.push(format!(
-                    "{}: {own} conflicts with {}: {list}",
-                    t.short, t.branch
-                ));
-                return Err(format!(
-                    "merging {own} into {} in {} conflicts: {list}",
-                    t.branch, t.short
-                ));
-            }
-            Err(e) => {
-                lines.push(format!("{}: merge failed: {e}", t.short));
-                return Err(format!("merging {own} in {} failed: {e}", t.short));
-            }
-        }
-    }
-    Ok(())
 }
 
 /// Runs the workspace's `verify.command` in `dir`, killing it at [`VERIFY_LIMIT`].

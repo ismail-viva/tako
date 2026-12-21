@@ -538,8 +538,8 @@ fn activity_entry(seq: i64) -> ActivityLog {
 fn all_43_tables_exist_strict_with_their_triggers() {
     let db = db();
     let c = &db.conn;
-    assert_eq!(migrate::latest_version(), 13);
-    assert_eq!(migrate::current_version(c).unwrap(), 13);
+    assert_eq!(migrate::latest_version(), 14);
+    assert_eq!(migrate::current_version(c).unwrap(), 14);
     let mut stmt = c
         .prepare(
             "SELECT name FROM pragma_table_list \

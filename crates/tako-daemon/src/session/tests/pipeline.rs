@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use rusqlite::{Connection, params};
 use tako_core::ids::{DeliveryRunId, SettingId, TaskWorkspaceId, WorkspaceId};
-use tako_core::status::{LifecycleState, WorktreeMode};
+use tako_core::status::LifecycleState;
 use tako_db::repo::task_flow;
 use tako_git::worktree::{self, Layout, TaskRepo};
 use tako_testkit::TempRepo;
@@ -87,7 +87,7 @@ fn setup() -> Two {
         conn.execute(
             "INSERT INTO task_workspace (id, task_id, workspace_id, branch, base_commit, \
              worktree_mode, status, depends_on_task_workspace_id) \
-             VALUES (?1, ?2, ?3, ?4, ?5, 'own', 'active', ?6)",
+             VALUES (?1, ?2, ?3, ?4, ?5, 'shared', 'active', ?6)",
             params![
                 tw.to_string(),
                 f.task.to_string(),
@@ -106,8 +106,6 @@ fn setup() -> Two {
                 key: "SHOP-1",
                 task_branch: branch,
             },
-            WorktreeMode::Own,
-            "nova",
         )
         .unwrap();
         tws.push(tw);

@@ -335,13 +335,13 @@ mod tests {
             "UPDATE task SET status = 'in_progress', queued_at = 5 WHERE id = '{t}';
              INSERT INTO execution_run (id, task_id, run_no, status) VALUES ('R1', '{t}', 1, 'running');
              INSERT INTO agent (id, name, code_name, role, rank, cli_adapter_id, default_worktree_mode)
-               VALUES ('A1', 'Nova', 'nova', 'developer', 1, '{adapter}', 'own'),
-                      ('A2', 'Orion', 'orion', 'developer', 1, '{adapter}', 'own');
+               VALUES ('A1', 'Nova', 'nova', 'developer', 1, '{adapter}', 'shared'),
+                      ('A2', 'Orion', 'orion', 'developer', 1, '{adapter}', 'shared');
              INSERT INTO workspace (id, project_id, name, short_code, color, description, path, default_branch)
                VALUES ('W1', '{p}', 'Backend', 'be', '#3366ff', '', '/be', 'main'),
                       ('W2', '{p}', 'Frontend', 'fe', '#33aa66', '', '/fe', 'main');
              INSERT INTO task_workspace (id, task_id, workspace_id, branch, base_commit, worktree_mode)
-               VALUES ('TW1', '{t}', 'W1', 'b', 'c', 'own'), ('TW2', '{t}', 'W2', 'b', 'c', 'own');
+               VALUES ('TW1', '{t}', 'W1', 'b', 'c', 'shared'), ('TW2', '{t}', 'W2', 'b', 'c', 'shared');
              INSERT INTO task_workspace_agent (id, task_workspace_id, agent_id, role, is_lead)
                VALUES ('X1', 'TW2', 'A2', 'developer', 0), ('X2', 'TW1', 'A1', 'developer', 1),
                       ('X3', 'TW2', 'A1', 'developer', 0);
@@ -356,10 +356,10 @@ mod tests {
                VALUES ('P2', '{p}', 'permission', 'Old', 'approved');
              INSERT INTO agent_session (id, project_id, agent_id, task_id, seq, handle, worktree_mode,
                                         worktree_path, branch, token_hash, status)
-               VALUES ('S1', '{p}', 'A1', '{t}', 1, 'nova@SHOP-1.be', 'own', '/w', 'b', 'h', 'running');
+               VALUES ('S1', '{p}', 'A1', '{t}', 1, 'nova@SHOP-1.be', 'shared', '/w', 'b', 'h', 'running');
              INSERT INTO agent_session (id, project_id, agent_id, seq, handle, worktree_mode,
                                         worktree_path, branch, token_hash, status, closed_at)
-               VALUES ('S2', '{p}', 'A2', 2, 'orion@SHOP-1.fe', 'own', '/w', 'b', 'h2', 'closed', 3);
+               VALUES ('S2', '{p}', 'A2', 2, 'orion@SHOP-1.fe', 'shared', '/w', 'b', 'h2', 'closed', 3);
              INSERT INTO task (id, project_id, key, title, status, priority, work_mode_id, branch_name, queued_at, completed_at)
                VALUES ('T2', '{p}', 'SHOP-2', 'Queued', 'todo', 1, '{mode}', 'b2', 9, NULL),
                       ('T3', '{p}', 'SHOP-3', 'Done lately', 'done', 2, '{mode}', 'b3', 1, {recent}),
@@ -416,7 +416,7 @@ mod tests {
             .unwrap();
         c.execute_batch(&format!(
             "INSERT INTO agent (id, name, code_name, role, rank, cli_adapter_id, default_worktree_mode)
-               VALUES ('A1', 'Nova', 'nova', 'developer', 1, '{adapter}', 'own');"
+               VALUES ('A1', 'Nova', 'nova', 'developer', 1, '{adapter}', 'shared');"
         ))
         .unwrap();
         for seq in 1..=20_i64 {

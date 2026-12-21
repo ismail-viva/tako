@@ -310,7 +310,7 @@ action = "wait_input"
     s.screen_has(
         nova,
         &[
-            "claims are for shared_aware worktrees; nova@SHOP-1.be's worktree is own",
+            "claims are for shared_aware worktrees; nova@SHOP-1.be's worktree is shared",
             "OWN DONE",
         ],
     )

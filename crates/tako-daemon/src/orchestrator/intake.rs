@@ -241,7 +241,7 @@ pub(crate) fn create(
                 workspace_id: h.id,
                 branch: task.data.branch_name.clone(),
                 base_commit: h.base.clone(),
-                worktree_mode: WorktreeMode::Own,
+                worktree_mode: WorktreeMode::Shared,
                 shared_worktree_path: None,
                 status: TaskWorkspaceStatus::Pending,
                 merged_at: None,
@@ -253,7 +253,7 @@ pub(crate) fn create(
             entity_type: EntityType::Task,
             entity_id: id.to_string(),
             action: "task.workspace_added",
-            data: Some(json!({ "key": key, "workspace": name, "mode": "own" })),
+            data: Some(json!({ "key": key, "workspace": name, "mode": "shared" })),
         });
     }
     for (dep, dep_key) in after {

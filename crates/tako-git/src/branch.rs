@@ -1,5 +1,5 @@
 //! Task branches: `tako/KEY-slug`, made from the workspace's default branch at the task's
-//! base commit, and each `own`-mode agent's branch, `tako/KEY-slug--agent`.
+//! base commit.
 
 use std::path::Path;
 
@@ -41,19 +41,6 @@ pub fn task_branch(key: &str, title: &str) -> Result<String, GitError> {
     } else {
         format!("tako/{key}-{slug}")
     })
-}
-
-/// An `own`-mode agent's branch off the task branch, like `tako/SHOP-42-fix-login--nova`.
-///
-/// # Errors
-///
-/// [`GitError::BadName`] when the agent name has no letters or digits.
-pub fn own_branch(task_branch: &str, agent: &str) -> Result<String, GitError> {
-    let agent = slug(agent, SLUG_MAX);
-    if agent.is_empty() {
-        return Err(GitError::BadName(agent));
-    }
-    Ok(format!("{task_branch}--{agent}"))
 }
 
 /// The commit a revision names in `repo`.
@@ -171,11 +158,6 @@ mod tests {
         assert_eq!(task_branch("SHOP-1", "…").unwrap(), "tako/SHOP-1");
         assert!(task_branch("../x", "a").is_err());
         assert!(task_branch("-x", "a").is_err());
-        assert_eq!(
-            own_branch("tako/SHOP-1", "Nova").unwrap(),
-            "tako/SHOP-1--nova"
-        );
-        assert!(own_branch("tako/SHOP-1", "../").is_err());
         assert_eq!(slug(&"a b ".repeat(30), 10), "a-b-a-b-a");
     }
 }

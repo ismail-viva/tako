@@ -3,8 +3,8 @@
 //! calls `tako config` makes; the assignment reactor picks agents from the same rows.
 //!
 //! Keys (fixed on this screen): j/k or ↓/↑ pick an agent, n adds one, 1 to 5 pick a tab, e edits
-//! (the rules on the Rules tab), r steps the role, c the colour, i the CLI, w the default
-//! worktree, [ and ] change live sessions at once, - and + the rank, d disables or enables, and
+//! (the rules on the Rules tab), r steps the role, c the colour, i the CLI, [ and ] change
+//! live sessions at once, - and + the rank, d disables or enables, and
 //! on Permissions f/F move between the switches and space flips one.
 
 pub(crate) mod model;
@@ -29,7 +29,6 @@ use crate::components::badge::{Kbd, status_label};
 use crate::components::button::{Button, ButtonKind};
 use crate::components::feedback::StateView;
 use crate::components::icon::{Icon, path};
-use crate::components::segmented::Segmented;
 use crate::components::toggle::Toggle;
 use crate::components::{hsla, wash};
 use crate::connection::SetupCall;
@@ -351,7 +350,7 @@ impl TakoApp {
             }
             _ if detail.is_none() => return false,
             "e" => self.agents_edit(cx),
-            "r" | "R" | "c" | "i" | "w" | "[" | "]" | "-" | "+" | "=" | "d" => {
+            "r" | "R" | "c" | "i" | "[" | "]" | "-" | "+" | "=" | "d" => {
                 if let Some(d) = &detail {
                     self.agents_step(d, &key, cx);
                 }
@@ -402,10 +401,6 @@ impl TakoApp {
                     json!(model::cycle(&ids, &d.cli_id, false)),
                 )
             }
-            "w" => (
-                "default_worktree_mode",
-                json!(model::cycle(&model::WORKTREES, &d.worktree, false)),
-            ),
             "[" | "]" => {
                 let n = if key == "[" {
                     (d.max_sessions - 1).max(1)
@@ -885,8 +880,8 @@ impl TakoApp {
                             .font(t.fonts.mono.clone())
                             .text_color(hsla(c.fg3))
                             .child(format!(
-                                "agents.{} · role = {} · color = {} · cli = {} · worktree = {}",
-                                d.code_name, d.role, d.color, d.cli, d.worktree
+                                "agents.{} · role = {} · color = {} · cli = {}",
+                                d.code_name, d.role, d.color, d.cli
                             )),
                     ),
             )
@@ -1080,19 +1075,6 @@ impl TakoApp {
                 )
             }),
         );
-        let weak = self.agents_ui.weak.clone();
-        let wt = model::WORKTREES
-            .iter()
-            .position(|w| *w == d.worktree)
-            .unwrap_or(0);
-        let worktree =
-            Segmented::new(t, "agent-worktree", model::WORKTREES, wt).on_select(move |i, _, cx| {
-                if let Some(this) = &weak {
-                    let _gone = this.update(cx, |app, cx| {
-                        app.agents_set("default_worktree_mode", json!(model::WORKTREES[i]), cx);
-                    });
-                }
-            });
         let sessions = div()
             .flex()
             .flex_row()
@@ -1169,14 +1151,6 @@ impl TakoApp {
                 "What the CLI may do before Tako asks you · not saved yet",
                 "",
                 seg_disabled(t, &model::PERM_MODES, 0),
-                false,
-            ))
-            .child(srow(
-                t,
-                "Default worktree",
-                "own, shared, or shared with file claims",
-                "w",
-                worktree.into_any_element(),
                 false,
             ))
             .child(srow(

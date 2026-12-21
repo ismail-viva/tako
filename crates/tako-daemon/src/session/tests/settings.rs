@@ -47,7 +47,7 @@ fn template_and_setting_changes_reach_the_next_launch() {
         handle: "nova@SHOP-1".into(),
         status: SessionStatus::Starting,
         stop_reason: None,
-        worktree_mode: WorktreeMode::Own,
+        worktree_mode: WorktreeMode::Shared,
         worktree_path: "/tmp/wt".into(),
         branch: "tako/shop-1".into(),
         pid: None,

@@ -76,7 +76,7 @@ pub(super) fn assign(
     let tw = TaskWorkspaceId::from_parts(now, random_u128());
     conn.execute(
         "INSERT OR IGNORE INTO task_workspace (id, task_id, workspace_id, branch, base_commit, worktree_mode)
-         VALUES (?1, ?2, ?3, 'tako/SHOP-1', 'abc', 'own')",
+         VALUES (?1, ?2, ?3, 'tako/SHOP-1', 'abc', 'shared')",
         rusqlite::params![tw.to_string(), f.task.to_string(), wid],
     )
     .unwrap();
@@ -104,7 +104,7 @@ pub(super) fn second_agent(s: &Served, code: &str) -> AgentId {
         "INSERT INTO agent
            (id, name, code_name, role, rank, cli_adapter_id, default_worktree_mode,
             max_concurrent_sessions)
-         SELECT ?1, ?2, ?3, 'reviewer', 2, cli_adapter_id, 'own', 3 FROM agent LIMIT 1",
+         SELECT ?1, ?2, ?3, 'reviewer', 2, cli_adapter_id, 'shared', 3 FROM agent LIMIT 1",
         rusqlite::params![id.to_string(), code.to_uppercase(), code],
     )
     .unwrap();
@@ -253,7 +253,7 @@ async fn an_agent_sees_its_handle_task_and_teammates() {
         &[
             "nova@SHOP-1.be (Nova, developer)",
             "task: SHOP-1",
-            "workspace: be · worktree: own · role: developer · lead",
+            "workspace: be · worktree: shared · role: developer · lead",
             "permissions: may_assign",
             "* nova@SHOP-1.be  Nova  developer",
             "kai (be)  KAI  reviewer  not started",

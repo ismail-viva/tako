@@ -42,9 +42,6 @@ pub(crate) const PERM_MODES: [&str; 3] = [
     "Full auto in worktree",
 ];
 
-/// The worktree modes.
-pub(crate) const WORKTREES: [&str; 3] = ["own", "shared", "shared_aware"];
-
 /// The permission flags: key, label and what it allows (the design's `PERMS`).
 pub(crate) const PERMS: [(&str, &str, &str); 6] = [
     (
@@ -274,8 +271,6 @@ pub(crate) struct Detail {
     pub(crate) model: String,
     /// Extra launch arguments.
     pub(crate) extra_args: String,
-    /// Default worktree mode.
-    pub(crate) worktree: String,
     /// Live sessions at once.
     pub(crate) max_sessions: i64,
 }
@@ -323,7 +318,6 @@ pub(crate) fn detail(setup: &Setup, id: &str) -> Option<Detail> {
         cli_id,
         model: text(a, "model"),
         extra_args: text(a, "extra_args"),
-        worktree: text(a, "default_worktree_mode"),
         max_sessions: int(a, "max_concurrent_sessions").max(1),
         code_name: code,
     })
@@ -353,7 +347,6 @@ impl Detail {
             launch: String::new(),
             model: String::new(),
             extra_args: String::new(),
-            worktree: "shared".into(),
             max_sessions: 2,
         }
     }

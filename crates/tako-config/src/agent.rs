@@ -3,7 +3,7 @@
 
 use serde_json::Value;
 use tako_core::ids::AgentId;
-use tako_core::status::AgentStatus;
+use tako_core::status::{AgentStatus, WorktreeMode};
 use tako_db::repo::agent::Agent;
 
 use crate::ConfigError;
@@ -26,6 +26,13 @@ pub const FLAGS: &[&str] = &[
 pub fn check(at: &str, row: &Agent, old: Option<&Agent>) -> Result<(), ConfigError> {
     if old.is_some_and(|o| o.status == AgentStatus::Retired) && row.status != AgentStatus::Retired {
         return Err(invalid(at, "status", "is retired for good".into()));
+    }
+    if row.default_worktree_mode == WorktreeMode::Own {
+        return Err(invalid(
+            at,
+            "default_worktree_mode",
+            "own is gone: agents work in the task's worktree; use shared or shared_aware".into(),
+        ));
     }
     let caps: Value = serde_json::from_str(&row.capabilities_json)
         .map_err(|e| invalid(at, "capabilities", e.to_string()))?;

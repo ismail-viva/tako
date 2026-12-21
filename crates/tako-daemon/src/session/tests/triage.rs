@@ -49,7 +49,7 @@ fn setup() -> Auth {
     ] {
         conn.execute(
             "INSERT INTO agent (id, name, code_name, role, rank, cli_adapter_id, \
-             default_worktree_mode) SELECT ?1, ?2, ?3, ?4, 2, cli_adapter_id, 'own' \
+             default_worktree_mode) SELECT ?1, ?2, ?3, ?4, 2, cli_adapter_id, 'shared' \
              FROM agent WHERE id = ?5",
             params![id.to_string(), name, code, role, f.agent.to_string()],
         )

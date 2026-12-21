@@ -1,6 +1,6 @@
 //! Tako git support: a repo's top, default branch and remote when a workspace is added; task
-//! branches ([`branch`]), worktrees in three modes ([`worktree`]), merging an agent's own branch
-//! into the task branch ([`merge`]) and commit detection ([`watch`]). Git runs as the `git` CLI
+//! branches ([`branch`]), the task's worktree per workspace ([`worktree`]), delivery merges
+//! ([`merge`]) and commit detection ([`watch`]). Git runs as the `git` CLI
 //! with argv, never through a shell.
 
 use std::ffi::OsStr;

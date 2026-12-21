@@ -104,14 +104,14 @@ mod tests {
             .unwrap();
         c.execute_batch(&format!(
             "INSERT INTO agent (id, name, code_name, role, rank, cli_adapter_id, default_worktree_mode)
-               VALUES ('A1', 'Nova', 'nova', 'developer', 1, '{adapter}', 'own'),
-                      ('A2', 'Orion', 'orion', 'developer', 1, '{adapter}', 'own');
+               VALUES ('A1', 'Nova', 'nova', 'developer', 1, '{adapter}', 'shared'),
+                      ('A2', 'Orion', 'orion', 'developer', 1, '{adapter}', 'shared');
              INSERT INTO project (id, name, key_prefix) VALUES ('P2', 'Other', 'OTH');
              INSERT INTO task (id, project_id, key, title, status, priority, work_mode_id, branch_name)
                VALUES ('T2', '{p}', 'SHOP-2', 'Two', 'todo', 1, '{mode}', 'b2');
              INSERT INTO agent_session (id, project_id, agent_id, task_id, seq, handle, worktree_mode,
                                         worktree_path, branch, token_hash, status)
-               VALUES ('S1', '{p}', 'A1', '{t}', 1, 'nova@SHOP-1.be', 'own', '/w', 'b', 'h', 'running');
+               VALUES ('S1', '{p}', 'A1', '{t}', 1, 'nova@SHOP-1.be', 'shared', '/w', 'b', 'h', 'running');
              INSERT INTO approval (id, project_id, task_id, type, title)
                VALUES ('AP', '{p}', '{t}', 'plan', 'Plan');
              INSERT INTO work_item (id, task_id, kind, title, status)

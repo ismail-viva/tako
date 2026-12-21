@@ -178,7 +178,7 @@ fn a_done_task_closes_its_issue_once() {
         .unwrap();
         conn.execute(
             "INSERT INTO task_workspace (id, task_id, workspace_id, branch, base_commit, \
-             worktree_mode, status, merge_commit) VALUES (?1, ?2, ?3, 'b', 'abc', 'own', \
+             worktree_mode, status, merge_commit) VALUES (?1, ?2, ?3, 'b', 'abc', 'shared', \
              'merged', 'f00d')",
             params![
                 TaskWorkspaceId::from_parts(now(), random_u128()).to_string(),

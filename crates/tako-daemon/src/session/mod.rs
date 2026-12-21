@@ -107,7 +107,7 @@ pub(crate) mod tests {
                     cli_adapter_id: cli.parse().unwrap(),
                     model: None,
                     extra_args: None,
-                    default_worktree_mode: WorktreeMode::Own,
+                    default_worktree_mode: WorktreeMode::Shared,
                     max_concurrent_sessions: 3,
                 },
             )
@@ -125,7 +125,7 @@ pub(crate) mod tests {
             task_id: Some(f.task),
             task_workspace_id: None,
             handle: "nova@SHOP-1".into(),
-            worktree_mode: WorktreeMode::Own,
+            worktree_mode: WorktreeMode::Shared,
             worktree_path: "/tmp/wt".into(),
             branch: "tako/shop-1".into(),
             cols: 60,

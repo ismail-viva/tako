@@ -156,7 +156,7 @@ fn home_with_sessions(token: &str) -> (tempfile::TempDir, SessionId, SessionId) 
             cli_adapter_id: cli,
             model: None,
             extra_args: None,
-            default_worktree_mode: WorktreeMode::Own,
+            default_worktree_mode: WorktreeMode::Shared,
             max_concurrent_sessions: 3,
         },
     )
@@ -176,7 +176,7 @@ fn home_with_sessions(token: &str) -> (tempfile::TempDir, SessionId, SessionId) 
             SessionStatus::Starting
         },
         stop_reason: None,
-        worktree_mode: WorktreeMode::Own,
+        worktree_mode: WorktreeMode::Shared,
         worktree_path: "/tmp/wt".into(),
         branch: "tako/x".into(),
         pid: None,

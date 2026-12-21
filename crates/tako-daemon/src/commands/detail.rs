@@ -218,12 +218,12 @@ mod tests {
             "UPDATE task SET status = 'in_progress', goal = 'Ship it', scope = 'Only be',
                acceptance_criteria = 'Tests pass' WHERE id = '{t}';
              INSERT INTO agent (id, name, code_name, role, rank, cli_adapter_id, default_worktree_mode)
-               VALUES ('A1', 'Nova', 'nova', 'developer', 1, '{adapter}', 'own');
+               VALUES ('A1', 'Nova', 'nova', 'developer', 1, '{adapter}', 'shared');
              UPDATE task SET lead_agent_id = 'A1' WHERE id = '{t}';
              INSERT INTO workspace (id, project_id, name, short_code, color, description, path, default_branch)
                VALUES ('W1', '{p}', 'Backend', 'be', '#3366ff', '', '/be', 'main');
              INSERT INTO task_workspace (id, task_id, workspace_id, branch, base_commit, worktree_mode)
-               VALUES ('TW1', '{t}', 'W1', 'tako/shop-1', 'c0', 'own');
+               VALUES ('TW1', '{t}', 'W1', 'tako/shop-1', 'c0', 'shared');
              INSERT INTO task_workspace_agent (id, task_workspace_id, agent_id, role, is_lead)
                VALUES ('X1', 'TW1', 'A1', 'developer', 1);
              INSERT INTO work_item (id, task_id, task_workspace_id, assignment_id, kind, title, status)
@@ -246,7 +246,7 @@ mod tests {
                VALUES ('P1', '{p}', '{t}', 'A1', 'plan', 'Approve the plan', 7);
              INSERT INTO agent_session (id, project_id, agent_id, task_id, seq, handle, worktree_mode,
                                         worktree_path, branch, token_hash, status)
-               VALUES ('S1', '{p}', 'A1', '{t}', 1, 'nova@SHOP-1.be', 'own', '/w', 'b', 'h', 'running');
+               VALUES ('S1', '{p}', 'A1', '{t}', 1, 'nova@SHOP-1.be', 'shared', '/w', 'b', 'h', 'running');
              INSERT INTO activity_log (id, seq, project_id, entity_type, entity_id, actor_type, actor_id, action)
                VALUES ('L1', 900, '{p}', 'work_item', 'I1', 'agent', 'A1', 'work_item.done'),
                       ('L2', 901, '{p}', 'task', 'T2', 'user', NULL, 'task.created');"

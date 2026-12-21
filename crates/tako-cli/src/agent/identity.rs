@@ -105,7 +105,7 @@ mod tests {
                 status: "in_progress".into(),
             }),
             workspace: Some("be".into()),
-            worktree_mode: "own".into(),
+            worktree_mode: "shared".into(),
             role: Some("developer".into()),
             lead: true,
             permissions: vec!["may_assign".into()],
@@ -113,7 +113,7 @@ mod tests {
         assert_eq!(
             whoami_text(&me),
             "nova@SHOP-1.be (Nova, developer)\ntask: SHOP-1 Fix login [in_progress]\n\
-             workspace: be · worktree: own · role: developer · lead\npermissions: may_assign\n"
+             workspace: be · worktree: shared · role: developer · lead\npermissions: may_assign\n"
         );
         let mate = Teammate {
             code_name: "kai".into(),

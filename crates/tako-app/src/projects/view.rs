@@ -18,7 +18,6 @@ use crate::components::button::{Button, ButtonKind};
 use crate::components::hsla;
 use crate::components::icon::{Glyph, Icon, path};
 use crate::components::look::ws_color;
-use crate::components::segmented::Segmented;
 use crate::components::tooltip::Tooltip;
 use crate::components::wash;
 use crate::connection::SetupCall;
@@ -712,7 +711,6 @@ impl TakoApp {
                 "Verify",
                 self.ws_field(t, w, i, Field::Verify, &w.verify, w.verify_own),
             ))
-            .child(ws_row(t, "Worktrees", self.worktree_seg(t, w, i)))
             .child(ws_row(t, "Colour", self.colour_swatches(t, w, i)))
             .child(ws_group(t, "Branches and merge"));
         let mut grid = grid;
@@ -953,30 +951,6 @@ impl TakoApp {
                         .child("inherited"),
                 )
             })
-    }
-
-    /// own, shared, shared_aware.
-    fn worktree_seg(&self, t: &Arc<Theme>, w: &WorkspaceCard, i: usize) -> AnyElement {
-        let weak = self.projects_ui.weak.clone();
-        let name = w.name.clone();
-        div()
-            .id(("ws-worktree", i))
-            .tooltip(Tooltip::text(
-                t,
-                "Each agent's own default applies until the workspace sets one",
-            ))
-            .child(
-                Segmented::new(t, ("ws-wt", i), model::WORKTREE_MODES, usize::MAX).on_select(
-                    move |_, _, cx| {
-                        if let Some(this) = &weak {
-                            let _gone = this.update(cx, |app, cx| {
-                                app.projects_workspace_change(&name, "worktree mode", cx);
-                            });
-                        }
-                    },
-                ),
-            )
-            .into_any_element()
     }
 
     /// The design palette as round swatches; the workspace's own is ringed.

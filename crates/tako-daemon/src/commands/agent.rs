@@ -48,7 +48,11 @@ const CREATE: &[&str] = &[
     "default_worktree_mode",
     "max_concurrent_sessions",
 ];
-pub(super) fn create(c: &Connection, p: CreateParams) -> Result<(Value, Vec<Change>)> {
+pub(super) fn create(c: &Connection, mut p: CreateParams) -> Result<(Value, Vec<Change>)> {
+    // Agents work in the task's worktree; the column still needs a value.
+    p.fields
+        .entry("default_worktree_mode".to_owned())
+        .or_insert_with(|| json!("shared"));
     let r = checked(c, insert::<Agent>(c, &p.fields, CREATE)?, None, &p.fields)?;
     done(&r, change(None, EntityType::Agent, "agent.created", &r))
 }

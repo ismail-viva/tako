@@ -15,7 +15,7 @@ fn setup() -> Setup {
             json!({"id": "a2", "name": "Atlas", "code_name": "atlas", "role": "planner",
                    "status": "inactive", "rank": 1, "cli_adapter_id": "c2",
                    "capabilities_json": "[]", "permissions_json": "{}",
-                   "default_worktree_mode": "own", "max_concurrent_sessions": 1}),
+                   "default_worktree_mode": "shared", "max_concurrent_sessions": 1}),
             json!({"id": "a3", "name": "Old", "code_name": "old", "role": "tester",
                    "status": "retired", "rank": 1, "cli_adapter_id": "c1"}),
         ],
@@ -236,6 +236,7 @@ fn code_names_come_from_names() {
     assert_eq!(code_from("Nova"), "nova");
     assert_eq!(code_from(" Lyra  Two. "), "lyra-two");
     assert_eq!(code_from("R2·D2"), "r2d2");
-    assert_eq!(cycle(&WORKTREES, "shared_aware", false), "own");
-    assert_eq!(cycle(&WORKTREES, "own", true), "shared_aware");
+    let three = ["a", "b", "c"];
+    assert_eq!(cycle(&three, "c", false), "a");
+    assert_eq!(cycle(&three, "a", true), "c");
 }

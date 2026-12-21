@@ -205,7 +205,7 @@ fn seed(home: &Path) -> Duration {
                     cli_adapter_id: adapter.id,
                     model: None,
                     extra_args: None,
-                    default_worktree_mode: WorktreeMode::Own,
+                    default_worktree_mode: WorktreeMode::Shared,
                     max_concurrent_sessions: 50,
                 },
             )
@@ -314,7 +314,7 @@ fn seed(home: &Path) -> Duration {
                     SessionStatus::Closed
                 },
                 stop_reason: Some(StopReason::Shutdown),
-                worktree_mode: WorktreeMode::Own,
+                worktree_mode: WorktreeMode::Shared,
                 worktree_path: worktree.display().to_string(),
                 branch: format!("tako/s{s}"),
                 pid: None,

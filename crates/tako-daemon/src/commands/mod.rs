@@ -541,9 +541,9 @@ mod tests {
                 .unwrap()
                 .query_row("SELECT id FROM cli_adapter LIMIT 1", [], |r| r.get(0))
                 .unwrap();
-        let a = call(&s, "agent.create", json!({"fields": {"name": "Nova", "code_name": "nova", "role": "developer", "rank": 1, "cli_adapter_id": cli, "default_worktree_mode": "own", "capabilities_json": ["rust"], "permissions_json": {"may_merge": false}}})).unwrap();
+        let a = call(&s, "agent.create", json!({"fields": {"name": "Nova", "code_name": "nova", "role": "developer", "rank": 1, "cli_adapter_id": cli, "default_worktree_mode": "shared", "capabilities_json": ["rust"], "permissions_json": {"may_merge": false}}})).unwrap();
         let aid = a["id"].as_str().unwrap();
-        assert!(call(&s, "agent.create", json!({"fields": {"name": "B", "code_name": "bad", "role": "developer", "rank": 1, "cli_adapter_id": cli, "default_worktree_mode": "own", "capabilities_json": "[]", "permissions_json": {"may_fly": true}}})).is_err());
+        assert!(call(&s, "agent.create", json!({"fields": {"name": "B", "code_name": "bad", "role": "developer", "rank": 1, "cli_adapter_id": cli, "default_worktree_mode": "shared", "capabilities_json": "[]", "permissions_json": {"may_fly": true}}})).is_err());
         let r1 = call(
             &s,
             "role_default.set",
@@ -560,7 +560,7 @@ mod tests {
             (r1["id"].clone(), r2["sort"].clone()),
             (r2["id"].clone(), json!(1))
         );
-        let boss = call(&s, "agent.create", json!({"fields": {"name": "Boss", "code_name": "boss", "role": "developer", "rank": 2, "cli_adapter_id": cli, "default_worktree_mode": "own", "reports_to_agent_id": aid}})).unwrap();
+        let boss = call(&s, "agent.create", json!({"fields": {"name": "Boss", "code_name": "boss", "role": "developer", "rank": 2, "cli_adapter_id": cli, "default_worktree_mode": "shared", "reports_to_agent_id": aid}})).unwrap();
         let bid = boss["id"].as_str().unwrap();
         for to in [aid, bid] {
             let loops = json!({"id": aid, "fields": {"reports_to_agent_id": to}});

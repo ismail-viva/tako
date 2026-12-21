@@ -1,14 +1,12 @@
-//! A task across two repos: branches and worktrees in all three modes, merges of own branches,
-//! a conflict that is reported and not resolved, commit detection and cleanup.
+//! A task across two repos: the task branch and its worktree per workspace, commit detection
+//! and cleanup.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::path::Path;
 use std::process::Command;
 
-use tako_core::status::WorktreeMode;
 use tako_git::branch;
-use tako_git::merge::{MergeOutcome, merge_own};
 use tako_git::watch::CommitWatch;
 use tako_git::worktree::{self, Layout, TaskRepo};
 
@@ -68,103 +66,42 @@ fn a_task_across_two_repos() {
         task_branch: &tb,
     };
 
-    // own: one worktree and branch per agent, from the task branch.
-    let nova = worktree::prepare(&layout, be_t, WorktreeMode::Own, "nova").unwrap();
-    let kai = worktree::prepare(&layout, be_t, WorktreeMode::Own, "kai").unwrap();
-    let zed = worktree::prepare(&layout, be_t, WorktreeMode::Own, "zed").unwrap();
-    assert_eq!(nova.path, layout.own_path("SHOP-1", "be", "nova"));
-    assert_eq!(nova.branch, "tako/SHOP-1-fix-login--nova");
+    // One checkout of the task branch per workspace, shared by the track's agents.
+    let be_wt = worktree::prepare(&layout, be_t).unwrap();
+    let web_wt = worktree::prepare(&layout, web_t).unwrap();
+    assert_eq!(be_wt.path, layout.shared_path("SHOP-1", "be"));
+    assert_eq!(be_wt.branch, tb);
     assert!(
-        !nova.path.join("later").exists(),
+        !be_wt.path.join("later").exists(),
         "starts at the base commit"
     );
-    assert_ne!(nova.path, kai.path);
+    assert_ne!(be_wt.path, web_wt.path);
     // Asking again finds the same checkout.
-    assert_eq!(
-        worktree::prepare(&layout, be_t, WorktreeMode::Own, "nova").unwrap(),
-        nova
-    );
-
-    // shared and shared_aware: one checkout of the task branch.
-    let ada = worktree::prepare(&layout, web_t, WorktreeMode::Shared, "ada").unwrap();
-    let bo = worktree::prepare(&layout, web_t, WorktreeMode::SharedAware, "bo").unwrap();
-    assert_eq!(ada.path, layout.shared_path("SHOP-1", "web"));
-    assert_eq!(ada.path, bo.path);
-    assert_eq!(ada.branch, tb);
-    let cy = worktree::prepare(&layout, web_t, WorktreeMode::Own, "cy").unwrap();
+    assert_eq!(worktree::prepare(&layout, be_t).unwrap(), be_wt);
 
     // Commit detection.
     let mut watch = CommitWatch::from(be_base.clone());
-    commit(&nova.path, "README", "one\nnova\n", "nova edits");
-    commit(&kai.path, "kai.txt", "k", "kai adds");
-    commit(&zed.path, "README", "one\nzed\n", "zed edits");
-    let seen = watch.poll(&nova.path).unwrap();
+    commit(&be_wt.path, "README", "one\nnova\n", "nova edits");
+    let seen = watch.poll(&be_wt.path).unwrap();
     assert_eq!(seen.len(), 1);
     assert_eq!(seen[0].subject, "nova edits");
     assert_eq!(seen[0].files, ["README"]);
-    assert!(watch.poll(&nova.path).unwrap().is_empty());
-
-    // Merges into a task branch that no worktree has checked out.
-    assert!(matches!(
-        merge_own(&layout, be_t, &nova.branch).unwrap(),
-        MergeOutcome::Merged { .. }
-    ));
-    assert!(matches!(
-        merge_own(&layout, be_t, &kai.branch).unwrap(),
-        MergeOutcome::Merged { .. }
-    ));
-    assert_eq!(
-        merge_own(&layout, be_t, &kai.branch).unwrap(),
-        MergeOutcome::UpToDate
-    );
-    let before = git(&be, &["rev-parse", &tb]);
-    assert_eq!(
-        merge_own(&layout, be_t, &zed.branch).unwrap(),
-        MergeOutcome::Conflict {
-            files: vec!["README".to_owned()]
-        }
-    );
-    assert_eq!(
-        git(&be, &["rev-parse", &tb]),
-        before,
-        "a conflict changes nothing"
-    );
+    assert!(watch.poll(&be_wt.path).unwrap().is_empty());
+    commit(&be_wt.path, "kai.txt", "k", "kai adds");
     let task_files = git(&be, &["ls-tree", "--name-only", &tb]);
-    assert!(task_files.contains("kai.txt"));
-    assert!(!layout.task_dir("SHOP-1").join(".merge-be").exists());
+    assert!(
+        task_files.contains("kai.txt"),
+        "commits land on the task branch"
+    );
 
-    // Merges in the shared worktree where the task branch is checked out.
-    commit(&ada.path, "web.txt", "w", "ada adds");
-    commit(&cy.path, "cy.txt", "c", "cy adds");
-    let MergeOutcome::Merged { commit: merged } = merge_own(&layout, web_t, &cy.branch).unwrap()
-    else {
-        panic!("cy's branch merges");
-    };
-    assert_eq!(git(&ada.path, &["rev-parse", "HEAD"]), merged);
-    assert!(ada.path.join("cy.txt").exists());
-    let mut shared = CommitWatch::from(web_base);
-    let mut subjects: Vec<_> = shared
-        .poll(&ada.path)
-        .unwrap()
-        .into_iter()
-        .map(|c| c.subject)
-        .collect();
-    // Side branches merged together have no set order between them.
-    subjects.sort();
-    assert_eq!(subjects, ["ada adds", "cy adds"]);
-
-    // Cleanup on archive: zed's unmerged branch stays, a dirty worktree stays.
-    std::fs::write(ada.path.join("wip"), "w").unwrap();
+    // Cleanup after delivery: a dirty worktree stays, the task branch stays.
+    std::fs::write(web_wt.path.join("wip"), "w").unwrap();
     let be_done = worktree::cleanup(&layout, be_t).unwrap();
-    assert_eq!(be_done.removed.len(), 3);
-    assert_eq!(be_done.kept_branches, std::slice::from_ref(&zed.branch));
-    assert!(!branch::exists(&be, &nova.branch).unwrap());
+    assert_eq!(be_done.removed.len(), 1);
     assert!(branch::exists(&be, &tb).unwrap(), "the task branch stays");
     let web_done = worktree::cleanup(&layout, web_t).unwrap();
-    assert_eq!(web_done.removed.len(), 1);
-    assert_eq!(web_done.dirty.len(), 1);
-    assert!(!branch::exists(&web, &cy.branch).unwrap());
-    std::fs::remove_file(ada.path.join("wip")).unwrap();
+    assert_eq!((web_done.removed.len(), web_done.dirty.len()), (0, 1));
+    std::fs::remove_file(web_wt.path.join("wip")).unwrap();
     let web_done = worktree::cleanup(&layout, web_t).unwrap();
     assert_eq!(web_done.removed.len(), 1);
     assert!(!layout.task_dir("SHOP-1").exists());
@@ -187,7 +124,7 @@ fn refuses_a_taken_folder() {
         task_branch: &tb,
     };
     assert!(matches!(
-        worktree::prepare(&layout, t, WorktreeMode::Shared, "a"),
+        worktree::prepare(&layout, t),
         Err(tako_git::GitError::PathInUse(_))
     ));
     assert!(matches!(

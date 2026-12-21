@@ -46,7 +46,7 @@ fn setup_with(graph: &WorkflowGraph) -> Run {
     let rex = AgentId::from_parts(now(), random_u128());
     conn.execute(
         "INSERT INTO agent (id, name, code_name, role, rank, cli_adapter_id, \
-         default_worktree_mode) SELECT ?1, 'Rex', 'rex', 'tester', 2, cli_adapter_id, 'own' \
+         default_worktree_mode) SELECT ?1, 'Rex', 'rex', 'tester', 2, cli_adapter_id, 'shared' \
          FROM agent WHERE id = ?2",
         params![rex.to_string(), f.agent.to_string()],
     )
@@ -61,7 +61,7 @@ fn setup_with(graph: &WorkflowGraph) -> Run {
     let tw = TaskWorkspaceId::from_parts(now(), random_u128());
     conn.execute(
         "INSERT INTO task_workspace (id, task_id, workspace_id, branch, base_commit, \
-         worktree_mode) VALUES (?1, ?2, ?3, 'b', 'abc', 'own')",
+         worktree_mode) VALUES (?1, ?2, ?3, 'b', 'abc', 'shared')",
         params![tw.to_string(), f.task.to_string(), ws.to_string()],
     )
     .unwrap();

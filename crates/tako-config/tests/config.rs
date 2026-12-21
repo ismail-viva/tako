@@ -350,7 +350,7 @@ fn import_adds_updates_and_shows_a_dry_run() {
         status = "active"
         rank = 1
         cli_adapter = "claude"
-        default_worktree_mode = "own"
+        default_worktree_mode = "shared"
         max_concurrent_sessions = 2
         capabilities = ["rust"]
         permissions = {}
@@ -361,7 +361,7 @@ fn import_adds_updates_and_shows_a_dry_run() {
         status = "active"
         rank = 0
         cli_adapter = "claude"
-        default_worktree_mode = "own"
+        default_worktree_mode = "shared"
         max_concurrent_sessions = 1
         capabilities = []
         permissions = {}
@@ -423,7 +423,7 @@ fn bad_imports_name_the_problem_and_change_nothing() {
             "keybinding task j appears twice in the file",
         ),
         (
-            "version = 1\n[[agent]]\ncode_name = \"nova\"\nname = \"N\"\nrole = \"developer\"\nstatus = \"active\"\nrank = 0\ncli_adapter = \"nope\"\ndefault_worktree_mode = \"own\"\nmax_concurrent_sessions = 1\ncapabilities = []\npermissions = {}",
+            "version = 1\n[[agent]]\ncode_name = \"nova\"\nname = \"N\"\nrole = \"developer\"\nstatus = \"active\"\nrank = 0\ncli_adapter = \"nope\"\ndefault_worktree_mode = \"shared\"\nmax_concurrent_sessions = 1\ncapabilities = []\npermissions = {}",
             "agent nova: cli_adapter names \"nope\", which is not in this file or the database",
         ),
     ];
@@ -440,7 +440,7 @@ fn bad_imports_name_the_problem_and_change_nothing() {
 fn agent(code: &str, adapter: &str, extra: &str) -> String {
     format!(
         "[[agent]]\ncode_name = \"{code}\"\nname = \"{code}\"\nrole = \"developer\"\nrank = 0\n{extra}\n\
-         cli_adapter = \"{adapter}\"\ndefault_worktree_mode = \"own\"\nmax_concurrent_sessions = 1\n\
+         cli_adapter = \"{adapter}\"\ndefault_worktree_mode = \"shared\"\nmax_concurrent_sessions = 1\n\
          capabilities = []\npermissions = {{}}\n"
     )
 }
@@ -489,6 +489,13 @@ fn imported_agents_follow_the_agent_rules() {
             format!("{v}{}", agent("a", "mine", "status = \"active\""))
                 .replace("permissions = {}", "permissions = { may_fly = true }"),
             "agent a: permissions has unknown \"may_fly\"; known: may_merge, may_approve, may_assign, may_spawn_agents, may_message_user, may_create_task, allowed_tools",
+        ),
+        (
+            format!("{v}{}", agent("a", "mine", "status = \"active\"")).replace(
+                "default_worktree_mode = \"shared\"",
+                "default_worktree_mode = \"own\"",
+            ),
+            "agent a: default_worktree_mode own is gone: agents work in the task's worktree; use shared or shared_aware",
         ),
     ];
     for (text, message) in cases {

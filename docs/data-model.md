@@ -36,7 +36,7 @@ The tables the workflow engine adds (migrations 0006 to 0009 in `crates/tako-db/
 | `delivery_step` | One step of a delivery run (changes ready, merge approval, a merge per workspace, deploy, release, cleanup, complete) with its result. |
 | `work_item.stage_execution_id`, `check_run.stage_execution_id` | The stage that made the item or check. |
 | `approval.stage_execution_id` (0013) | The waiting attempt of a manual stage (Human Approval) that a `work` approval asks you about; deciding the approval ends the attempt. |
-| `agent_session` | Now unique per live task + workspace + agent, so stages reuse one session. |
+| `agent_session` | Now unique per live task + workspace + agent, so stages reuse one session. Every session works in the task's worktree for its workspace (`worktree_mode` is `shared`; migration 0014 retired `own`, per-agent branches). |
 
 The legacy pipeline is seeded as the `legacy` workflow, and tasks that were running when the flow changed got run 1 on it, so the Runs tab shows them too.
 

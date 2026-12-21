@@ -559,15 +559,6 @@ impl TakoApp {
             cx,
         );
     }
-
-    /// A workspace change takod has no call for yet (colour, worktree mode, archive): says so
-    /// instead of pretending it was saved.
-    fn projects_workspace_change(&mut self, name: &str, what: &str, cx: &mut Context<Self>) {
-        self.toast(
-            format!("Not saved: takod can't change {name}'s {what} yet"),
-            cx,
-        );
-    }
 }
 
 /// A section heading with a dim note and its keys at the right (Settings uses it).

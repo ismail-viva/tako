@@ -10,10 +10,10 @@
 //! 3. [`picks`] lists the stage each waiting track is on, highest priority then oldest task
 //!    first, within the limits in this order: the global `automation.max_active_stages`, the
 //!    agent's `max_concurrent_sessions` (a stage that reuses its scope's live session needs no
-//!    new one), one active stage per track, the workspace lock (only one task at a time in a
-//!    workspace's shared worktree), and the track's workspace dependency (the track it depends
-//!    on is done). A manual stage waits for you ([`open_gates`]), and a parent integration stage for every
-//!    track of its run ([`parent::at_barrier`]).
+//!    new one), one active stage per track (its agents share the task's worktree for that
+//!    workspace, `KEY/<ws>` on the task branch), and the track's workspace dependency (the
+//!    track it depends on is done). A manual stage waits for you ([`open_gates`]), and a parent
+//!    integration stage for every track of its run ([`parent::at_barrier`]).
 //! 4. Each pick's session is opened (or resumed) outside the database lock, then [`claim`]
 //!    starts the stage through [`executor::start`], whose insert is the claim: a start that
 //!    raced another (or a restart) is refused and skipped. The first stage moves the task
@@ -444,17 +444,6 @@ pub(crate) fn picks(c: &Connection) -> Result<Vec<Pick>> {
         stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?
     };
-    // Workspaces whose shared worktree a task is busy in, with that task.
-    let mut locked: HashMap<String, String> = {
-        let mut stmt = c.prepare(&format!(
-            "SELECT DISTINCT tw.workspace_id, tw.task_id FROM stage_execution s
-             JOIN workspace_execution we ON we.id = s.workspace_execution_id
-             JOIN task_workspace tw ON tw.id = we.task_workspace_id
-             WHERE s.status IN ({OPEN}) AND tw.worktree_mode <> 'own'"
-        ))?;
-        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect::<rusqlite::Result<_>>()?
-    };
     let mut picks = Vec::new();
     let mut scopes: HashSet<Scope> = HashSet::new();
     for w in waiting(c)? {
@@ -472,13 +461,6 @@ pub(crate) fn picks(c: &Connection) -> Result<Vec<Pick>> {
             if !done {
                 continue;
             }
-        }
-        if w.mode != WorktreeMode::Own
-            && locked
-                .get(&w.workspace.to_string())
-                .is_some_and(|t| *t != w.task.to_string())
-        {
-            continue;
         }
         let Some((graph, stage)) = next_stage(c, &w)? else {
             continue;
@@ -512,9 +494,6 @@ pub(crate) fn picks(c: &Connection) -> Result<Vec<Pick>> {
             }
             *used += 1;
             scopes.insert(scope);
-        }
-        if w.mode != WorktreeMode::Own {
-            locked.insert(w.workspace.to_string(), w.task.to_string());
         }
         active += 1;
         picks.push(Pick {
@@ -651,8 +630,6 @@ fn checkout(layout: &Layout, p: &Pick) -> Result<(String, String)> {
             key: &p.task_key,
             task_branch: &p.branch,
         },
-        p.mode,
-        &p.agent_code,
     )?;
     Ok((c.path.display().to_string(), c.branch))
 }

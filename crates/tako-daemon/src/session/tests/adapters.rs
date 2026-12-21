@@ -320,7 +320,7 @@ fn launch_renders_argv_environment_and_instructions() {
         handle: "nova@SHOP-1".into(),
         status: SessionStatus::Starting,
         stop_reason: None,
-        worktree_mode: WorktreeMode::Own,
+        worktree_mode: WorktreeMode::Shared,
         worktree_path: "/tmp/wt".into(),
         branch: "tako/shop-1".into(),
         pid: None,
@@ -369,7 +369,7 @@ fn launch_renders_argv_environment_and_instructions() {
     assert_eq!(env["TAKO_AGENT"], "nova");
     assert_eq!(env["TAKO_TASK"], "SHOP-1");
     assert_eq!(env["TAKO_WORKSPACE"], "");
-    assert_eq!(env["TAKO_WORKTREE_MODE"], "own");
+    assert_eq!(env["TAKO_WORKTREE_MODE"], "shared");
     assert!(!env["TAKO_WORK_MODE"].is_empty());
     assert!(
         !env.contains_key("TAKO_TOKEN"),

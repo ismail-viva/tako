@@ -555,7 +555,8 @@ fn a_version_7_database_puts_running_tasks_on_the_legacy_workflow() {
         ("workflow".into(), "inbox".into(), None, None)
     );
 
-    // The older twin closed as replaced; the newer stays live.
+    // The older twin closed as replaced (0008); the newer, on its own branch, closed when own
+    // worktrees went (0014).
     let state = |id: SessionId| -> (Option<i64>, Option<String>) {
         c.query_row(
             "SELECT closed_at, closed_reason FROM agent_session WHERE id = ?1",
@@ -565,5 +566,98 @@ fn a_version_7_database_puts_running_tasks_on_the_legacy_workflow() {
         .unwrap()
     };
     assert_eq!(state(twins[0]).1.as_deref(), Some("new_session"));
-    assert_eq!(state(twins[1]), (None, None));
+    assert_eq!(state(twins[1]).1.as_deref(), Some("unassigned"));
+}
+
+/// 0014: agents no longer work on their own branches. A running workflow task with a live
+/// own-mode session waits Blocked (remembering In Progress), that session closes, its running
+/// attempt is cancelled with its track blocked on it, and the task workspace, assignment and
+/// agent defaults become shared.
+#[test]
+fn a_version_13_database_moves_own_worktrees_to_the_task_worktree() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tako.db");
+    let (f, live, attempt, tr) = {
+        let mut conn = Connection::open(&path).unwrap();
+        tako_db::conn::configure(&conn).unwrap();
+        for m in &migrate::MIGRATIONS[..13] {
+            let tx = conn.transaction().unwrap();
+            tx.execute_batch(&migrate::expand(m).unwrap()).unwrap();
+            tx.pragma_update(None, "user_version", m.version).unwrap();
+            tx.commit().unwrap();
+        }
+        let f = fixture(&conn);
+        conn.execute(
+            "UPDATE task SET engine = 'workflow', lifecycle_state = 'in_progress' WHERE id = ?1",
+            [f.task.to_string()],
+        )
+        .unwrap();
+        let r = run(&conn, f.task, 1, RunStatus::Running).unwrap();
+        let tr = track(&conn, r.id, f.tws[0]).unwrap().id;
+        let live = session(&conn, &f, f.task, Some(f.tws[0]), f.agents[0]).unwrap();
+        let mut data = stage(tr, "implement", 1, f.agents[0]);
+        data.session_id = Some(live);
+        let attempt = repo::insert(&conn, new_id!(StageExecutionId), &data)
+            .unwrap()
+            .id;
+        conn.execute(
+            "INSERT INTO task_workspace_agent (id, task_workspace_id, agent_id, role, is_lead,              worktree_mode) VALUES ('X1', ?1, ?2, 'developer', 1, 'own')",
+            params![f.tws[0].to_string(), f.agents[0].to_string()],
+        )
+        .unwrap();
+        (f, live, attempt, tr)
+    };
+    let c = tako_db::open(&path).unwrap();
+    let one =
+        |sql: &str, id: String| -> Option<String> { c.query_row(sql, [id], |r| r.get(0)).unwrap() };
+    assert_eq!(
+        one(
+            "SELECT lifecycle_state || ' ' || blocked_from_state FROM task WHERE id = ?1",
+            f.task.to_string()
+        )
+        .as_deref(),
+        Some("blocked in_progress")
+    );
+    assert!(
+        one(
+            "SELECT reason FROM task_transition WHERE task_id = ?1 ORDER BY rowid DESC LIMIT 1",
+            f.task.to_string()
+        )
+        .unwrap()
+        .starts_with("needs attention: agents worked on their own branches")
+    );
+    assert_eq!(
+        one(
+            "SELECT status || ' ' || closed_reason FROM agent_session WHERE id = ?1",
+            live.to_string()
+        )
+        .as_deref(),
+        Some("closed unassigned")
+    );
+    assert_eq!(
+        one(
+            "SELECT status FROM stage_execution WHERE id = ?1",
+            attempt.to_string()
+        )
+        .as_deref(),
+        Some("cancelled")
+    );
+    assert_eq!(
+        one(
+            "SELECT status FROM workspace_execution WHERE id = ?1",
+            tr.to_string()
+        )
+        .as_deref(),
+        Some("blocked")
+    );
+    let owns: i64 = c
+        .query_row(
+            "SELECT (SELECT count(*) FROM task_workspace WHERE worktree_mode = 'own')
+                  + (SELECT count(*) FROM task_workspace_agent WHERE worktree_mode = 'own')
+                  + (SELECT count(*) FROM agent WHERE default_worktree_mode = 'own')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(owns, 0);
 }

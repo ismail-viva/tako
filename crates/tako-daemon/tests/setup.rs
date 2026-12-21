@@ -169,7 +169,7 @@ fn home_with_sessions(token: &str) -> (tempfile::TempDir, SessionId, SessionId) 
             cli_adapter_id: cli,
             model: None,
             extra_args: None,
-            default_worktree_mode: WorktreeMode::Own,
+            default_worktree_mode: WorktreeMode::Shared,
             max_concurrent_sessions: 3,
         },
     )
@@ -189,7 +189,7 @@ fn home_with_sessions(token: &str) -> (tempfile::TempDir, SessionId, SessionId) 
             SessionStatus::Starting
         },
         stop_reason: None,
-        worktree_mode: WorktreeMode::Own,
+        worktree_mode: WorktreeMode::Shared,
         worktree_path: "/tmp/wt".into(),
         branch: "tako/x".into(),
         pid: None,
@@ -366,7 +366,7 @@ fn every_setup_method_works_over_the_socket() {
         };
         let a = timeout(c.call::<AgentCreate>(&fields(json!({
             "name": "Nova", "code_name": "nova", "role": "developer", "rank": 1,
-            "cli_adapter_id": cli_id, "default_worktree_mode": "own",
+            "cli_adapter_id": cli_id, "default_worktree_mode": "shared",
             "capabilities_json": ["rust"], "permissions_json": {"may_merge": false}
         }))))
         .await
@@ -374,7 +374,7 @@ fn every_setup_method_works_over_the_socket() {
         let aid = id(&a);
         let bad_agent = timeout(c.call::<AgentCreate>(&fields(json!({
             "name": "B", "code_name": "bad", "role": "developer", "rank": 1,
-            "cli_adapter_id": cli_id, "default_worktree_mode": "own",
+            "cli_adapter_id": cli_id, "default_worktree_mode": "shared",
             "capabilities_json": "[]", "permissions_json": {"may_fly": true}
         }))))
         .await;
@@ -688,7 +688,7 @@ fn bad_setup_input_is_refused_and_leaves_the_connection_usable() {
         let agent = |extra: Value| {
             let mut f = json!({
                 "name": "A", "code_name": "aa", "role": "developer", "rank": 1,
-                "cli_adapter_id": cli_id, "default_worktree_mode": "own",
+                "cli_adapter_id": cli_id, "default_worktree_mode": "shared",
                 "capabilities_json": [], "permissions_json": {}
             });
             f.as_object_mut()

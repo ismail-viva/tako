@@ -1,5 +1,5 @@
 //! Step 10.5: the scheduler. Two workflow tasks with two workspaces each run in parallel within
-//! the global, agent, track, workspace lock and dependency limits; a second pass starts nothing
+//! the global, agent, track and dependency limits; a second pass starts nothing
 //! twice; a project runs at most `automation.max_parallel_tasks` tasks; a Human Approval stage
 //! waits for your decision.
 
@@ -8,7 +8,7 @@ use tako_core::ids::{
     AgentId, AssignmentId, TaskId, TaskWorkspaceId, WorkflowDefinitionId, WorkflowVersionId,
     WorkspaceId,
 };
-use tako_core::status::{LifecycleState, StageStatus};
+use tako_core::status::{LifecycleState, StageStatus, WorktreeMode};
 use tako_core::workflow::{ExecutionMode, ParallelGroup, Stage, StageType, WorkflowGraph};
 use tako_db::repo::{self, execution::StageExecution, task::Task, task_flow};
 
@@ -49,7 +49,7 @@ fn setup_with(graph: &WorkflowGraph) -> Two {
     let rex = AgentId::from_parts(now(), random_u128());
     conn.execute(
         "INSERT INTO agent (id, name, code_name, role, rank, cli_adapter_id, \
-         default_worktree_mode) SELECT ?1, 'Rex', 'rex', 'tester', 2, cli_adapter_id, 'own' \
+         default_worktree_mode) SELECT ?1, 'Rex', 'rex', 'tester', 2, cli_adapter_id, 'shared' \
          FROM agent WHERE id = ?2",
         params![rex.to_string(), nova.to_string()],
     )
@@ -118,7 +118,7 @@ fn setup_with(graph: &WorkflowGraph) -> Two {
             let tw = TaskWorkspaceId::from_parts(now(), random_u128());
             conn.execute(
                 "INSERT INTO task_workspace (id, task_id, workspace_id, branch, base_commit, \
-                 worktree_mode, workflow_override_id) VALUES (?1, ?2, ?3, 'b', 'abc', 'own', ?4)",
+                 worktree_mode, workflow_override_id) VALUES (?1, ?2, ?3, 'b', 'abc', 'shared', ?4)",
                 params![
                     tw.to_string(),
                     task.to_string(),
@@ -323,21 +323,27 @@ fn the_global_and_agent_limits_hold() {
     assert_eq!(running(&conn), 2);
 }
 
+/// Each task has its own worktree per workspace (`KEY/<ws>`), so two tasks on one workspace run
+/// at once; agents on one track share it, one stage at a time.
 #[test]
-fn a_shared_worktree_locks_its_workspace_to_one_task() {
+fn two_tasks_on_one_workspace_run_in_their_own_task_worktrees() {
     let t = setup();
     let mut conn = t.f.db.lock().unwrap();
     set(
         &conn,
         &format!(
-            "UPDATE agent SET max_concurrent_sessions = 4 WHERE id = '{}';
-             UPDATE task_workspace SET worktree_mode = 'shared' WHERE id IN ('{}', '{}');",
-            t.nova, t.tws[0][0], t.tws[1][0]
+            "UPDATE agent SET max_concurrent_sessions = 4 WHERE id = '{}'",
+            t.nova
         ),
     );
     let picks = pass(&mut conn);
-    assert_eq!(picks.len(), 3, "the second task's Backend waits");
-    assert!(!picks.iter().any(|p| p.task_workspace == t.tws[1][0]));
+    assert_eq!(picks.len(), 4, "both tasks' Backend and Frontend start");
+    assert!(picks.iter().all(|p| p.mode == WorktreeMode::Shared));
+    let paths: std::collections::HashSet<String> = picks
+        .iter()
+        .map(|p| format!("{}/{}", p.task_key, p.short))
+        .collect();
+    assert_eq!(paths.len(), 4);
 }
 
 #[test]

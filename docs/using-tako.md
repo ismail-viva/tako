@@ -287,7 +287,6 @@ reactor picks from these rows: a new reviewer made here is the one Tako sends re
 | r, R | Next or previous role |
 | c | Next colour |
 | i | Next CLI |
-| w | Next default worktree: own, shared, shared with file claims |
 | [, ] | Fewer or more live sessions at once |
 | -, + | Lower or raise the rank (lower is more senior) |
 | d | Disable or enable: a disabled agent gets no new work |

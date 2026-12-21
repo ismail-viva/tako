@@ -36,6 +36,12 @@ stateDiagram-v2
 | Done | Merged, verified and delivered | Tako |
 | Archived | Rejected, cancelled, a duplicate, or old done work (kept for a week) | |
 
+## Worktrees
+
+Each task gets one worktree per workspace, `~/.tako/wt/KEY/<ws>`, on the task branch. Every
+agent on that workspace's track works there, one stage at a time, so the next stage sees the
+previous one's commits. Delivery merges the task branch; there are no per-agent branches.
+
 ## Approval gates
 
 | Gate | Where you decide | Manual or automated | Where to set it |

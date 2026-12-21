@@ -72,7 +72,7 @@ pub(crate) enum Agent {
     /// Every agent.
     List,
     /// A new agent, e.g. `tako agent create name=Nova code_name=nova role=developer rank=1
-    /// cli_adapter_id=claude default_worktree_mode=own`.
+    /// cli_adapter_id=claude default_worktree_mode=shared`.
     Create {
         #[arg(required = true, value_name = "FIELD=VALUE")]
         fields: Vec<String>,

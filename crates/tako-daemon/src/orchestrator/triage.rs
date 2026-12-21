@@ -361,7 +361,7 @@ pub(crate) fn submit(
                         workspace_id: ws_id.parse()?,
                         branch: task.data.branch_name.clone(),
                         base_commit: base.clone(),
-                        worktree_mode: WorktreeMode::Own,
+                        worktree_mode: WorktreeMode::Shared,
                         shared_worktree_path: None,
                         status: TaskWorkspaceStatus::Pending,
                         merged_at: None,
