@@ -51,6 +51,7 @@ pub(super) fn preview(p: &TemplatePreviewParams) -> Result<(Value, Vec<Change>)>
         variables: used.into_iter().map(str::to_owned).collect(),
         known: template::VARIABLES
             .iter()
+            .filter(|v| !template::DEPRECATED.contains(v))
             .map(|v| (*v).to_owned())
             .collect(),
     };

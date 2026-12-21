@@ -1,7 +1,8 @@
-//! The Settings screen (⌘,): General, Automation, Work modes, Prompt templates, Agent CLIs,
-//! Sessions and terminal, Watch and transcripts, Keybindings, Themes, and Data and daemon.
+//! The Settings screen (⌘,): General, Automation, Task types, Workflows, Sources, Delivery,
+//! Prompt templates, Agent CLIs, Sessions and terminal, Watch and transcripts, Keybindings,
+//! Themes, and Data and daemon.
 //!
-//! Every change is one takod call (`setting.set`, `work_mode.*`, `template.*`,
+//! Every change is one takod call (`setting.set`, `template.*`,
 //! `cli_adapter.*`, `keybinding.*`, `data.*`); takod reads
 //! settings when it uses them, so a change applies at once. The list refreshes from takod's
 //! `setting` events like the Projects and Agents screens.
@@ -22,7 +23,7 @@ use gpui::{
 use serde_json::{Value, json};
 use tako_proto::setup::Preview;
 
-use self::model::{Form, FormKind, Key, Kind, Mode, SECTIONS, Scope, Template};
+use self::model::{Form, FormKind, Key, Kind, SECTIONS, Scope, Template};
 use crate::agents::{OnClick, mono_pill, pill, setcard, srow, stepper};
 use crate::app::TakoApp;
 use crate::components::badge::Kbd;
@@ -49,8 +50,6 @@ pub(crate) struct SettingsState {
     pub(crate) row: usize,
     /// Automation writes to the current project instead of globally.
     pub(crate) for_project: bool,
-    /// The chosen work mode's id.
-    pub(crate) mode: Option<String>,
     /// The chosen template's id.
     pub(crate) template: Option<String>,
     /// The chosen agent CLI's id.
@@ -117,29 +116,12 @@ impl TakoApp {
         }
     }
 
-    fn settings_modes(&self) -> Vec<Mode> {
-        self.store
-            .setup
-            .as_deref()
-            .map(model::modes)
-            .unwrap_or_default()
-    }
-
     fn settings_templates(&self) -> Vec<Template> {
         self.store
             .setup
             .as_deref()
             .map(model::templates)
             .unwrap_or_default()
-    }
-
-    fn chosen_mode(&self) -> Option<Mode> {
-        let all = self.settings_modes();
-        let id = self.settings_ui.mode.as_deref();
-        all.iter()
-            .find(|m| Some(m.id.as_str()) == id)
-            .or_else(|| all.first())
-            .cloned()
     }
 
     fn chosen_template(&self) -> Option<Template> {
@@ -244,7 +226,6 @@ impl TakoApp {
             model::CLIS => self.settings_open(Form::new_adapter(None), cx),
             model::TYPES => self.types_new(false, cx),
             model::SOURCES => self.sources_new(cx),
-            model::MODES => self.settings_open(Form::new_mode(None), cx),
             model::TEMPLATES => {
                 let kind = self
                     .chosen_template()
@@ -264,11 +245,6 @@ impl TakoApp {
             }
             model::TYPES => self.types_edit(cx),
             model::SOURCES => self.sources_edit(cx),
-            model::MODES => {
-                if let Some(m) = self.chosen_mode() {
-                    self.settings_open(Form::edit_mode(&m), cx);
-                }
-            }
             model::TEMPLATES => {
                 if let Some(t) = self.chosen_template() {
                     self.settings_open(Form::edit_template(&t), cx);
@@ -286,11 +262,6 @@ impl TakoApp {
                 }
             }
             model::TYPES => self.types_new(true, cx),
-            model::MODES => {
-                if let Some(m) = self.chosen_mode() {
-                    self.settings_open(Form::new_mode(Some(&m)), cx);
-                }
-            }
             model::TEMPLATES => {
                 if let Some(t) = self.chosen_template() {
                     self.projects_send(model::duplicate_template(&t), cx);
@@ -304,7 +275,6 @@ impl TakoApp {
         let call = match self.settings_ui.section {
             model::CLIS => self.reset_adapter(),
             model::KEYS => self.reset_key(),
-            model::MODES => self.chosen_mode().and_then(|m| model::reset_mode(&m)),
             model::TEMPLATES => self
                 .chosen_template()
                 .and_then(|t| model::reset_template(&t)),
@@ -568,14 +538,6 @@ impl TakoApp {
         match self.settings_ui.section {
             model::TYPES => self.types_move(down),
             model::SOURCES => self.sources_move(down),
-            model::MODES => {
-                let all = self.settings_modes();
-                let at = self
-                    .chosen_mode()
-                    .and_then(|m| all.iter().position(|x| x.id == m.id))
-                    .unwrap_or(0);
-                self.settings_ui.mode = all.get(step(at, all.len())).map(|m| m.id.clone());
-            }
             model::TEMPLATES => {
                 let all = self.settings_templates();
                 let at = self
@@ -669,7 +631,6 @@ impl TakoApp {
         }
         let body = match (self.store.setup.as_deref(), at) {
             (None, _) => StateView::loading(&t, "Reading settings…").into_any_element(),
-            (Some(_), model::MODES) => self.settings_modes_view(&t),
             (Some(_), model::TYPES) => self.types_view(&t),
             (Some(_), model::SOURCES) => self.sources_view(&t),
             (Some(_), model::TEMPLATES) => self.settings_templates_view(&t),
@@ -1105,189 +1066,6 @@ impl TakoApp {
             .into_any_element()
     }
 
-    fn settings_modes_view(&self, t: &Arc<Theme>) -> AnyElement {
-        let c = &t.c;
-        let all = self.settings_modes();
-        let Some(m) = self.chosen_mode() else {
-            return StateView::empty(t, "No work modes", "Press n to add one.").into_any_element();
-        };
-        let mut list = div().flex().flex_col().gap(px(2.0)).p(px(6.0));
-        for (i, mode) in all.iter().enumerate() {
-            let id = mode.id.clone();
-            let pick = self.settings_click(move |app, _| app.settings_ui.mode = Some(id.clone()));
-            let sub = mode
-                .project
-                .clone()
-                .unwrap_or_else(|| if mode.builtin { "Built-in" } else { "Global" }.to_owned());
-            list = list.child(list_row(
-                t,
-                ("settings-mode", i),
-                mode.name.clone(),
-                sub,
-                Some(mono_pill(t, &mode.code)),
-                mode.id == m.id,
-                pick,
-            ));
-        }
-        let word_chips = |items: &[String]| {
-            let mut row = div().flex().flex_row().flex_wrap().gap(px(6.0));
-            if items.is_empty() {
-                row = row.child(div().text_color(hsla(c.fg3)).child("None"));
-            }
-            for (i, x) in items.iter().enumerate() {
-                row = row.child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .gap(px(4.0))
-                        .when(i > 0, |d| d.child(div().text_color(hsla(c.fg3)).child("→")))
-                        .child(mono_pill(t, x)),
-                );
-            }
-            row.into_any_element()
-        };
-        let plain = |text: &str| {
-            div()
-                .text_color(hsla(if text.is_empty() { c.fg3 } else { c.fg }))
-                .child(if text.is_empty() {
-                    "—".to_owned()
-                } else {
-                    text.to_owned()
-                })
-                .into_any_element()
-        };
-        let block = |text: &str| {
-            div()
-                .w_full()
-                .px(px(10.0))
-                .py(px(8.0))
-                .rounded(px(t.radii.input))
-                .bg(hsla(c.content))
-                .border_1()
-                .border_color(hsla(c.line))
-                .font(t.fonts.mono.clone())
-                .text_size(px(12.0))
-                .text_color(hsla(if text.is_empty() { c.fg3 } else { c.fg }))
-                .child(if text.is_empty() {
-                    "—".to_owned()
-                } else {
-                    text.to_owned()
-                })
-                .into_any_element()
-        };
-        let approval = match m.approval {
-            "always" => "Always",
-            "never" => "Never",
-            _ => "Follow the project",
-        };
-        let cell = |f, e| self.settings_cell(t, f, e);
-        let detail = setcard(t)
-            .children(self.settings_id_rows(t))
-            .child(srow(
-                t,
-                "Description",
-                "When to use it",
-                "",
-                cell(model::Field::Description, plain(&m.description)),
-                false,
-            ))
-            .child(srow(
-                t,
-                "Work items",
-                "The order agents work in",
-                "",
-                cell(model::Field::Order, word_chips(&m.order)),
-                false,
-            ))
-            .child(srow(
-                t,
-                "Plan approval",
-                "Before agents start",
-                "",
-                cell(model::Field::Approval, plain(approval)),
-                false,
-            ))
-            .child(srow(
-                t,
-                "Required checks",
-                "Before you approve",
-                "",
-                cell(model::Field::Checks, word_chips(&m.checks)),
-                false,
-            ))
-            .child(srow(
-                t,
-                "Code changes",
-                "Whether agents may edit files",
-                "",
-                cell(
-                    model::Field::CodeChanges,
-                    plain(if m.code_changes {
-                        "Allowed"
-                    } else {
-                        "Not allowed"
-                    }),
-                ),
-                true,
-            ));
-        let texts = div()
-            .flex()
-            .flex_col()
-            .gap(px(6.0))
-            .child(section_title(
-                t,
-                "Instructions",
-                "template variables work here",
-                "",
-            ))
-            .child(cell(model::Field::Instructions, block(&m.instructions)))
-            .child(section_title(t, "Definition of done", "", ""))
-            .child(cell(model::Field::Done, block(&m.done)));
-        let (name, code) = self.settings_head(&m.name, &m.code);
-        let fresh = self.settings_fresh();
-        let head = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(8.0))
-            .child(
-                div()
-                    .text_size(px(16.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(hsla(c.fg))
-                    .child(name),
-            )
-            .child(mono_pill(t, &code))
-            .when(m.builtin && !fresh, |d| {
-                d.child(pill(t, "Built-in", c.blue))
-            })
-            .when_some(m.project.clone().filter(|_| !fresh), |d, p| {
-                d.child(pill(t, &p, c.violet))
-            });
-        div()
-            .flex()
-            .flex_row()
-            .items_start()
-            .gap(px(14.0))
-            .child(setcard(t).w(px(230.0)).flex_none().px(px(0.0)).child(list))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(10.0))
-                    .child(head)
-                    .children(self.settings_hint(t))
-                    .child(detail)
-                    .child(texts)
-                    .child(self.settings_footer(t, || {
-                        self.settings_buttons(t, m.builtin && m.project.is_none(), None)
-                    })),
-            )
-            .into_any_element()
-    }
-
     fn settings_templates_view(&self, t: &Arc<Theme>) -> AnyElement {
         let c = &t.c;
         let all = self.settings_templates();
@@ -1486,7 +1264,6 @@ impl TakoApp {
     pub(crate) fn pane_form(&self) -> Option<&Form> {
         let form = self.settings_ui.form.as_ref()?;
         let at = match form.kind {
-            FormKind::NewMode | FormKind::EditMode { .. } => model::MODES,
             FormKind::NewTemplate { .. } | FormKind::EditTemplate { .. } => model::TEMPLATES,
             FormKind::NewAdapter | FormKind::EditAdapter { .. } => model::CLIS,
             FormKind::NewType { .. } | FormKind::EditType { .. } => model::TYPES,
@@ -1501,8 +1278,7 @@ impl TakoApp {
         self.pane_form().is_some_and(|f| {
             matches!(
                 f.kind,
-                FormKind::NewMode
-                    | FormKind::NewTemplate { .. }
+                FormKind::NewTemplate { .. }
                     | FormKind::NewAdapter
                     | FormKind::NewType { .. }
                     | FormKind::NewSource { .. }
@@ -1561,13 +1337,6 @@ impl TakoApp {
     /// The hint line under the head while a form is open.
     pub(super) fn settings_hint(&self, t: &Arc<Theme>) -> Option<AnyElement> {
         let hint = match &self.pane_form()?.kind {
-            FormKind::NewMode => {
-                "A new global work mode. The code is what tasks and projects use, and never changes."
-            }
-            FormKind::EditMode { .. } => {
-                "Lists are comma separated: work items from implement, test, review, fix, verify; \
-                 checks from test, review, build, lint."
-            }
             FormKind::NewTemplate { .. } | FormKind::EditTemplate { .. } => {
                 "Use {{variables}} like {{agent.name}} or {{task.key}}. The preview fills them \
                  with sample values."
@@ -1741,7 +1510,7 @@ impl TakoApp {
     }
 }
 
-/// A row of the work mode or template list.
+/// A row of the template list.
 fn list_row(
     t: &Arc<Theme>,
     id: (&'static str, usize),

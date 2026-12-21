@@ -82,7 +82,7 @@ Tako from a terminal that has them.
 
 ## The rest of Settings
 
-General (theme, fonts, interface size, open at login), Prompt templates, Work modes, Sessions and
-terminal, Watch and transcripts, Keybindings (Vim or Mac preset, any key can be changed), Themes,
-and Data and daemon (backups, restore, export, restart). Each is described in
+General (theme, fonts, interface size, open at login), Prompt templates, Sessions and terminal,
+Watch and transcripts, Keybindings (Vim or Mac preset, any key can be changed), Themes, and Data
+and daemon (backups, restore, export, restart). Each is described in
 [Using Tako › Settings](using-tako.md#settings).

@@ -91,12 +91,12 @@ impl Default for NativeSettings {
     }
 }
 
-/// A workspace or work mode the New task overlay offers: its code and display name.
+/// A workspace the New task overlay offers: its code and display name.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Pick {
-    /// What takod is sent (`be`, `tdd`).
+    /// What takod is sent (`be`).
     pub(crate) code: String,
-    /// What the chip says (`Backend`, `TDD`).
+    /// What the chip says (`Backend`).
     pub(crate) name: String,
 }
 
@@ -113,8 +113,6 @@ pub(crate) struct ProjectInfo {
     pub(crate) workspaces: usize,
     /// Its active workspaces, in takod's order.
     pub(crate) workspace_picks: Vec<Pick>,
-    /// The work modes it can use: its own rows, then the global ones it doesn't override.
-    pub(crate) modes: Vec<Pick>,
 }
 
 /// The setup rows the Projects screen is drawn from, read with the project list.
@@ -134,8 +132,6 @@ pub(crate) struct Setup {
     pub(crate) cli_adapters: Vec<Value>,
     /// Every keybinding row, disabled ones too.
     pub(crate) keybindings: Vec<Value>,
-    /// Every work mode row, global and per project.
-    pub(crate) work_modes: Vec<Value>,
     /// Every prompt template row.
     pub(crate) templates: Vec<Value>,
     /// Every task type row, global and per project.
@@ -507,7 +503,7 @@ pub(crate) fn affects_keys(entity_type: &str) -> bool {
 pub(crate) fn affects_projects(entity_type: &str) -> bool {
     matches!(
         entity_type,
-        "project" | "workspace" | "work_mode" | "agent" | "setting" | "cli_adapter"
+        "project" | "workspace" | "agent" | "setting" | "cli_adapter"
     )
 }
 

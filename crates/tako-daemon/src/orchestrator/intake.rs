@@ -139,8 +139,8 @@ fn workspaces(c: &Connection, project: ProjectId, names: &[String]) -> Result<Ve
 ///
 /// # Errors
 ///
-/// When the goal is empty, the priority is out of range, the project, work mode or a dependency
-/// can't be told, or a write fails.
+/// When the goal is empty, the priority is out of range, the project or a dependency can't be
+/// told, or a write fails.
 pub(crate) fn create(
     c: &Connection,
     p: TaskCreateParams,
@@ -154,31 +154,16 @@ pub(crate) fn create(
         bail!("priority runs from 0 (highest) to 4");
     }
     let project = project(c, p.project.as_deref())?;
-    let mode = match p.work_mode.as_deref() {
-        Some(code) => code.trim().to_owned(),
-        None => {
-            let ctx = Context {
-                project: Some(project),
-                ..Context::default()
-            };
-            lookup::get(c, "task.default_work_mode", ctx)?
-                .value
-                .as_str()
-                .ok_or_else(|| anyhow!("task.default_work_mode isn't a work mode code"))?
-                .to_owned()
-        }
-    };
-    // A project row with the same code overrides the global one.
+    // Work modes are out of scope: every task gets the global built-in `standard` row, which
+    // the schema still needs until a later migration drops `task.work_mode_id`.
     let mode: WorkModeId = c
         .query_row::<String, _, _>(
-            "SELECT id FROM work_mode
-             WHERE code = ?1 AND archived_at IS NULL AND (project_id = ?2 OR project_id IS NULL)
-             ORDER BY project_id IS NULL LIMIT 1",
-            params![mode, project.to_string()],
+            "SELECT id FROM work_mode WHERE code = 'standard' AND project_id IS NULL",
+            [],
             |r| r.get(0),
         )
         .optional()?
-        .ok_or_else(|| anyhow!("no work mode {mode:?}"))?
+        .ok_or_else(|| anyhow!("the built-in standard work mode is missing"))?
         .parse()?;
     let mut after: Vec<(TaskId, String)> = Vec::new();
     for key in &p.depends_on {

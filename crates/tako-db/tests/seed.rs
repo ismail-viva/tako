@@ -218,14 +218,6 @@ fn reset_restores_one_edited_row() {
     assert_eq!((back.id, &back.data), (original.id, &original.data));
     assert_eq!(theme(c, "nord"), other);
 
-    let tdd = mode(c, "tdd");
-    let mut edited = tdd.data.clone();
-    edited.instructions = "mine".into();
-    edited.allow_code_changes = false;
-    repo::update(c, tdd.id, &edited).unwrap();
-    seed::reset(c, Builtin::WorkMode("tdd")).unwrap();
-    assert_eq!(mode(c, "tdd").data, tdd.data);
-
     c.execute(
         "UPDATE setting SET value_json = '9' WHERE key = 'automation.max_retries'",
         [],
@@ -274,7 +266,6 @@ fn reset_refuses_what_tako_does_not_ship() {
     let db = seeded();
     for builtin in [
         Builtin::Theme("midnight"),
-        Builtin::WorkMode("yolo"),
         Builtin::Setting("ui.nope"),
         Builtin::Keybinding(KeyContext::Global, "q q q"),
     ] {
@@ -361,6 +352,41 @@ fn theme_tokens_are_complete() {
         assert!(tokens["sizes"]["ui"].is_number(), "{name}");
         assert!(tokens["radii"]["window"].is_number(), "{name}");
     }
+}
+
+#[test]
+fn an_unedited_launch_template_loses_the_work_mode_lines() {
+    let db = seeded();
+    let c = &db.conn;
+    let body = || -> String {
+        c.query_row(
+            "SELECT body FROM prompt_template
+             WHERE kind = 'launch' AND name = 'default' AND project_id IS NULL",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    let new = body();
+    assert!(!new.contains("work_mode"), "{new}");
+    // The body an earlier release shipped, before work modes were dropped.
+    let old = new
+        .replace(
+            "Your rules:",
+            "Work mode: {{work_mode.name}}\n{{work_mode.instructions}}\n\nYour rules:",
+        )
+        .replace(
+            "\n\nWork in small, tested steps. Commit when a work item is done and message the \
+             lead when you finish or get stuck.",
+            "",
+        );
+    c.execute(
+        "UPDATE prompt_template SET body = ?1 WHERE kind = 'launch' AND name = 'default'",
+        [&old],
+    )
+    .unwrap();
+    seed::seed_builtins(c).unwrap();
+    assert_eq!(body(), new);
 }
 
 #[test]

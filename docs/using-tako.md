@@ -299,10 +299,10 @@ a chip, a switch or a button does the same as its key.
 
 ## Settings
 
-Settings (Ctrl+, or Cmd+, on a Mac) has fourteen sections on the left: General, Automation, Task
-types, Workflows, Sources, Delivery, Prompt templates, Work modes, Agent CLIs, Sessions and
-terminal, Watch and transcripts, Keybindings, Themes, and Data and daemon. Every change goes to `takod` straight away and applies at once:
-takod reads a setting each time it uses it, so there is nothing to save or restart.
+Settings (Ctrl+, or Cmd+, on a Mac) has thirteen sections on the left: General, Automation, Task
+types, Workflows, Sources, Delivery, Prompt templates, Agent CLIs, Sessions and terminal, Watch
+and transcripts, Keybindings, Themes, and Data and daemon. Every change goes to `takod` straight
+away and applies at once: takod reads a setting each time it uses it, so there is nothing to save or restart.
 
 ![Settings: Automation](screenshots/settings.png)
 
@@ -314,10 +314,6 @@ reassigning, QA cycles before a task is blocked and minutes without progress bef
 stalled. Switch the scope between Global and the current project with g; each row says whether
 its value is set globally or for this project. Raising tasks running at once starts a waiting
 task straight away.
-
-Work modes lists the global modes and each project's own. The right side shows the chosen mode's
-work item order, plan approval, required checks, whether agents may change code, its
-instructions and its definition of done. Built-ins can be changed, duplicated or reset.
 
 ![Settings: editing a prompt template](screenshots/settings-templates.png)
 
@@ -365,12 +361,12 @@ the same file `tako config export` makes. Restart daemon (Shift+R) stops takod a
 | Key | Does |
 | --- | --- |
 | 1 to 9, 0 | Pick a section |
-| j, k | Move between rows, modes or templates |
+| j, k | Move between rows or templates |
 | space | Flip a switch, or move a theme on |
 | -, + | Lower or raise a number, inside its range |
 | g | On Automation, switch between Global and the current project |
-| n | New work mode or template |
-| e or Enter | Edit the chosen work mode or template |
+| n | New template |
+| e or Enter | Edit the chosen template |
 | d | Duplicate it |
 | Shift+R | Reset a built-in to what Tako ships |
 | a | Make the chosen template active for its kind |

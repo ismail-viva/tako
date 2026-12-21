@@ -20,17 +20,18 @@ drives claude, codex, gemini, opencode, omp and pi the same way. Code: `crates/t
 
 Every session gets every `TAKO_*` variable, empty when it has no value, so none leaks in from the
 daemon's own environment: `TAKO_SOCKET`, `TAKO_SESSION_ID`, `TAKO_HANDLE`, `TAKO_AGENT`,
-`TAKO_TASK`, `TAKO_WORKSPACE`, `TAKO_WORKTREE_MODE`, `TAKO_WORK_MODE` and `TAKO_TOKEN` (32 random
-bytes per launch; only its sha-256 is stored in `agent_session.token_hash`).
+`TAKO_TASK`, `TAKO_WORKSPACE`, `TAKO_WORKTREE_MODE`, `TAKO_WORK_MODE` (`standard` for every new
+task) and `TAKO_TOKEN` (32 random bytes per launch; only its sha-256 is stored in
+`agent_session.token_hash`).
 
 ## Launch instructions
 
 A fresh task session gets the `launch` prompt template (the project's own before the global one),
-rendered with the agent, task, workspace and session. The work mode's instructions are rendered
-first, so they may use template variables too, and fill `{{work_mode.instructions}}`; the
-agent's own rules fill `{{agent.instructions}}`. The data model has no separate shared rule-set
-table: shared rules live in the work mode, per-agent rules on the agent. The text is delivered as
-a paste once the CLI is first idle. Resumed sessions get no instructions (step 3.5 adds a recap).
+rendered with the agent, task, workspace and session. The agent's own rules fill
+`{{agent.instructions}}`; shared rules belong in the template, per-agent rules on the agent.
+Work modes are gone: `{{work_mode.name}}` and `{{work_mode.instructions}}` still render in a
+template you wrote (every task now has the built-in Standard mode), but they are deprecated. The
+text is delivered as a paste once the CLI is first idle. Resumed sessions get no instructions (step 3.5 adds a recap).
 
 ## Detection
 

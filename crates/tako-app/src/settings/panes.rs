@@ -1257,7 +1257,6 @@ fn table_use(name: &str) -> &'static str {
         "setting" => "Settings",
         "task" | "work_item" => "Tasks",
         "theme" => "Settings, Themes",
-        "work_mode" => "Settings, Work modes",
         "daemon_instance" => "This pane's recent starts",
         "event_consumer" => "This pane's event readers",
         "transcript_entry" => "Watch mode",

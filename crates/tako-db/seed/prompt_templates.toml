@@ -29,11 +29,10 @@ Goal:
 Acceptance criteria:
 {{task.acceptance_criteria}}
 
-Work mode: {{work_mode.name}}
-{{work_mode.instructions}}
-
 Your rules:
 {{agent.instructions}}
+
+Work in small, tested steps. Commit when a work item is done and message the lead when you finish or get stuck.
 
 Your handle is {{session.handle}}. Talk to other agents and to the lead only through the `tako` CLI (`tako msg`, `tako inbox`, `tako claim`, `tako done`). Claim files before you change them.
 """

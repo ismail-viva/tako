@@ -356,7 +356,6 @@ pub(crate) fn samples() -> Vec<Card> {
         priority: n % 4,
         engine: "workflow".into(),
         lifecycle: lifecycle.into(),
-        mode: "Standard".into(),
         updated_at: 50_000 - i64::from(n) * 600_000,
         ..SummaryTask::default()
     };

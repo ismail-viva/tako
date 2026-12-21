@@ -1083,3 +1083,35 @@ fn every_table_has_the_trigger() {
         assert!(at > 1, "{table}'s trigger moved updated_at");
     }
 }
+
+#[test]
+fn migration_10_drops_the_default_work_mode_setting() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tako.db");
+    {
+        let mut conn = Connection::open(&path).unwrap();
+        tako_db::conn::configure(&conn).unwrap();
+        for m in &migrate::MIGRATIONS[..9] {
+            let tx = conn.transaction().unwrap();
+            tx.execute_batch(&migrate::expand(m).unwrap()).unwrap();
+            tx.pragma_update(None, "user_version", m.version).unwrap();
+            tx.commit().unwrap();
+        }
+        conn.execute(
+            "INSERT INTO setting (id, scope, scope_id, key, value_json)
+             VALUES ('01HZZZZZZZZZZZZZZZZZZZZZ01', 'global', '', 'task.default_work_mode',
+                     '\"standard\"')",
+            [],
+        )
+        .unwrap();
+    }
+    let c = tako_db::open(&path).unwrap();
+    let left: i64 = c
+        .query_row(
+            "SELECT count(*) FROM setting WHERE key = 'task.default_work_mode'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(left, 0);
+}

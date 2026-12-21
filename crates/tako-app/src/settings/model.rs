@@ -1,10 +1,9 @@
 //! The Settings screen's pure parts: its sections, the keys it edits with their limits, values
-//! as takod resolves them, and the work mode and template forms.
+//! as takod resolves them, and the template and row forms.
 
 use serde_json::{Map, Value, json};
 use tako_proto::setup::{
     CreateParams, SettingSetParams, TemplateDuplicateParams, TemplateResetParams, UpdateParams,
-    WorkModeResetParams,
 };
 
 use crate::connection::SetupCall;
@@ -20,7 +19,7 @@ pub(crate) struct Section {
 }
 
 /// Settings' sections, in the design's order (step 11.7: the flow's panes after Automation).
-pub(crate) const SECTIONS: [Section; 14] = [
+pub(crate) const SECTIONS: [Section; 13] = [
     Section {
         name: "General",
         desc: "How Tako looks and how it starts.",
@@ -53,11 +52,6 @@ pub(crate) const SECTIONS: [Section; 14] = [
     Section {
         name: "Prompt templates",
         desc: "Text Tako gives to agents or shows you. One template per kind is active.",
-    },
-    Section {
-        name: "Work modes",
-        desc: "How a classic task (workflow engine off) is run. Built-ins can be changed, \
-               duplicated or reset. A project row with the same code overrides the global one.",
     },
     Section {
         name: "Agent CLIs",
@@ -102,20 +96,18 @@ pub(crate) const SOURCES: usize = 4;
 pub(crate) const DELIVERY: usize = 5;
 /// Prompt templates.
 pub(crate) const TEMPLATES: usize = 6;
-/// Work modes (the classic engine).
-pub(crate) const MODES: usize = 7;
 /// Agent CLIs.
-pub(crate) const CLIS: usize = 8;
+pub(crate) const CLIS: usize = 7;
 /// Sessions and terminal.
-pub(crate) const SESSIONS: usize = 9;
+pub(crate) const SESSIONS: usize = 8;
 /// Watch and transcripts.
-pub(crate) const WATCH: usize = 10;
+pub(crate) const WATCH: usize = 9;
 /// Keybindings.
-pub(crate) const KEYS: usize = 11;
+pub(crate) const KEYS: usize = 10;
 /// Themes.
-pub(crate) const THEMES: usize = 12;
+pub(crate) const THEMES: usize = 11;
 /// Data and daemon.
-pub(crate) const DATA: usize = 13;
+pub(crate) const DATA: usize = 12;
 
 /// What kind of control a key gets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -764,94 +756,6 @@ fn flag(v: &Value, k: &str) -> Option<bool> {
     }
 }
 
-fn list(v: &Value, k: &str) -> Vec<String> {
-    let parsed = match v.get(k) {
-        Some(Value::String(raw)) => serde_json::from_str(raw).unwrap_or(Value::Null),
-        other => other.cloned().unwrap_or(Value::Null),
-    };
-    parsed
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-fn live(v: &Value) -> bool {
-    v.get("archived_at").is_none_or(Value::is_null)
-}
-
-/// A work mode row as the editor shows it.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct Mode {
-    /// Its id.
-    pub(crate) id: String,
-    /// Its code (`tdd`).
-    pub(crate) code: String,
-    /// Its display name.
-    pub(crate) name: String,
-    /// One line on what it's for.
-    pub(crate) description: String,
-    /// What agents are told, with template variables.
-    pub(crate) instructions: String,
-    /// Work item kinds in order.
-    pub(crate) order: Vec<String>,
-    /// `policy`, `always` or `never`.
-    pub(crate) approval: &'static str,
-    /// Checks that must pass.
-    pub(crate) checks: Vec<String>,
-    /// Whether agents may change code.
-    pub(crate) code_changes: bool,
-    /// Its definition of done.
-    pub(crate) done: String,
-    /// Shipped with Tako.
-    pub(crate) builtin: bool,
-    /// Its project's name, for a project's own row.
-    pub(crate) project: Option<String>,
-}
-
-/// The work modes: global rows, then each project's own, archived ones left out.
-pub(crate) fn modes(setup: &Setup) -> Vec<Mode> {
-    let project_name = |id: &str| {
-        setup
-            .projects
-            .iter()
-            .find(|p| text(p, "id") == id)
-            .map_or_else(|| id.to_owned(), |p| text(p, "name").to_owned())
-    };
-    let mut out: Vec<Mode> = setup
-        .work_modes
-        .iter()
-        .filter(|m| live(m))
-        .map(|m| Mode {
-            id: text(m, "id").to_owned(),
-            code: text(m, "code").to_owned(),
-            name: text(m, "name").to_owned(),
-            description: text(m, "description").to_owned(),
-            instructions: text(m, "instructions").to_owned(),
-            order: list(m, "work_item_order_json"),
-            approval: match flag(m, "plan_approval") {
-                None => "policy",
-                Some(true) => "always",
-                Some(false) => "never",
-            },
-            checks: list(m, "required_checks_json"),
-            code_changes: flag(m, "allow_code_changes").unwrap_or(true),
-            done: text(m, "definition_of_done").to_owned(),
-            builtin: flag(m, "is_builtin").unwrap_or(false),
-            project: m
-                .get("project_id")
-                .and_then(Value::as_str)
-                .map(project_name),
-        })
-        .collect();
-    out.sort_by_key(|m| m.project.is_some());
-    out
-}
-
 /// The template kinds, in the design's order; others follow by name.
 pub(crate) const KINDS: [&str; 7] = [
     "launch",
@@ -931,33 +835,15 @@ pub(crate) fn active_name(setup: &Setup, kind: &str) -> String {
 /// The kinds of source a project can add (the manual one comes with it).
 pub(crate) const SOURCE_KINDS: [&str; 4] = ["github", "gitlab", "slack", "planio"];
 
-/// The work item kinds a mode's order may list.
-pub(crate) const ITEM_KINDS: [&str; 5] = ["implement", "test", "review", "fix", "verify"];
-
-/// The checks a mode may require.
-pub(crate) const CHECKS: [&str; 4] = ["test", "review", "build", "lint"];
-
 /// A form field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Field {
-    /// Mode or template name.
+    /// A row's name.
     Name,
-    /// Mode code (new modes only).
+    /// A new row's code.
     Code,
-    /// Mode description.
+    /// A row's description.
     Description,
-    /// Mode instructions.
-    Instructions,
-    /// Work item order, comma separated.
-    Order,
-    /// Plan approval: policy, always or never.
-    Approval,
-    /// Required checks, comma separated.
-    Checks,
-    /// Code changes allowed: yes or no.
-    CodeChanges,
-    /// Definition of done.
-    Done,
     /// Template body.
     Body,
     /// CLI launch command.
@@ -1027,12 +913,6 @@ impl Field {
             Self::Name => "Name",
             Self::Code => "Code",
             Self::Description => "Description",
-            Self::Instructions => "Instructions",
-            Self::Order => "Work items",
-            Self::Approval => "Plan approval",
-            Self::Checks => "Checks",
-            Self::CodeChanges => "Code changes",
-            Self::Done => "Done when",
             Self::Body => "Body",
             Self::Launch => "Launch",
             Self::Resume => "Resume",
@@ -1072,10 +952,6 @@ impl Field {
             Self::Name => "Strict TDD",
             Self::Code => "strict_tdd",
             Self::Description => "One line on when to use it",
-            Self::Instructions => "What agents are told, e.g. Claim {{task.key}} first.",
-            Self::Order => "test, implement, review",
-            Self::Checks => "None yet, e.g. test, review",
-            Self::Done => "None yet, e.g. - [ ] Tests pass",
             Self::Body => "You are {{agent.name}} on {{task.key}}.",
             Self::Launch => "claude --model {model} {args}",
             Self::Resume => "claude --resume {resume_token}",
@@ -1094,9 +970,7 @@ impl Field {
             Self::Labels => "All, or e.g. tako, bug",
             Self::Sync => "5",
             Self::Value => "Empty turns it off",
-            Self::Approval
-            | Self::CodeChanges
-            | Self::Strategy
+            Self::Strategy
             | Self::Format
             | Self::Workflow
             | Self::Kind
@@ -1115,9 +989,7 @@ impl Field {
     pub(crate) fn choice(self) -> bool {
         matches!(
             self,
-            Self::Approval
-                | Self::CodeChanges
-                | Self::Strategy
+            Self::Strategy
                 | Self::Format
                 | Self::Workflow
                 | Self::Kind
@@ -1134,7 +1006,7 @@ impl Field {
 
     /// Takes several lines.
     pub(crate) fn multiline(self) -> bool {
-        matches!(self, Self::Instructions | Self::Done | Self::Body)
+        matches!(self, Self::Body)
     }
 
     /// Set in a monospaced font.
@@ -1142,8 +1014,6 @@ impl Field {
         matches!(
             self,
             Self::Code
-                | Self::Order
-                | Self::Checks
                 | Self::Body
                 | Self::Launch
                 | Self::Resume
@@ -1167,8 +1037,6 @@ impl Field {
     /// The options of a choice field.
     pub(crate) fn options(self) -> &'static [&'static str] {
         match self {
-            Self::Approval => &["policy", "always", "never"],
-            Self::CodeChanges => &["yes", "no"],
             Self::Strategy => &STRATEGIES,
             Self::Format => &FORMATS,
             Self::IncludePrs
@@ -1187,13 +1055,6 @@ impl Field {
 /// What a form makes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum FormKind {
-    /// A new global work mode.
-    NewMode,
-    /// Editing a work mode.
-    EditMode {
-        /// Its id.
-        id: String,
-    },
     /// A new global template of a kind.
     NewTemplate {
         /// Its kind.
@@ -1255,7 +1116,7 @@ pub(crate) struct Invalid {
     pub(crate) message: String,
 }
 
-/// A work mode or template form.
+/// A row or setting form.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Form {
     /// What it makes.
@@ -1270,10 +1131,6 @@ pub(crate) struct Form {
     pub(crate) submitting: bool,
     /// Choices read from takod's rows (workflows, task types): (field, [(value, label)]).
     pub(crate) dynamic: Vec<(Field, Vec<(String, String)>)>,
-}
-
-fn joined(items: &[String]) -> String {
-    items.join(", ")
 }
 
 fn split(text: &str) -> Vec<String> {
@@ -1299,44 +1156,6 @@ impl Form {
             submitting: false,
             dynamic: Vec::new(),
         }
-    }
-
-    /// A new work mode, starting from `from` when duplicating.
-    pub(crate) fn new_mode(from: Option<&Mode>) -> Self {
-        let base = from.cloned().unwrap_or(Mode {
-            order: vec!["implement".into(), "test".into(), "review".into()],
-            approval: "policy",
-            checks: vec!["test".into(), "review".into()],
-            code_changes: true,
-            ..Mode::default()
-        });
-        let (name, code) = match from {
-            Some(m) => (format!("{} copy", m.name), format!("{}_copy", m.code)),
-            None => (String::new(), String::new()),
-        };
-        Self::new(
-            FormKind::NewMode,
-            vec![
-                (Field::Name, name),
-                (Field::Code, code),
-                (Field::Description, base.description.clone()),
-                (Field::Instructions, base.instructions.clone()),
-                (Field::Order, joined(&base.order)),
-                (Field::Approval, base.approval.to_owned()),
-                (Field::Checks, joined(&base.checks)),
-                (Field::CodeChanges, yes_no(base.code_changes)),
-                (Field::Done, base.done),
-            ],
-        )
-    }
-
-    /// Editing `m`.
-    pub(crate) fn edit_mode(m: &Mode) -> Self {
-        let mut f = Self::new_mode(Some(m));
-        f.kind = FormKind::EditMode { id: m.id.clone() };
-        f.fields.retain(|(field, _)| *field != Field::Code);
-        f.set(Field::Name, m.name.clone());
-        f
     }
 
     /// A new template of `kind`, starting from `from`'s body when given.
@@ -1371,8 +1190,6 @@ impl Form {
     /// The sheet's title.
     pub(crate) fn title(&self) -> &'static str {
         match self.kind {
-            FormKind::NewMode => "New work mode",
-            FormKind::EditMode { .. } => "Edit work mode",
             FormKind::NewTemplate { .. } => "New template",
             FormKind::EditTemplate { .. } => "Edit template",
             FormKind::NewAdapter => "New agent CLI",
@@ -1525,55 +1342,6 @@ impl Form {
                     id: id.clone(),
                     fields: f,
                 }))
-            }
-            FormKind::NewMode | FormKind::EditMode { .. } => {
-                let order = split(self.get(Field::Order));
-                if let Some(x) = order.iter().find(|x| !ITEM_KINDS.contains(&x.as_str())) {
-                    return Err(bad(
-                        Field::Order,
-                        &format!("{x} isn't a work item; use {}", ITEM_KINDS.join(", ")),
-                    ));
-                }
-                let checks = split(self.get(Field::Checks));
-                if let Some(x) = checks.iter().find(|x| !CHECKS.contains(&x.as_str())) {
-                    return Err(bad(
-                        Field::Checks,
-                        &format!("{x} isn't a check; use {}", CHECKS.join(", ")),
-                    ));
-                }
-                let mut f = Map::new();
-                f.insert("name".into(), json!(name));
-                f.insert(
-                    "description".into(),
-                    json!(self.get(Field::Description).trim()),
-                );
-                f.insert("instructions".into(), json!(self.get(Field::Instructions)));
-                f.insert("work_item_order_json".into(), json!(order));
-                f.insert(
-                    "plan_approval".into(),
-                    match self.get(Field::Approval) {
-                        "always" => json!(true),
-                        "never" => json!(false),
-                        _ => Value::Null,
-                    },
-                );
-                f.insert("required_checks_json".into(), json!(checks));
-                f.insert(
-                    "allow_code_changes".into(),
-                    json!(self.get(Field::CodeChanges) != "no"),
-                );
-                f.insert("definition_of_done".into(), json!(self.get(Field::Done)));
-                match &self.kind {
-                    FormKind::EditMode { id } => Ok(SetupCall::UpdateWorkMode(UpdateParams {
-                        id: id.clone(),
-                        fields: f,
-                    })),
-                    _ => {
-                        let code = self.code()?;
-                        f.insert("code".into(), json!(code));
-                        Ok(SetupCall::CreateWorkMode(CreateParams { fields: f }))
-                    }
-                }
             }
         }
     }
@@ -1900,10 +1668,6 @@ pub(crate) fn global(setup: &Setup, key: &str) -> Option<Value> {
     row_value(setup, key, "global", None)
 }
 
-fn yes_no(b: bool) -> String {
-    if b { "yes" } else { "no" }.to_owned()
-}
-
 /// `template.duplicate` of `t` as `<name>-copy`.
 pub(crate) fn duplicate_template(t: &Template) -> SetupCall {
     SetupCall::DuplicateTemplate(TemplateDuplicateParams {
@@ -1918,15 +1682,6 @@ pub(crate) fn reset_template(t: &Template) -> Option<SetupCall> {
         SetupCall::ResetTemplate(TemplateResetParams {
             kind: t.kind.clone(),
             name: t.name.clone(),
-        })
-    })
-}
-
-/// `work_mode.reset` of a built-in global mode; `None` for others.
-pub(crate) fn reset_mode(m: &Mode) -> Option<SetupCall> {
-    (m.builtin && m.project.is_none()).then(|| {
-        SetupCall::ResetWorkMode(WorkModeResetParams {
-            code: m.code.clone(),
         })
     })
 }
@@ -2003,15 +1758,6 @@ mod tests {
                 json!({"scope": "global", "scope_id": null,
                        "key": "template.launch", "value_json": "\"strict\""}),
             ],
-            work_modes: vec![
-                json!({"id": "m2", "code": "tdd", "name": "TDD", "project_id": "p1",
-                       "work_item_order_json": "[\"test\",\"implement\"]",
-                       "plan_approval": 1, "is_builtin": 0, "allow_code_changes": 1}),
-                json!({"id": "m1", "code": "standard", "name": "Standard",
-                       "work_item_order_json": "[\"implement\",\"test\",\"review\"]",
-                       "required_checks_json": "[\"test\"]",
-                       "plan_approval": null, "is_builtin": 1, "allow_code_changes": 0}),
-            ],
             templates: vec![
                 json!({"id": "t2", "kind": "intake", "name": "default", "body": "Read it",
                        "is_builtin": 1}),
@@ -2073,24 +1819,8 @@ mod tests {
     }
 
     #[test]
-    fn work_modes_and_templates_read_their_rows() {
+    fn templates_read_their_rows() {
         let s = setup();
-        let m = modes(&s);
-        assert_eq!(
-            m.iter().map(|m| m.code.as_str()).collect::<Vec<_>>(),
-            ["standard", "tdd"],
-            "global first"
-        );
-        assert_eq!(
-            (m[0].approval, m[0].code_changes, m[0].builtin),
-            ("policy", false, true)
-        );
-        assert_eq!(
-            (m[1].approval, m[1].project.as_deref()),
-            ("always", Some("Shop"))
-        );
-        assert!(reset_mode(&m[0]).is_some() && reset_mode(&m[1]).is_none());
-
         let t = templates(&s);
         assert_eq!(
             t.iter()
@@ -2105,44 +1835,11 @@ mod tests {
         assert_eq!(kind_label("review_summary"), "Review summary");
     }
 
-    /// The forms send what takod's work mode and template calls take, and catch bad input
-    /// before it goes.
+    /// The template forms send what takod's template calls take, and catch bad input before it
+    /// goes.
     #[test]
     fn forms_send_takods_fields() {
         let s = setup();
-        let std = &modes(&s)[0];
-        let mut f = Form::new_mode(Some(std));
-        assert_eq!(
-            (f.get(Field::Name), f.get(Field::Code)),
-            ("Standard copy", "standard_copy")
-        );
-        f.focus_on(Field::Approval);
-        f.step(false);
-        f.focus_on(Field::Order);
-        f.type_text(", nap");
-        assert_eq!(f.validate().unwrap_err().field, Field::Order);
-        for _ in 0..5 {
-            f.backspace();
-        }
-        let Ok(SetupCall::CreateWorkMode(p)) = f.validate() else {
-            panic!("not work_mode.create");
-        };
-        assert_eq!(p.fields["code"], "standard_copy");
-        assert_eq!(p.fields["plan_approval"], json!(true));
-        assert_eq!(
-            p.fields["work_item_order_json"],
-            json!(["implement", "test", "review"])
-        );
-        assert_eq!(p.fields["allow_code_changes"], json!(false));
-
-        let mut e = Form::edit_mode(std);
-        assert!(e.fields.iter().all(|(f, _)| *f != Field::Code));
-        e.focus_on(Field::Name);
-        while !e.get(Field::Name).is_empty() {
-            e.backspace();
-        }
-        assert_eq!(e.validate().unwrap_err().field, Field::Name);
-
         let tpl = &templates(&s)[0];
         let mut te = Form::edit_template(tpl);
         assert_eq!(te.focused(), Field::Body);
@@ -2155,7 +1852,11 @@ mod tests {
             (p.id.as_str(), &p.fields["name"]),
             ("t1", &json!("default"))
         );
-        assert!(Form::edit_mode(std).body().is_none());
+        while !te.get(Field::Name).is_empty() {
+            te.focus_on(Field::Name);
+            te.backspace();
+        }
+        assert_eq!(te.validate().unwrap_err().field, Field::Name);
         assert!(matches!(
             duplicate_template(tpl),
             SetupCall::DuplicateTemplate(TemplateDuplicateParams { ref name, .. }) if name == "default-copy"

@@ -134,10 +134,7 @@ impl TakoApp {
             )
             .child(StatusBadge::new(t, m.status.clone()).label(m.stage.clone()))
             .child(pill(t, format!("Iteration {}", m.iteration), t.c.gray))
-            .child(pill(t, format!("P{}", m.priority), t.c.gray))
-            .when(!m.mode.is_empty(), |d| {
-                d.child(pill(t, m.mode.clone(), t.c.gray))
-            });
+            .child(pill(t, format!("P{}", m.priority), t.c.gray));
         let lead = div()
             .flex()
             .flex_row()

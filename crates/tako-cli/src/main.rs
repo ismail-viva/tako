@@ -1,5 +1,5 @@
 //! tako, the Tako command line. The user side sets Tako up from a terminal (projects,
-//! workspaces, agents, config, work modes, the daemon); agent mode (`TAKO_TOKEN` set) runs
+//! workspaces, agents, config, the daemon); agent mode (`TAKO_TOKEN` set) runs
 //! inside an agent's session (`whoami`, `who`, `send`, `ask`, `inbox`, `ack`, `reply`, `task`,
 //! `work`, `assign`, `unassign`, `note`, `status`, `done`). Every command takes `--json`;
 //! exit codes follow the data model (2 unknown handle, 3 timeout, 4 bad token, 5 not assigned)
@@ -38,9 +38,6 @@ enum Command {
     /// Settings, and the config file (export and import).
     #[command(subcommand)]
     Config(user::config::Config),
-    /// Work mode templates.
-    #[command(subcommand)]
-    Mode(user::config::Mode),
     /// The takod daemon.
     #[command(subcommand)]
     Daemon(user::daemon::Daemon),

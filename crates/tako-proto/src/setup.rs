@@ -42,7 +42,7 @@ pub struct IdParams {
 #[serde(deny_unknown_fields)]
 pub struct ListParams {
     /// `project`, `workspace`, `agent`, `project_role_default`, `prompt_template`, `setting`,
-    /// `work_mode`, `cli_adapter` or `theme`.
+    /// `cli_adapter` or `theme`.
     pub table: String,
 }
 
@@ -213,14 +213,6 @@ pub struct MappingSetParams {
     pub workflow_definition_id: String,
 }
 
-/// [`WorkModeReset`]'s parameters: a built-in global work mode.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct WorkModeResetParams {
-    /// e.g. `tdd`.
-    pub code: String,
-}
-
 /// A CLI adapter named by its code: [`CliAdapterReset`] and [`CliAdapterTest`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -385,16 +377,13 @@ pub struct TaskCreateParams {
     /// 0 (highest) to 4; 2 when left out.
     #[serde(default)]
     pub priority: Option<u8>,
-    /// The work mode's code; `task.default_work_mode` when left out.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub work_mode: Option<String>,
     /// Workspaces (short code or name) the task touches; the planner picks when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub workspaces: Vec<String>,
     /// Keys of tasks this one waits for.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub depends_on: Vec<String>,
-    /// Plan approval for this task: on, off, or the work mode and policy when left out.
+    /// Plan approval for this task: on, off, or the policy when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan_approval: Option<bool>,
 }
@@ -480,9 +469,6 @@ pub struct SummaryTask {
     pub completed_at: Option<i64>,
     /// Last change, Unix ms.
     pub updated_at: i64,
-    /// Its work mode's name (`Standard`).
-    #[serde(default)]
-    pub mode: String,
     /// When it was made, Unix ms.
     #[serde(default)]
     pub created_at: i64,
@@ -954,14 +940,6 @@ methods! {
     TemplateUpdate = "template.update" (UpdateParams) -> Value;
     /// Renders a template body with sample values, as the template editor's preview.
     TemplatePreview = "template.preview" (TemplatePreviewParams) -> Preview;
-    /// Creates a work mode (`project_id`, `code`, `name`, `description`, `instructions`,
-    /// `work_item_order_json`, `plan_approval`, `required_checks_json`, `allow_code_changes`,
-    /// `definition_of_done`).
-    WorkModeCreate = "work_mode.create" (CreateParams) -> Value;
-    /// Changes a work mode; `code` never changes.
-    WorkModeUpdate = "work_mode.update" (UpdateParams) -> Value;
-    /// Puts a built-in work mode back as Tako ships it.
-    WorkModeReset = "work_mode.reset" (WorkModeResetParams) -> Value;
     /// Creates a task type (`project_id`, `code`, `name`, `description`, `icon`, `color`,
     /// `default_workflow_id`, `required_workspace_ids_json`, `fields_schema_json`).
     TaskTypeCreate = "task_type.create" (CreateParams) -> Value;

@@ -175,7 +175,6 @@ pub fn validate(key: &str, scope: SettingScope, value: &Value) -> Result<(), Con
 
 const CHECKS: &[&str] = &["test", "review", "build", "lint", "final_verification"];
 const NOTIFY: &[&str] = &["approval", "blocker", "clarification", "failure"];
-const MODES: &[&str] = &[];
 const ANY_NAME: &[&str] = &[];
 
 macro_rules! defs {
@@ -217,8 +216,7 @@ defs! {
     "workspace.branch_pattern", Text { multiline: false }, r#""tako/{key}""#, Workspace, "Name of a task branch; {key} is the task key";
     "workspace.agents_available", List(ANY_NAME), "[]", Workspace, "Agents that may work here (empty: any)";
     "workspace.agents_preferred", List(ANY_NAME), "[]", Workspace, "Agents intake picks first";
-    "task.definition_of_done", Text { multiline: true }, "\"- [ ] Tests added and passing\\n- [ ] Reviewed by a reviewer agent\\n- [ ] Docs updated\"", Project, "Checklist for new tasks, unless the work mode has one";
-    "task.default_work_mode", Choice(MODES), r#""standard""#, Project, "When the planner does not pick one";
+    "task.definition_of_done", Text { multiline: true }, "\"- [ ] Tests added and passing\\n- [ ] Reviewed by a reviewer agent\\n- [ ] Docs updated\"", Project, "Checklist for new tasks";
     "task.default_priority", Int { min: 0, max: 4 }, "2", Project, "0 is urgent, 4 is low";
     "resume.on_start", Bool, "true", Global, "Resume interrupted sessions at start";
     "resume.max_parallel", Int { min: 1, max: 10 }, "3", Global, "Interrupted sessions resume in batches of this size";

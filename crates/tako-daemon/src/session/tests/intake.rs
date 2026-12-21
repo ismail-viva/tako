@@ -269,10 +269,11 @@ fn a_goal_needs_words_and_a_project() {
     assert_eq!(changes[0].action, "task.created");
 }
 
-/// Step 7.2: the New task overlay's fields (work mode, workspaces, dependencies, plan approval)
-/// reach the task through the same `task.create` the CLI calls.
+/// Step 7.2: the New task overlay's fields (workspaces, dependencies, plan approval) reach the
+/// task through the same `task.create` the CLI calls. Every task gets the built-in standard
+/// work mode row the schema still needs.
 #[test]
-fn a_new_task_takes_its_mode_workspaces_dependencies_and_plan_approval() {
+fn a_new_task_takes_its_workspaces_dependencies_and_plan_approval() {
     let f = fx();
     let conn = f.db.lock().unwrap();
     let ws = tako_core::ids::WorkspaceId::from_parts(now(), random_u128());
@@ -290,13 +291,6 @@ fn a_new_task_takes_its_mode_workspaces_dependencies_and_plan_approval() {
     let refused = |p: TaskCreateParams| intake::create(&conn, p, &[]).unwrap_err().to_string();
     assert!(
         refused(TaskCreateParams {
-            work_mode: Some("nope".into()),
-            ..base("x")
-        })
-        .contains("no work mode")
-    );
-    assert!(
-        refused(TaskCreateParams {
             depends_on: vec!["SHOP-99".into()],
             ..base("x")
         })
@@ -309,7 +303,6 @@ fn a_new_task_takes_its_mode_workspaces_dependencies_and_plan_approval() {
     let (row, changes) = intake::create(
         &conn,
         TaskCreateParams {
-            work_mode: Some("tdd".into()),
             workspaces: vec!["be".into()],
             depends_on: vec!["shop-1".into(), "SHOP-1".into()],
             plan_approval: Some(true),
@@ -338,7 +331,7 @@ fn a_new_task_takes_its_mode_workspaces_dependencies_and_plan_approval() {
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(mode, "tdd");
+    assert_eq!(mode, "standard");
     let (ws_base, deps): (String, i64) = conn
         .query_row(
             "SELECT (SELECT base_commit FROM task_workspace WHERE task_id = ?1),

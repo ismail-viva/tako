@@ -65,7 +65,6 @@ as TOML, and `tako config import FILE` applies such a file (`--dry-run` shows th
 | `tako agent list` | List agents (and create, update or retire them) |
 | `tako task new --project P "goal"` | Create a task |
 | `tako config get`, `set`, `export`, `import` | Settings and the config file |
-| `tako mode …` | Work mode templates (older pipeline) |
 | `tako log KEY` | What a task's agents said and did |
 | `tako daemon status`, `restart`, `logs` | The takod daemon |
 

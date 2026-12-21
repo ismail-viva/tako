@@ -58,14 +58,13 @@ pub(crate) fn detail(c: &Connection, p: &TaskRef) -> Result<Detail> {
         c,
         "SELECT t.id, t.project_id, pr.name AS project, t.key, t.title, t.description, t.goal,
            t.scope, t.acceptance_criteria, t.definition_of_done, t.risks, t.status,
-           t.blocked_reason, t.priority, wm.name AS mode,
+           t.blocked_reason, t.priority,
            (SELECT name FROM agent WHERE id = t.lead_agent_id) AS lead, t.branch_name,
            t.iteration, (SELECT key FROM task WHERE id = t.parent_task_id) AS parent,
            (SELECT name FROM agent WHERE id = t.created_by_agent_id) AS created_by,
            t.plan_approval, t.queued_at, t.due_at, t.started_at, t.completed_at, t.created_at,
            t.updated_at
          FROM task t JOIN project pr ON pr.id = t.project_id
-         JOIN work_mode wm ON wm.id = t.work_mode_id
          WHERE t.id = ?1",
         &[id],
     )?

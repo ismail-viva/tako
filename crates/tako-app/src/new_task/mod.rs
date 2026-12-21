@@ -1,5 +1,5 @@
 //! The New task overlay (⌘N or Space n, from anywhere): the goal, then project, workspaces,
-//! work mode, priority, dependencies and the plan approval override. ⌘⏎ sends it to takod's
+//! priority, dependencies and the plan approval override. ⌘⏎ sends it to takod's
 //! `task.create`, the call `tako task new` makes, so the task goes through intake the same way.
 //!
 //! Keys stay in the overlay while it's open: typing fills the goal or the dependency field,
@@ -230,27 +230,6 @@ impl TakoApp {
                     });
                     chips(t, auto.chain(picks))
                 }
-                Field::Mode => {
-                    let names: Vec<(Option<String>, String)> =
-                        std::iter::once((None, "Default".to_owned()))
-                            .chain(
-                                form.project()
-                                    .into_iter()
-                                    .flat_map(|p| p.modes.iter())
-                                    .map(|m| (Some(m.code.clone()), m.name.clone())),
-                            )
-                            .collect();
-                    chips(
-                        t,
-                        names.into_iter().map(|(code, name)| {
-                            let on = code == form.mode;
-                            let pick = edit(Box::new(move |f: &mut NewTaskForm| {
-                                f.pick_mode(code.clone());
-                            }));
-                            (name.into(), on, false, pick)
-                        }),
-                    )
-                }
                 Field::Priority => {
                     let this = cx.entity().downgrade();
                     Segmented::new(
@@ -367,11 +346,6 @@ impl TakoApp {
                 .font_weight(FontWeight::MEDIUM)
                 .child(text)
         };
-        let mode = form
-            .mode
-            .as_ref()
-            .and_then(|m| form.project()?.modes.iter().find(|p| &p.code == m))
-            .map(|m| m.name.clone());
         let pills = div()
             .flex()
             .flex_row()
@@ -386,8 +360,7 @@ impl TakoApp {
                     .child(format!("{pkey}-new")),
             )
             .child(StatusBadge::new(t, "backlog"))
-            .child(pill(format!("P{}", form.priority).into(), t.c.gray))
-            .children(mode.map(|m| pill(m.into(), t.c.gray)));
+            .child(pill(format!("P{}", form.priority).into(), t.c.gray));
         let header = div()
             .flex()
             .flex_row()
@@ -518,12 +491,6 @@ impl TakoApp {
                         path::FOLDER_OPEN,
                         "Workspaces",
                         take(Field::Workspaces),
-                    ))
-                    .child(field(
-                        Field::Mode,
-                        path::ITEMS,
-                        "Work mode",
-                        take(Field::Mode),
                     ))
                     .child(field(
                         Field::Priority,
@@ -719,10 +686,6 @@ mod tests {
                     name: "Frontend".into(),
                 },
             ],
-            modes: vec![Pick {
-                code: "tdd".into(),
-                name: "Test first".into(),
-            }],
         }
     }
 
@@ -762,9 +725,9 @@ mod tests {
             let form = app.new_task.as_ref().unwrap();
             assert_eq!(form.error.as_ref().map(|e| e.field), Some(Field::Goal));
         });
-        // Goal, then the backend workspace, the tdd mode, P1, a dependency, Always.
+        // Goal, then the backend workspace, P1, a dependency, Always.
         cx.simulate_keystrokes("E x p o r t space C S V");
-        cx.simulate_keystrokes("tab right space tab right tab 1 tab s h o p - 4 2 tab right");
+        cx.simulate_keystrokes("tab right space tab 1 tab s h o p - 4 2 tab right");
         cx.simulate_keystrokes(&platform_keys("cmd-enter"));
         let sent = asked.try_recv().unwrap();
         assert_eq!(
@@ -773,7 +736,6 @@ mod tests {
                 project: Some("SHOP".into()),
                 goal: "Export CSV".into(),
                 priority: Some(1),
-                work_mode: Some("tdd".into()),
                 workspaces: vec!["be".into()],
                 depends_on: vec!["SHOP-42".into()],
                 plan_approval: Some(true),
@@ -784,7 +746,7 @@ mod tests {
         });
         // Esc waits while takod is asked; a refusal shows and keeps the form.
         cx.simulate_keystrokes("escape");
-        tx.unbounded_send(Update::TaskCreated(Err("no such mode".into())))
+        tx.unbounded_send(Update::TaskCreated(Err("no such task".into())))
             .unwrap();
         cx.run_until_parked();
         view.read_with(cx, |app, _| {
@@ -792,7 +754,7 @@ mod tests {
             assert!(!form.submitting);
             assert_eq!(
                 form.error.as_ref().map(|e| e.message.as_str()),
-                Some("no such mode")
+                Some("no such task")
             );
         });
         cx.simulate_keystrokes(&platform_keys("cmd-enter"));

@@ -116,14 +116,13 @@ fn task_rows(c: &Connection, filter: &str, arg: i64) -> Result<Vec<SummaryTask>>
            (SELECT count(*) FROM work_item wi WHERE wi.task_id = t.id AND wi.status = 'done'),
            (SELECT count(*) FROM work_item wi WHERE wi.task_id = t.id AND wi.status <> 'cancelled'),
            (SELECT count(*) FROM approval ap WHERE ap.task_id = t.id AND ap.status = 'pending'),
-           t.queued_at, t.completed_at, t.updated_at, wm.name, t.created_at,
+           t.queued_at, t.completed_at, t.updated_at, t.created_at,
            t.lifecycle_state, t.needs_answer, t.engine, t.progress, t.labels_json,
            tt.code, tt.name, tt.icon, tt.color, ts.name,
            EXISTS (SELECT 1 FROM intake_decision d WHERE d.task_id = t.id AND d.decided_by = 'agent'),
            EXISTS (SELECT 1 FROM task_dependency dep JOIN task o ON o.id = dep.depends_on_task_id
                    WHERE dep.task_id = t.id AND o.lifecycle_state NOT IN ('done', 'archived'))
          FROM task t JOIN project p ON p.id = t.project_id
-           JOIN work_mode wm ON wm.id = t.work_mode_id
            LEFT JOIN task_type tt ON tt.id = t.task_type_id
            LEFT JOIN task_source ts ON ts.id = t.source_id
          WHERE p.archived_at IS NULL AND ({filter})
@@ -147,25 +146,24 @@ fn task_rows(c: &Connection, filter: &str, arg: i64) -> Result<Vec<SummaryTask>>
             queued_at: r.get(12)?,
             completed_at: r.get(13)?,
             updated_at: r.get(14)?,
-            mode: r.get(15)?,
-            created_at: r.get(16)?,
-            lifecycle: r.get(17)?,
-            needs_answer: r.get(18)?,
-            engine: r.get(19)?,
-            progress: r.get(20)?,
-            labels: serde_json::from_str(&r.get::<_, String>(21)?).unwrap_or_default(),
-            task_type: match r.get::<_, Option<String>>(22)? {
+            created_at: r.get(15)?,
+            lifecycle: r.get(16)?,
+            needs_answer: r.get(17)?,
+            engine: r.get(18)?,
+            progress: r.get(19)?,
+            labels: serde_json::from_str(&r.get::<_, String>(20)?).unwrap_or_default(),
+            task_type: match r.get::<_, Option<String>>(21)? {
                 Some(code) => Some(SummaryType {
                     code,
-                    name: r.get(23)?,
-                    icon: r.get(24)?,
-                    color: r.get(25)?,
+                    name: r.get(22)?,
+                    icon: r.get(23)?,
+                    color: r.get(24)?,
                 }),
                 None => None,
             },
-            source: r.get(26)?,
-            ai: r.get(27)?,
-            waiting: r.get(28)?,
+            source: r.get(25)?,
+            ai: r.get(26)?,
+            waiting: r.get(27)?,
             tracks: Vec::new(),
         })
     })?;

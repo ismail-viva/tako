@@ -38,8 +38,7 @@ use tako_proto::setup::{
     TaskDetail, TaskIntake, TaskMove, TaskMoveParams, TaskPriorityParams, TaskQueueMove,
     TaskQueueMoveParams, TaskSetPriority, TemplateCreate, TemplateDuplicate,
     TemplateDuplicateParams, TemplatePreview, TemplatePreviewParams, TemplateReset,
-    TemplateResetParams, TemplateUpdate, UpdateParams, WorkModeCreate, WorkModeReset,
-    WorkModeResetParams, WorkModeUpdate, WorkspaceAdd, WorkspaceAddParams,
+    TemplateResetParams, TemplateUpdate, UpdateParams, WorkspaceAdd, WorkspaceAddParams,
 };
 use tako_proto::transcript::{QueryParams as TranscriptParams, Stored, TranscriptQuery};
 use tako_proto::usage::{ReportParams, UsageReport};
@@ -146,12 +145,6 @@ pub(crate) enum SetupCall {
     DuplicateTemplate(TemplateDuplicateParams),
     /// `template.reset`.
     ResetTemplate(TemplateResetParams),
-    /// `work_mode.create`.
-    CreateWorkMode(CreateParams),
-    /// `work_mode.update`.
-    UpdateWorkMode(UpdateParams),
-    /// `work_mode.reset`.
-    ResetWorkMode(WorkModeResetParams),
     /// `cli_adapter.create`.
     CreateAdapter(CreateParams),
     /// `cli_adapter.update`.
@@ -802,18 +795,6 @@ async fn one_call(client: &mut Client, call: SetupCall) -> Result<String, String
             .call::<TemplateReset>(&p)
             .await
             .map(|r| format!("{} template reset", text(&r, "name"))),
-        SetupCall::CreateWorkMode(p) => client
-            .call::<WorkModeCreate>(&p)
-            .await
-            .map(|r| format!("{} work mode created", text(&r, "name"))),
-        SetupCall::UpdateWorkMode(p) => client
-            .call::<WorkModeUpdate>(&p)
-            .await
-            .map(|r| format!("{} work mode saved", text(&r, "name"))),
-        SetupCall::ResetWorkMode(p) => client
-            .call::<WorkModeReset>(&p)
-            .await
-            .map(|r| format!("{} work mode reset", text(&r, "name"))),
         SetupCall::CreateAdapter(p) => client
             .call::<CliAdapterCreate>(&p)
             .await
@@ -1141,11 +1122,9 @@ async fn read_projects(client: &mut Client) -> Result<(Vec<ProjectInfo>, Setup),
     };
     let projects = client.call::<SetupList>(&list("project")).await?;
     let workspaces = client.call::<SetupList>(&list("workspace")).await?;
-    let modes = client.call::<SetupList>(&list("work_mode")).await?;
-    let infos = project_infos(&projects, &workspaces, &modes);
+    let infos = project_infos(&projects, &workspaces);
     let setup = Setup {
         templates: client.call::<SetupList>(&list("prompt_template")).await?,
-        work_modes: modes,
         agents: client.call::<SetupList>(&list("agent")).await?,
         role_defaults: client
             .call::<SetupList>(&list("project_role_default"))
@@ -1176,9 +1155,9 @@ async fn read_projects(client: &mut Client) -> Result<(Vec<ProjectInfo>, Setup),
     Ok((infos, setup))
 }
 
-/// The switcher's rows: projects not archived, each with its workspace count, its active
-/// workspaces and the work modes it can use (its own rows override global ones by code).
-fn project_infos(projects: &[Value], workspaces: &[Value], modes: &[Value]) -> Vec<ProjectInfo> {
+/// The switcher's rows: projects not archived, each with its workspace count and its active
+/// workspaces.
+fn project_infos(projects: &[Value], workspaces: &[Value]) -> Vec<ProjectInfo> {
     let text = |v: &Value, k: &str| {
         v.get(k)
             .and_then(Value::as_str)
@@ -1207,24 +1186,11 @@ fn project_infos(projects: &[Value], workspaces: &[Value], modes: &[Value]) -> V
                 })
                 .map(|w| pick(w, "short_code"))
                 .collect();
-            let mine: Vec<Pick> = modes
-                .iter()
-                .filter(|m| live(m) && own(m))
-                .map(|m| pick(m, "code"))
-                .collect();
-            let global = modes
-                .iter()
-                .filter(|m| live(m) && m.get("project_id").is_none_or(Value::is_null))
-                .map(|m| pick(m, "code"))
-                .filter(|g| mine.iter().all(|o| o.code != g.code));
-            let mut all: Vec<Pick> = global.collect();
-            all.extend(mine);
             ProjectInfo {
                 name: text(p, "name"),
                 key: text(p, "key_prefix"),
                 workspaces: count,
                 workspace_picks,
-                modes: all,
                 id,
             }
         })
@@ -1622,7 +1588,7 @@ mod tests {
     }
 
     #[test]
-    fn archived_projects_are_left_out_and_workspaces_and_modes_listed() {
+    fn archived_projects_are_left_out_and_workspaces_listed() {
         let projects = [
             json!({"id": "p1", "name": "Shop", "key_prefix": "SHOP", "archived_at": null}),
             json!({"id": "p2", "name": "Old", "key_prefix": "OLD", "archived_at": 5}),
@@ -1633,14 +1599,8 @@ mod tests {
             json!({"project_id": "p1", "short_code": "old", "name": "Old", "status": "archived"}),
             json!({"project_id": "p2"}),
         ];
-        let modes = [
-            json!({"project_id": null, "code": "standard", "name": "Standard"}),
-            json!({"project_id": null, "code": "tdd", "name": "TDD"}),
-            json!({"project_id": null, "code": "gone", "name": "Gone", "archived_at": 3}),
-            json!({"project_id": "p1", "code": "standard", "name": "Shop standard"}),
-        ];
         assert_eq!(
-            project_infos(&projects, &ws, &modes),
+            project_infos(&projects, &ws),
             vec![ProjectInfo {
                 id: "p1".into(),
                 name: "Shop".into(),
@@ -1654,16 +1614,6 @@ mod tests {
                     Pick {
                         code: "fe".into(),
                         name: "Frontend".into()
-                    }
-                ],
-                modes: vec![
-                    Pick {
-                        code: "tdd".into(),
-                        name: "TDD".into()
-                    },
-                    Pick {
-                        code: "standard".into(),
-                        name: "Shop standard".into()
                     }
                 ],
             }]

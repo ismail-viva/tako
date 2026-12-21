@@ -6,7 +6,6 @@
 //! - [`lookup`]: a setting's value for an agent, workspace and project (agent, workspace,
 //!   project, global, then the default).
 //! - [`template`]: template variables and the renderer.
-//! - [`work_mode`]: the rules every work mode row follows.
 //! - [`toml_io`]: export and import of keybindings, themes, templates, settings (policy), work
 //!   modes, CLI adapters and agents, checked before anything is written.
 
@@ -15,7 +14,6 @@ pub mod lookup;
 pub mod schema;
 pub mod template;
 pub mod toml_io;
-pub mod work_mode;
 
 use tako_db::DbError;
 

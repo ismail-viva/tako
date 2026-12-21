@@ -1,11 +1,12 @@
-//! TOML export and import of keybindings, themes, templates, global settings (policy), work
-//! modes, CLI adapters and agents.
+//! TOML export and import of keybindings, themes, templates, global settings (policy), CLI
+//! adapters and agents.
 //!
 //! Import is two steps: [`plan_import`] parses and checks the whole file against the schema and
 //! the database and returns an [`ImportPlan`] (its [`ImportPlan::diff`] is the dry run); nothing
 //! is written until [`apply`], which writes the plan in one transaction. Import adds and updates
-//! by natural key and never deletes. Only global templates and work modes are exported; project
-//! ones belong to their project.
+//! by natural key and never deletes. Only global templates are exported; project ones belong to
+//! their project. Files from before work modes were dropped may still hold `[[work_mode]]`
+//! entries and the `task.default_work_mode` setting; import reads and ignores them.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -13,12 +14,10 @@ use std::fmt::Write as _;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
-use tako_core::ids::{
-    AgentId, CliAdapterId, KeybindingId, PromptTemplateId, SettingId, ThemeId, WorkModeId,
-};
+use tako_core::ids::{AgentId, CliAdapterId, KeybindingId, PromptTemplateId, SettingId, ThemeId};
 use tako_core::status::{
     AgentRole, AgentStatus, KeyContext, PromptTemplateKind, ResumeStrategy, SettingScope,
-    StringEnum, ThemeBase, TranscriptFormat, WorkItemKind, WorktreeMode,
+    StringEnum, ThemeBase, TranscriptFormat, WorktreeMode,
 };
 use tako_core::{CodeName, UnixMs};
 use tako_db::DbError;
@@ -28,13 +27,15 @@ use tako_db::repo::keybinding::Keybinding;
 use tako_db::repo::prompt_template::PromptTemplate;
 use tako_db::repo::setting::Setting;
 use tako_db::repo::theme::Theme;
-use tako_db::repo::work_mode::WorkMode;
 use tako_db::repo::{self, Record, Row};
 
 use crate::{ConfigError, schema, template};
 
 /// The file format version this build writes and reads.
 pub const VERSION: u32 = 1;
+
+/// Settings Tako no longer has; an older file may still hold them, and import skips them.
+const RETIRED_SETTINGS: &[&str] = &["task.default_work_mode"];
 
 /// A config file. Sections are optional; a missing section changes nothing.
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
@@ -48,9 +49,9 @@ pub struct ConfigFile {
     /// CLI adapters.
     #[serde(default, rename = "cli_adapter", skip_serializing_if = "Vec::is_empty")]
     pub cli_adapters: Vec<AdapterEntry>,
-    /// Global work modes (archived ones are left out).
-    #[serde(default, rename = "work_mode", skip_serializing_if = "Vec::is_empty")]
-    pub work_modes: Vec<WorkModeEntry>,
+    /// Work modes from a file written before Tako dropped them; read and ignored.
+    #[serde(default, rename = "work_mode", skip_serializing)]
+    pub work_modes: Vec<toml::Value>,
     /// Global prompt templates.
     #[serde(default, rename = "template", skip_serializing_if = "Vec::is_empty")]
     pub templates: Vec<TemplateEntry>,
@@ -88,27 +89,6 @@ pub struct AdapterEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transcript_locator: Option<String>,
     pub transcript_format: String,
-}
-
-/// A work mode in a config file.
-#[allow(missing_docs, reason = "fields are the work_mode columns")]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct WorkModeEntry {
-    pub code: String,
-    pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
-    pub instructions: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub plan_approval: Option<bool>,
-    pub allow_code_changes: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub definition_of_done: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub work_item_order: Option<toml::Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub required_checks: Option<toml::Value>,
 }
 
 /// A prompt template in a config file.
@@ -211,7 +191,6 @@ pub struct Change {
 enum Op {
     Setting(SettingId, Setting),
     Adapter(CliAdapterId, CliAdapter),
-    WorkMode(WorkModeId, WorkMode),
     Template(PromptTemplateId, PromptTemplate),
     Theme(ThemeId, Theme),
     Keybinding(KeybindingId, Keybinding),
@@ -296,32 +275,6 @@ pub fn export_file(conn: &Connection) -> Result<ConfigFile, ConfigError> {
             interrupt_keys: a.interrupt_keys,
             transcript_locator: a.transcript_locator,
             transcript_format: a.transcript_format.to_string(),
-        });
-    }
-    for r in repo::list::<WorkMode>(conn)? {
-        let w = r.data;
-        if w.project_id.is_some() || w.archived_at.is_some() {
-            continue;
-        }
-        let at = format!("work_mode {}", w.code);
-        file.work_modes.push(WorkModeEntry {
-            work_item_order: w
-                .work_item_order_json
-                .as_deref()
-                .map(|j| to_toml(j, &at))
-                .transpose()?,
-            required_checks: w
-                .required_checks_json
-                .as_deref()
-                .map(|j| to_toml(j, &at))
-                .transpose()?,
-            code: w.code,
-            name: w.name,
-            description: w.description,
-            instructions: w.instructions,
-            plan_approval: w.plan_approval,
-            allow_code_changes: w.allow_code_changes,
-            definition_of_done: w.definition_of_done,
         });
     }
     for r in repo::list::<PromptTemplate>(conn)? {
@@ -434,6 +387,9 @@ pub fn plan_file(
 
     let settings = repo::list::<Setting>(conn)?;
     for (key, value) in &file.settings {
+        if RETIRED_SETTINGS.contains(&key.as_str()) {
+            continue;
+        }
         let json = to_json(value);
         schema::validate(key, SettingScope::Global, &json)?;
         let existing = settings
@@ -489,55 +445,6 @@ pub fn plan_file(
         });
         adapter_ids.insert(e.code.clone(), id);
         plan.push("cli_adapter", e.code.clone(), action, Op::Adapter(id, row));
-    }
-
-    let modes = repo::list::<WorkMode>(conn)?;
-    seen.clear();
-    for e in &file.work_modes {
-        let at = format!("work_mode {}", e.code);
-        once(&mut seen, &at)?;
-        nonempty(&at, "code", &e.code)?;
-        let existing = modes
-            .iter()
-            .find(|r| r.data.project_id.is_none() && r.data.code == e.code);
-        let old = existing.map(|r| &r.data);
-        let order = e.work_item_order.as_ref().map(to_json);
-        let checks = e.required_checks.as_ref().map(to_json);
-        if let Some(checks) = &checks {
-            schema::validate("automation.required_checks", SettingScope::Project, checks)
-                .map_err(|e| invalid(&format!("{at}: required_checks"), e.to_string()))?;
-        }
-        if let Some(order) = &order {
-            let kinds = order.as_array().ok_or_else(|| {
-                invalid(
-                    &format!("{at}: work_item_order"),
-                    "must be a list of kinds".into(),
-                )
-            })?;
-            for kind in kinds {
-                parse_enum::<WorkItemKind>(&at, "work_item_order", kind.as_str().unwrap_or(""))?;
-            }
-        }
-        let row = WorkMode {
-            project_id: None,
-            code: e.code.clone(),
-            name: e.name.clone(),
-            description: e.description.clone(),
-            instructions: e.instructions.clone(),
-            work_item_order_json: order
-                .map(|j| keep_json(old.and_then(|o| o.work_item_order_json.as_deref()), &j)),
-            plan_approval: e.plan_approval,
-            required_checks_json: checks
-                .map(|j| keep_json(old.and_then(|o| o.required_checks_json.as_deref()), &j)),
-            allow_code_changes: e.allow_code_changes,
-            definition_of_done: e.definition_of_done.clone(),
-            is_builtin: old.is_some_and(|o| o.is_builtin),
-            archived_at: old.and_then(|o| o.archived_at),
-        };
-        let (id, action) = classify(existing, &row, || {
-            WorkModeId::from_parts(now, fresh("work_mode", &e.code))
-        });
-        plan.push("work_mode", e.code.clone(), action, Op::WorkMode(id, row));
     }
 
     let templates = repo::list::<PromptTemplate>(conn)?;
@@ -744,7 +651,6 @@ pub fn apply(conn: &Connection, plan: &ImportPlan) -> Result<usize, ConfigError>
             match &change.op {
                 Op::Setting(id, row) => put(c, add, *id, row)?,
                 Op::Adapter(id, row) => put(c, add, *id, row)?,
-                Op::WorkMode(id, row) => put(c, add, *id, row)?,
                 Op::Template(id, row) => put(c, add, *id, row)?,
                 Op::Theme(id, row) => put(c, add, *id, row)?,
                 Op::Keybinding(id, row) => put(c, add, *id, row)?,

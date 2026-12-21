@@ -26,7 +26,6 @@ pub(crate) fn run(command: Command, json: bool) -> Result<()> {
             Command::Workspace(c) => setup::workspace(c, json).await,
             Command::Agent(c) => setup::agent(c, json).await,
             Command::Config(c) => config::config(c, json).await,
-            Command::Mode(c) => config::mode(c, json).await,
             Command::Daemon(c) => daemon::daemon(c, json).await,
             Command::Log(c) => log::log(c, json).await,
             Command::Whoami(_)
@@ -66,7 +65,6 @@ pub(crate) fn task_new(a: &crate::agent::plan::NewArgs, json: bool) -> Result<()
             project: a.project.clone(),
             goal: a.goal.clone(),
             priority: a.priority,
-            work_mode: a.mode.clone(),
             workspaces: a.workspaces.clone(),
             depends_on: a.depends_on.clone(),
             plan_approval: a.plan_approval.as_deref().map(|p| p == "always"),
@@ -177,7 +175,7 @@ pub(crate) async fn resolve(client: &mut Client, table: &str, name: &str) -> Res
         "project" => "key_prefix",
         "agent" => "code_name",
         "workspace" => "short_code",
-        "cli_adapter" | "work_mode" => "code",
+        "cli_adapter" => "code",
         _ => bail!("can't name a {table} row"),
     };
     let rows = list(client, table).await?;
@@ -213,7 +211,6 @@ fn line(table: &str, row: &Value) -> String {
         "project" => &["key_prefix", "name", "status"],
         "workspace" => &["short_code", "name", "path"],
         "agent" => &["code_name", "name", "role", "status"],
-        "work_mode" => &["code", "name"],
         "setting" => &["scope", "key", "value_json"],
         "task" => &["key", "status", "title"],
         _ => &["id"],

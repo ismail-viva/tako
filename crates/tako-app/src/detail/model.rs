@@ -269,8 +269,6 @@ pub(crate) struct Model {
     pub(crate) iteration: u32,
     /// P0 to P4.
     pub(crate) priority: u8,
-    /// Its work mode.
-    pub(crate) mode: String,
     /// The lead agent, if any.
     pub(crate) lead: Option<String>,
     /// The task branch.
@@ -388,7 +386,6 @@ pub(crate) fn build(d: &Detail) -> Model {
         stage: status_label(&t.status),
         iteration: t.iteration,
         priority: u8::try_from(t.priority).unwrap_or(4),
-        mode: t.mode.clone(),
         lead: t.lead.clone(),
         branch: t.branch_name.clone(),
         meta,
@@ -728,7 +725,6 @@ pub(crate) mod tests {
                 status: "testing".into(),
                 blocked_reason: Some("Waiting on keys".into()),
                 priority: 1,
-                mode: "Team".into(),
                 lead: Some("Nova".into()),
                 branch_name: "tako/shop-42".into(),
                 iteration: 2,
@@ -859,14 +855,13 @@ pub(crate) mod tests {
 
     fn everything(m: &Model) -> String {
         let mut all = format!(
-            "{} {} {} {} Iteration {} P{} {} {} {}\n",
+            "{} {} {} {} Iteration {} P{} {} {}\n",
             m.key,
             m.title,
             m.status,
             m.stage,
             m.iteration,
             m.priority,
-            m.mode,
             m.lead.clone().unwrap_or_default(),
             m.branch
         );
@@ -905,7 +900,6 @@ pub(crate) mod tests {
             "Testing",
             "Iteration 2",
             "P1",
-            "Team",
             "Nova",
             "tako/shop-42",
             "Waiting on keys",

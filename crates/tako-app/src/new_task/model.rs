@@ -17,8 +17,6 @@ pub(crate) enum Field {
     Project,
     /// Which workspaces, or let the planner choose.
     Workspaces,
-    /// The work mode.
-    Mode,
     /// P0 to P4.
     Priority,
     /// Task keys it waits for.
@@ -29,11 +27,10 @@ pub(crate) enum Field {
 
 impl Field {
     /// Every field in Tab order.
-    pub(crate) const ALL: [Self; 7] = [
+    pub(crate) const ALL: [Self; 6] = [
         Self::Goal,
         Self::Project,
         Self::Workspaces,
-        Self::Mode,
         Self::Priority,
         Self::DependsOn,
         Self::PlanApproval,
@@ -46,7 +43,6 @@ impl Field {
             Self::Goal => "Goal",
             Self::Project => "Project",
             Self::Workspaces => "Workspaces",
-            Self::Mode => "Work mode",
             Self::Priority => "Priority",
             Self::DependsOn => "Depends on",
             Self::PlanApproval => "Plan approval",
@@ -63,7 +59,7 @@ impl Field {
 /// The plan approval override.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum PlanApproval {
-    /// The work mode, then `automation.plan_approval`, decide.
+    /// `automation.plan_approval` decides.
     #[default]
     Policy,
     /// You approve the plan.
@@ -119,8 +115,6 @@ pub(crate) struct NewTaskForm {
     pub(crate) workspaces: Vec<String>,
     /// The highlighted workspace chip: 0 is "Let the planner choose", then each workspace.
     pub(crate) ws_cursor: usize,
-    /// The chosen work mode's code; `None` is the project's default.
-    pub(crate) mode: Option<String>,
     /// 0 (highest) to 4.
     pub(crate) priority: u8,
     /// Task keys, as typed (comma or space between them).
@@ -148,7 +142,6 @@ impl NewTaskForm {
             goal: String::new(),
             workspaces: Vec::new(),
             ws_cursor: 0,
-            mode: None,
             priority: 2,
             depends_on: String::new(),
             plan: PlanApproval::Policy,
@@ -224,11 +217,6 @@ impl NewTaskForm {
                 let n = self.project().map_or(0, |p| p.workspace_picks.len()) + 1;
                 self.ws_cursor = shift(self.ws_cursor, n);
             }
-            Field::Mode => {
-                let codes = self.mode_codes();
-                let at = codes.iter().position(|c| *c == self.mode).unwrap_or(0);
-                self.mode = codes[shift(at, codes.len())].clone();
-            }
             Field::Priority => {
                 self.priority = u8::try_from(shift(self.priority.into(), 5)).unwrap_or(2)
             }
@@ -264,29 +252,13 @@ impl NewTaskForm {
         self.clear_error_on(Field::Workspaces);
     }
 
-    /// Picks project `index`; its workspaces and work mode start over.
+    /// Picks project `index`; its workspaces start over.
     pub(crate) fn pick_project(&mut self, index: usize) {
         if index < self.projects.len() && index != self.project {
             self.project = index;
             self.workspaces.clear();
             self.ws_cursor = 0;
-            self.mode = None;
         }
-    }
-
-    /// Picks work mode `code` (`None`: the default).
-    pub(crate) fn pick_mode(&mut self, code: Option<String>) {
-        self.mode = code;
-    }
-
-    /// The mode chips' codes: the default first, then the project's modes.
-    #[must_use]
-    pub(crate) fn mode_codes(&self) -> Vec<Option<String>> {
-        let mut out = vec![None];
-        if let Some(p) = self.project() {
-            out.extend(p.modes.iter().map(|m| Some(m.code.clone())));
-        }
-        out
     }
 
     /// The project's workspace picks.
@@ -306,8 +278,8 @@ impl NewTaskForm {
     ///
     /// # Errors
     ///
-    /// [`Invalid`] for an empty or too long goal, no project, a workspace or work mode the
-    /// project hasn't got, a priority out of range, or a dependency that isn't a known task key.
+    /// [`Invalid`] for an empty or too long goal, no project, a workspace the project hasn't
+    /// got, a priority out of range, or a dependency that isn't a known task key.
     pub(crate) fn validate(&self, known: &[String]) -> Result<TaskCreateParams, Invalid> {
         let bad = |field, message: &str| Invalid {
             field,
@@ -333,14 +305,6 @@ impl NewTaskForm {
                     message: format!("{} has no workspace {w}.", project.name),
                 });
             }
-        }
-        if let Some(m) = &self.mode
-            && project.modes.iter().all(|p| p.code != *m)
-        {
-            return Err(Invalid {
-                field: Field::Mode,
-                message: format!("{} has no work mode {m}.", project.name),
-            });
         }
         if self.priority > 4 {
             return Err(bad(Field::Priority, "Priority runs from P0 to P4."));
@@ -373,7 +337,6 @@ impl NewTaskForm {
             project: Some(project.key.clone()),
             goal: goal.to_owned(),
             priority: Some(self.priority),
-            work_mode: self.mode.clone(),
             workspaces: self.workspaces.clone(),
             depends_on,
             plan_approval: self.plan.value(),
@@ -442,7 +405,6 @@ mod tests {
                 key: "SHOP".into(),
                 workspaces: 2,
                 workspace_picks: vec![pick("be", "Backend"), pick("fe", "Frontend")],
-                modes: vec![pick("standard", "Standard"), pick("tdd", "TDD")],
             },
             ProjectInfo {
                 id: "p2".into(),
@@ -492,8 +454,6 @@ mod tests {
         f.toggle_workspace();
         f.toggle_workspace();
         f.tab(false);
-        f.step(2);
-        f.tab(false);
         f.step(-2);
         f.tab(false);
         f.type_text("shop-1, @SHOP-7 shop-1");
@@ -502,7 +462,6 @@ mod tests {
         assert_eq!(f.focus, Field::PlanApproval);
         let p = f.validate(&known()).unwrap();
         assert_eq!(p.workspaces, ["be", "fe"]);
-        assert_eq!(p.work_mode.as_deref(), Some("tdd"));
         assert_eq!(p.priority, Some(0));
         assert_eq!(p.depends_on, ["SHOP-1", "SHOP-7"]);
         assert_eq!(p.plan_approval, Some(true));
@@ -523,9 +482,6 @@ mod tests {
         let err = f.validate(&known()).unwrap_err();
         assert_eq!(err.message, "No task SHOP-99.");
         f.depends_on.clear();
-        f.mode = Some("nope".into());
-        assert_eq!(f.validate(&known()).unwrap_err().field, Field::Mode);
-        f.mode = None;
         f.workspaces = vec!["zz".into()];
         assert_eq!(f.validate(&known()).unwrap_err().field, Field::Workspaces);
         f.workspaces.clear();
@@ -542,9 +498,8 @@ mod tests {
     fn switching_project_starts_its_picks_over_and_one_project_hides_the_field() {
         let mut f = NewTaskForm::new(projects(), Some("p1"));
         f.workspaces = vec!["be".into()];
-        f.mode = Some("tdd".into());
         f.pick_project(1);
-        assert_eq!((f.workspaces.len(), f.mode.clone()), (0, None));
+        assert!(f.workspaces.is_empty());
         assert_eq!(f.project().map(|p| p.key.as_str()), Some("DOCS"));
         let one = NewTaskForm::new(projects()[..1].to_vec(), None);
         assert!(!one.fields().contains(&Field::Project));

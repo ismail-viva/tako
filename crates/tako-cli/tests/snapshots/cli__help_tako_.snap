@@ -11,7 +11,6 @@ Commands:
   workspace  Workspaces (git repos) of a project
   agent      Agents
   config     Settings, and the config file (export and import)
-  mode       Work mode templates
   daemon     The takod daemon
   log        A task's transcript: what its agents said and did
   whoami     Agent mode: who this session is (handle, task, workspace, worktree mode, role)

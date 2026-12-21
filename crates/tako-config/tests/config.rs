@@ -486,27 +486,20 @@ fn imported_agents_follow_the_agent_rules() {
 }
 
 #[test]
-fn work_mode_checks_and_order_are_checked() {
+fn an_older_file_with_work_modes_still_imports() {
     let db = seeded();
-    let mut file = toml_io::export_file(&db.conn).unwrap();
-    let mut mode = file.work_modes[0].clone();
-    mode.required_checks = Some(toml::Value::Array(vec!["tset".into()]));
-    file.work_modes = vec![mode.clone()];
-    let err = toml_io::plan_file(&db.conn, &file, NOW).unwrap_err();
-    assert!(
-        err.to_string()
-            .starts_with(&format!("work_mode {}: required_checks", mode.code)),
-        "{err}"
-    );
-    mode.required_checks = None;
-    mode.work_item_order = Some(toml::Value::Array(vec!["implement".into(), "dance".into()]));
-    file.work_modes = vec![mode.clone()];
-    let err = toml_io::plan_file(&db.conn, &file, NOW).unwrap_err();
-    assert!(
-        err.to_string().starts_with(&format!(
-            "work_mode {}: work_item_order must be one of",
-            mode.code
-        )),
-        "{err}"
-    );
+    let text = r#"version = 1
+
+[settings]
+"task.default_work_mode" = "tdd"
+
+[[work_mode]]
+code = "tdd"
+name = "Test first"
+instructions = "Tests first."
+allow_code_changes = true
+"#;
+    let plan = toml_io::plan_import(&db.conn, text, NOW).unwrap();
+    assert!(plan.is_noop(), "{}", plan.diff());
+    assert!(!toml_io::export(&db.conn).unwrap().contains("work_mode"));
 }

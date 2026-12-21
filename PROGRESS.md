@@ -409,6 +409,7 @@ Notes: 13 empty crates plus xtask; binaries are takod (tako-daemon), tako (tako-
 
 ## Follow-ups and known issues
 
+- Work modes are gone from the app, CLI, RPC and settings (task types and workflows cover them). The `work_mode` table, `task.work_mode_id` and `task_type.work_mode_code` stay in the schema, with every new task pinned to the built-in standard mode, until a later migration drops them; the legacy engine still reads the task's mode row (plan approval, item order, checks).
 - 8.3: CI holds the budgets times 3 on shared runners, not the plan's 10% regression guard (needs a dedicated machine with stored baselines). Prefix transcript searches are the slowest (about 30 ms, up to 50 ms): a prefix index needs the FTS index rebuilt from the compressed bodies. Board and dashboard send every task in one answer (about 70 ms for 5,000). Metal frame times, nine panes at 60 fps, app idle CPU and macOS daemon numbers still need Ismail's Mac (docs/perf.md).
 - 8.1: no real menu bar or tray item (GPUI 0.3 has no API); no Windows taskbar badge; macOS login item and URL scheme move to SMAppService and Info.plist with the bundle in 8.5; reduced motion is read but unused until something animates; the Linux single-instance mailbox is polled every 400 ms.
 

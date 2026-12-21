@@ -214,8 +214,6 @@ pub(crate) struct Card {
     pub(crate) workspaces: Vec<String>,
     /// Agent names, lead first.
     pub(crate) agents: Vec<String>,
-    /// Work mode name.
-    pub(crate) mode: String,
     /// One line on where it stands.
     pub(crate) meta: String,
     /// Since the last change: `4m`.
@@ -298,10 +296,7 @@ fn line(t: &SummaryTask, queued: bool) -> String {
     if t.items_total > 0 {
         return format!("{} of {} items done", t.items_done, t.items_total);
     }
-    let kind = t
-        .task_type
-        .as_ref()
-        .map_or(t.mode.as_str(), |ty| ty.name.as_str());
+    let kind = t.task_type.as_ref().map_or("Task", |ty| ty.name.as_str());
     if queued {
         return format!("queued · {kind}");
     }
@@ -349,7 +344,6 @@ fn card(t: &SummaryTask, now: i64, meta: String) -> Card {
         priority: t.priority,
         workspaces: t.workspaces.clone(),
         agents: t.agents.clone(),
-        mode: t.mode.clone(),
         meta,
         age: age(now, t.updated_at),
         progress,
@@ -641,7 +635,6 @@ pub(crate) mod tests {
             status: status.into(),
             priority,
             iteration: 1,
-            mode: "Standard".into(),
             queued_at: (status == "todo").then_some(10),
             updated_at: 1_000,
             ..SummaryTask::default()
@@ -674,7 +667,6 @@ pub(crate) mod tests {
                     "P1".into()
                 };
                 t.agents = vec![["Nova", "Orion", "Vega"][i % 3].to_owned()];
-                t.mode = if i % 4 == 0 { "Careful" } else { "Standard" }.into();
                 t.task_type = Some(tako_proto::setup::SummaryType {
                     code: if i % 4 == 0 { "bug" } else { "feature" }.into(),
                     name: if i % 4 == 0 { "Bug Fix" } else { "Feature" }.into(),

@@ -15,11 +15,6 @@ use crate::store::{ProjectInfo, Setup, Update};
 fn setup() -> Setup {
     Setup {
         projects: vec![json!({"id": "p1", "name": "Shop"})],
-        work_modes: vec![json!({"id": "m1", "code": "standard", "name": "Standard",
-                                "instructions": "Claim {{task.key}} first.",
-                                "work_item_order_json": "[\"implement\",\"test\",\"review\"]",
-                                "required_checks_json": "[\"test\"]", "plan_approval": null,
-                                "is_builtin": 1, "allow_code_changes": 1})],
         templates: vec![
             json!({"id": "t1", "kind": "launch", "name": "default",
                                "body": "You are {{agent.name}}", "is_builtin": 1}),
@@ -41,8 +36,8 @@ fn next_call(asked: &mut UnboundedReceiver<Request>) -> SetupCall {
     }
 }
 
-/// The screen's keys send `setting.set` with the right scope and limits, edit work modes,
-/// make a template active and show takod's preview of it.
+/// The screen's keys send `setting.set` with the right scope and limits, make a template
+/// active, show takod's preview of it and open its forms inside the pane.
 #[gpui::test]
 fn settings_round_trip_from_the_keys(cx: &mut TestAppContext) {
     let (tx, rx) = unbounded();
@@ -110,32 +105,6 @@ fn settings_round_trip_from_the_keys(cx: &mut TestAppContext) {
         ("project", Some("p1"))
     );
 
-    // Work modes: e opens the form; ⏎ sends work_mode.update with takod's columns.
-    cx.simulate_keystrokes("8 e");
-    // The form opens inside the pane: the section stays, and its form pane is drawn.
-    let in_pane = |view: &gpui::Entity<TakoApp>, cx: &mut gpui::VisualTestContext| {
-        view.update(cx, |app, _| {
-            assert_eq!(app.settings_ui.section, model::MODES);
-            assert!(app.pane_form().is_some());
-        });
-    };
-    in_pane(&view, cx);
-    cx.simulate_keystrokes("escape n");
-    in_pane(&view, cx);
-    cx.simulate_keystrokes("escape e");
-    view.update(cx, |app, _| assert!(app.settings_ui.form.is_some()));
-    cx.simulate_keystrokes("tab tab tab tab space enter");
-    let SetupCall::UpdateWorkMode(p) = next_call(&mut asked) else {
-        panic!("not work_mode.update");
-    };
-    assert_eq!(p.id, "m1");
-    assert_eq!(p.fields["plan_approval"], json!(true), "policy → always");
-    assert_eq!(p.fields["required_checks_json"], json!(["test"]));
-    tx.unbounded_send(Update::SetupDone(Ok("Standard work mode saved".into())))
-        .unwrap();
-    cx.run_until_parked();
-    view.update(cx, |app, _| assert!(app.settings_ui.form.is_none()));
-
     // Templates: the chosen body is sent for a preview; takod's answer shows.
     cx.simulate_keystrokes("7");
     cx.run_until_parked();
@@ -182,6 +151,20 @@ fn settings_round_trip_from_the_keys(cx: &mut TestAppContext) {
             Some("STRICT {{agent.name}}")
         );
     });
+
+    // A form opens inside the pane: the section stays, and its form pane is drawn.
+    let in_pane = |view: &gpui::Entity<TakoApp>, cx: &mut gpui::VisualTestContext| {
+        view.update(cx, |app, _| {
+            assert_eq!(app.settings_ui.section, model::TEMPLATES);
+            assert!(app.pane_form().is_some());
+        });
+    };
+    cx.simulate_keystrokes("e");
+    in_pane(&view, cx);
+    cx.simulate_keystrokes("escape n");
+    in_pane(&view, cx);
+    cx.simulate_keystrokes("escape");
+    view.update(cx, |app, _| assert!(app.settings_ui.form.is_none()));
 }
 
 /// Every request but previews and daemon status reads, in order.
@@ -236,7 +219,7 @@ fn settings_part_two_round_trips(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     // Agent CLIs: e opens the form, ⏎ sends cli_adapter.update with empty fields cleared.
-    cx.simulate_keystrokes("9 e");
+    cx.simulate_keystrokes("8 e");
     view.update(cx, |app, _| assert!(app.settings_ui.form.is_some()));
     cx.simulate_keystrokes("enter");
     let SetupCall::UpdateAdapter(p) = one(&mut asked) else {
@@ -259,12 +242,12 @@ fn settings_part_two_round_trips(cx: &mut TestAppContext) {
     );
 
     // Sessions and terminal, then Watch and transcripts: plain setting rows.
-    cx.simulate_keystrokes("0 space");
+    cx.simulate_keystrokes("9 space");
     let SetupCall::SetSetting(p) = one(&mut asked) else {
         panic!("not setting.set");
     };
     assert_eq!((p.key.as_str(), p.value), ("resume.on_start", json!(false)));
-    cx.simulate_keystrokes("0 ] space");
+    cx.simulate_keystrokes("9 ] space");
     let SetupCall::SetSetting(p) = one(&mut asked) else {
         panic!("not setting.set");
     };
@@ -274,7 +257,7 @@ fn settings_part_two_round_trips(cx: &mut TestAppContext) {
     );
 
     // Keybindings: ⏎ records the next keys; Esc cancels; x turns a row off; p flips presets.
-    cx.simulate_keystrokes("0 ] ] enter escape");
+    cx.simulate_keystrokes("9 ] ] enter escape");
     view.update(cx, |app, _| assert!(app.settings_ui.recording.is_none()));
     assert!(calls(&mut asked).0.is_empty());
     cx.simulate_keystrokes("enter alt-9");
@@ -302,7 +285,7 @@ fn settings_part_two_round_trips(cx: &mut TestAppContext) {
     view.update(cx, |app, _| assert_eq!(app.settings_key_rows().len(), 1));
 
     // Themes: ⏎ uses the focused theme.
-    cx.simulate_keystrokes("0 ] ] ] enter");
+    cx.simulate_keystrokes("9 ] ] ] enter");
     let SetupCall::SetSetting(p) = one(&mut asked) else {
         panic!("not setting.set");
     };
@@ -310,7 +293,7 @@ fn settings_part_two_round_trips(cx: &mut TestAppContext) {
     assert!(p.value.is_string());
 
     // Data and daemon: asks takod's status, backs up, restores on the second press, exports.
-    cx.simulate_keystrokes("0 ] ] ] ]");
+    cx.simulate_keystrokes("9 ] ] ] ]");
     cx.run_until_parked();
     assert_eq!(calls(&mut asked).1, 1, "daemon.status asked once");
     tx.unbounded_send(Update::Daemon(Ok(Box::new(

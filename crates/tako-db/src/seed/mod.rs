@@ -1,5 +1,7 @@
 //! Built-in rows: the CLI adapters, work modes, prompt templates, themes, keybindings, global
-//! settings, task types and workflow templates a new database starts with.
+//! settings, task types and workflow templates a new database starts with. Work modes are no
+//! longer offered; their rows stay seeded because every task still points at one (see
+//! `task.work_mode_id`), and new tasks get the built-in `standard` mode.
 //!
 //! The data lives in `crates/tako-db/seed/*.toml` and is compiled in. [`seed_builtins`] adds
 //! every built-in that is missing, and brings a built-in still exactly as an earlier release
@@ -69,8 +71,6 @@ pub const TEMPLATE_VARIABLES: &[&str] = &[
 pub enum Builtin<'a> {
     /// A CLI adapter by code.
     CliAdapter(&'a str),
-    /// A global work mode by code.
-    WorkMode(&'a str),
     /// A global prompt template by kind and name.
     PromptTemplate(PromptTemplateKind, &'a str),
     /// A theme by name.
@@ -121,6 +121,8 @@ const SUPERSEDED: &[Shipped] = &[
     ("theme", "solarized-light", 5785452501287297470),
     ("theme", "github-dark", 16054277751769766427),
     ("theme", "github-light", 12939683336706996660),
+    // Work modes left the launch prompt; task types and workflows cover them.
+    ("prompt_template", "launch/default", 8702183936249758659),
 ];
 
 /// A stable hash of a row's column values (FNV-1a over a tagged encoding).
@@ -181,7 +183,6 @@ pub fn reset(conn: &Connection, builtin: Builtin<'_>) -> Result<(), DbError> {
             Builtin::CliAdapter(code) => {
                 reset_one(conn, data::cli_adapters()?, |r| r.code == code)?
             }
-            Builtin::WorkMode(code) => reset_one(conn, data::work_modes()?, |r| r.code == code)?,
             Builtin::PromptTemplate(kind, name) => {
                 reset_one(conn, data::prompt_templates()?, |r| {
                     r.kind == kind && r.name == name

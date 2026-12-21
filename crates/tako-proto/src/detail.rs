@@ -83,8 +83,6 @@ pub struct DetailTask {
     pub blocked_reason: Option<String>,
     /// 0 (urgent) to 4.
     pub priority: u32,
-    /// The work mode's name.
-    pub mode: String,
     /// The lead agent's name.
     pub lead: Option<String>,
     /// The task branch.
@@ -95,7 +93,7 @@ pub struct DetailTask {
     pub parent: Option<String>,
     /// The agent that made it, when one did.
     pub created_by: Option<String>,
-    /// The task's own plan approval setting (none: its mode's or the policy's).
+    /// The task's own plan approval setting (none: the policy's).
     #[serde(default, deserialize_with = "maybe_flag")]
     pub plan_approval: Option<bool>,
     /// Unix ms it was queued.

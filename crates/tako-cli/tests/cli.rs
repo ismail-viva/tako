@@ -122,9 +122,6 @@ fn help_for_every_command() {
         &["config", "set"],
         &["config", "export"],
         &["config", "import"],
-        &["mode"],
-        &["mode", "list"],
-        &["mode", "edit"],
         &["daemon"],
         &["daemon", "status"],
         &["daemon", "restart"],
@@ -342,33 +339,6 @@ fn json_output_and_exit_codes() {
         .assert()
         .failure()
         .code(1);
-}
-
-// The editors here (`sed`, `true`, `false`) are Unix programs.
-#[cfg(unix)]
-#[test]
-fn mode_edit_runs_the_editor_and_imports_the_result() {
-    let env = Env::new();
-    let list = env.ok(&["mode", "list"]);
-    assert!(list.contains("standard  Standard"), "{list}");
-    env.tako(&["mode", "edit", "standard"])
-        // `-i.bak` works with both GNU and BSD sed.
-        .env("EDITOR", "sed -i.bak s/Standard/X/")
-        .assert()
-        .success();
-    assert!(env.ok(&["mode", "list"]).contains("standard  X"));
-    // An unknown mode, and an editor that fails, change nothing.
-    env.tako(&["mode", "edit", "nope"])
-        .env("EDITOR", "true")
-        .assert()
-        .failure()
-        .code(1);
-    env.tako(&["mode", "edit", "standard"])
-        .env("EDITOR", "false")
-        .assert()
-        .failure()
-        .code(1);
-    assert!(env.ok(&["mode", "list"]).contains("standard  X"));
 }
 
 #[test]

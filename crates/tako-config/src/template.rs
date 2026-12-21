@@ -5,6 +5,11 @@ use std::collections::BTreeMap;
 
 pub use tako_db::seed::TEMPLATE_VARIABLES as VARIABLES;
 
+/// Variables that still render, so templates people wrote keep working, but that Tako no longer
+/// offers: work modes are gone, and these read the task's mode row (the built-in Standard mode
+/// for every new task).
+pub const DEPRECATED: &[&str] = &["work_mode.instructions", "work_mode.name"];
+
 use crate::ConfigError;
 
 /// Help text for a template variable, shown in the template editor; `None` if Tako doesn't know
@@ -31,8 +36,8 @@ pub fn help(name: &str) -> Option<&'static str> {
         "task.risks" => "Risks found during intake",
         "task.status" => "The task's status",
         "task.title" => "The task's title",
-        "work_mode.instructions" => "The work mode's instructions",
-        "work_mode.name" => "The work mode's name",
+        "work_mode.instructions" => "Deprecated: the task's work mode instructions",
+        "work_mode.name" => "Deprecated: the task's work mode name (Standard)",
         "workspace.name" => "The workspace's name",
         "workspace.path" => "The workspace's path on disk",
         _ => return None,

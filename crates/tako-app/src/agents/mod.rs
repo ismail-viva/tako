@@ -1277,8 +1277,8 @@ impl TakoApp {
             .items_center()
             .gap(px(8.0))
             .child(div().flex_1().min_w_0().text_color(hsla(c.fg2)).child(format!(
-                "At launch Tako sends the work mode's instructions, then these rules. Reports to \
-                 {reports}. Rank {} (lower is more senior).",
+                "At launch Tako sends these rules with the task. Reports to {reports}. Rank {} \
+                 (lower is more senior).",
                 d.rank
             )))
             .child(stepper(t, "−", "rank-less", self.agents_set_click("rank", json!((d.rank - 1).max(0)))))
