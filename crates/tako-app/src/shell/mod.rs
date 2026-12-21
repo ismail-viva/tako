@@ -1,6 +1,6 @@
 //! The navigation shell: the frame every screen lives in. A sidebar with the destinations and
-//! the project switcher, a title bar with breadcrumbs, an optional side panel, the native menu
-//! bar and the keys that move between them (⌘1 to ⌘8, ⌘, for Settings, ⌘B and ⌥⌘B).
+//! the project switcher, a slim title bar with no page header, an optional side panel, the
+//! native menu bar and the keys that move between them (⌘1 to ⌘8, ⌘, for Settings, ⌘B and ⌥⌘B).
 //!
 //! Each destination shows a placeholder until its screen is built (phase 7); the Dashboard is
 //! built (7.1).
@@ -610,10 +610,6 @@ mod tests {
         view.update(cx, |app, cx| app.go(Destination::Agents, cx));
         view.read_with(cx, |app, _| {
             assert_eq!(app.shell.destination, Destination::Agents);
-            assert_eq!(
-                app.breadcrumb(),
-                "Global roster · every project uses these agents"
-            );
         });
     }
 
@@ -760,7 +756,6 @@ mod tests {
         cx.simulate_keystrokes(&destination_key(Destination::Usage));
         view.read_with(cx, |app, _| {
             assert_eq!(app.current_project().map(|p| p.name.as_str()), Some("Blog"));
-            assert_eq!(app.breadcrumb(), Destination::Usage.subtitle(Some("Blog")));
         });
         let saved = ShellState::load(&path);
         assert_eq!(saved.destination, Destination::Usage);

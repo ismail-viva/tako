@@ -31,7 +31,7 @@ fn mode(app: &TakoApp) -> (&'static str, Option<u32>) {
 }
 
 /// The keys that work where the person is, as the design lists them.
-fn hints(app: &TakoApp) -> &'static [(&'static str, &'static str)] {
+pub(crate) fn hints(app: &TakoApp) -> &'static [(&'static str, &'static str)] {
     if app.new_task.is_some() {
         return &[("⌘⏎", "create"), ("esc", "cancel"), ("tab", "next field")];
     }

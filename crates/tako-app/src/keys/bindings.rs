@@ -242,6 +242,17 @@ impl Keymap {
             .filter_map(|b| Some((b.strokes()[1..].to_vec(), b.target()?)))
     }
 
+    /// The bindings in `context` without a leader whose command the app has, with their keys.
+    pub(crate) fn direct_bindings<'a>(
+        &'a self,
+        context: &'a str,
+    ) -> impl Iterator<Item = (&'a str, &'static Command)> + 'a {
+        self.bindings
+            .iter()
+            .filter(move |b| b.context == context && !b.is_leader())
+            .filter_map(|b| Some((b.keys.as_str(), b.target()?)))
+    }
+
     /// The shortest key hint for a registry entry: a direct binding before a leader sequence.
     #[must_use]
     pub(crate) fn hint(&self, id: &str) -> Option<String> {

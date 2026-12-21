@@ -125,24 +125,6 @@ impl Destination {
         }
     }
 
-    /// The title bar's second line; `project` is the current project's name.
-    #[must_use]
-    pub(crate) fn subtitle(self, project: Option<&str>) -> String {
-        let p = project.unwrap_or("No project");
-        match self {
-            Self::Dashboard => format!("{p} › Overview"),
-            Self::NeedsYou => "Approvals, questions and blockers".into(),
-            Self::Tasks => format!("{p} › Every task by stage"),
-            Self::Inbox => format!("{p} › New work to review"),
-            Self::Sessions => "All sessions".into(),
-            Self::Activity => format!("{p} › Events, messages and deliveries"),
-            Self::Usage => "Tokens and agent working time".into(),
-            Self::Projects => "Projects and their workspaces".into(),
-            Self::Agents => "Global roster · every project uses these agents".into(),
-            Self::Settings => format!("Global defaults with {p} overrides"),
-        }
-    }
-
     /// The keybinding context of the screen's own keys, once the screen is built.
     #[must_use]
     pub(crate) fn key_context(self) -> Option<&'static str> {

@@ -1,9 +1,10 @@
-//! The title bar: sidebar button, the screen's icon, title and breadcrumb, and the side panel
-//! button on screens that have one. It is also the window's drag area.
+//! The title bar: sidebar and history buttons, search, theme, the side panel button on screens
+//! that have one, and New task. Screens carry no header of their own: the sidebar shows where
+//! you are. It is also the window's drag area.
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
@@ -21,28 +22,9 @@ use crate::components::tooltip::Tooltip;
 const TRAFFIC_LIGHTS: f32 = 64.0;
 
 impl TakoApp {
-    /// The breadcrumb under the title.
-    #[must_use]
-    pub(crate) fn breadcrumb(&self) -> String {
-        self.shell
-            .destination
-            .subtitle(self.current_project().map(|p| p.name.as_str()))
-    }
-
-    /// The title and its subtitle: the task on a task's detail, else the screen.
-    fn title_text(&self) -> (String, String) {
-        if self.on_detail()
-            && let Some(Ok(m)) = self.detail_model()
-        {
-            return (m.title, format!("{} · {}", m.key, self.breadcrumb()));
-        }
-        (self.shell.destination.label().to_owned(), self.breadcrumb())
-    }
-
     pub(crate) fn titlebar(&self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let t = &self.theme;
         let to = self.shell.destination;
-        let (title, subtitle) = self.title_text();
         let hidden = self.shell.sidebar == PanelMode::Hidden;
         let button = |id: &'static str, d: crate::components::icon::Glyph, on: bool| {
             super::chrome::no_drag(div().id(id))
@@ -106,38 +88,6 @@ impl TakoApp {
                             .when(!can_forward, |d| d.opacity(0.5))
                             .tooltip(Tooltip::text(t, "Forward"))
                             .on_click(cx.listener(|app, _, _, cx| app.go_history(false, cx))),
-                    ),
-            )
-            .child(
-                div()
-                    .size(px(28.0))
-                    .flex_none()
-                    .rounded(px(7.0))
-                    .bg(hsla(t.c.accent_soft))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(Icon::new(to.icon(), t.c.accent_fg)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .text_size(px(13.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .truncate()
-                            .child(title),
-                    )
-                    .child(
-                        div()
-                            .id("breadcrumb")
-                            .truncate()
-                            .text_size(px(11.0))
-                            .text_color(hsla(t.c.fg2))
-                            .child(subtitle),
                     ),
             )
             .child(div().flex_1())

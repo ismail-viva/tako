@@ -301,6 +301,15 @@ impl TakoApp {
                     p.push(key);
                     self.leader = Some(p);
                 }
+                Step::Nothing if prefix.is_empty() && self.is_page_key(&key) => {
+                    // A key the panel lists for this screen: close the panel and let the
+                    // screen take it, as if the leader hadn't been pressed.
+                    self.leader = None;
+                    let ks = ks.clone();
+                    window.defer(cx, move |window, cx| {
+                        window.dispatch_keystroke(ks, cx);
+                    });
+                }
                 Step::Nothing => {
                     self.leader = None;
                     let mut keys = vec![bindings::LEADER.to_owned()];
@@ -389,33 +398,135 @@ impl TakoApp {
         cx.notify();
     }
 
+    /// The keybinding context of the screen on show, for its own keys.
+    fn page_context(&self) -> Option<&'static str> {
+        if self.on_watch() {
+            Some("watch")
+        } else if self.on_detail() {
+            Some("task")
+        } else {
+            self.shell.destination.key_context()
+        }
+    }
+
+    /// The name of the screen on show, as the panel heads its keys.
+    fn page_name(&self) -> &'static str {
+        if self.on_watch() {
+            "Watch"
+        } else if self.on_detail() {
+            "Task"
+        } else {
+            self.shell.destination.label()
+        }
+    }
+
+    /// The screen's own keys for the panel: its keymap rows, then what the status bar lists
+    /// that the keymap doesn't, without the moving keys.
+    fn page_hints(&self) -> Vec<leader::Hint> {
+        let mut hints = self
+            .page_context()
+            .map(|c| leader::page_hints(&self.keymap, c))
+            .unwrap_or_default();
+        let extra = leader::extra_hints(
+            crate::shell::status_bar::hints(self),
+            &hints,
+            cfg!(target_os = "macos"),
+        );
+        hints.extend(extra);
+        hints
+    }
+
+    /// Whether `key`, pressed in the panel, is one of the screen's own keys it lists.
+    fn is_page_key(&self, key: &str) -> bool {
+        let shown = self.keymap.show(key);
+        self.page_hints().iter().any(|h| h.key == shown)
+    }
+
+    /// The panel's blocks: at the first level the screen's keys, then the leader's grouped;
+    /// inside a group, that group's keys.
+    pub(crate) fn which_key_sections(&self, prefix: &[String]) -> Vec<leader::Section> {
+        if !prefix.is_empty() {
+            let hints = leader::hints(&self.keymap, LEADER_CONTEXT, prefix)
+                .into_iter()
+                .map(|h| leader::Hint {
+                    key: self.keymap.show(&h.key),
+                    ..h
+                })
+                .collect();
+            let first = prefix.first().map_or("", String::as_str);
+            return vec![leader::Section {
+                title: leader::group_name(first).to_owned(),
+                hints,
+            }];
+        }
+        let mut out = Vec::new();
+        let page = self.page_hints();
+        if !page.is_empty() {
+            out.push(leader::Section {
+                title: format!("{} · press directly", self.page_name()),
+                hints: page,
+            });
+        }
+        out.extend(leader::leader_sections(&self.keymap, LEADER_CONTEXT));
+        out
+    }
+
     /// The which-key panel, while the leader is active.
     pub(crate) fn leader_panel(&self) -> Option<AnyElement> {
         let prefix = self.leader.as_ref()?;
         let t = &self.theme;
-        let hints = leader::hints(&self.keymap, LEADER_CONTEXT, prefix);
-        let mut grid = div().flex().flex_row().flex_wrap().gap_y(px(4.0));
-        for h in hints {
-            let key = self.keymap.show(&h.key);
-            grid = grid.child(
+        let mut body = div()
+            .id("leader-body")
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .max_h(px(600.0))
+            .overflow_y_scroll();
+        for (i, section) in self.which_key_sections(prefix).into_iter().enumerate() {
+            let mut grid = div().flex().flex_row().flex_wrap().gap_y(px(2.0));
+            for h in section.hints {
+                grid = grid.child(
+                    div()
+                        .w(px(270.0))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(6.0))
+                        .px(px(6.0))
+                        .py(px(3.0))
+                        .child(Kbd::new(t, h.key))
+                        .when(h.group, |d| {
+                            d.child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(hsla(t.c.accent_fg))
+                                    .child("→"),
+                            )
+                        })
+                        .child(div().truncate().child(h.label)),
+                );
+            }
+            body = body.child(
                 div()
-                    .w(px(209.0))
                     .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(6.0))
-                    .px(px(6.0))
-                    .py(px(4.0))
-                    .child(Kbd::new(t, key))
-                    .when(h.group, |d| {
-                        d.child(
-                            div()
-                                .text_size(px(11.0))
-                                .text_color(hsla(t.c.accent_fg))
-                                .child("→"),
-                        )
+                    .flex_col()
+                    .gap(px(4.0))
+                    .when(i > 0, |d| {
+                        d.pt(px(8.0)).border_t_1().border_color(hsla(t.c.line))
                     })
-                    .child(div().truncate().child(h.label)),
+                    .child(
+                        div()
+                            .px(px(6.0))
+                            .text_size(px(11.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(if i == 0 && prefix.is_empty() {
+                                hsla(t.c.accent_fg)
+                            } else {
+                                hsla(t.c.fg3)
+                            })
+                            .child(section.title),
+                    )
+                    .child(grid),
             );
         }
         let hint = if prefix.is_empty() {
@@ -429,11 +540,11 @@ impl TakoApp {
                 .absolute()
                 .right(px(18.0))
                 .bottom(px(40.0))
-                .w(px(470.0))
+                .w(px(572.0))
                 .p(px(14.0))
                 .flex()
                 .flex_col()
-                .gap(px(8.0))
+                .gap(px(10.0))
                 .bg(hsla(t.c.win))
                 .rounded(px(12.0))
                 .border_1()
@@ -459,18 +570,7 @@ impl TakoApp {
                                 .child(hint),
                         ),
                 )
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(hsla(t.c.fg3))
-                        .child(if prefix.is_empty() {
-                            "Global"
-                        } else {
-                            "Screens"
-                        }),
-                )
-                .child(grid)
+                .child(body)
                 .into_any_element(),
         )
     }
@@ -703,6 +803,48 @@ mod tests {
         // Space k opens the palette, and plain keys then go to its query, not the leader.
         cx.simulate_keystrokes("space k");
         view.read_with(cx, |app, _| assert!(app.palette.is_some()));
+    }
+
+    /// On Tasks, Space shows the screen's own keys first, then the leader's grouped, with no
+    /// moving keys; a screen key pressed in the panel closes it and acts on the screen.
+    #[gpui::test]
+    fn the_which_key_panel_follows_the_screen(cx: &mut TestAppContext) {
+        let (view, cx, _tx) = open(cx);
+        view.update(cx, |app, cx| app.go(Destination::Tasks, cx));
+        cx.simulate_keystrokes("space");
+        let view_before = view.read_with(cx, |app, _| {
+            let sections = app.which_key_sections(&[]);
+            let titles: Vec<&str> = sections.iter().map(|s| s.title.as_str()).collect();
+            assert_eq!(
+                titles,
+                ["Tasks · press directly", "General", "Go to", "Panes"]
+            );
+            let page = &sections[0].hints;
+            assert!(page.iter().any(|h| h.key == "v"), "{page:?}");
+            assert!(page.iter().any(|h| h.key == "/"), "{page:?}");
+            for moving in ["j", "k", "h", "l", "⏎", "↑", "↓", "j k"] {
+                assert!(
+                    !page.iter().any(|h| h.key == moving),
+                    "{moving} in {page:?}"
+                );
+            }
+            assert!(sections[2].hints.iter().any(|h| h.key == "g" && h.group));
+            assert!(sections[3].hints.iter().any(|h| h.key == "w" && h.group));
+            app.tasks.view
+        });
+        cx.simulate_keystrokes("v");
+        cx.run_until_parked();
+        view.read_with(cx, |app, _| {
+            assert_eq!(app.leader, None);
+            assert_ne!(app.tasks.view, view_before);
+        });
+        // Inside a group the panel shows only that group.
+        cx.simulate_keystrokes("space g");
+        view.read_with(cx, |app, _| {
+            let sections = app.which_key_sections(&["g".to_owned()]);
+            assert_eq!(sections.len(), 1);
+            assert_eq!(sections[0].title, "Go to");
+        });
     }
 
     /// ⌘K opens the palette; typing narrows it; Enter runs the row; tasks are found too.
