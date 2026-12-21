@@ -640,6 +640,7 @@ impl TakoApp {
                     .children(edges)
                     .cursor_pointer()
                     .on_click(cx.listener(move |app, _, _, cx| {
+                        app.workflows.typing = None;
                         app.workflows.editing = true;
                         app.workflows.node = i;
                         app.workflows.edge = None;

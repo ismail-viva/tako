@@ -71,6 +71,9 @@ impl TakoApp {
     /// Goes to `to`.
     pub(crate) fn go(&mut self, to: Destination, cx: &mut Context<Self>) {
         self.switcher_open = false;
+        // A half-typed workflow field never follows you to another screen: it would take
+        // every key there, with nothing on show to say so.
+        self.workflows.typing = None;
         if self.shell.go(to) {
             self.save_shell();
         }
@@ -93,6 +96,7 @@ impl TakoApp {
         };
         if moved {
             self.switcher_open = false;
+            self.workflows.typing = None;
             self.detail = None;
             self.save_shell();
             self.activity_sync();

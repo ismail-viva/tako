@@ -37,6 +37,15 @@ pub enum ClientError {
     /// The daemon answered with an error.
     #[error(transparent)]
     Rpc(#[from] ErrorObject),
+    /// The daemon didn't answer a call in time (see [`Client::set_call_timeout`]). The
+    /// connection stays usable: the late answer is dropped when it comes.
+    #[error("takod didn't answer {method} within {secs} s")]
+    TimedOut {
+        /// The method called.
+        method: String,
+        /// The limit, in seconds.
+        secs: u64,
+    },
 }
 
 impl ClientError {
@@ -46,7 +55,7 @@ impl ClientError {
         match self {
             Self::Rpc(e) => e.exit_code(),
             Self::Frame(_) | Self::Json(_) => 4,
-            Self::Io(_) | Self::Closed => 1,
+            Self::Io(_) | Self::Closed | Self::TimedOut { .. } => 1,
         }
     }
 }
@@ -58,6 +67,7 @@ pub struct Client {
     decoder: Decoder,
     next_id: i64,
     events: VecDeque<EventParams>,
+    call_timeout: Option<std::time::Duration>,
 }
 
 impl Client {
@@ -77,6 +87,7 @@ impl Client {
             decoder: Decoder::new(),
             next_id: 0,
             events: VecDeque::new(),
+            call_timeout: None,
         };
         let result = client.call::<Hello>(hello).await?;
         Ok((client, result))
@@ -98,9 +109,26 @@ impl Client {
             params: (!params.is_null()).then_some(params),
         };
         self.send(&serde_json::to_vec(&request)?).await?;
+        let Some(limit) = self.call_timeout else {
+            return self.answer::<M>(&id).await;
+        };
+        // Reading is cancel safe (a read that loses the race consumes nothing, and frames
+        // already read stay in the decoder), so the connection stays good after a timeout.
+        tokio::time::timeout(limit, self.answer::<M>(&id))
+            .await
+            .unwrap_or_else(|_| {
+                Err(ClientError::TimedOut {
+                    method: M::NAME.to_owned(),
+                    secs: limit.as_secs(),
+                })
+            })
+    }
+
+    /// Reads until the answer to call `id`, queueing events that arrive first.
+    async fn answer<M: Method>(&mut self, id: &Id) -> Result<M::Result, ClientError> {
         loop {
             match self.read().await? {
-                Incoming::Response(r) if r.id.as_ref() == Some(&id) || r.id.is_none() => {
+                Incoming::Response(r) if r.id.as_ref() == Some(id) || r.id.is_none() => {
                     if let Some(error) = r.error {
                         return Err(error.into());
                     }
@@ -110,6 +138,13 @@ impl Client {
                 Incoming::Notification(n) => self.queue(n)?,
             }
         }
+    }
+
+    /// Limits how long [`Client::call`] waits for its answer; `None` (the default) waits as
+    /// long as it takes. A long-lived client (the app) sets one so a stuck call can't hold
+    /// every later request behind it.
+    pub fn set_call_timeout(&mut self, limit: Option<std::time::Duration>) {
+        self.call_timeout = limit;
     }
 
     /// The next subscription event, waiting for one if none is queued.
@@ -162,5 +197,82 @@ impl Client {
             }
             self.decoder.push(&chunk[..n]);
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use std::time::Duration;
+
+    use interprocess::local_socket::ListenerOptions;
+    use serde_json::json;
+
+    use super::*;
+
+    /// A stand-in takod: answers every request with a hello result, the second one late.
+    async fn serve(mut stream: Stream) {
+        let mut decoder = Decoder::new();
+        let mut chunk = vec![0u8; 4096];
+        let mut seen = 0;
+        loop {
+            while let Some(frame) = decoder.next_frame().unwrap() {
+                seen += 1;
+                let request: Value = serde_json::from_slice(&frame).unwrap();
+                if seen == 2 {
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                }
+                let answer = json!({
+                    "jsonrpc": "2.0",
+                    "id": request["id"],
+                    "result": {"protocol_version": 1, "daemon_version": "test", "caller": {"kind": "user"}},
+                });
+                let bytes = frame::encode(&serde_json::to_vec(&answer).unwrap()).unwrap();
+                stream.write_all(&bytes).await.unwrap();
+            }
+            let n = stream.read(&mut chunk).await.unwrap();
+            if n == 0 {
+                return;
+            }
+            decoder.push(&chunk[..n]);
+        }
+    }
+
+    /// A call past its limit fails with `TimedOut`, and the connection still answers the next
+    /// call: the late answer is dropped, not taken for the next one's.
+    #[test]
+    fn a_late_answer_times_out_and_the_client_goes_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let address = dir.path().join("t.sock").to_string_lossy().into_owned();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let listener = ListenerOptions::new()
+                .name(address.as_str().to_fs_name::<GenericFilePath>().unwrap())
+                .create_tokio()
+                .unwrap();
+            let server = tokio::spawn(async move { serve(listener.accept().await.unwrap()).await });
+            let hello = HelloParams {
+                protocol_version: 1,
+                client: "test".into(),
+                agent: None,
+                user_token: None,
+            };
+            let (mut client, _) = Client::connect(&address, &hello).await.unwrap();
+            client.set_call_timeout(Some(Duration::from_millis(100)));
+            let late = client.call::<Hello>(&hello).await;
+            assert!(
+                matches!(&late, Err(ClientError::TimedOut { method, .. }) if method == Hello::NAME),
+                "{late:?}"
+            );
+            client.set_call_timeout(Some(Duration::from_secs(5)));
+            let next = client.call::<Hello>(&hello).await.unwrap();
+            assert_eq!(next.daemon_version, "test");
+            drop(client);
+            server.await.unwrap();
+        });
     }
 }

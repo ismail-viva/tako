@@ -56,6 +56,9 @@ use crate::theme::Choice;
 /// The name the app gives in its hello.
 pub(crate) const CLIENT: &str = concat!("tako-app ", env!("CARGO_PKG_VERSION"));
 
+/// How long one request may wait for takod's answer.
+const CALL_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// Waits between failed tries: the first retry is immediate (a killed daemon is restarted at
 /// once), then it backs off.
 const BACKOFF_MS: &[u64] = &[0, 250, 500, 1000, 2000];
@@ -379,6 +382,10 @@ async fn session(
         Ok(ok) => ok,
         Err(e) => return (false, e.to_string()),
     };
+    // Requests are answered one at a time, so one call takod never answers would hold every
+    // later click and key behind it until the app restarts. Past the limit it is that
+    // request's error (a toast, a form error) and the next request goes out.
+    client.set_call_timeout(Some(CALL_TIMEOUT));
     let subscribed = client
         .call::<Subscribe>(&SubscribeParams {
             topic: topics::ACTIVITY.into(),

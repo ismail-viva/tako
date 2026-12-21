@@ -622,6 +622,7 @@ impl TakoApp {
         self.settings_ui.section = at.min(SECTIONS.len() - 1);
         self.settings_ui.row = 0;
         self.settings_ui.recording = None;
+        self.workflows.typing = None;
         if at == model::DATA {
             self.settings_ui.daemon_asked = false;
         }
@@ -1482,7 +1483,7 @@ impl TakoApp {
     }
 
     /// The open form, when it belongs to the section on show.
-    pub(super) fn pane_form(&self) -> Option<&Form> {
+    pub(crate) fn pane_form(&self) -> Option<&Form> {
         let form = self.settings_ui.form.as_ref()?;
         let at = match form.kind {
             FormKind::NewMode | FormKind::EditMode { .. } => model::MODES,

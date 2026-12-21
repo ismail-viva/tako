@@ -317,6 +317,15 @@ impl TakoApp {
         }
     }
 
+    /// A click on stage `i`: it gets the focus, and a field being typed is dropped (as Esc
+    /// does), so the text never lands on another stage and never keeps the keyboard.
+    pub(crate) fn wf_pick_stage(&mut self, i: usize, cx: &mut Context<Self>) {
+        self.workflows.typing = None;
+        self.workflows.editing = true;
+        self.workflows.stage = i;
+        cx.notify();
+    }
+
     /// The list, from the setup rows.
     pub(crate) fn wf_entries(&self) -> Vec<Entry> {
         self.store
@@ -331,6 +340,7 @@ impl TakoApp {
         let Some(e) = list.get(self.workflows.row) else {
             return;
         };
+        self.workflows.typing = None;
         self.workflows.editing = true;
         self.workflows.stage = 0;
         self.workflows.field = 0;
@@ -478,7 +488,16 @@ impl TakoApp {
     pub(crate) fn workflows_key(&mut self, ks: &Keystroke, cx: &mut Context<Self>) -> bool {
         let m = ks.modifiers;
         let k = ks.key.as_str();
-        // Typing into a text field takes every key.
+        // Typing into a text field takes every key but the shortcuts (Ctrl or Cmd with a key
+        // that types nothing): those end the typing and go on as usual, so a field left open
+        // never holds the keyboard.
+        if self.workflows.typing.is_some()
+            && (m.platform || m.control)
+            && crate::keys::typed(ks).is_none()
+        {
+            self.workflows.typing = None;
+            cx.notify();
+        }
         if let Some(text) = self.workflows.typing.as_mut() {
             match k {
                 "escape" => self.workflows.typing = None,
@@ -1022,11 +1041,7 @@ impl TakoApp {
                                 ),
                             )),
                     )
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        app.workflows.editing = true;
-                        app.workflows.stage = i;
-                        cx.notify();
-                    }))
+                    .on_click(cx.listener(move |app, _, _, cx| app.wf_pick_stage(i, cx)))
             });
         let list = div()
             .w(px(230.0))
@@ -1439,5 +1454,88 @@ mod tests {
         );
         cx.simulate_keystrokes("t");
         assert_eq!(next(&mut asked), Request::WorkflowDryRun("w2".into()));
+    }
+
+    /// State left over from earlier never holds the keyboard on the Workflows pane: a form
+    /// left open in another Settings section, a field left half typed when a click picks
+    /// another stage, or the app's own shortcuts pressed while typing.
+    #[gpui::test]
+    fn stray_state_never_holds_the_keys(cx: &mut gpui::TestAppContext) {
+        use futures::channel::mpsc::unbounded;
+
+        use crate::connection::Control;
+        use crate::shell::nav::Destination;
+        use crate::store::{Setup, Update};
+
+        let (tx, rx) = unbounded();
+        let (control, _asked) = Control::for_test();
+        let (view, cx) = cx.add_window_view(move |window, cx| {
+            let mut app = TakoApp::new(rx, None, window, cx);
+            app.control = Some(control);
+            app
+        });
+        tx.unbounded_send(Update::Setup(Box::new(Setup {
+            workflows: vec![
+                json!({"id": "w1", "name": "TDD", "scope": "global", "is_builtin": 1, "current_version_id": "v1"}),
+                json!({"id": "w2", "name": "Ours", "scope": "global", "is_builtin": 0, "current_version_id": "v2"}),
+            ],
+            ..Setup::default()
+        })))
+        .unwrap();
+        cx.run_until_parked();
+        view.update(cx, |app, cx| {
+            app.go(Destination::Settings, cx);
+            // A form opened in the CLIs section, then a click on Workflows.
+            app.settings_ui.form = Some(crate::settings::model::Form::new_adapter(None));
+            app.settings_ui.section = crate::settings::model::WORKFLOWS;
+        });
+        cx.run_until_parked();
+        cx.simulate_keystrokes("j");
+        view.read_with(cx, |app, _| {
+            assert_eq!(
+                app.workflows.row, 1,
+                "j moves the list, not the hidden form"
+            );
+        });
+
+        // Open Ours and start typing its first stage's name.
+        cx.simulate_keystrokes("enter");
+        view.update(cx, |app, cx| {
+            app.workflow_result(
+                Ok(Box::new(WorkflowView {
+                    id: "w2".into(),
+                    name: "Ours".into(),
+                    scope: "global".into(),
+                    current_version: Some(1),
+                    graph: serde_json::to_value(graph()).unwrap(),
+                    ..WorkflowView::default()
+                })),
+                cx,
+            );
+        });
+        cx.simulate_keystrokes("enter");
+        view.read_with(cx, |app, _| assert!(app.workflows.typing.is_some()));
+        // A click on another stage drops the half-typed text.
+        view.update(cx, |app, cx| app.wf_pick_stage(1, cx));
+        view.read_with(cx, |app, _| {
+            assert!(app.workflows.typing.is_none());
+            assert_eq!(app.workflows.stage, 1);
+        });
+        // A shortcut while typing ends the typing and goes on to the app.
+        cx.simulate_keystrokes("enter");
+        view.read_with(cx, |app, _| assert!(app.workflows.typing.is_some()));
+        cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+            "cmd-shift-g"
+        } else {
+            "ctrl-shift-g"
+        });
+        view.read_with(cx, |app, _| assert!(app.workflows.typing.is_none()));
+        // Leaving the screen drops it too (Enter leaves graph mode, then edits the name).
+        cx.simulate_keystrokes("enter enter");
+        view.update(cx, |app, cx| {
+            assert!(app.workflows.typing.is_some());
+            app.go(Destination::Tasks, cx);
+            assert!(app.workflows.typing.is_none());
+        });
     }
 }

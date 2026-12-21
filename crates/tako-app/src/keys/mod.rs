@@ -193,7 +193,9 @@ impl TakoApp {
         if self.agents_ui.form.is_some() && self.on_agents() {
             return self.agents_form_key(ks, cx);
         }
-        if self.settings_ui.form.is_some() && self.on_settings() {
+        // Only the form on show takes keys: one left open in another section stays hidden
+        // and must not swallow this section's keys.
+        if self.on_settings() && self.pane_form().is_some() {
             return self.settings_form_key(ks, cx);
         }
         if self.settings_ui.recording.is_some() && self.on_settings() {
