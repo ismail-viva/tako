@@ -63,7 +63,7 @@ ulid = { version = "3", default-features = false }
 regex = { version = "1", default-features = false, features = ["std", "unicode", "perf"] }
 # Tailing agent CLI transcripts (tako-daemon, step 3.4): inotify, FSEvents, kqueue or
 # ReadDirectoryChangesW, with a slow poll as the fallback.
-notify = "8"
+notify = "9"
 # zstd for blob columns (tako-db: transcript bodies, terminal snapshots). No default features: no legacy formats or dictionary builder.
 zstd = { version = "0.14", default-features = false }
 
