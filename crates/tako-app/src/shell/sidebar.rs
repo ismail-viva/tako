@@ -75,6 +75,7 @@ impl TakoApp {
             .border_color(hsla(t.c.line))
             .child(
                 super::chrome::drag(div().id("sidebar-top"))
+                    .debug_selector(|| "sidebar-top".to_owned())
                     .h(px(TOP))
                     .flex_none()
                     .flex()

@@ -33,6 +33,12 @@ actions!(
         CycleSidePanel,
         /// Opens the project switcher.
         SwitchProject,
+        /// Back to the previous screen.
+        GoBack,
+        /// Forward again after going back.
+        GoForward,
+        /// Settings › Themes.
+        PickTheme,
         /// Closes a menu or popover.
         Dismiss,
         /// About Tako.
@@ -217,6 +223,8 @@ pub(crate) fn base_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("enter", Activate, Some("Focusable")),
         KeyBinding::new(key("cmd-q", "ctrl-q"), Quit, None),
         KeyBinding::new(key("cmd-w", "ctrl-w"), CloseWindow, None),
+        KeyBinding::new(key("cmd-[", "alt-left"), GoBack, None),
+        KeyBinding::new(key("cmd-]", "alt-right"), GoForward, None),
     ];
     if cfg!(target_os = "macos") {
         b.extend([

@@ -1,6 +1,6 @@
 //! The navigation shell: the frame every screen lives in. A sidebar with the destinations and
-//! the project switcher, a slim title bar with no page header, an optional side panel, the
-//! native menu bar and the keys that move between them (⌘1 to ⌘8, ⌘, for Settings, ⌘B and ⌥⌘B).
+//! the project switcher, no title bar (the sidebar's top holds the window buttons), an optional
+//! side panel, the native menu bar and the keys that move between them (⌘1 to ⌘8, ⌘, for Settings, ⌘B and ⌥⌘B).
 //!
 //! Each destination shows a placeholder until its screen is built (phase 7); the Dashboard is
 //! built (7.1).
@@ -11,7 +11,7 @@ pub(crate) mod nav;
 pub(crate) mod sidebar;
 pub(crate) mod state;
 pub(crate) mod status_bar;
-pub(crate) mod titlebar;
+pub(crate) mod strip;
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -35,7 +35,7 @@ use self::actions::{
     RequestChanges, SessionWatch, TerminalCopy, TerminalInsert, TerminalLeave, TerminalPaste,
     TerminalSearch, WriteNote,
 };
-use self::actions::{OpenInEditor, RevealWorktree};
+use self::actions::{GoBack, GoForward, OpenInEditor, PickTheme, RevealWorktree};
 use self::nav::Destination;
 use self::state::PanelMode;
 use crate::app::TakoApp;
@@ -216,7 +216,7 @@ impl TakoApp {
             .min_w_0()
             .flex()
             .flex_col()
-            .child(self.titlebar(window, cx))
+            .children(self.window_strip())
             .children(banner)
             .child(
                 div()
@@ -261,6 +261,9 @@ impl TakoApp {
             .on_action(cx.listener(|app, _: &GoProjects, _, cx| app.go(Destination::Projects, cx)))
             .on_action(cx.listener(|app, _: &GoAgents, _, cx| app.go(Destination::Agents, cx)))
             .on_action(cx.listener(|app, _: &GoSettings, _, cx| app.go(Destination::Settings, cx)))
+            .on_action(cx.listener(|app, _: &GoBack, _, cx| app.go_history(true, cx)))
+            .on_action(cx.listener(|app, _: &GoForward, _, cx| app.go_history(false, cx)))
+            .on_action(cx.listener(|app, _: &PickTheme, _, cx| app.open_themes(cx)))
             .on_action(cx.listener(|app, _: &CycleSidebar, _, cx| app.cycle_sidebar(cx)))
             .on_action(cx.listener(|app, _: &CycleSidePanel, _, cx| app.cycle_side_panel(cx)))
             .on_action(cx.listener(|app, _: &SwitchProject, _, cx| {
@@ -613,69 +616,77 @@ mod tests {
         });
     }
 
-    /// Clicks and a double click on the title bar's sidebar button cycle the sidebar without
-    /// asking the window to move or zoom, which makes a tiling compositor such as Hyprland
-    /// re-tile and flicker. A press on the bare bar moves the window only once dragged.
+    /// A press on a window button never asks the window to move or zoom, which makes a tiling
+    /// compositor such as Hyprland re-tile and flicker. A press on the bare sidebar top moves the
+    /// window only once dragged; a double click zooms. With the sidebar hidden, the strip that
+    /// takes its place does the same.
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     #[gpui::test]
-    fn title_bar_buttons_never_move_or_zoom_the_window(cx: &mut TestAppContext) {
+    fn window_buttons_never_move_or_zoom_the_window(cx: &mut TestAppContext) {
         use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, point, px};
 
         use super::chrome::{GESTURES, Gesture};
         let none = Modifiers::none();
         let (view, cx, _tx) = open(cx, None);
+        assert!(cx.debug_bounds("titlebar").is_none(), "no title bar");
         GESTURES.take();
 
-        let at = |cx: &mut VisualTestContext| {
-            cx.debug_bounds("titlebar-sidebar")
-                .expect("sidebar button")
-                .center()
-        };
-        // Full to icons, icons to hidden, then the second press of a double click.
-        for click_count in [1, 1, 2] {
-            let p = at(cx);
-            cx.simulate_event(MouseDownEvent {
-                position: p,
-                modifiers: none,
-                button: MouseButton::Left,
-                click_count,
-                first_mouse: false,
-            });
-            cx.simulate_event(MouseUpEvent {
-                position: p,
-                modifiers: none,
-                button: MouseButton::Left,
-                click_count,
-            });
-        }
-        view.read_with(cx, |app, _| assert_eq!(app.shell.sidebar, PanelMode::Full));
+        // A press, a drag off the button and a double press: none reach the drag area. (The
+        // button's own click isn't sent: the test window can't minimise.)
+        let p = cx.debug_bounds("tl-min").expect("minimise button").center();
+        cx.simulate_mouse_down(p, MouseButton::Left, none);
+        cx.simulate_mouse_move(point(p.x, p.y + px(20.0)), MouseButton::Left, none);
+        cx.simulate_mouse_up(point(p.x, p.y + px(20.0)), MouseButton::Left, none);
+        cx.simulate_event(MouseDownEvent {
+            position: p,
+            modifiers: none,
+            button: MouseButton::Left,
+            click_count: 2,
+            first_mouse: false,
+        });
+        cx.simulate_mouse_up(point(p.x, p.y + px(20.0)), MouseButton::Left, none);
         assert_eq!(
             GESTURES.take(),
             Vec::<Gesture>::new(),
             "buttons keep their presses"
         );
 
-        let search = cx.debug_bounds("titlebar-search").expect("search box");
-        let bar = cx.debug_bounds("titlebar").expect("title bar");
-        let blank = point(search.origin.x - px(12.0), bar.center().y);
-        cx.simulate_click(blank, none);
-        assert_eq!(
-            GESTURES.take(),
-            Vec::<Gesture>::new(),
-            "a click doesn't move"
-        );
-        cx.simulate_mouse_down(blank, MouseButton::Left, none);
-        cx.simulate_mouse_move(point(blank.x - px(8.0), blank.y), MouseButton::Left, none);
-        cx.simulate_mouse_up(point(blank.x - px(8.0), blank.y), MouseButton::Left, none);
-        assert_eq!(GESTURES.take(), [Gesture::Move]);
-        cx.simulate_event(MouseDownEvent {
-            position: blank,
-            modifiers: none,
-            button: MouseButton::Left,
-            click_count: 2,
-            first_mouse: false,
-        });
-        assert_eq!(GESTURES.take(), [Gesture::Zoom]);
+        for area in ["sidebar-top", "window-strip"] {
+            if area == "window-strip" {
+                view.update(cx, |app, cx| {
+                    app.shell.sidebar = PanelMode::Hidden;
+                    cx.notify();
+                });
+                cx.run_until_parked();
+            }
+            let bar = cx.debug_bounds(area).expect(area);
+            let lights = cx.debug_bounds("tl-zoom").expect("zoom button");
+            let blank = point(lights.right() + px(24.0), bar.center().y);
+            cx.simulate_click(blank, none);
+            assert_eq!(
+                GESTURES.take(),
+                Vec::<Gesture>::new(),
+                "a click doesn't move"
+            );
+            cx.simulate_mouse_down(blank, MouseButton::Left, none);
+            cx.simulate_mouse_move(point(blank.x + px(8.0), blank.y), MouseButton::Left, none);
+            cx.simulate_mouse_up(point(blank.x + px(8.0), blank.y), MouseButton::Left, none);
+            assert_eq!(GESTURES.take(), [Gesture::Move], "{area}");
+            cx.simulate_event(MouseDownEvent {
+                position: blank,
+                modifiers: none,
+                button: MouseButton::Left,
+                click_count: 2,
+                first_mouse: false,
+            });
+            cx.simulate_event(MouseUpEvent {
+                position: blank,
+                modifiers: none,
+                button: MouseButton::Left,
+                click_count: 2,
+            });
+            assert_eq!(GESTURES.take(), [Gesture::Zoom], "{area}");
+        }
     }
 
     /// ⌘B cycles full, icons, hidden; ⌥⌘B cycles the side panel only where there is one.

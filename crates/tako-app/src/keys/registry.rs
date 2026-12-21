@@ -7,12 +7,12 @@ use serde_json::Value;
 
 use crate::shell::actions::{
     About, Approve, CloseWindow, ColumnNext, ColumnPrev, CycleSidePanel, CycleSidebar, CycleSort,
-    Deny, FilterList, GoActivity, GoAgents, GoDashboard, GoInbox, GoNeedsYou, GoProjects,
-    GoSessions, GoSettings, GoTasks, GoUsage, Hide, HideOthers, LaunchAgents, ListNext, ListPrev,
-    Minimize, NewTask, OpenApproval, OpenInEditor, OpenLeader, OpenPalette, OpenShell, OpenTask,
-    PickOption1, PickOption2, PriorityDown, PriorityUp, QueueDown, QueueUp, Quit, RequestChanges,
-    RevealWorktree, ShowAll, StartDaemon, SwitchProject, ToggleActiveOnly, ToggleBoardView,
-    WriteNote, Zoom,
+    Deny, FilterList, GoActivity, GoAgents, GoBack, GoDashboard, GoForward, GoInbox, GoNeedsYou,
+    GoProjects, GoSessions, GoSettings, GoTasks, GoUsage, Hide, HideOthers, LaunchAgents, ListNext,
+    ListPrev, Minimize, NewTask, OpenApproval, OpenInEditor, OpenLeader, OpenPalette, OpenShell,
+    OpenTask, PickOption1, PickOption2, PickTheme, PriorityDown, PriorityUp, QueueDown, QueueUp,
+    Quit, RequestChanges, RevealWorktree, ShowAll, StartDaemon, SwitchProject, ToggleActiveOnly,
+    ToggleBoardView, WriteNote, Zoom,
 };
 use crate::shell::actions::{
     GoWatch, PaneReadOnly, WatchAttach, WatchCopy, WatchFold, WatchFollow, WatchKinds,
@@ -178,6 +178,9 @@ pub(crate) const COMMANDS: &[Command] = &[
         Box::new(GoSettings)
     }),
     cmd("task.new", "New task", "Tasks", || Box::new(NewTask)),
+    cmd("nav.back", "Go back", "Go to", || Box::new(GoBack)),
+    cmd("nav.forward", "Go forward", "Go to", || Box::new(GoForward)),
+    cmd("theme.pick", "Pick a theme", "View", || Box::new(PickTheme)),
     cmd(
         "palette.open",
         "Open the command palette",

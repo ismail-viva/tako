@@ -1,10 +1,10 @@
 //! The window's own chrome, drawn the same on every OS: traffic lights where the OS has none
-//! (Linux and Windows), the drag area, and resize edges for client-drawn windows on Linux.
+//! (Linux and Windows) with their hover glyphs, the drag area, and resize edges for client-drawn windows on Linux.
 
 use gpui::{
-    AnyElement, CursorStyle, InteractiveElement, IntoElement, MouseButton, ParentElement as _,
-    ResizeEdge, StatefulInteractiveElement as _, Styled as _, Window, WindowControlArea, div, px,
-    rgb,
+    AnyElement, CursorStyle, FontWeight, InteractiveElement, IntoElement, MouseButton,
+    ParentElement as _, ResizeEdge, StatefulInteractiveElement as _, Styled as _, Window,
+    WindowControlArea, div, px, rgb,
 };
 
 /// Whether the OS draws the traffic lights itself (macOS).
@@ -91,44 +91,68 @@ trait WhenLinux: Sized {
 
 impl<T> WhenLinux for T {}
 
-/// The three window buttons as macOS draws them: close, minimise, zoom. `None` on macOS,
-/// which draws its own at the same spot.
+/// The three window buttons as macOS draws them: close, minimise, zoom. Hovering any of them
+/// shows what each does (×, −, +), as on macOS. `None` on macOS, which draws its own at the
+/// same spot.
 pub(crate) fn traffic_lights(id: &'static str) -> Option<AnyElement> {
     if NATIVE_LIGHTS {
         return None;
     }
-    let light = |name: &'static str, fill: u32, area: WindowControlArea| {
+    let light = |name: &'static str, fill: u32, glyph: &'static str, area: WindowControlArea| {
         no_drag(div().id(name))
+            .debug_selector(move || name.to_owned())
             .size(px(12.0))
+            .flex()
+            .items_center()
+            .justify_center()
             .rounded_full()
             .bg(rgb(fill))
             .border_1()
             .border_color(gpui::hsla(0.0, 0.0, 0.0, 0.12))
             .cursor(CursorStyle::PointingHand)
             .window_control_area(area)
+            .child(
+                // An id, so the glyph redraws when the pointer enters or leaves the group.
+                div()
+                    .id(gpui::ElementId::Name(gpui::SharedString::from(format!(
+                        "{name}-glyph"
+                    ))))
+                    .text_size(px(10.0))
+                    .line_height(px(10.0))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(gpui::hsla(0.0, 0.0, 0.0, 0.0))
+                    .group_hover(LIGHTS_GROUP, |s| {
+                        s.text_color(gpui::hsla(0.0, 0.0, 0.0, 0.55))
+                    })
+                    .child(glyph),
+            )
     };
     Some(
         div()
             .id(id)
+            .group(LIGHTS_GROUP)
             .flex()
             .flex_row()
             .items_center()
             .gap(px(8.0))
             .child(
-                light("tl-close", 0x00FF_5F57, WindowControlArea::Close)
+                light("tl-close", 0x00FF_5F57, "×", WindowControlArea::Close)
                     .on_click(|_, window, _| window.remove_window()),
             )
             .child(
-                light("tl-min", 0x00FE_BC2E, WindowControlArea::Min)
+                light("tl-min", 0x00FE_BC2E, "−", WindowControlArea::Min)
                     .on_click(|_, window, _| window.minimize_window()),
             )
             .child(
-                light("tl-zoom", 0x0028_C840, WindowControlArea::Max)
+                light("tl-zoom", 0x0028_C840, "+", WindowControlArea::Max)
                     .on_click(|_, window, _| window.zoom_window()),
             )
             .into_any_element(),
     )
 }
+
+/// The hover group of the window buttons.
+const LIGHTS_GROUP: &str = "traffic-lights";
 
 /// Thin handles on the window's edges that resize it, for a window that draws its own frame
 /// (Linux). Empty elsewhere.
