@@ -1,6 +1,6 @@
 //! The navigation shell: the frame every screen lives in. A sidebar with the destinations and
-//! the project switcher, no title bar (the sidebar's top holds the window buttons), an optional
-//! side panel, the native menu bar and the keys that move between them (⌘1 to ⌘8, ⌘, for Settings, ⌘B and ⌥⌘B).
+//! the project switcher, no title bar (the sidebar's top holds the window buttons; a hidden
+//! sidebar leaves the screen the whole window), an optional side panel, the native menu bar and the keys that move between them (⌘1 to ⌘8, ⌘, for Settings, ⌘B and ⌥⌘B).
 //!
 //! Each destination shows a placeholder until its screen is built (phase 7); the Dashboard is
 //! built (7.1).
@@ -11,7 +11,6 @@ pub(crate) mod nav;
 pub(crate) mod sidebar;
 pub(crate) mod state;
 pub(crate) mod status_bar;
-pub(crate) mod strip;
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -220,7 +219,6 @@ impl TakoApp {
             .min_w_0()
             .flex()
             .flex_col()
-            .children(self.window_strip())
             .children(banner)
             .child(
                 div()
@@ -622,8 +620,8 @@ mod tests {
 
     /// A press on a window button never asks the window to move or zoom, which makes a tiling
     /// compositor such as Hyprland re-tile and flicker. A press on the bare sidebar top moves the
-    /// window only once dragged; a double click zooms. With the sidebar hidden, the strip that
-    /// takes its place does the same.
+    /// window only once dragged; a double click zooms. A hidden sidebar
+    /// takes the window buttons with it.
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     #[gpui::test]
     fn window_buttons_never_move_or_zoom_the_window(cx: &mut TestAppContext) {
@@ -655,42 +653,42 @@ mod tests {
             "buttons keep their presses"
         );
 
-        for area in ["sidebar-top", "window-strip"] {
-            if area == "window-strip" {
-                view.update(cx, |app, cx| {
-                    app.shell.sidebar = PanelMode::Hidden;
-                    cx.notify();
-                });
-                cx.run_until_parked();
-            }
-            let bar = cx.debug_bounds(area).expect(area);
-            let lights = cx.debug_bounds("tl-zoom").expect("zoom button");
-            let blank = point(lights.right() + px(24.0), bar.center().y);
-            cx.simulate_click(blank, none);
-            assert_eq!(
-                GESTURES.take(),
-                Vec::<Gesture>::new(),
-                "a click doesn't move"
-            );
-            cx.simulate_mouse_down(blank, MouseButton::Left, none);
-            cx.simulate_mouse_move(point(blank.x + px(8.0), blank.y), MouseButton::Left, none);
-            cx.simulate_mouse_up(point(blank.x + px(8.0), blank.y), MouseButton::Left, none);
-            assert_eq!(GESTURES.take(), [Gesture::Move], "{area}");
-            cx.simulate_event(MouseDownEvent {
-                position: blank,
-                modifiers: none,
-                button: MouseButton::Left,
-                click_count: 2,
-                first_mouse: false,
-            });
-            cx.simulate_event(MouseUpEvent {
-                position: blank,
-                modifiers: none,
-                button: MouseButton::Left,
-                click_count: 2,
-            });
-            assert_eq!(GESTURES.take(), [Gesture::Zoom], "{area}");
-        }
+        let bar = cx.debug_bounds("sidebar-top").expect("sidebar top");
+        let lights = cx.debug_bounds("tl-zoom").expect("zoom button");
+        let blank = point(lights.right() + px(24.0), bar.center().y);
+        cx.simulate_click(blank, none);
+        assert_eq!(
+            GESTURES.take(),
+            Vec::<Gesture>::new(),
+            "a click doesn't move"
+        );
+        cx.simulate_mouse_down(blank, MouseButton::Left, none);
+        cx.simulate_mouse_move(point(blank.x + px(8.0), blank.y), MouseButton::Left, none);
+        cx.simulate_mouse_up(point(blank.x + px(8.0), blank.y), MouseButton::Left, none);
+        assert_eq!(GESTURES.take(), [Gesture::Move]);
+        cx.simulate_event(MouseDownEvent {
+            position: blank,
+            modifiers: none,
+            button: MouseButton::Left,
+            click_count: 2,
+            first_mouse: false,
+        });
+        cx.simulate_event(MouseUpEvent {
+            position: blank,
+            modifiers: none,
+            button: MouseButton::Left,
+            click_count: 2,
+        });
+        assert_eq!(GESTURES.take(), [Gesture::Zoom]);
+
+        // A hidden sidebar takes the window buttons with it: nothing is left at the top.
+        view.update(cx, |app, cx| {
+            app.shell.sidebar = PanelMode::Hidden;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("sidebar-top").is_none());
+        assert!(cx.debug_bounds("tl-zoom").is_none(), "no window buttons");
     }
 
     /// ⌘B cycles full, icons, hidden; ⌥⌘B cycles the side panel only where there is one.
