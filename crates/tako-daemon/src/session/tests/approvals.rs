@@ -1,9 +1,10 @@
 //! Step 4.5: approvals end to end, with fake agents running the real `tako` CLI. Allowing a
 //! permission types the answer into the waiting session and it carries on (denying it too);
 //! a planner's clarification answer reaches it as a message, with your feedback saved as a
-//! task note; a blocker's answer reaches the developer, who records checks and submits the
-//! review summary (its session completes), on which you request changes; a submitted plan is
-//! approved. Each decision goes through the approval table: a decided approval takes no more.
+//! task note; a blocker's answer reaches the developer, who records checks. Plans and review
+//! summaries are no longer asked for (a workflow's Human Approval stage covers them,
+//! `scheduler::a_human_approval_stage_waits_for_your_decision`). Each decision goes through
+//! the approval table: a decided approval takes no more.
 
 use serde_json::{Value, json};
 use tako_core::status::{ApprovalStatus, ApprovalType};
@@ -58,7 +59,7 @@ argv = ["TAKO", "approval", "clarify", "Which format, again?"]
 expect_code = 1
 [[step]]
 action = "run"
-argv = ["TAKO", "approval", "plan", "Two items", "--options", "x"]
+argv = ["TAKO", "approval", "plan", "Two items"]
 expect_code = 1
 [[step]]
 action = "print"
@@ -76,13 +77,6 @@ action = "print"
 text = "GOT ANSWER"
 [[step]]
 action = "idle"
-[[step]]
-action = "wait_input"
-expect = "submit"
-[[step]]
-action = "run"
-argv = ["TAKO", "approval", "plan", "Two items", "--body-file", "PLAN"]
-expect_code = 0
 [[step]]
 action = "wait_input"
 "#;
@@ -120,13 +114,6 @@ text = "UNBLOCKED"
 action = "idle"
 [[step]]
 action = "wait_input"
-expect = "submit"
-[[step]]
-action = "run"
-argv = ["TAKO", "approval", "work", "Ready to merge", "--body-file", "PLAN"]
-expect_code = 0
-[[step]]
-action = "wait_input"
 "#;
 
 fn decide(
@@ -162,14 +149,6 @@ async fn wait_pending(s: &Served, ty: ApprovalType) -> String {
             return row["id"].as_str().unwrap().to_owned();
         }
         assert!(Instant::now() < deadline, "no pending {ty} approval");
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-}
-
-async fn wait_completed(s: &Served, id: SessionId) {
-    let deadline = Instant::now() + scaled(WAIT) * 3;
-    while s.registry.status(id).unwrap() != SessionStatus::Completed {
-        assert!(Instant::now() < deadline, "the session never completed");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
@@ -230,13 +209,10 @@ async fn allowing_a_permission_lets_the_agent_continue() {
 #[tokio::test]
 async fn a_clarification_answer_reaches_the_planner() {
     let s = served();
-    let plan = s.live.dir.path().join("plan.md");
-    write_file(&plan, "1. Export endpoint\n2. Export button\n").unwrap();
-    let script = PLANNER.replace("PLAN", &plan.display().to_string().replace('\\', "\\\\"));
     let mut new = new_session(&s.live.f);
     new.handle = "nova@SHOP".into();
     (new.cols, new.rows) = (120, 40);
-    let id = s.registry.start(new, s.launch(&script, true)).unwrap();
+    let id = s.registry.start(new, s.launch(PLANNER, true)).unwrap();
     s.screen_has(id, &["ASKED"]).await;
     let asked = wait_pending(&s, ApprovalType::Clarification).await;
     let rows = pending(&s, ApprovalType::Clarification);
@@ -252,18 +228,11 @@ async fn a_clarification_answer_reaches_the_planner() {
     )
     .await;
     assert_eq!(feedback_notes(&s), ["keep it small"]);
-    s.registry.input(id, "submit\r", false).unwrap();
-
-    // The plan completes the planner's session; you approve it.
-    wait_completed(&s, id).await;
-    let plan_id = wait_pending(&s, ApprovalType::Plan).await;
-    let row = decide(&s, &plan_id, "approve", None, None).unwrap();
-    assert_eq!(row["status"], "approved");
-    assert!(row["body"].as_str().unwrap().contains("Export button"));
+    assert_eq!(status_of(&s, &asked), ApprovalStatus::Answered);
 }
 
 #[tokio::test]
-async fn a_blocker_answer_checks_and_a_review_summary() {
+async fn a_blocker_answer_and_checks() {
     let s = served();
     let dir = s.live.dir.path();
     let (criteria, plan) = (dir.join("criteria.json"), dir.join("review.md"));
@@ -285,23 +254,7 @@ async fn a_blocker_answer_checks_and_a_review_summary() {
     decide(&s, &blocker, "answer", Some("It is in the vault now"), None).unwrap();
     s.screen_has(id, &["was answered: It is in the vault now", "UNBLOCKED"])
         .await;
-    s.registry.input(id, "submit\r", false).unwrap();
-
-    wait_completed(&s, id).await;
-    let work = wait_pending(&s, ApprovalType::Work).await;
-    // Requesting changes needs your feedback.
-    assert!(decide(&s, &work, "request_changes", None, None).is_err());
-    let row = decide(
-        &s,
-        &work,
-        "request_changes",
-        None,
-        Some("Handle empty reports"),
-    )
-    .unwrap();
-    assert_eq!(row["status"], "changes_requested");
-    assert_eq!(row["task"], "SHOP-1");
-    assert_eq!(feedback_notes(&s), ["Handle empty reports"]);
+    assert_eq!(status_of(&s, &blocker), ApprovalStatus::Answered);
 
     let conn = command::lock(&s.live.db);
     let check: (String, String, u32, String) = conn
@@ -323,5 +276,5 @@ async fn a_blocker_answer_checks_and_a_review_summary() {
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(decided, 2);
+    assert_eq!(decided, 1);
 }

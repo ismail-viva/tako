@@ -167,6 +167,8 @@ pub(crate) struct Panel {
     pub(crate) can_resume: bool,
     /// Skip: optional and not passed.
     pub(crate) can_skip: bool,
+    /// Approve or reject: a manual stage (Human Approval) waiting for you.
+    pub(crate) can_decide: bool,
     /// An attempt is going (retry and reassign lose its work).
     pub(crate) going: bool,
 }
@@ -402,6 +404,7 @@ fn stage_panel(now: i64, t: &DetailTrack, key: &str, running: bool) -> Panel {
             && !going
             && matches!(t.status.as_str(), "blocked" | "waiting" | "failed"),
         can_skip: running && optional && !matches!(status.as_str(), "passed" | "skipped"),
+        can_decide: running && stage.is_some_and(|s| s.manual) && status == "waiting",
         going,
     }
 }
@@ -709,6 +712,8 @@ impl TakoApp {
             ("r", true) => self.set_picker(Some(0), cx),
             ("x", false) => self.stage_action("skip", cx),
             ("u", false) => self.stage_action("resume", cx),
+            ("a", false) => self.stage_decide(true, cx),
+            ("x", true) => self.stage_decide(false, cx),
             _ => return false,
         }
         true
@@ -804,6 +809,7 @@ impl TakoApp {
             track: p.track.clone(),
             stage: p.key.clone(),
             agent: None,
+            note: None,
         };
         if p.going && action != "resume" {
             let name = p.title.split(" · ").next().unwrap_or(&p.key).to_owned();
@@ -831,6 +837,43 @@ impl TakoApp {
         self.stage_send(params, cx);
     }
 
+    /// Approves (`a`) or rejects (`⇧X`, asked first) the focused stage when it waits for you.
+    pub(crate) fn stage_decide(&mut self, approve: bool, cx: &mut Context<Self>) {
+        let Some(p) = self.detail_runs().and_then(|r| r.panel) else {
+            return;
+        };
+        if !p.can_decide {
+            self.toast(format!("{} isn't waiting for you", p.key), cx);
+            return;
+        }
+        let params = StageActionParams {
+            action: if approve { "approve" } else { "reject" }.to_owned(),
+            track: p.track.clone(),
+            stage: p.key.clone(),
+            agent: None,
+            note: None,
+        };
+        if approve {
+            self.stage_send(params, cx);
+            return;
+        }
+        let name = p.title.split(" · ").next().unwrap_or(&p.key).to_owned();
+        self.ask(
+            Confirm {
+                title: format!("Reject {name}?").into(),
+                body: format!(
+                    "{name} in {} fails: the workflow retries it, follows its fail path or blocks the task.",
+                    p.workspace
+                )
+                .into(),
+                label: "Reject".into(),
+                danger: true,
+                action: ConfirmAction::Stage(params),
+            },
+            cx,
+        );
+    }
+
     fn stage_reassign(&mut self, code: &str, name: &str, cx: &mut Context<Self>) {
         let Some(p) = self.detail_runs().and_then(|r| r.panel) else {
             return;
@@ -844,6 +887,7 @@ impl TakoApp {
             track: p.track.clone(),
             stage: p.key.clone(),
             agent: Some(code.to_owned()),
+            note: None,
         };
         let stage = p.title.split(" · ").next().unwrap_or(&p.key).to_owned();
         let body = if p.going {
@@ -1135,6 +1179,21 @@ impl TakoApp {
                         .kind(ButtonKind::Secondary)
                         .shortcut(hint("x"))
                         .on_click(cx.listener(|app, _, _, cx| app.stage_action("skip", cx))),
+                )
+            })
+            .when(p.can_decide, |d| {
+                d.child(
+                    Button::new(t, "stage-approve", "Approve")
+                        .kind(ButtonKind::Primary)
+                        .icon(path::CHECK)
+                        .shortcut(hint("a"))
+                        .on_click(cx.listener(|app, _, _, cx| app.stage_decide(true, cx))),
+                )
+                .child(
+                    Button::new(t, "stage-reject", "Reject")
+                        .kind(ButtonKind::Secondary)
+                        .shortcut(hint("⇧X"))
+                        .on_click(cx.listener(|app, _, _, cx| app.stage_decide(false, cx))),
                 )
             })
             .when(p.can_resume, |d| {

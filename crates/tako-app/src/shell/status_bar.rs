@@ -48,6 +48,7 @@ pub(crate) fn hints(app: &TakoApp) -> &'static [(&'static str, &'static str)] {
                 ("⇧R", "reassign"),
                 ("x", "skip"),
                 ("u", "resume"),
+                ("a", "approve"),
                 ("1–3", "tabs"),
             ];
         }

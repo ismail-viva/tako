@@ -14,7 +14,9 @@
 //! stage set to skip goes on, and otherwise the track and its task block (the task remembers the
 //! lifecycle state it left). A loop edge whose `max_attempts` is used up counts as missing.
 //! [`expire`] times out attempts past their deadline, [`reassign`] and [`skip`] are the Runs
-//! tab's actions. The scheduler that calls [`start`] and [`expire`] is step 10.5.
+//! tab's actions. The scheduler that calls [`start`] and [`expire`] is step 10.5. A manual stage
+//! (Human Approval, or any stage set to manual) gets no agent: [`open_manual`] opens a waiting
+//! attempt and [`settle`] ends it when you decide (see [`super::gates`]).
 
 use anyhow::{Result, anyhow};
 use rusqlite::{Connection, OptionalExtension as _, params};
@@ -472,6 +474,97 @@ pub(crate) fn finish(
         Ending::Failed
     };
     close(c, stage, ending, f, at)
+}
+
+/// Opens the waiting attempt of the manual stage `stage` on `track` (the next attempt, with
+/// its inputs) and puts the track in `waiting` on it. Answers the attempt and the input
+/// summaries, one line each. [`super::gates`] asks you through an approval.
+///
+/// # Errors
+///
+/// A database error.
+pub(crate) fn open_manual(
+    c: &Connection,
+    track: WorkspaceExecutionId,
+    graph: &WorkflowGraph,
+    stage: &Stage,
+    at: UnixMs,
+) -> Result<(Record<StageExecution>, Vec<String>)> {
+    let history = latest(c, track)?;
+    let attempt = history
+        .iter()
+        .filter(|s| s.data.stage_key == stage.key)
+        .map(|s| s.data.attempt)
+        .max()
+        .unwrap_or(0)
+        + 1;
+    let given = inputs(stage, &history)?;
+    let lines = given
+        .iter()
+        .filter_map(|(key, value)| {
+            let summary = value.get("summary").and_then(Value::as_str).unwrap_or("");
+            (!summary.is_empty()).then(|| format!("From {key}: {summary}"))
+        })
+        .collect();
+    let data = StageExecution {
+        workspace_execution_id: track,
+        stage_key: stage.key.clone(),
+        attempt,
+        agent_id: None,
+        session_id: None,
+        status: StageStatus::Waiting,
+        result: None,
+        inputs_json: Value::Object(given).to_string(),
+        outputs_json: "{}".to_owned(),
+        artifacts_json: "[]".to_owned(),
+        error: None,
+        started_at: Some(at),
+        finished_at: None,
+        deadline_at: None,
+    };
+    let row = repo::insert(c, StageExecutionId::from_parts(at, random_u128()), &data)?;
+    let node = graph
+        .group_of(&stage.key)
+        .map_or_else(|| stage.key.clone(), |g| g.key.clone());
+    c.execute(
+        "UPDATE workspace_execution SET status = 'waiting', current_stage_key = ?2,
+           started_at = ifnull(started_at, ?3) WHERE id = ?1",
+        params![track.to_string(), node, at.as_millis()],
+    )?;
+    Ok((row, lines))
+}
+
+/// Ends a manual stage's waiting attempt as you decided: passed (approved) or failed (changes
+/// requested or rejected, which then retries, follows the fail path or blocks like any failure),
+/// with your note as its summary or reason.
+///
+/// # Errors
+///
+/// When the attempt isn't waiting, or a write fails.
+pub(crate) fn settle(
+    c: &Connection,
+    stage: Record<StageExecution>,
+    passed: bool,
+    text: &str,
+    at: UnixMs,
+) -> Result<(Value, Vec<Change>)> {
+    if stage.data.status != StageStatus::Waiting {
+        return Err(bad(format!(
+            "{} isn't waiting for you (it is {})",
+            stage.data.stage_key, stage.data.status
+        )));
+    }
+    let ending = if passed {
+        Ending::Passed
+    } else {
+        Ending::Failed
+    };
+    let f = Finish {
+        passed,
+        text: text.to_owned(),
+        ..Finish::default()
+    };
+    close(c, stage, ending, &f, at)
 }
 
 /// Fails every running attempt whose deadline has passed, as timed out, and moves their tracks

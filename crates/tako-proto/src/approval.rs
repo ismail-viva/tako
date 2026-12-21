@@ -66,11 +66,11 @@ pub struct CheckRef {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RequestParams {
-    /// clarify, plan, work or blocker.
+    /// clarify or blocker.
     pub kind: String,
-    /// The question, summary or reason.
+    /// The question or reason.
     pub title: String,
-    /// Markdown: the plan or the review summary.
+    /// Markdown: more detail.
     #[serde(default)]
     pub body: Option<String>,
     /// Choices for a clarification.
@@ -85,8 +85,6 @@ pub struct ApprovalRef {
     pub approval: String,
     /// Its type.
     pub approval_type: String,
-    /// Whether the caller's session completed with it (plan, work).
-    pub completed: bool,
 }
 
 /// Params of [`List`].

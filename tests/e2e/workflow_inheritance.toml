@@ -3,7 +3,7 @@
 # source, the workspace, the project, then the task type's global default. Three feature tasks
 # on workspaces a and b, approved from the Inbox, show each level as the mappings are added.
 # Run it with `cargo xtask e2e workflow_inheritance`.
-description = "Workflow inheritance: global, then project and workspace, then source, per task workspace"
+description = "Workflow inheritance: global, then project and workspace, then source, per task workspace; a Human Approval stage approved from the CLI"
 kind = "daemon"
 time_limit_secs = 120
 
@@ -20,8 +20,8 @@ files = { "README.md" = "b\n" }
 version = 1
 
 [settings]
-# Three tasks hold a run at once here (nobody is assigned, so none finishes).
-"automation.max_parallel_tasks" = 3
+# Four tasks hold a run at once here (nobody is assigned, so the first three never finish).
+"automation.max_parallel_tasks" = 4
 """
 
 [[step]]
@@ -136,3 +136,60 @@ wait = """SELECT w.short_code, x.resolved_from, d.name FROM workspace_execution 
           JOIN workflow_definition d ON d.id = v.definition_id
           WHERE t.key = 'SHOP-1' ORDER BY w.short_code"""
 equals = "a global Standard Development\nb global Standard Development"
+
+# A Human Approval stage needs no agent: it waits for you, and `tako stage approve` (as Needs you
+# and the Runs tab do) passes it. Chores get a one-stage sign-off workflow from the source.
+
+[[step]]
+rpc = "workflow.duplicate"
+params = { id = "SELECT id FROM workflow_definition WHERE name = 'Quick Task'", name = "Sign-off", scope = "global" }
+
+[[step]]
+rpc = "workflow.save"
+params = { id = "SELECT id FROM workflow_definition WHERE name = 'Sign-off'", graph = { format = 1, stages = [{ key = "approval", name = "Sign-off", type = "human_approval", mode = "manual", instructions = "Read the change log" }] } }
+
+[[step]]
+rpc = "workflow.publish"
+params = { id = "SELECT id FROM workflow_definition WHERE name = 'Sign-off'" }
+
+[[step]]
+rpc = "workflow_mapping.set"
+params = { level = "source", scope_id = "SELECT id FROM task_source WHERE kind = 'manual'", task_type_id = "SELECT id FROM task_type WHERE code = 'chore'", workflow_definition_id = "SELECT id FROM workflow_definition WHERE name = 'Sign-off'" }
+
+[[step]]
+tako = ["task", "new", "--project", "SHOP", "--workspace", "a", "Tidy the docs"]
+
+[[step]]
+wait = "SELECT lifecycle_state FROM task WHERE key = 'SHOP-4'"
+equals = "inbox"
+
+[[step]]
+rpc = "task.configure"
+params = { id = "SHOP-4", field = "type", value = "chore" }
+
+[[step]]
+rpc = "task.move"
+params = { id = "SHOP-4", action = "approve" }
+
+[[step]]
+wait = """SELECT a.type, a.status, a.title, s.status, t.lifecycle_state FROM approval a
+          JOIN stage_execution s ON s.id = a.stage_execution_id JOIN task t ON t.id = a.task_id
+          WHERE t.key = 'SHOP-4'"""
+equals = "work pending Approve Sign-off on a of SHOP-4 waiting in_progress"
+
+[[step]]
+tako = ["stage", "approve", "SHOP-4", "--note", "Looks good"]
+
+# The stage passed with your note, the track is done and delivery asks for the merge.
+
+[[step]]
+wait = """SELECT s.status, json_extract(s.outputs_json, '$.summary'), we.status FROM stage_execution s
+          JOIN workspace_execution we ON we.id = s.workspace_execution_id
+          JOIN task_workspace tw ON tw.id = we.task_workspace_id JOIN task t ON t.id = tw.task_id
+          WHERE t.key = 'SHOP-4'"""
+equals = "passed Looks good done"
+
+[[step]]
+wait = """SELECT a.type, a.status FROM approval a JOIN task t ON t.id = a.task_id
+          WHERE t.key = 'SHOP-4' ORDER BY a.rowid"""
+equals = "work approved\nmerge pending"

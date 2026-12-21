@@ -2,7 +2,7 @@
 source: crates/tako-cli/tests/cli.rs
 expression: "String::from_utf8(out.stdout).unwrap()"
 ---
-Ask a question (the planner, at intake); the answer arrives as a message
+Ask a question; the answer arrives as a message
 
 Usage: tako approval clarify [OPTIONS] <QUESTION>
 

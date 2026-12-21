@@ -40,7 +40,13 @@ pub(crate) fn buttons(kind: &str) -> Buttons {
             reject: Some("Reject"),
             note_hint: "Feedback for the planner (needed to ask for changes)",
         },
-        "work" | "merge" => Buttons {
+        "work" => Buttons {
+            primary: "Approve",
+            secondary: Some("Ask for changes"),
+            reject: Some("Reject"),
+            note_hint: "Your note on the stage (needed to ask for changes)",
+        },
+        "merge" => Buttons {
             primary: "Approve",
             secondary: Some("Ask for changes"),
             reject: Some("Reject"),
@@ -269,7 +275,7 @@ pub(crate) mod tests {
         assert_eq!(option(&clar, 3), None);
         assert_eq!(buttons("clarification").reject, None);
         assert_eq!(buttons("work").secondary, Some("Ask for changes"));
-        assert_eq!(label("work"), "Review");
+        assert_eq!(label("work"), "Stage");
         let mut done = row("1", "plan", 1);
         done.status = "approved".into();
         assert_eq!(decided_text(&done), "SHOP-1 · Plan approved");

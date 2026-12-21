@@ -31,7 +31,8 @@ tako task new --project SHOP "Add CSV export to the reports page"
 #   --after SHOP-7                  wait for another task first
 ```
 
-Inbox decisions and approvals have no CLI yet; make them in the app.
+Inbox decisions and the merge approval have no CLI yet; make them in the app. A Human Approval
+stage can be decided with `tako stage approve|reject KEY`.
 
 ## Settings
 
@@ -60,6 +61,7 @@ as TOML, and `tako config import FILE` applies such a file (`--dry-run` shows th
 | `tako workspace add --project P --name N --short-code C PATH` | Add a repo to a project |
 | `tako agent list` | List agents (and create, update or retire them) |
 | `tako task new --project P "goal"` | Create a task |
+| `tako stage approve\|reject KEY [--workspace W] [--note TEXT]` | Decide a Human Approval stage that waits for you |
 | `tako config get`, `set`, `export`, `import` | Settings and the config file |
 | `tako log KEY` | What a task's agents said and did |
 | `tako daemon status`, `restart`, `logs` | The takod daemon |

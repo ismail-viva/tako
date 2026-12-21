@@ -21,7 +21,7 @@ Commands:
   ack        Agent mode: mark messages read
   reply      Agent mode: answer a message (it goes to its sender and is marked read)
   task       You: make a new task from a goal
-  stage      Agent mode: finish or fail the workflow stage your session is running
+  stage      Agent mode: finish or fail the workflow stage your session is running; you: approve or reject a stage that waits for you
   intake     Agent mode: submit the structured intake proposal for your task
   note       Agent mode: add a note, decision or feedback to your task
   status     Agent mode: a one-line progress note shown in the app

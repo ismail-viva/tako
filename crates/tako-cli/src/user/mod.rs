@@ -71,6 +71,22 @@ pub(crate) fn task_new(a: &crate::agent::plan::NewArgs, json: bool) -> Result<()
     })
 }
 
+/// `tako stage approve|reject KEY`: decides a stage that waits for you.
+pub(crate) fn stage_decide(
+    approve: bool,
+    a: &crate::agent::stage::DecideArgs,
+    json: bool,
+) -> Result<()> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_io()
+        .enable_time()
+        .build()?;
+    runtime.block_on(async {
+        let mut c = connect().await?;
+        crate::agent::stage::decide(&mut c, approve, a, json).await
+    })
+}
+
 fn paths() -> Result<Paths> {
     Paths::detect().context("finding Tako's directories")
 }

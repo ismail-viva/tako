@@ -60,7 +60,8 @@ enum Command {
     /// You: make a new task from a goal.
     #[command(subcommand)]
     Task(agent::plan::TaskCmd),
-    /// Agent mode: finish or fail the workflow stage your session is running.
+    /// Agent mode: finish or fail the workflow stage your session is running; you: approve or
+    /// reject a stage that waits for you.
     #[command(subcommand)]
     Stage(agent::stage::StageCmd),
     /// Agent mode: submit the structured intake proposal for your task.
@@ -104,6 +105,16 @@ fn main() -> ExitCode {
         Command::Ack(c) => agent::run(agent::AgentCommand::Ack(c), cli.json),
         Command::Reply(c) => agent::run(agent::AgentCommand::Reply(c), cli.json),
         Command::Task(agent::plan::TaskCmd::New(a)) => user::task_new(&a, cli.json),
+        Command::Stage(
+            agent::stage::StageCmd::Approve(ref a) | agent::stage::StageCmd::Reject(ref a),
+        ) => user::stage_decide(
+            matches!(
+                cli.command,
+                Command::Stage(agent::stage::StageCmd::Approve(_))
+            ),
+            a,
+            cli.json,
+        ),
         Command::Stage(c) => agent::run(agent::AgentCommand::Stage(c), cli.json),
         Command::Intake(c) => agent::run(agent::AgentCommand::Intake(c), cli.json),
         Command::Note(c) => agent::run(agent::AgentCommand::Note(c), cli.json),

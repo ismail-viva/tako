@@ -1,6 +1,7 @@
 //! Step 10.5: the scheduler. Two workflow tasks with two workspaces each run in parallel within
 //! the global, agent, track, workspace lock and dependency limits; a second pass starts nothing
-//! twice; legacy tasks stay with the old queue.
+//! twice; a project runs at most `automation.max_parallel_tasks` tasks; a Human Approval stage
+//! waits for your decision.
 
 use rusqlite::{Connection, params};
 use tako_core::ids::{
@@ -8,7 +9,7 @@ use tako_core::ids::{
     WorkspaceId,
 };
 use tako_core::status::{LifecycleState, StageStatus};
-use tako_core::workflow::{ParallelGroup, Stage, StageType, WorkflowGraph};
+use tako_core::workflow::{ExecutionMode, ParallelGroup, Stage, StageType, WorkflowGraph};
 use tako_db::repo::{self, execution::StageExecution, task::Task, task_flow};
 
 use super::fx;
@@ -519,4 +520,181 @@ fn a_parallel_group_moves_on_only_when_every_member_passed() {
     );
     pass_running(&mut conn);
     assert_eq!(pass(&mut conn)[0].stage, "test");
+}
+
+/// Build, then a Human Approval stage, then Test.
+fn build_approve_test() -> WorkflowGraph {
+    let mut build = Stage::new("build", "Build", StageType::Build);
+    build.role = Some("developer".into());
+    let mut gate = Stage::new("approval", "Human Approval", StageType::HumanApproval);
+    gate.mode = ExecutionMode::Manual;
+    gate.instructions = "Check the screenshots".into();
+    let mut test = Stage::new("test", "Test", StageType::Test);
+    test.role = Some("tester".into());
+    WorkflowGraph::sequential(vec![build, gate, test])
+}
+
+fn gates(conn: &mut Connection) -> usize {
+    let tx = conn.transaction().unwrap();
+    let (n, _) = scheduler::open_gates(&tx, now()).unwrap();
+    tx.commit().unwrap();
+    n
+}
+
+/// (status, title) of the work approvals on `tw`'s gate attempts, oldest first.
+fn gate_approvals(conn: &Connection, tw: TaskWorkspaceId) -> Vec<(String, String)> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT a.status, a.title FROM approval a
+             JOIN stage_execution s ON s.id = a.stage_execution_id
+             JOIN workspace_execution we ON we.id = s.workspace_execution_id
+             WHERE we.task_workspace_id = ?1 AND a.type = 'work' ORDER BY a.rowid",
+        )
+        .unwrap();
+    stmt.query_map([tw.to_string()], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+}
+
+fn track_of(conn: &Connection, tw: TaskWorkspaceId) -> (String, String, String) {
+    conn.query_row(
+        "SELECT we.id, we.status, we.current_stage_key FROM workspace_execution we
+         WHERE we.task_workspace_id = ?1",
+        [tw.to_string()],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )
+    .unwrap()
+}
+
+fn decide_stage(conn: &mut Connection, tw: TaskWorkspaceId, action: &str) {
+    let (track, _, _) = track_of(conn, tw);
+    let tx = conn.transaction().unwrap();
+    let p = tako_proto::detail::StageActionParams {
+        action: action.into(),
+        track,
+        stage: String::new(),
+        agent: None,
+        note: Some(format!("{action} from the Runs tab")),
+    };
+    crate::commands::runs::action(&tx, &p).unwrap();
+    tx.commit().unwrap();
+}
+
+/// A Human Approval stage waits for you with one `work` approval per track; approving it (the
+/// Runs tab, the CLI, or Needs you) passes the stage and the track goes on, rejecting it fails
+/// the stage (here: the task blocks), and an approval nobody waits for is withdrawn.
+#[test]
+fn a_human_approval_stage_waits_for_your_decision() {
+    let t = setup_with(&build_approve_test());
+    let mut conn = t.f.db.lock().unwrap();
+    set(
+        &conn,
+        &format!(
+            "UPDATE agent SET max_concurrent_sessions = 4 WHERE id = '{}'",
+            t.nova
+        ),
+    );
+    assert_eq!(pass(&mut conn).len(), 4, "every Build starts");
+    assert_eq!(pass_running(&mut conn).len(), 4);
+    assert!(pass(&mut conn).is_empty(), "no agent runs a manual stage");
+    assert_eq!(gates(&mut conn), 4);
+    assert_eq!(gates(&mut conn), 0, "asked once");
+    let [[be1, fe1], [be2, fe2]] = t.tws;
+    assert_eq!(
+        gate_approvals(&conn, be1),
+        [(
+            "pending".to_owned(),
+            "Approve Human Approval on be of SHOP-1".to_owned()
+        )]
+    );
+    assert_eq!(track_of(&conn, be1).1, "waiting");
+    assert!(pass(&mut conn).is_empty(), "the gates hold the tracks");
+
+    // The Runs tab (and `tako stage approve`): the stage passes and Test starts.
+    decide_stage(&mut conn, be1, "approve");
+    assert_eq!(gate_approvals(&conn, be1)[0].0, "approved");
+    let (_, status, at) = track_of(&conn, be1);
+    assert_eq!((status.as_str(), at.as_str()), ("running", "test"));
+    let picks = pass(&mut conn);
+    assert_eq!(picks.len(), 1);
+    assert_eq!(
+        (picks[0].task_workspace, picks[0].stage.as_str()),
+        (be1, "test")
+    );
+
+    // Needs you: approval.decide writes the decision, then the gate settles in its transaction.
+    let id: String = conn
+        .query_row(
+            "SELECT a.id FROM approval a JOIN stage_execution s ON s.id = a.stage_execution_id
+             JOIN workspace_execution we ON we.id = s.workspace_execution_id
+             WHERE we.task_workspace_id = ?1",
+            [fe1.to_string()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    {
+        let tx = conn.transaction().unwrap();
+        tx.execute(
+            "UPDATE approval SET status = 'approved', decided_at = 1 WHERE id = ?1",
+            [&id],
+        )
+        .unwrap();
+        crate::orchestrator::gates::decided(
+            &tx,
+            id.parse().unwrap(),
+            tako_core::status::ApprovalStatus::Approved,
+            None,
+            now(),
+        )
+        .unwrap();
+        tx.commit().unwrap();
+    }
+    assert_eq!(track_of(&conn, fe1).2, "test");
+
+    // Rejecting fails the stage: no retries and no fail path, so the task blocks.
+    decide_stage(&mut conn, be2, "reject");
+    assert_eq!(gate_approvals(&conn, be2)[0].0, "rejected");
+    assert_eq!(track_of(&conn, be2).1, "blocked");
+    assert_eq!(lifecycle(&conn, t.tasks[1]), LifecycleState::Blocked);
+
+    // Retrying a waiting gate cancels its attempt: the old approval is withdrawn and a new one
+    // asks again.
+    let (track, _, _) = track_of(&conn, fe2);
+    {
+        let tx = conn.transaction().unwrap();
+        let p = tako_proto::detail::StageActionParams {
+            action: "retry".into(),
+            track,
+            stage: "approval".into(),
+            agent: None,
+            note: None,
+        };
+        crate::commands::runs::action(&tx, &p).unwrap();
+        tx.commit().unwrap();
+    }
+    set(
+        &conn,
+        &format!(
+            "UPDATE task SET lifecycle_state = 'in_progress' WHERE id = '{}'",
+            t.tasks[1]
+        ),
+    );
+    assert_eq!(gates(&mut conn), 1);
+    let asked: Vec<String> = gate_approvals(&conn, fe2)
+        .into_iter()
+        .map(|a| a.0)
+        .collect();
+    assert_eq!(asked, ["cancelled", "pending"]);
+    // A stage that isn't waiting can't be decided.
+    let (track, _, _) = track_of(&conn, be1);
+    let tx = conn.transaction().unwrap();
+    let p = tako_proto::detail::StageActionParams {
+        action: "approve".into(),
+        track,
+        stage: "test".into(),
+        agent: None,
+        note: None,
+    };
+    assert!(crate::commands::runs::action(&tx, &p).is_err());
 }

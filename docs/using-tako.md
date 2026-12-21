@@ -100,8 +100,9 @@ The Overview timeline also shows the task's lifecycle moves and who decided what
 
 ![Needs you](screenshots/needs-you.png)
 
-Needs you (Ctrl+2) is one list of everything waiting on you, oldest first: plans to approve,
-questions from agents, permission prompts, finished work to review, blockers and failures. The
+Needs you (Ctrl+2) is one list of everything waiting on you, oldest first: questions from
+agents, permission prompts, blockers, workflow stages that wait for you (Human Approval) and
+merges to approve. The
 sidebar badge and the Go menu show how many are waiting.
 
 Pick one with j and k and decide it right there:

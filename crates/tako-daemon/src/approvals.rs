@@ -1,6 +1,7 @@
 //! Approvals (step 4.5): anything that needs you becomes one approval row. Agents ask with
-//! `tako approval clarify|plan|work|blocker` (a plan or a review summary completes the asking
-//! session); permission prompts become approvals when the adapter sees them (3.3). You list
+//! `tako approval clarify|blocker`; permission prompts become approvals when the adapter sees
+//! them (3.3); a manual workflow stage asks through a `work` approval
+//! ([`crate::orchestrator::gates`]) and the delivery pipeline through a `merge` one. You list
 //! and decide them over RPC: approve, request changes, reject, answer or acknowledge, through
 //! tako-core's approval table. Your feedback is also saved as a feedback note on the task.
 //! Allowing or denying a permission types the CLI's answer into the waiting session, which
@@ -92,16 +93,14 @@ pub(crate) fn call(
     }
 }
 
-/// `tako approval clarify|plan|work|blocker`.
+/// `tako approval clarify|blocker`.
 fn request(c: &Connection, me: &Identity, p: &RequestParams) -> Result<(Value, Vec<Change>)> {
     let ty = match p.kind.as_str() {
         "clarify" => ApprovalType::Clarification,
-        "plan" => ApprovalType::Plan,
-        "work" => ApprovalType::Work,
         "blocker" => ApprovalType::Blocker,
         other => {
             return Err(bad(format!(
-                "no approval kind {other:?}; kinds are clarify, plan, work, blocker"
+                "no approval kind {other:?}; kinds are clarify and blocker"
             ))
             .into());
         }
@@ -118,9 +117,6 @@ fn request(c: &Connection, me: &Identity, p: &RequestParams) -> Result<(Value, V
         .collect();
     if !options.is_empty() && ty != ApprovalType::Clarification {
         return Err(bad("only a clarification has options").into());
-    }
-    if ty == ApprovalType::Work {
-        me.task()?;
     }
     let session_id: SessionId = id(&me.session_id)?;
     let s = repo::get::<AgentSession>(c, session_id)?
@@ -163,29 +159,16 @@ fn request(c: &Connection, me: &Identity, p: &RequestParams) -> Result<(Value, V
             session_id: Some(session_id),
         },
     )?;
-    let mut changes = vec![Change {
+    let changes = vec![Change {
         project_id: Some(s.project_id),
         entity_type: EntityType::Approval,
         entity_id: approval.to_string(),
         action: "approval.created",
         data: Some(json!({ "type": ty.to_string(), "session": me.session_id })),
     }];
-    // A plan or a review summary is the session's last word: it completes.
-    let completed = matches!(ty, ApprovalType::Plan | ApprovalType::Work);
-    if completed {
-        let step = Step::new(
-            SessionEvent::Submitted,
-            StatusChangeActor::Agent,
-            "approval submitted",
-        );
-        let (_, more) = session::transition(c, session_id, &step, now())?;
-        changes.extend(more);
-        crate::claims::release_all(c, session_id)?;
-    }
     let answer = ApprovalRef {
         approval: approval.to_string(),
         approval_type: ty.to_string(),
-        completed,
     };
     Ok((serde_json::to_value(answer)?, changes))
 }
@@ -329,6 +312,14 @@ fn decide(registry: &Registry, p: &DecideParams) -> Result<ApprovalRow> {
             action: "approval.decided",
             data: Some(json!({ "type": ty.to_string(), "status": to.to_string() })),
         }];
+        // A manual workflow stage's approval ends its waiting attempt.
+        changes.extend(crate::orchestrator::gates::decided(
+            c,
+            approval,
+            to,
+            note.as_deref(),
+            at,
+        )?);
         if let (Some(task), Some(note)) = (r.data.task_id, &note) {
             feedback(c, task, note)?;
             changes.push(Change {

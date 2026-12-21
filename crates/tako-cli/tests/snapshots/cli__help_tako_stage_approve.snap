@@ -1,0 +1,16 @@
+---
+source: crates/tako-cli/tests/cli.rs
+expression: "String::from_utf8(out.stdout).unwrap()"
+---
+You: approve a stage that waits for you (Human Approval, or a manual stage)
+
+Usage: tako stage approve [OPTIONS] <TASK>
+
+Arguments:
+  <TASK>  The task's key, like SHOP-42
+
+Options:
+      --json                   Print results as JSON
+      --workspace <WORKSPACE>  The workspace whose stage you decide; needed when more than one waits
+      --note <NOTE>            Your note: the stage's summary when you approve, the reason when you reject
+  -h, --help                   Print help

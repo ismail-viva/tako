@@ -43,10 +43,15 @@ stateDiagram-v2
 | Intake review | Inbox: approve, backlog, reject, duplicate | Manual for manual tasks; automated for a source set to auto approve | The source, in Settings › Sources |
 | Intake questions | Inbox or Backlog: edit the setup, then approve | Manual | Intake's confidence and questions |
 | Agent permission prompts | Needs you: allow or deny | Manual | The agent's Permissions tab |
-| Human Approval stage | Runs tab | Manual (see [limitations](#known-limitations)) | The workflow |
+| Human Approval stage (or any stage set to manual) | Needs you: approve, request changes, reject; the Runs tab: `a` approves, `Shift+X` rejects; `tako stage approve\|reject KEY` | Manual | The workflow |
 | Merge approval | Needs you: approve, request changes, reject | Manual by default; automated with **Merge without my approval** | Settings › Automation |
 | Verification | none | Automated, blocks on failure | The workspace's Verify field |
 | Health check, deploy, release tag | none | Automated when set, blocks on failure | Settings › Delivery, or the workspace card |
+
+A Human Approval stage asks you in Needs you as soon as its track reaches it; no agent runs it.
+Approving passes the stage with your note as its summary and the track goes on. Requesting
+changes or rejecting fails it: the workflow retries it, follows its fail path (for example back to
+Build) or blocks the task. An optional one (as in PR Review) can also be skipped with `x`.
 
 For a hands-off flow: a source set to auto approve, a workflow without Human Approval stages, and
 **Merge without my approval** on. For full supervision: manual tasks with that switch off.
@@ -102,9 +107,6 @@ Each workspace of a task picks its workflow on its own; the first match wins:
 
 Tako is pre-release. These are the gaps you are most likely to meet:
 
-- **A Human Approval stage can't be approved yet.** The track stops there. An optional one (as in
-  PR Review) can be skipped with `x` in the Runs tab; a required one can't be passed. Use the
-  merge approval as your required human gate for now.
 - **A workspace with no agents never starts its track,** and nothing says so. Check the agents in
   the Inbox setup sheet (`e`) before you approve.
 - Merges are always merge commits and task branches follow Tako's own naming; there is no

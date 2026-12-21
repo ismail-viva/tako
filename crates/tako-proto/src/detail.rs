@@ -542,7 +542,8 @@ pub struct DetailDecision {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StageActionParams {
-    /// `retry`, `skip`, `reassign` or `resume`.
+    /// `retry`, `skip`, `reassign`, `resume`, or for a stage waiting for you (Human Approval or
+    /// any manual stage) `approve` or `reject`.
     pub action: String,
     /// The track (workspace execution) id.
     pub track: String,
@@ -552,6 +553,9 @@ pub struct StageActionParams {
     /// The agent's code name, for reassign.
     #[serde(default)]
     pub agent: Option<String>,
+    /// Your note, for approve or reject: the stage's summary or the reason it failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 /// One session [`crate::session::SessionLaunch`] dealt with.

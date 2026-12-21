@@ -1,4 +1,4 @@
-//! `tako check pass|fail` and `tako approval clarify|plan|work|blocker`: check results and
+//! `tako check pass|fail` and `tako approval clarify|blocker`: check results and
 //! requests for your decision (step 4.5).
 
 use std::path::PathBuf;
@@ -34,10 +34,10 @@ pub(crate) struct CheckArgs {
     pub(crate) summary: Vec<String>,
 }
 
-/// `tako approval clarify|plan|work|blocker`.
+/// `tako approval clarify|blocker`.
 #[derive(Debug, Subcommand)]
 pub(crate) enum ApprovalCmd {
-    /// Ask a question (the planner, at intake); the answer arrives as a message.
+    /// Ask a question; the answer arrives as a message.
     Clarify {
         /// The question.
         question: String,
@@ -45,25 +45,11 @@ pub(crate) enum ApprovalCmd {
         #[arg(long, value_delimiter = ',')]
         options: Vec<String>,
     },
-    /// Submit a plan for approval; your session completes.
-    Plan(BodyArgs),
-    /// Submit the review summary (the lead); your session completes.
-    Work(BodyArgs),
     /// Report a blocker; the answer arrives as a message.
     Blocker {
         /// Why you are stuck.
         reason: String,
     },
-}
-
-/// A summary and a body file.
-#[derive(Debug, Args)]
-pub(crate) struct BodyArgs {
-    /// One line.
-    pub(crate) summary: String,
-    /// Markdown: the plan or the review.
-    #[arg(long, value_name = "FILE")]
-    pub(crate) body_file: Option<PathBuf>,
 }
 
 fn read(file: Option<&PathBuf>) -> Result<Option<String>> {
@@ -108,16 +94,6 @@ pub(crate) async fn approval(client: &mut Client, cmd: &ApprovalCmd, json: bool)
             body: None,
             options: options.clone(),
         },
-        ApprovalCmd::Plan(b) | ApprovalCmd::Work(b) => RequestParams {
-            kind: if matches!(cmd, ApprovalCmd::Plan(_)) {
-                "plan".into()
-            } else {
-                "work".into()
-            },
-            title: b.summary.clone(),
-            body: read(b.body_file.as_ref())?,
-            options: Vec::new(),
-        },
         ApprovalCmd::Blocker { reason } => RequestParams {
             kind: "blocker".into(),
             title: reason.clone(),
@@ -128,11 +104,6 @@ pub(crate) async fn approval(client: &mut Client, cmd: &ApprovalCmd, json: bool)
     let asked = client.call::<Request>(&params).await?;
     if json {
         println!("{}", serde_json::to_string_pretty(&asked)?);
-    } else if asked.completed {
-        println!(
-            "{} approval asked; your session is completed",
-            asked.approval_type
-        );
     } else {
         println!(
             "{} approval asked; the answer comes as a message",

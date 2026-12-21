@@ -528,6 +528,7 @@ fn act(conn: &mut Connection, r: &Run, action: &str, stage: &str, agent: Option<
         track: r.track.to_string(),
         stage: stage.into(),
         agent: agent.map(str::to_owned),
+        note: None,
     };
     let (answer, _) = crate::commands::runs::action(&tx, &p).unwrap();
     tx.commit().unwrap();
@@ -612,6 +613,7 @@ fn a_looping_run_shows_attempts_handoffs_and_takes_actions() {
         track: r.track.to_string(),
         stage: "build".into(),
         agent: None,
+        note: None,
     };
     assert!(crate::commands::runs::action(&tx, &p).is_err());
 }

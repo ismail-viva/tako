@@ -97,7 +97,7 @@ pub(crate) struct NeedRow {
     pub(crate) approval_type: String,
     /// The approval's status colour key (for the pill colour).
     pub(crate) kind: String,
-    /// The pill's words: `Review`, `Plan`, `Question`.
+    /// The pill's words: `Stage`, `Merge`, `Question`.
     pub(crate) kind_label: &'static str,
     /// The task's key, or empty.
     pub(crate) task: String,
@@ -207,7 +207,7 @@ pub(crate) fn age(now: i64, at: i64) -> String {
 #[must_use]
 pub(crate) fn approval_label(kind: &str) -> &'static str {
     match kind {
-        "work" => "Review",
+        "work" => "Stage",
         "plan" => "Plan",
         "clarification" => "Question",
         "blocker" => "Blocker",

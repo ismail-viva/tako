@@ -1,8 +1,13 @@
 //! `tako stage done|fail`: finish the workflow stage your session is running (step 10.3).
+//! `tako stage approve|reject KEY` (you): decide a stage that waits for you, a Human Approval
+//! stage or any manual one, as Needs you and the Runs tab do.
 
-use anyhow::Result;
+use anyhow::{Result, anyhow, bail};
 use clap::{Args, Subcommand};
+use serde_json::Value;
 use tako_client::Client;
+use tako_proto::detail::{StageActionParams, TaskRef};
+use tako_proto::setup::{StageAction, TaskDetail};
 use tako_proto::work::{StageDone, StageFail, StageFinishParams, StageOutcome};
 
 use super::talk::body;
@@ -14,6 +19,23 @@ pub(crate) enum StageCmd {
     Done(StageArgs),
     /// Fail your running stage; the workflow retries it or moves to its failure path.
     Fail(StageArgs),
+    /// You: approve a stage that waits for you (Human Approval, or a manual stage).
+    Approve(DecideArgs),
+    /// You: reject it; the workflow retries it, follows its fail path or blocks the task.
+    Reject(DecideArgs),
+}
+
+/// `tako stage approve|reject KEY [--workspace be] [--note TEXT]`.
+#[derive(Debug, Args)]
+pub(crate) struct DecideArgs {
+    /// The task's key, like SHOP-42.
+    pub(crate) task: String,
+    /// The workspace whose stage you decide; needed when more than one waits.
+    #[arg(long)]
+    pub(crate) workspace: Option<String>,
+    /// Your note: the stage's summary when you approve, the reason when you reject.
+    #[arg(long)]
+    pub(crate) note: Option<String>,
 }
 
 /// `tako stage done|fail <text> [--result NAME] [--artifact PATH]...`.
@@ -44,6 +66,9 @@ pub(crate) async fn run(client: &mut Client, cmd: &StageCmd, json: bool) -> Resu
     let (args, done) = match cmd {
         StageCmd::Done(a) => (a, true),
         StageCmd::Fail(a) => (a, false),
+        StageCmd::Approve(_) | StageCmd::Reject(_) => {
+            bail!("`tako stage approve|reject` is yours, not an agent's")
+        }
     };
     let params = StageFinishParams {
         text: body(&args.text)?,
@@ -59,6 +84,86 @@ pub(crate) async fn run(client: &mut Client, cmd: &StageCmd, json: bool) -> Resu
         println!("{}", serde_json::to_string_pretty(&outcome)?);
     } else {
         println!("{}", outcome_text(&outcome));
+    }
+    Ok(())
+}
+
+/// `tako stage approve|reject`: finds the track of `a.task`'s running run whose stage waits for
+/// you (on `a.workspace` when given) and decides it.
+pub(crate) async fn decide(
+    client: &mut Client,
+    approve: bool,
+    a: &DecideArgs,
+    json: bool,
+) -> Result<()> {
+    let detail = client
+        .call::<TaskDetail>(&TaskRef {
+            task: a.task.clone(),
+        })
+        .await?;
+    let run = detail
+        .runs
+        .iter()
+        .find(|r| r.status == "running")
+        .ok_or_else(|| anyhow!("{} has no running workflow run", a.task))?;
+    let waiting: Vec<_> = run
+        .tracks
+        .iter()
+        .filter(|t| t.status == "waiting")
+        .filter(|t| a.workspace.as_deref().is_none_or(|w| t.workspace == w))
+        .filter(|t| {
+            t.attempts.iter().any(|x| {
+                x.status == "waiting" && Some(&x.stage_key) == t.current_stage_key.as_ref()
+            })
+        })
+        .collect();
+    let track = match waiting.as_slice() {
+        [one] => *one,
+        [] => bail!(
+            "no stage of {} waits for you{}",
+            a.task,
+            a.workspace
+                .as_deref()
+                .map(|w| format!(" in {w}"))
+                .unwrap_or_default()
+        ),
+        more => bail!(
+            "stages wait in {}: name one with --workspace",
+            more.iter()
+                .map(|t| t.workspace.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    };
+    let stage = track.current_stage_key.clone().unwrap_or_default();
+    let answer: Value = client
+        .call::<StageAction>(&StageActionParams {
+            action: if approve { "approve" } else { "reject" }.to_owned(),
+            track: track.id.clone(),
+            stage: stage.clone(),
+            agent: None,
+            note: a.note.clone(),
+        })
+        .await?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&answer)?);
+    } else {
+        let next = answer.get("next").and_then(Value::as_str).unwrap_or("");
+        let verb = if approve { "approved" } else { "rejected" };
+        match next {
+            "" => println!(
+                "{} {stage} in {} {verb}; the track is blocked",
+                a.task, track.workspace
+            ),
+            "end" => println!(
+                "{} {stage} in {} {verb}; the track is done",
+                a.task, track.workspace
+            ),
+            next => println!(
+                "{} {stage} in {} {verb}; next {next}",
+                a.task, track.workspace
+            ),
+        }
     }
     Ok(())
 }

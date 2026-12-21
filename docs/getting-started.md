@@ -197,7 +197,8 @@ outputs plus a handoff note when the work changes hands.
   with `a`, `x`, `1` or `2`, or write a reply with `n`.
 
 **Steer it** from the Runs tab: `r` retries a stage, `Shift+R` gives it to another agent, `x`
-skips an optional stage and `u` resumes a blocked track. Tako asks first when that would stop work
+skips an optional stage, `u` resumes a blocked track, and on a Human Approval stage `a` approves
+and `Shift+X` rejects (it also waits in Needs you). Tako asks first when that would stop work
 in progress.
 
 ![Sessions side by side](screenshots/sessions-split.png)
@@ -226,5 +227,4 @@ task's worktrees and branches, and moves SHOP-1 to **Done**.
 ![Approved and delivered](screenshots/needs-approved.png)
 
 If anything fails (a merge conflict, a failing test, the health check), SHOP-1 moves to
-**Blocked**, both main branches stay as they were, and a failure item in Needs you says what went
-wrong.
+**Blocked**, both main branches stay as they were, and the Delivery tab says what went wrong.

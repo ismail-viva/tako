@@ -139,11 +139,11 @@ fn help_for_every_command() {
         &["check", "fail"],
         &["approval"],
         &["approval", "clarify"],
-        &["approval", "plan"],
-        &["approval", "work"],
         &["approval", "blocker"],
         &["task"],
         &["task", "new"],
+        &["stage"],
+        &["stage", "approve"],
     ];
     for args in all {
         let mut full = args.to_vec();

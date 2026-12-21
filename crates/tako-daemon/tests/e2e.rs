@@ -27,7 +27,7 @@ use tako_proto::approval::{Decide, DecideParams};
 use tako_proto::methods::HelloParams;
 use tako_proto::setup::{
     ActivityFeed, AgentCreate, CreateParams, FeedParams, Fields, StageAction, TaskConfigure,
-    TaskMove, WorkflowMappingSet,
+    TaskMove, WorkflowDuplicate, WorkflowMappingSet, WorkflowPublish, WorkflowSave,
 };
 use tako_proto::usage::{ReportParams, UsageReport};
 use tako_testkit::{TempRepo, scaled, temp_dir, workspace_bin, write_file};
@@ -404,6 +404,9 @@ impl Run {
             "task.configure" => call::<TaskConfigure>(self, params),
             "workflow_mapping.set" => call::<WorkflowMappingSet>(self, params),
             "stage.action" => call::<StageAction>(self, params),
+            "workflow.duplicate" => call::<WorkflowDuplicate>(self, params),
+            "workflow.save" => call::<WorkflowSave>(self, params),
+            "workflow.publish" => call::<WorkflowPublish>(self, params),
             other => Err(format!("the runner has no rpc step for {other}")),
         }
     }

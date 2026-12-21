@@ -182,7 +182,8 @@ fn shape(track: &mut DetailTrack, graph: &WorkflowGraph) {
         .collect();
 }
 
-/// `stage.action`: retry, skip, reassign or resume a stage of a running track.
+/// `stage.action`: retry, skip, reassign or resume a stage of a running track, or approve or
+/// reject a stage that waits for you.
 ///
 /// # Errors
 ///
@@ -261,7 +262,16 @@ pub(crate) fn action(c: &Connection, p: &StageActionParams) -> Result<(Value, Ve
             let code = p.agent.as_deref().unwrap_or_default();
             reassign(c, &graph, track, &stage, code, open, at)?
         }
-        other => bail!("unknown stage action {other:?}: use retry, skip, reassign or resume"),
+        "approve" | "reject" => {
+            if is_group {
+                bail!("decide one stage of the group, not the group");
+            }
+            let note = p.note.as_deref().map(str::trim).filter(|n| !n.is_empty());
+            crate::orchestrator::gates::decide(c, track, &stage, p.action == "approve", note, at)?
+        }
+        other => bail!(
+            "unknown stage action {other:?}: use retry, skip, reassign, resume, approve or reject"
+        ),
     };
     changes.extend(unblock(c, &task, at)?);
     Ok((answer, changes))

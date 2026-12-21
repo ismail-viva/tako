@@ -12,7 +12,7 @@
 //!    agent's `max_concurrent_sessions` (a stage that reuses its scope's live session needs no
 //!    new one), one active stage per track, the workspace lock (only one task at a time in a
 //!    workspace's shared worktree), and the track's workspace dependency (the track it depends
-//!    on is done). A manual stage waits for a person, and a parent integration stage for every
+//!    on is done). A manual stage waits for you ([`open_gates`]), and a parent integration stage for every
 //!    track of its run ([`parent::at_barrier`]).
 //! 4. Each pick's session is opened (or resumed) outside the database lock, then [`claim`]
 //!    starts the stage through [`executor::start`], whose insert is the claim: a start that
@@ -46,7 +46,7 @@ use tako_db::repo::task_flow::{self, TaskTransition};
 use tako_git::worktree::{self, Layout, TaskRepo};
 use tracing::{info, warn};
 
-use super::{executor, parent};
+use super::{executor, gates, parent};
 use crate::command::{self, Actor, Change};
 use crate::lifecycle::{now, random_u128};
 use crate::session::actor::Registry;
@@ -376,6 +376,48 @@ fn live_sql() -> String {
         .join(", ")
 }
 
+/// Asks you for every manual stage a waiting track has reached (its workspace dependency
+/// done): a waiting attempt and an approval ([`gates::open`]); the first one moves its task
+/// Ready → In Progress. Then withdraws stage approvals nobody waits for any more. Answers how
+/// many stages it opened.
+///
+/// # Errors
+///
+/// A database error, or a bad snapshotted graph.
+pub(crate) fn open_gates(c: &Connection, at: UnixMs) -> Result<(usize, Vec<Change>)> {
+    let (mut opened, mut changes) = (0, Vec::new());
+    for w in waiting(c)? {
+        if let Some(dep) = &w.depends_on {
+            let done: bool = c.query_row(
+                "SELECT EXISTS (SELECT 1 FROM workspace_execution
+                                WHERE run_id = ?1 AND task_workspace_id = ?2 AND status = 'done')",
+                params![w.run, dep],
+                |r| r.get(0),
+            )?;
+            if !done {
+                continue;
+            }
+        }
+        let Some((graph, stage)) = next_stage(c, &w)? else {
+            continue;
+        };
+        if stage.mode != ExecutionMode::Manual {
+            continue;
+        }
+        let place = gates::At {
+            project: w.project,
+            task: w.task,
+            task_key: &w.task_key,
+            workspace: &w.short,
+        };
+        changes.extend(gates::open(c, w.track, &graph, &stage, &place, at)?);
+        changes.extend(started(c, w.project, w.task, &stage.key, at)?);
+        opened += 1;
+    }
+    changes.extend(gates::withdraw(c, at)?);
+    Ok((opened, changes))
+}
+
 /// The stages to start now, within every limit (see the module docs), in priority order.
 ///
 /// # Errors
@@ -546,7 +588,20 @@ pub(crate) fn claim(
          WHERE id = (SELECT run_id FROM workspace_execution WHERE id = ?1)",
         params![p.track.to_string(), at.as_millis()],
     )?;
-    if let Some(mut flow) = task_flow::flow(c, p.task)?
+    changes.extend(started(c, p.project, p.task, &p.stage, at)?);
+    Ok((true, changes))
+}
+
+/// The first stage of a task (an agent's or a manual one) moves it Ready → In Progress.
+fn started(
+    c: &Connection,
+    project: ProjectId,
+    task: TaskId,
+    stage: &str,
+    at: UnixMs,
+) -> Result<Vec<Change>> {
+    let mut changes = Vec::new();
+    if let Some(mut flow) = task_flow::flow(c, task)?
         && flow.lifecycle_state == LifecycleState::Ready
     {
         let guards = Guards {
@@ -555,33 +610,33 @@ pub(crate) fn claim(
         let to = lifecycle::transition(flow.lifecycle_state, LifecycleEvent::Start, &guards)
             .map_err(|e| anyhow!("{e}"))?;
         flow.lifecycle_state = to;
-        task_flow::set_flow(c, p.task, &flow)?;
+        task_flow::set_flow(c, task, &flow)?;
         repo::insert(
             c,
             TaskTransitionId::from_parts(at, random_u128()),
             &TaskTransition {
-                task_id: p.task,
+                task_id: task,
                 from_state: Some(LifecycleState::Ready),
                 to_state: to,
                 event: LifecycleEvent::Start.as_str().to_owned(),
                 actor_kind: TransitionActor::Scheduler,
                 actor_id: None,
-                reason: Some(format!("{} started", p.stage)),
+                reason: Some(format!("{stage} started")),
             },
         )?;
         c.execute(
             "UPDATE task SET started_at = ifnull(started_at, ?2) WHERE id = ?1",
-            params![p.task.to_string(), at.as_millis()],
+            params![task.to_string(), at.as_millis()],
         )?;
         changes.push(Change {
-            project_id: Some(p.project),
+            project_id: Some(project),
             entity_type: EntityType::Task,
-            entity_id: p.task.to_string(),
+            entity_id: task.to_string(),
             action: "task.lifecycle_changed",
             data: Some(json!({ "from": "ready", "to": to.as_str(), "reason": "scheduler" })),
         });
     }
-    Ok((true, changes))
+    Ok(changes)
 }
 
 /// Makes the branch and checkout for a pick whose scope has no session, outside the lock.
@@ -642,6 +697,13 @@ pub(crate) fn pass(registry: &Arc<Registry>, layout: &Layout) {
         executor::expire(c, now())
     }) {
         warn!("scheduler: timing out stages failed: {e:#}");
+    }
+    match command::run(registry.db(), registry.events(), &DAEMON, |c| {
+        open_gates(c, now())
+    }) {
+        Ok(n) if n > 0 => info!(stages = n, "manual stages wait for you"),
+        Ok(_) => {}
+        Err(e) => warn!("scheduler: opening manual stages failed: {e:#}"),
     }
     match command::run(registry.db(), registry.events(), &DAEMON, |c| {
         parent::pass(c, now())
