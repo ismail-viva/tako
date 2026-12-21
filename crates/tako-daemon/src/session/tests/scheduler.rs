@@ -361,26 +361,32 @@ fn a_workspace_waits_for_the_one_it_depends_on_and_tasks_for_theirs() {
     assert_eq!(lifecycle(&conn, t.tasks[1]), LifecycleState::Ready);
 }
 
+/// A task holds one of its project's `automation.max_parallel_tasks` slots while it has a
+/// running run; the next Ready task opens its run when one frees up.
 #[test]
-fn legacy_tasks_stay_with_the_old_queue() {
+fn a_project_runs_at_most_max_parallel_tasks_at_once() {
     let t = setup();
-    let mut conn = t.f.db.lock().unwrap();
-    set(&conn, "UPDATE task SET engine = 'legacy'");
-    assert!(pass(&mut conn).is_empty());
-    let runs: i64 = conn
-        .query_row("SELECT count(*) FROM execution_run", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(runs, 0);
-    // The status mirror still follows a legacy task, but not a workflow one.
+    let conn = t.f.db.lock().unwrap();
+    global(&conn, "automation.max_parallel_tasks", "1");
+    let open = |conn: &Connection| -> Vec<TaskId> { scheduler::open_runs(conn, now()).unwrap().0 };
+    assert_eq!(open(&conn), [t.tasks[0]]);
+    assert!(open(&conn).is_empty(), "the second task waits for the slot");
+    assert_eq!(scheduler::running_tasks(&conn, t.f.project).unwrap(), 1);
     set(
         &conn,
         &format!(
-            "UPDATE task SET engine = 'workflow', lifecycle_state = 'in_progress' WHERE id = '{}';
-             UPDATE task SET status = 'todo' WHERE id = '{}';",
-            t.tasks[1], t.tasks[1]
+            "UPDATE execution_run SET status = 'succeeded';
+             UPDATE task SET lifecycle_state = 'done' WHERE id = '{}';",
+            t.tasks[0]
         ),
     );
-    assert_eq!(lifecycle(&conn, t.tasks[1]), LifecycleState::InProgress);
+    assert_eq!(open(&conn), [t.tasks[1]]);
+    global(&conn, "automation.max_parallel_tasks", "2");
+    assert!(
+        open(&conn).is_empty(),
+        "nothing else is Ready without a run"
+    );
+    drop(conn);
 }
 
 #[test]

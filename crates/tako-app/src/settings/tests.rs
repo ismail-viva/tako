@@ -83,7 +83,7 @@ fn settings_round_trip_from_the_keys(cx: &mut TestAppContext) {
     );
 
     // Automation: + on Tasks running at once sends 3 globally, then 3 for Shop after g.
-    cx.simulate_keystrokes("2 j j j j j +");
+    cx.simulate_keystrokes("2 j +");
     let SetupCall::SetSetting(p) = next_call(&mut asked) else {
         panic!("not setting.set");
     };

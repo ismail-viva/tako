@@ -11,7 +11,7 @@ use rusqlite::{Connection, OptionalExtension as _, params};
 use tako_adapters::render::{self, AgentArgs, Env};
 use tako_adapters::{Adapter, Which};
 use tako_core::ids::SessionId;
-use tako_core::status::{AgentRole, TaskStatus};
+use tako_core::status::AgentRole;
 use tako_db::repo::agent::Agent;
 use tako_db::repo::cli_adapter::CliAdapter;
 use tako_db::repo::project::Project;
@@ -92,51 +92,29 @@ pub(crate) fn prepare(
             .map(|m| m.data.code.clone())
             .unwrap_or_default(),
     };
-    // A planner's session on a task with no assignment or workspace is intake (step 5.1)
-    // while the task is in backlog or clarifying, and planning (step 5.2) after that.
+    // A planner's session on a task with no assignment or workspace is intake: it gets the
+    // structured intake prompt (step 10.8).
     let project_level = session.assignment_id.is_none()
         && session.task_workspace_id.is_none()
         && agent.role == AgentRole::Planner;
     let fresh = !(resuming || command.which == Which::Resume);
-    let instructions = match (&task, &mode, fresh) {
-        (Some(task), Some(_), true)
-            if project_level
-                && !matches!(
-                    task.data.status,
-                    TaskStatus::Backlog | TaskStatus::Clarifying
-                ) =>
-        {
-            Some(crate::orchestrator::assign::plan_prompt(
-                conn, task, &agent,
-            )?)
-        }
-        // A workflow-engine task's intake gets the structured prompt (step 10.8).
-        (Some(task), Some(_), true)
-            if project_level
-                && conn.query_row(
-                    "SELECT engine = 'workflow' FROM task WHERE id = ?1",
-                    [task.id.to_string()],
-                    |r| r.get::<_, bool>(0),
-                )? =>
-        {
-            Some(crate::orchestrator::triage::prompt(
+    let instructions =
+        match (&task, &mode, fresh) {
+            (Some(task), Some(_), true) if project_level => Some(
+                crate::orchestrator::triage::prompt(conn, task, &agent.name)?,
+            ),
+            (Some(task), Some(mode), true) => Some(render_template(
                 conn,
+                "launch",
+                session,
+                &agent,
                 task,
-                &agent.name,
-            )?)
-        }
-        (Some(task), Some(mode), true) => Some(render_template(
-            conn,
-            if project_level { "intake" } else { "launch" },
-            session,
-            &agent,
-            task,
-            &mode.data,
-            workspace.as_ref(),
-            &[],
-        )?),
-        _ => None,
-    };
+                &mode.data,
+                workspace.as_ref(),
+                &[],
+            )?),
+            _ => None,
+        };
     Ok(Prepared {
         launch: Launch {
             argv: command.argv.into_iter().map(OsString::from).collect(),

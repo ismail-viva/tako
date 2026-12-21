@@ -37,10 +37,9 @@ Click any field on a workspace card to change it.
 
 | Row | Default | What it does |
 | --- | --- | --- |
-| Run new tasks on workflows | off | New tasks go through intake and run on workflows. Turn it on to use everything in [Workflows](workflows.md). |
 | Merge without my approval | off | Skips the merge approval |
-| Queueing, agent picking and plan approval switches | | Used by the older fixed pipeline |
-| Tasks running at once, stages running at once, retries, stall time | | Limits, each with its range |
+| Tasks running at once | 2 | Per project: a task holds a slot while its run is going; the next Ready task waits for one |
+| Workflow stages at once | 8 | Across all projects |
 
 ## Task types and workflows
 

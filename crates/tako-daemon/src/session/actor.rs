@@ -313,23 +313,6 @@ impl Registry {
         Ok(prepared.which)
     }
 
-    /// Types the adapter's interrupt keys into a live session.
-    ///
-    /// # Errors
-    ///
-    /// When the session has no process, its adapter has no interrupt keys, or the write fails.
-    pub(crate) fn interrupt(&self, id: SessionId) -> Result<()> {
-        let h = self.require(id)?;
-        let keys = h
-            .adapter
-            .as_ref()
-            .map(|a| a.interrupt.as_slice())
-            .filter(|k| !k.is_empty())
-            .ok_or_else(|| anyhow!("session {id} has no interrupt keys"))?;
-        h.pty.write_input(keys)?;
-        Ok(())
-    }
-
     /// Spawns the program for a session in `starting` and moves it to `running`, or to `failed`
     /// when it can't start.
     fn launch(

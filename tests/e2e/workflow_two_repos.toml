@@ -24,8 +24,6 @@ files = { "README.md" = "fe\n" }
 version = 1
 
 [settings]
-"automation.stall_minutes" = 20
-"automation.workflow_engine" = true
 
 [[cli_adapter]]
 code = "fake-pat"

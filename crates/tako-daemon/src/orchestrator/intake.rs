@@ -1,15 +1,11 @@
-//! Step 5.1, intake: a goal you type becomes a backlog task ([`create`]); [`run`] starts a
-//! planner session for it with the intake prompt; the planner fills the task with `tako task
-//! update` and either asks one clarification (`tako approval clarify`) or finishes with `tako
-//! done`. The [`Intake`] reactor moves the task: a clarification moves it to `clarifying`, your
-//! answer back to `backlog`, and the planner finishing to `todo`, with `queued_at` when the
-//! project's `automation.auto_queue` is on.
+//! Intake: a goal you type becomes a task in Inbox ([`create`]); [`run`] starts a planner
+//! session for it with the structured intake prompt ([`super::triage`]), which the planner
+//! answers with `tako intake submit`.
 //!
 //! An intake session is a planner's session on the task with no assignment and no task
-//! workspace. A task needs one while it is in `backlog`, has no live intake session, and entered
-//! `backlog` after anything last happened to its intake sessions (so a planner that finished
-//! before the reactor queued the task, or that is still waiting for your answer, isn't started
-//! twice). The rule reads the database alone, so a restart picks up where it left off.
+//! workspace. A task needs one while it is in Inbox, has no live intake session, and was created
+//! after anything last happened to its intake sessions (so a planner that already submitted, or
+//! that is still waiting for your answer, isn't started twice). The rule reads the database alone, so a restart picks up where it left off.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -17,23 +13,14 @@ use std::sync::Arc;
 use anyhow::{Result, anyhow, bail};
 use rusqlite::{Connection, OptionalExtension as _, params};
 use serde_json::{Value, json};
-use tako_config::lookup::{self, Context};
 use tako_core::ids::{
-    ApprovalId, ProjectId, SessionId, TaskDependencyId, TaskId, TaskWorkspaceId, WorkModeId,
-    WorkspaceId,
+    ProjectId, TaskDependencyId, TaskId, TaskWorkspaceId, WorkModeId, WorkspaceId,
 };
-use tako_core::machine::Guards;
-use tako_core::machine::task::TaskEvent;
-use tako_core::status::{
-    AgentRole, ApprovalStatus, ApprovalType, EntityType, SessionStatus, TaskStatus,
-    TaskWorkspaceStatus, WorktreeMode,
-};
+use tako_core::status::{AgentRole, EntityType, TaskStatus, TaskWorkspaceStatus, WorktreeMode};
 use tako_db::repo::agent::Agent;
-use tako_db::repo::approval::Approval;
 use tako_db::repo::session::AgentSession;
 use tako_db::repo::task::{Task, TaskWorkspace};
 use tako_db::repo::{self, Record};
-use tako_proto::methods::ActivityEntry;
 use tako_proto::setup::TaskCreateParams;
 use tokio::sync::broadcast::error::RecvError;
 use tracing::{info, warn};
@@ -41,7 +28,6 @@ use tracing::{info, warn};
 use crate::bus::{Bus, Event};
 use crate::command::{self, Change};
 use crate::lifecycle::{now, random_u128};
-use crate::reactor::Reactor;
 use crate::session::actor::Registry;
 use crate::session::lifecycle::{LIVE, NewSession};
 
@@ -217,16 +203,10 @@ pub(crate) fn create(
             due_at: None,
             started_at: None,
             completed_at: None,
-            plan_approval: p.plan_approval,
+            plan_approval: None,
         }
     })?;
     let key = task.data.key.to_string();
-    // A project on the workflow engine (step 10.8): the task starts in Inbox for structured
-    // intake and is run by the scheduler, not the legacy queue.
-    let ctx = Context {
-        project: Some(project),
-        ..Context::default()
-    };
     // Step 10.9: a task made here comes from the project's manual source.
     c.execute(
         "UPDATE task SET source_id = (SELECT id FROM task_source
@@ -235,12 +215,11 @@ pub(crate) fn create(
          WHERE id = ?1 AND source_id IS NULL",
         params![id.to_string(), project.to_string()],
     )?;
-    if lookup::get(c, "automation.workflow_engine", ctx)?.value == Value::Bool(true) {
-        c.execute(
-            "UPDATE task SET engine = 'workflow', lifecycle_state = 'inbox' WHERE id = ?1",
-            [id.to_string()],
-        )?;
-    }
+    // Every task runs on the workflow engine: it starts in Inbox for structured intake.
+    c.execute(
+        "UPDATE task SET engine = 'workflow', lifecycle_state = 'inbox' WHERE id = ?1",
+        [id.to_string()],
+    )?;
     let mut changes = vec![Change {
         project_id: Some(project),
         entity_type: EntityType::Task,
@@ -318,100 +297,6 @@ fn project(c: &Connection, name: Option<&str>) -> Result<ProjectId> {
     Ok(hit.0.parse()?)
 }
 
-/// The intake reactor: moves tasks through intake as approvals and planner sessions change.
-pub(crate) struct Intake;
-
-impl Reactor for Intake {
-    fn name(&self) -> &'static str {
-        "orchestrator.intake"
-    }
-
-    fn handles(&self, action: &str) -> bool {
-        matches!(
-            action,
-            "approval.created" | "approval.decided" | "session.status_changed"
-        )
-    }
-
-    fn handle(&mut self, conn: &Connection, event: &ActivityEntry) -> Result<Vec<Change>> {
-        match event.action.as_str() {
-            "session.status_changed" => finished(conn, event),
-            _ => clarification(conn, event),
-        }
-    }
-}
-
-/// A clarification opened (backlog to clarifying) or answered (back to backlog).
-fn clarification(conn: &Connection, event: &ActivityEntry) -> Result<Vec<Change>> {
-    let id: ApprovalId = event.entity_id.parse()?;
-    let Some(row) = repo::get::<Approval>(conn, id)? else {
-        return Ok(Vec::new());
-    };
-    let (Some(task), ApprovalType::Clarification) = (row.data.task_id, row.data.approval_type)
-    else {
-        return Ok(Vec::new());
-    };
-    let status = status(conn, task)?;
-    let event = match (event.action.as_str(), status, row.data.status) {
-        ("approval.created", TaskStatus::Backlog, ApprovalStatus::Pending) => TaskEvent::Clarify,
-        ("approval.decided", TaskStatus::Clarifying, ApprovalStatus::Answered) => {
-            TaskEvent::ClarificationAnswered
-        }
-        _ => return Ok(Vec::new()),
-    };
-    Ok(command::transition_task(conn, task, event, &Guards::default())?.1)
-}
-
-/// The planner finished intake: the task joins the queue.
-fn finished(conn: &Connection, event: &ActivityEntry) -> Result<Vec<Change>> {
-    let data: Value = event
-        .data_json
-        .as_deref()
-        .map_or(Ok(Value::Null), serde_json::from_str)?;
-    let completed =
-        data.get("to").and_then(Value::as_str) == Some(SessionStatus::Completed.as_str());
-    if !completed {
-        return Ok(Vec::new());
-    }
-    let id: SessionId = event.entity_id.parse()?;
-    let Some(session) = repo::get::<AgentSession>(conn, id)? else {
-        return Ok(Vec::new());
-    };
-    let Some(task) = session.data.task_id else {
-        return Ok(Vec::new());
-    };
-    if !is_intake(conn, &session)? || status(conn, task)? != TaskStatus::Backlog {
-        return Ok(Vec::new());
-    }
-    // Workflow-engine tasks are routed by their intake proposal (`tako intake submit`).
-    let engine: String = conn.query_row(
-        "SELECT engine FROM task WHERE id = ?1",
-        [task.to_string()],
-        |r| r.get(0),
-    )?;
-    if engine == "workflow" {
-        return Ok(Vec::new());
-    }
-    let (_, changes) = command::transition_task(conn, task, TaskEvent::Queue, &Guards::default())?;
-    let mut row = repo::get::<Task>(conn, task)?.ok_or_else(|| anyhow!("no task {task}"))?;
-    let ctx = Context {
-        project: Some(row.data.project_id),
-        ..Context::default()
-    };
-    if lookup::get(conn, "automation.auto_queue", ctx)?.value == Value::Bool(true) {
-        row.data.queued_at = Some(now());
-        repo::update(conn, task, &row.data)?;
-    }
-    Ok(changes)
-}
-
-fn status(conn: &Connection, task: TaskId) -> Result<TaskStatus> {
-    Ok(repo::get::<Task>(conn, task)?
-        .ok_or_else(|| anyhow!("no task {task}"))?
-        .data
-        .status)
-}
-
 /// Whether `session` is an intake session: a planner's, on a task, with no assignment or task
 /// workspace.
 pub(crate) fn is_intake(conn: &Connection, session: &Record<AgentSession>) -> Result<bool> {
@@ -435,14 +320,12 @@ fn pending(conn: &Connection) -> Result<Vec<NewSession>> {
         .join(", ");
     let sql = format!(
         "SELECT t.id, t.project_id, t.key FROM task t
-         WHERE t.status = 'backlog'
+         WHERE t.lifecycle_state = 'inbox'
            AND NOT EXISTS (SELECT 1 FROM agent_session s JOIN agent a ON a.id = s.agent_id
                            WHERE s.task_id = t.id AND {INTAKE} AND s.status IN ({live}))
            AND (SELECT max(l.seq) FROM activity_log l
                 WHERE l.entity_type = 'task' AND l.entity_id = t.id
-                  AND (l.action = 'task.created'
-                       OR (l.action = 'task.status_changed'
-                           AND json_extract(l.data_json, '$.to') = 'backlog')))
+                  AND l.action = 'task.created')
              > ifnull((SELECT max(l.seq) FROM activity_log l
                        JOIN agent_session s ON l.entity_type = 'session' AND l.entity_id = s.id
                        JOIN agent a ON a.id = s.agent_id
@@ -520,7 +403,7 @@ fn start_pending(registry: &Arc<Registry>) {
     }
 }
 
-/// Starts intake sessions now and whenever a task is created or moves.
+/// Starts intake sessions now and whenever a task is created.
 pub(crate) async fn run(registry: Arc<Registry>, events: Bus) {
     let mut rx = events.subscribe();
     let mut due = true;
@@ -532,9 +415,7 @@ pub(crate) async fn run(registry: Arc<Registry>, events: Bus) {
             }
         }
         due = match rx.recv().await {
-            Ok(Event::Activity(e)) => {
-                matches!(e.action.as_str(), "task.created" | "task.status_changed")
-            }
+            Ok(Event::Activity(e)) => e.action == "task.created",
             Ok(_) => false,
             Err(RecvError::Lagged(_)) => true,
             Err(RecvError::Closed) => break,

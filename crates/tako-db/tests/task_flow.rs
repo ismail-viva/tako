@@ -152,11 +152,15 @@ fn a_version_6_database_backfills_the_lifecycle() {
             .collect();
         (p, tasks)
     };
-    let conn = tako_db::open(&path).unwrap();
-    assert_eq!(
-        migrate::current_version(&conn).unwrap(),
-        migrate::latest_version()
-    );
+    // Up to 0011: 0012 then moves every task off the old pipeline (tests/execution.rs).
+    let mut conn = Connection::open(&path).unwrap();
+    tako_db::conn::configure(&conn).unwrap();
+    for m in &migrate::MIGRATIONS[6..11] {
+        let tx = conn.transaction().unwrap();
+        tx.execute_batch(&migrate::expand(m).unwrap()).unwrap();
+        tx.pragma_update(None, "user_version", m.version).unwrap();
+        tx.commit().unwrap();
+    }
 
     // The project got its manual source, with the project's id, and every task points at it.
     let manual = task_source::manual(&conn, p).unwrap().unwrap();

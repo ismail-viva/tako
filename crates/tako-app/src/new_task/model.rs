@@ -21,19 +21,16 @@ pub(crate) enum Field {
     Priority,
     /// Task keys it waits for.
     DependsOn,
-    /// Plan approval: the policy, always or never.
-    PlanApproval,
 }
 
 impl Field {
     /// Every field in Tab order.
-    pub(crate) const ALL: [Self; 6] = [
+    pub(crate) const ALL: [Self; 5] = [
         Self::Goal,
         Self::Project,
         Self::Workspaces,
         Self::Priority,
         Self::DependsOn,
-        Self::PlanApproval,
     ];
 
     /// Its label.
@@ -45,7 +42,6 @@ impl Field {
             Self::Workspaces => "Workspaces",
             Self::Priority => "Priority",
             Self::DependsOn => "Depends on",
-            Self::PlanApproval => "Plan approval",
         }
     }
 
@@ -53,43 +49,6 @@ impl Field {
     #[must_use]
     pub(crate) const fn takes_text(self) -> bool {
         matches!(self, Self::Goal | Self::DependsOn)
-    }
-}
-
-/// The plan approval override.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) enum PlanApproval {
-    /// `automation.plan_approval` decides.
-    #[default]
-    Policy,
-    /// You approve the plan.
-    Always,
-    /// Agents start without a plan approval.
-    Never,
-}
-
-impl PlanApproval {
-    /// Every choice, in order.
-    pub(crate) const ALL: [Self; 3] = [Self::Policy, Self::Always, Self::Never];
-
-    /// What the segment says.
-    #[must_use]
-    pub(crate) const fn label(self) -> &'static str {
-        match self {
-            Self::Policy => "Policy",
-            Self::Always => "Always",
-            Self::Never => "Never",
-        }
-    }
-
-    /// The `plan_approval` takod is sent.
-    #[must_use]
-    pub(crate) const fn value(self) -> Option<bool> {
-        match self {
-            Self::Policy => None,
-            Self::Always => Some(true),
-            Self::Never => Some(false),
-        }
     }
 }
 
@@ -119,8 +78,6 @@ pub(crate) struct NewTaskForm {
     pub(crate) priority: u8,
     /// Task keys, as typed (comma or space between them).
     pub(crate) depends_on: String,
-    /// The plan approval override.
-    pub(crate) plan: PlanApproval,
     /// The field with the keys.
     pub(crate) focus: Field,
     /// Sent to takod; waiting for its answer.
@@ -144,7 +101,6 @@ impl NewTaskForm {
             ws_cursor: 0,
             priority: 2,
             depends_on: String::new(),
-            plan: PlanApproval::Policy,
             focus: Field::Goal,
             submitting: false,
             error: None,
@@ -219,13 +175,6 @@ impl NewTaskForm {
             }
             Field::Priority => {
                 self.priority = u8::try_from(shift(self.priority.into(), 5)).unwrap_or(2)
-            }
-            Field::PlanApproval => {
-                let at = PlanApproval::ALL
-                    .iter()
-                    .position(|p| *p == self.plan)
-                    .unwrap_or(0);
-                self.plan = PlanApproval::ALL[shift(at, PlanApproval::ALL.len())];
             }
             Field::Goal | Field::DependsOn => {}
         }
@@ -339,7 +288,6 @@ impl NewTaskForm {
             priority: Some(self.priority),
             workspaces: self.workspaces.clone(),
             depends_on,
-            plan_approval: self.plan.value(),
         })
     }
 }
@@ -457,19 +405,16 @@ mod tests {
         f.step(-2);
         f.tab(false);
         f.type_text("shop-1, @SHOP-7 shop-1");
-        f.tab(false);
-        f.step(1);
-        assert_eq!(f.focus, Field::PlanApproval);
+        assert_eq!(f.focus, Field::DependsOn);
         let p = f.validate(&known()).unwrap();
         assert_eq!(p.workspaces, ["be", "fe"]);
         assert_eq!(p.priority, Some(0));
         assert_eq!(p.depends_on, ["SHOP-1", "SHOP-7"]);
-        assert_eq!(p.plan_approval, Some(true));
         // Tab wraps; shift-Tab goes back.
         f.tab(false);
         assert_eq!(f.focus, Field::Goal);
         f.tab(true);
-        assert_eq!(f.focus, Field::PlanApproval);
+        assert_eq!(f.focus, Field::DependsOn);
     }
 
     #[test]

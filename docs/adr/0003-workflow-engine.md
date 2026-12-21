@@ -24,7 +24,7 @@ Ismail agreed the plan's choices on 2026-12-19: GitHub and manual sources first,
 
 ## Consequences
 
-- Two engines run at once until the last legacy task is done. `task.status` stays read-only for one release (plan decision 3) and is dropped in its own migration after that, together with the legacy reactors.
+- Two engines ran at once until 2026-12-21, when the legacy engine was removed (planner work items, queue, assignment, QA, its delivery and their settings, agent commands and the plan approval): every task now runs on workflows, and migration 0012 moved the tasks left on the old path (not started: back to Inbox; started: Blocked, back to Ready on unblock). `task.status`, the work mode and the `work_item` table stay unread until a later migration rebuilds those tables.
 - A workflow task only starts stages for agents assigned on its workspaces (by intake or the Inbox setup sheet); the saved agent-assignment settings are not read yet.
 - Sessions are keyed by task + workspace + agent, so one agent's later stages on a workspace continue its earlier context; a different agent gets a written handoff instead.
 - The end-to-end suite caught two bugs before release (agents could not finish stages or submit intake over the socket); new agent methods must be added to tako-proto's agent-mode list, which a test now checks.

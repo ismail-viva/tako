@@ -89,11 +89,10 @@ An agent's tabs set its model and extra arguments (Model and CLI), the rules it 
 rows, then `1` to `9` to add or remove an agent on the selected row: Atlas as planner, Nova and
 Orion as developers, Vega as tester, Lyra as reviewer. Agents are tried in the order shown.
 
-### 4. Turn on workflows and pick one
+### 4. Pick a workflow
 
-**Turn the workflow engine on.** Open **Settings › Automation**, press `g` until the scope reads
-the Shop project, and switch on **Run new tasks on workflows**. Leave **Merge without my
-approval** off, so every merge waits for you.
+Every task runs on a workflow. In **Settings › Automation**, leave **Merge without my approval**
+off, so every merge waits for you.
 
 **Pick or make a workflow.** Open **Settings › Workflows**. For a feature, the built-in **Standard
 Development** runs:

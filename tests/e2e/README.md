@@ -29,8 +29,8 @@ timeout_secs = 30                     # default 30
 
 ## Daemon scenarios
 
-`csv_export.toml` is the example: the data model's CSV export story, with five
-scripted agents in `agents/`. A daemon scenario has `kind = "daemon"`,
+`workflow_two_repos.toml` is the example: one task across two repos on the workflow engine,
+with three scripted agents in `agents/` (`flow-*.toml`). A daemon scenario has `kind = "daemon"`,
 `time_limit_secs` (default 180), `[[repo]]` temp git repos with their first
 files, `[files]` written into the run's folder, and `[[step]]`s run in order:
 
@@ -38,7 +38,7 @@ files, `[files]` written into the run's folder, and `[[step]]`s run in order:
 [[step]]
 tako = ["task", "new", "--project", "SHOP", "Add CSV export"]  # the CLI, as you
 [[step]]
-wait = "SELECT status FROM task WHERE key = 'SHOP-1'"  # polled, read-only
+wait = "SELECT lifecycle_state FROM task WHERE key = 'SHOP-1'"  # polled, read-only
 equals = "in_progress"                                   # columns by space, rows by \n
 timeout_secs = 60                                        # default 60
 [[step]]

@@ -264,7 +264,6 @@ async fn walk(cli: &Cli) {
         assert!(l.registry.has_process(live));
     }
 
-    l.registry.interrupt(live).unwrap();
     l.registry.stop(live).unwrap();
     let which = l.registry.resume(live, SessionEvent::Attach).unwrap();
     if cli.code == "claude" {

@@ -173,7 +173,6 @@ pub fn validate(key: &str, scope: SettingScope, value: &Value) -> Result<(), Con
         .validate(scope, value)
 }
 
-const CHECKS: &[&str] = &["test", "review", "build", "lint", "final_verification"];
 const NOTIFY: &[&str] = &["approval", "blocker", "clarification", "failure"];
 const ANY_NAME: &[&str] = &[];
 
@@ -193,17 +192,9 @@ macro_rules! defs {
 use SettingType::{Bool, Choice, Int, List, Text};
 
 defs! {
-    "automation.auto_queue", Bool, "true", Project, "Valid tasks join the queue without you";
-    "automation.auto_assign", Bool, "true", Project, "Planner picks agents; off means you assign";
-    "automation.plan_approval", Bool, "false", Project, "You approve the plan before agents start";
-    "automation.auto_merge", Bool, "false", Project, "Merge without your approval when every required check passes";
-    "automation.required_checks", List(CHECKS), r#"["test","review"]"#, Project, "Checks that must pass before approval";
+    "automation.auto_merge", Bool, "false", Project, "Delivery merges without your approval once every workspace's workflow is done";
     "automation.max_parallel_tasks", Int { min: 1, max: 50 }, "2", Project, "Tasks running at once per project";
-    "automation.workflow_engine", Bool, "false", Project, "New tasks go through structured intake and run on workflows";
     "automation.max_active_stages", Int { min: 1, max: 100 }, "8", Global, "Workflow stages running at once across all projects";
-    "automation.max_retries", Int { min: 0, max: 10 }, "2", Flow, "Retries of a work item before reassigning";
-    "automation.max_qa_iterations", Int { min: 1, max: 50 }, "5", Project, "QA cycles before the task is blocked";
-    "automation.stall_minutes", Int { min: 1, max: 1440 }, "20", Project, "No progress for this long counts as stalled";
     "automation.notify_on", List(NOTIFY), r#"["approval","blocker","clarification","failure"]"#, Project, "What reaches you";
     "verify.command", Text { multiline: false }, r#""make test""#, Workspace, "Final verification per workspace, e.g. cargo test";
     "delivery.health_command", Text { multiline: false }, r#""""#, Flow, "Health check after a workflow task merges (empty: none)";

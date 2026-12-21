@@ -161,7 +161,6 @@ fn run(exit_on_stdin_close: bool) -> Result<()> {
         let reactors = tokio::spawn(reactor::drive(
             reactor::Runner::new(vec![
                 Box::new(notifier::Notifier),
-                Box::new(orchestrator::intake::Intake),
                 Box::new(messaging::deliver::Escalate {
                     after: messaging::deliver::ESCALATE_AFTER,
                 }),

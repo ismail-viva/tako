@@ -62,7 +62,7 @@ pub(crate) fn detail(c: &Connection, p: &TaskRef) -> Result<Detail> {
            (SELECT name FROM agent WHERE id = t.lead_agent_id) AS lead, t.branch_name,
            t.iteration, (SELECT key FROM task WHERE id = t.parent_task_id) AS parent,
            (SELECT name FROM agent WHERE id = t.created_by_agent_id) AS created_by,
-           t.plan_approval, t.queued_at, t.due_at, t.started_at, t.completed_at, t.created_at,
+           t.queued_at, t.due_at, t.started_at, t.completed_at, t.created_at,
            t.updated_at
          FROM task t JOIN project pr ON pr.id = t.project_id
          WHERE t.id = ?1",
@@ -216,7 +216,7 @@ mod tests {
             .unwrap();
         c.execute_batch(&format!(
             "UPDATE task SET status = 'in_progress', goal = 'Ship it', scope = 'Only be',
-               acceptance_criteria = 'Tests pass', plan_approval = 1 WHERE id = '{t}';
+               acceptance_criteria = 'Tests pass' WHERE id = '{t}';
              INSERT INTO agent (id, name, code_name, role, rank, cli_adapter_id, default_worktree_mode)
                VALUES ('A1', 'Nova', 'nova', 'developer', 1, '{adapter}', 'own');
              UPDATE task SET lead_agent_id = 'A1' WHERE id = '{t}';
@@ -263,7 +263,6 @@ mod tests {
         assert_eq!(d.task.key, "SHOP-1");
         assert_eq!(d.task.goal.as_deref(), Some("Ship it"));
         assert_eq!(d.task.lead.as_deref(), Some("Nova"));
-        assert_eq!(d.task.plan_approval, Some(true));
         assert_eq!(d.depends_on[0].key, "SHOP-2");
         assert_eq!(d.blocks[0].key, "SHOP-3");
         assert_eq!(d.workspaces[0].code, "be");

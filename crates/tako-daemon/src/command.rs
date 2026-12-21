@@ -4,17 +4,12 @@
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use anyhow::{Result, anyhow};
+use anyhow::Result;
 use rusqlite::{Connection, TransactionBehavior};
-use serde_json::{Value, json};
-use tako_core::ids::{ActivityLogId, ProjectId, TaskId};
-use tako_core::machine::{self, Guards, task::TaskEvent};
-use tako_core::status::{ActivityActor, EntityType, TaskStatus};
-use tako_db::repo::{
-    self,
-    activity::{self, ActivityLog},
-    task::Task,
-};
+use serde_json::Value;
+use tako_core::ids::{ActivityLogId, ProjectId};
+use tako_core::status::{ActivityActor, EntityType};
+use tako_db::repo::activity::{self, ActivityLog};
 use tracing::warn;
 
 use crate::bus::{self, Bus, Event};
@@ -106,44 +101,16 @@ pub(crate) fn run<T>(
     Ok(value)
 }
 
-/// Moves a task through its state machine. Run it inside [`run`].
-///
-/// # Errors
-///
-/// When the task doesn't exist, the machine refuses the move, or the write fails.
-pub(crate) fn transition_task(
-    conn: &Connection,
-    id: TaskId,
-    event: TaskEvent,
-    guards: &Guards,
-) -> Result<(TaskStatus, Vec<Change>)> {
-    let mut task = repo::get::<Task>(conn, id)?.ok_or_else(|| anyhow!("no task {id}"))?;
-    let from = task.data.status;
-    let to = machine::task::transition(from, event, guards).inspect_err(|e| {
-        warn!(task = %id, "refused: {e}");
-    })?;
-    task.data.status = to;
-    repo::update(conn, id, &task.data)?;
-    let change = Change {
-        project_id: Some(task.data.project_id),
-        entity_type: EntityType::Task,
-        entity_id: id.to_string(),
-        action: "task.status_changed",
-        data: Some(
-            json!({ "event": event.as_str(), "from": from.to_string(), "to": to.to_string() }),
-        ),
-    };
-    Ok((to, vec![change]))
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use std::collections::BTreeSet;
 
-    use tako_core::status::ProjectStatus;
+    use tako_core::ids::TaskId;
+    use tako_core::status::{ProjectStatus, TaskStatus};
     use tako_db::repo::project::Project;
+    use tako_db::repo::{self, task::Task};
     use tako_proto::methods::topics;
     use tako_proto::methods::{ActivityFilter, ActivitySinceParams, EventParams, SubscriptionId};
     use tokio::sync::mpsc;
@@ -226,12 +193,15 @@ pub(crate) mod tests {
             .unwrap()
     }
 
-    fn status(f: &Fx) -> TaskStatus {
-        repo::get::<Task>(&f.db.lock().unwrap(), f.task)
+    fn title(f: &Fx) -> String {
+        f.db.lock()
             .unwrap()
+            .query_row(
+                "SELECT title FROM task WHERE id = ?1",
+                [f.task.to_string()],
+                |r| r.get(0),
+            )
             .unwrap()
-            .data
-            .status
     }
 
     /// A command that records one event about the task.
@@ -252,22 +222,22 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_transition_commits_its_row_and_event() {
+    fn a_command_commits_its_rows_and_event() {
         let f = fx();
         let bus = bus::new(16);
         let mut rx = bus.subscribe();
-        let to = run(&f.db, &bus, &USER, |c| {
-            transition_task(c, f.task, TaskEvent::Queue, &Guards::default())
+        let task = f.task.to_string();
+        run(&f.db, &bus, &USER, |c| {
+            c.execute("UPDATE task SET title = 'Renamed' WHERE id = ?1", [&task])?;
+            note(&f)(c)
         })
         .unwrap();
-        assert_eq!(to, TaskStatus::Todo);
-        assert_eq!(status(&f), TaskStatus::Todo);
+        assert_eq!(title(&f), "Renamed");
         let Ok(Event::Activity(e)) = rx.try_recv() else {
             panic!("no event")
         };
-        assert_eq!((e.seq, e.action.as_str()), (1, "task.status_changed"));
+        assert_eq!((e.seq, e.action.as_str()), (1, "task.noted"));
         assert_eq!(e.project_id, Some(f.project.to_string()));
-        assert!(e.data_json.as_deref().unwrap().contains(r#""to":"todo""#));
     }
 
     #[test]
@@ -275,19 +245,17 @@ pub(crate) mod tests {
         let f = fx();
         let bus = bus::new(16);
         let mut rx = bus.subscribe();
-        // The machine refuses: backlog can't start.
-        let refused = run(&f.db, &bus, &USER, |c| {
-            transition_task(c, f.task, TaskEvent::Start, &Guards::default())
-        });
-        assert!(refused.unwrap_err().to_string().contains("cannot move"));
+        let before = title(&f);
+        let task = f.task.to_string();
         // The command wrote rows, then failed after its own validation.
         let failed: Result<()> = run(&f.db, &bus, &USER, |c| {
-            let (_, changes) = transition_task(c, f.task, TaskEvent::Queue, &Guards::default())?;
+            c.execute("UPDATE task SET title = 'Renamed' WHERE id = ?1", [&task])?;
+            let ((), changes) = note(&f)(c)?;
             assert_eq!(changes.len(), 1);
-            Err(anyhow!("validation failed after the write"))
+            Err(anyhow::anyhow!("validation failed after the write"))
         });
         assert!(failed.is_err());
-        assert_eq!(status(&f), TaskStatus::Backlog);
+        assert_eq!(title(&f), before);
         assert_eq!(count(&f.db, "activity_log"), 0);
         assert!(rx.try_recv().is_err());
     }

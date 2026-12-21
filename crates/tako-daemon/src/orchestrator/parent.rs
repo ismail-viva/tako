@@ -182,7 +182,6 @@ pub(crate) fn move_task(
     let from = flow.lifecycle_state;
     let guards = Guards {
         dependencies_done: true,
-        ..Guards::default()
     };
     let Ok(to) = lifecycle::transition(from, event, &guards) else {
         return Ok(None);

@@ -151,14 +151,9 @@ fn a_new_database_shows_every_builtin() {
     let go = keys.iter().find(|k| k.data.keys == "<leader> g t").unwrap();
     assert_eq!(go.data.args_json.as_deref(), Some(r#"{"screen":"tasks"}"#));
 
-    assert_eq!(setting(c, "automation.auto_queue"), Value::Bool(true));
     assert_eq!(setting(c, "automation.auto_merge"), Value::Bool(false));
     assert_eq!(setting(c, "automation.max_parallel_tasks"), 2);
-    assert_eq!(setting(c, "automation.stall_minutes"), 20);
-    assert_eq!(
-        setting(c, "automation.required_checks"),
-        serde_json::json!(["test", "review"])
-    );
+    assert_eq!(setting(c, "automation.max_active_stages"), 8);
     assert_eq!(setting(c, "ui.theme"), "tako-dark");
     assert_eq!(setting(c, seed::KEY_PRESET_SETTING), "vim");
     assert!(all::<Setting>(c).iter().all(|s| s.data.scope_id.is_empty()));
@@ -219,12 +214,12 @@ fn reset_restores_one_edited_row() {
     assert_eq!(theme(c, "nord"), other);
 
     c.execute(
-        "UPDATE setting SET value_json = '9' WHERE key = 'automation.max_retries'",
+        "UPDATE setting SET value_json = '9' WHERE key = 'automation.max_parallel_tasks'",
         [],
     )
     .unwrap();
-    seed::reset(c, Builtin::Setting("automation.max_retries")).unwrap();
-    assert_eq!(setting(c, "automation.max_retries"), 2);
+    seed::reset(c, Builtin::Setting("automation.max_parallel_tasks")).unwrap();
+    assert_eq!(setting(c, "automation.max_parallel_tasks"), 2);
 
     c.execute(
         "UPDATE keybinding SET disabled = 1, command = 'x' WHERE context = 'watch' AND keys = 'g t'",

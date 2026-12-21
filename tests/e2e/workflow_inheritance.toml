@@ -20,7 +20,8 @@ files = { "README.md" = "b\n" }
 version = 1
 
 [settings]
-"automation.workflow_engine" = true
+# Three tasks hold a run at once here (nobody is assigned, so none finishes).
+"automation.max_parallel_tasks" = 3
 """
 
 [[step]]

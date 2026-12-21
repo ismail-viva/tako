@@ -1,6 +1,6 @@
 # State machines
 
-Generated from `crates/tako-core/src/machine/` by the `docs_match_the_tables` test (`TAKO_BLESS=1 cargo nextest run -p tako-core` rewrites this file). Statuses change only through these tables. Guards are in brackets. Edges marked "(added)" are not in the data model; Ismail agreed them on 2026-12-13 (PROGRESS.md, Decisions). The task lifecycle (8 board states) comes from the multi-workspace plan (2026-12-19); its "(added)" edges keep every state reachable, and unblocking returns to `task.blocked_from_state`. The legacy task status stays read-only until the workflow engine replaces it.
+Generated from `crates/tako-core/src/machine/` by the `docs_match_the_tables` test (`TAKO_BLESS=1 cargo nextest run -p tako-core` rewrites this file). Statuses change only through these tables. Guards are in brackets. Edges marked "(added)" are not in the data model; Ismail agreed them on 2026-12-13 (PROGRESS.md, Decisions). The task lifecycle (8 board states) comes from the multi-workspace plan (2026-12-19); its "(added)" edges keep every state reachable, and unblocking returns to `task.blocked_from_state`.
 
 ## Task lifecycle
 
@@ -68,113 +68,6 @@ stateDiagram-v2
 | backlog | archive | - | archived | doc |
 | ready | archive | - | archived | doc |
 | done | archive | - | archived | doc |
-
-## Task (legacy status)
-
-```mermaid
-stateDiagram-v2
-    [*] --> backlog: you type a goal
-    backlog --> clarifying: unclear or risky, clarification approval
-    backlog --> todo: intake done, joins the queue
-    clarifying --> backlog: you answer, intake goes on (added)
-    todo --> planned: slot free, planner splits and assigns [dependencies done]
-    planned --> in_progress: sessions start, after plan approval if on
-    in_progress --> testing: every implement item done
-    testing --> in_review: tests pass, reviewers check
-    testing --> in_progress: a check failed, fix items created [iteration under the limit]
-    testing --> blocked: a check failed after max_qa_iterations [iteration at the limit]
-    in_review --> in_progress: a check failed, fix items created [iteration under the limit]
-    in_review --> blocked: a check failed after max_qa_iterations [iteration at the limit]
-    in_review --> awaiting_approval: lead submits the review summary [required checks passed]
-    in_review --> merging: auto_merge on, skips your approval [required checks passed]
-    awaiting_approval --> merging: you approve
-    awaiting_approval --> in_progress: you request changes
-    awaiting_approval --> cancelled: you reject
-    merging --> done: branches merged, final verification passed
-    merging --> blocked: merge or final verification failed (added)
-    blocked --> in_progress: you answer the blocker (added)
-    done --> archived: you archive the task (added)
-    cancelled --> archived: you archive the task (added)
-    backlog --> cancelled: you cancel the task (added)
-    clarifying --> cancelled: you cancel the task (added)
-    todo --> cancelled: you cancel the task (added)
-    planned --> cancelled: you cancel the task (added)
-    in_progress --> cancelled: you cancel the task (added)
-    testing --> cancelled: you cancel the task (added)
-    in_review --> cancelled: you cancel the task (added)
-    awaiting_approval --> cancelled: you cancel the task (added)
-    merging --> cancelled: you cancel the task (added)
-    blocked --> cancelled: you cancel the task (added)
-    archived --> [*]
-```
-
-| From | Event | Guard | To | Basis |
-| --- | --- | --- | --- | --- |
-| backlog | clarify | - | clarifying | doc |
-| backlog | queue | - | todo | doc |
-| clarifying | clarification_answered | - | backlog | added |
-| todo | plan | dependencies done | planned | doc |
-| planned | start | - | in_progress | doc |
-| in_progress | implement_done | - | testing | doc |
-| testing | tests_passed | - | in_review | doc |
-| testing | check_failed | iteration under the limit | in_progress | doc |
-| testing | check_failed | iteration at the limit | blocked | doc |
-| in_review | check_failed | iteration under the limit | in_progress | doc |
-| in_review | check_failed | iteration at the limit | blocked | doc |
-| in_review | submit_for_approval | required checks passed | awaiting_approval | doc |
-| in_review | auto_merge | required checks passed | merging | doc |
-| awaiting_approval | approve | - | merging | doc |
-| awaiting_approval | request_changes | - | in_progress | doc |
-| awaiting_approval | reject | - | cancelled | doc |
-| merging | merged | - | done | doc |
-| merging | merge_failed | - | blocked | added |
-| blocked | unblock | - | in_progress | added |
-| done | archive | - | archived | added |
-| cancelled | archive | - | archived | added |
-| backlog | cancel | - | cancelled | added |
-| clarifying | cancel | - | cancelled | added |
-| todo | cancel | - | cancelled | added |
-| planned | cancel | - | cancelled | added |
-| in_progress | cancel | - | cancelled | added |
-| testing | cancel | - | cancelled | added |
-| in_review | cancel | - | cancelled | added |
-| awaiting_approval | cancel | - | cancelled | added |
-| merging | cancel | - | cancelled | added |
-| blocked | cancel | - | cancelled | added |
-
-## Work item
-
-```mermaid
-stateDiagram-v2
-    [*] --> todo: planner or lead adds it
-    todo --> in_progress: tako work start [dependencies done]
-    in_progress --> done: tako work done
-    in_progress --> failed: tako work fail, or its session failed
-    failed --> todo: retried [retries under the limit]
-    failed --> todo: reassigned to another agent [retries at the limit]
-    in_progress --> blocked: agent is blocked (added)
-    blocked --> in_progress: blocker answered (added)
-    todo --> cancelled: lead removes it or the task is cancelled (added)
-    in_progress --> cancelled: lead removes it or the task is cancelled (added)
-    blocked --> cancelled: lead removes it or the task is cancelled (added)
-    failed --> cancelled: lead removes it or the task is cancelled (added)
-    done --> [*]
-    cancelled --> [*]
-```
-
-| From | Event | Guard | To | Basis |
-| --- | --- | --- | --- | --- |
-| todo | start | dependencies done | in_progress | doc |
-| in_progress | done | - | done | doc |
-| in_progress | fail | - | failed | doc |
-| failed | retry | retries under the limit | todo | doc |
-| failed | reassign | retries at the limit | todo | doc |
-| in_progress | block | - | blocked | added |
-| blocked | unblock | - | in_progress | added |
-| todo | cancel | - | cancelled | added |
-| in_progress | cancel | - | cancelled | added |
-| blocked | cancel | - | cancelled | added |
-| failed | cancel | - | cancelled | added |
 
 ## Agent session
 

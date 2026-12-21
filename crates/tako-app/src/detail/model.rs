@@ -433,14 +433,8 @@ pub(crate) fn build(d: &Detail) -> Model {
 fn facts(d: &Detail) -> Vec<(&'static str, String)> {
     let t = &d.task;
     let now = d.now;
-    let plan = match t.plan_approval {
-        Some(true) => "Required",
-        Some(false) => "Not required",
-        None => "Project default",
-    };
     [
         ("Project", Some(t.project.clone()).filter(|p| !p.is_empty())),
-        ("Plan approval", Some(plan.to_owned())),
         ("Parent", t.parent.clone()),
         ("Queued", when(now, t.queued_at)),
         ("Due", t.due_at.map(|at| due(now, at))),
@@ -730,7 +724,6 @@ pub(crate) mod tests {
                 iteration: 2,
                 parent: Some("SHOP-40".into()),
                 created_by: Some("Atlas".into()),
-                plan_approval: Some(true),
                 queued_at: Some(90 * H),
                 due_at: Some(130 * H),
                 started_at: Some(95 * H),
@@ -906,7 +899,6 @@ pub(crate) mod tests {
             "Project: Shop",
             "Parent: SHOP-40",
             "Created by Atlas",
-            "Plan approval: Required",
             "Queued: 10h ago",
             "Due: in 1d",
             "Started 5h ago",
@@ -1007,11 +999,6 @@ pub(crate) mod tests {
         assert_eq!(m.stage, "Backlog");
         assert_eq!(m.lead, None);
         assert!(m.meta.is_empty());
-        assert!(
-            m.facts
-                .iter()
-                .any(|(l, v)| *l == "Plan approval" && v == "Project default")
-        );
         assert!(!m.facts.iter().any(|(l, _)| *l == "Due"));
         assert!(m.goal.is_none() && m.scope.is_none() && m.risks.is_none());
         assert!(m.criteria.ticks.is_empty() && m.done.ticks.is_empty());

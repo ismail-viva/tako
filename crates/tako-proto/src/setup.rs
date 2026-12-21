@@ -383,9 +383,6 @@ pub struct TaskCreateParams {
     /// Keys of tasks this one waits for.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub depends_on: Vec<String>,
-    /// Plan approval for this task: on, off, or the policy when left out.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub plan_approval: Option<bool>,
 }
 
 /// [`DashboardCounts`]'s answer: the live numbers the app's dashboard shows.

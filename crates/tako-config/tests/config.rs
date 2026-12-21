@@ -162,9 +162,9 @@ fn flow_settings_go_task_source_workspace_project_global() {
             .is_ok()
     );
     assert!(
-        schema::find("automation.required_checks")
+        schema::find("automation.notify_on")
             .unwrap()
-            .validate(SettingScope::Project, &json!(["test", "test"]))
+            .validate(SettingScope::Project, &json!(["blocker", "blocker"]))
             .is_err()
     );
 }
@@ -172,7 +172,12 @@ fn flow_settings_go_task_source_workspace_project_global() {
 #[test]
 fn lookup_reads_the_database() {
     let db = seeded();
-    let got = lookup::get(&db.conn, "automation.max_retries", Context::default()).unwrap();
+    let got = lookup::get(
+        &db.conn,
+        "automation.max_parallel_tasks",
+        Context::default(),
+    )
+    .unwrap();
     assert_eq!(
         (got.value, got.from),
         (json!(2), Some(SettingScope::Global))
@@ -184,16 +189,16 @@ fn lookup_reads_the_database() {
 fn bad_values_come_back_readable() {
     let cases = [
         (
-            "automation.max_retries",
+            "automation.max_parallel_tasks",
             SettingScope::Global,
             json!("x"),
-            "automation.max_retries must be a whole number from 0 to 10, got \"x\"",
+            "automation.max_parallel_tasks must be a whole number from 1 to 50, got \"x\"",
         ),
         (
-            "automation.max_retries",
+            "automation.max_parallel_tasks",
             SettingScope::Global,
-            json!(11),
-            "automation.max_retries must be a whole number from 0 to 10, got 11",
+            json!(51),
+            "automation.max_parallel_tasks must be a whole number from 1 to 50, got 51",
         ),
         (
             "automation.auto_merge",
@@ -208,10 +213,10 @@ fn bad_values_come_back_readable() {
             "ui.density must be one of compact, regular, roomy, got \"tiny\"",
         ),
         (
-            "automation.required_checks",
+            "automation.notify_on",
             SettingScope::Global,
-            json!(["test", "test"]),
-            "automation.required_checks must be a list of distinct values from test, review, build, lint, final_verification, got [\"test\",\"test\"]",
+            json!(["blocker", "blocker"]),
+            "automation.notify_on must be a list of distinct values from approval, blocker, clarification, failure, got [\"blocker\",\"blocker\"]",
         ),
         (
             "ui.theme",
@@ -329,8 +334,10 @@ fn export_then_import_is_an_identity() {
 fn import_adds_updates_and_shows_a_dry_run() {
     let db = seeded();
     let mut file = toml_io::export_file(&db.conn).unwrap();
-    file.settings
-        .insert("automation.max_retries".into(), toml::Value::Integer(4));
+    file.settings.insert(
+        "automation.max_parallel_tasks".into(),
+        toml::Value::Integer(4),
+    );
     let mut theme = file.themes[0].clone();
     theme.name = "mine".into();
     file.themes.push(theme);
@@ -367,7 +374,7 @@ fn import_adds_updates_and_shows_a_dry_run() {
     let plan = toml_io::plan_file(&db.conn, &file, NOW).unwrap();
     assert_eq!(
         plan.diff(),
-        "~ setting automation.max_retries\n+ theme mine\n+ agent nova\n+ agent lead\n"
+        "~ setting automation.max_parallel_tasks\n+ theme mine\n+ agent nova\n+ agent lead\n"
     );
     // The dry run wrote nothing.
     assert!(
@@ -377,7 +384,12 @@ fn import_adds_updates_and_shows_a_dry_run() {
             .all(|t| t.data.name != "mine")
     );
     assert_eq!(toml_io::apply(&db.conn, &plan).unwrap(), 4);
-    let got = lookup::get(&db.conn, "automation.max_retries", Context::default()).unwrap();
+    let got = lookup::get(
+        &db.conn,
+        "automation.max_parallel_tasks",
+        Context::default(),
+    )
+    .unwrap();
     assert_eq!(got.value, json!(4));
     // And exporting again then importing is a no-op.
     let text = toml_io::export(&db.conn).unwrap();
@@ -395,8 +407,8 @@ fn bad_imports_name_the_problem_and_change_nothing() {
     let cases = [
         ("version = 2", "version must be 1, got 2"),
         (
-            "version = 1\n[settings]\n\"automation.max_retries\" = \"x\"",
-            "automation.max_retries must be a whole number from 0 to 10, got \"x\"",
+            "version = 1\n[settings]\n\"automation.max_parallel_tasks\" = \"x\"",
+            "automation.max_parallel_tasks must be a whole number from 1 to 50, got \"x\"",
         ),
         (
             "version = 1\n[[theme]]\nname = \"t\"\nbase = \"grey\"\ntokens = {}",

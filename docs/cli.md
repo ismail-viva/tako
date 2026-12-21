@@ -24,10 +24,7 @@ tako config import team.toml
 tako config set verify.command "cargo test" --workspace be
 tako config set verify.command "npm test"   --workspace fe
 
-# 4. Run new tasks on workflows
-tako config set automation.workflow_engine true --project SHOP
-
-# 5. Ask for something
+# 4. Ask for something
 tako task new --project SHOP "Add CSV export to the reports page"
 #   --workspace be --workspace fe   pick the repos yourself (else intake picks)
 #   --priority 1                    0 is urgent, 4 is low
@@ -45,7 +42,6 @@ as TOML, and `tako config import FILE` applies such a file (`--dry-run` shows th
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `automation.workflow_engine` | `false` | New tasks go through intake and run on workflows |
 | `automation.auto_merge` | `false` | Skip the merge approval |
 | `automation.max_active_stages` | `8` | Workflow stages running at once, across all projects |
 | `automation.max_parallel_tasks` | `2` | Tasks running at once per project |
@@ -81,11 +77,10 @@ Agents run these inside their Tako session, which gives them their own token.
 | `tako send`, `ask`, `inbox`, `ack`, `reply` | Messages between agents and you |
 | `tako claim`, `claims`, `release` | File claims in a shared worktree |
 | `tako status`, `note`, `done` | Progress notes |
-| `tako task`, `work`, `assign`, `unassign`, `check`, `approval` | Planning, checks and decisions (older pipeline) |
+| `tako check pass\|fail` | Record a check result (test, build, lint, review) on the task |
+| `tako approval clarify\|blocker` | Ask you a question, or raise a blocker, while a stage runs |
 
 ## More
 
-- [CLI walkthrough](cli-walkthrough.md): one task through the older fixed pipeline with only the
-  CLI
 - `cargo xtask e2e workflow_two_repos` runs a be and fe task through the workflow engine headless,
   from `tests/e2e/workflow_two_repos.toml`

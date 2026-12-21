@@ -53,14 +53,10 @@ pub(crate) mod tests {
     mod adapters;
     mod approvals;
     mod claims;
-    mod delivery;
-    mod health;
     mod identity;
     mod intake;
     mod messaging;
     mod pipeline;
-    mod qa;
-    mod queue;
     mod recovery;
     mod scheduler;
     mod scope;
@@ -69,7 +65,6 @@ pub(crate) mod tests {
     mod stage;
     mod transcripts;
     mod triage;
-    mod work;
 
     const WAIT: Duration = Duration::from_secs(20);
 

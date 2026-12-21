@@ -44,10 +44,9 @@ All in the app:
 1. **Projects:** add a project (Shop) and its repos as workspaces, for example **be** (verify:
    `cargo test`) and **fe** (verify: `npm test`).
 2. **Agents:** add your team: a planner, developers, a tester and a reviewer, each on an agent CLI.
-3. **Settings › Automation:** switch on **Run new tasks on workflows**.
-4. **Ctrl+N:** describe a task, for example "Add CSV export to the reports page", on be and fe.
-5. **Inbox:** check the planner's proposal (type, repos, workflow, agents) and approve it.
-6. **Watch** the stages run on each repo, then **approve the merge** in Needs you. Tako merges,
+3. **Ctrl+N:** describe a task, for example "Add CSV export to the reports page", on be and fe.
+4. **Inbox:** check the planner's proposal (type, repos, workflow, agents) and approve it.
+5. **Watch** the stages run on each repo, then **approve the merge** in Needs you. Tako merges,
    verifies and marks the task Done.
 
 The [getting started guide](docs/getting-started.md) walks through exactly this, screen by screen.

@@ -418,7 +418,7 @@ fn a_version_5_database_with_data_upgrades() {
         let setting_id = new_id!(SettingId);
         conn.execute(
             "INSERT INTO setting (id, scope, scope_id, key, value_json, created_at, updated_at) \
-             VALUES (?1, 'project', ?2, 'automation.max_retries', '4', 5, 6)",
+             VALUES (?1, 'project', ?2, 'automation.max_parallel_tasks', '4', 5, 6)",
             params![setting_id.to_string(), p.to_string()],
         )
         .unwrap();

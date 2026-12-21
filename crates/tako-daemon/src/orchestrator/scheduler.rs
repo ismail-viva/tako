@@ -92,7 +92,8 @@ fn global_int(c: &Connection, key: &str) -> Result<i64> {
 }
 
 /// Opens the next run, with one track per task workspace, for every Ready workflow task whose
-/// task dependencies are done and that has no running run. Answers the tasks.
+/// task dependencies are done and that has no running run, while its project has a free slot
+/// (`automation.max_parallel_tasks`; highest priority, then oldest first). Answers the tasks.
 ///
 /// # Errors
 ///
@@ -109,18 +110,49 @@ pub(crate) fn open_runs(c: &Connection, at: UnixMs) -> Result<(Vec<TaskId>, Vec<
                  SELECT 1 FROM task_dependency d JOIN task dt ON dt.id = d.depends_on_task_id
                  WHERE d.task_id = t.id AND dt.lifecycle_state <> 'done'
                    AND NOT (dt.lifecycle_state = 'archived' AND dt.completed_at IS NOT NULL))
-             ORDER BY t.priority, t.created_at, t.rowid",
+             ORDER BY t.priority, ifnull(t.queued_at, t.created_at), t.rowid",
         )?;
         stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?
     };
     let (mut opened, mut changes) = (Vec::new(), Vec::new());
+    let mut free: HashMap<String, i64> = HashMap::new();
     for (task, project) in ids {
+        let slots = match free.get(&project) {
+            Some(n) => *n,
+            None => {
+                let p: ProjectId = project.parse()?;
+                let max = super::queue::setting(c, p, "automation.max_parallel_tasks")?
+                    .as_i64()
+                    .unwrap_or(0);
+                max - i64::from(running_tasks(c, p)?)
+            }
+        };
+        if slots <= 0 {
+            free.insert(project, 0);
+            continue;
+        }
+        free.insert(project.clone(), slots - 1);
         let task: TaskId = task.parse()?;
         changes.push(open_run(c, task, project.parse()?, None, at)?);
         opened.push(task);
     }
     Ok((opened, changes))
+}
+
+/// How many of `project`'s tasks hold one of its `automation.max_parallel_tasks` slots: those
+/// with a running run (delivery and a block keep the slot until the run ends).
+///
+/// # Errors
+///
+/// A database error.
+pub(crate) fn running_tasks(c: &Connection, project: ProjectId) -> Result<u32> {
+    Ok(c.query_row(
+        "SELECT count(DISTINCT r.task_id) FROM execution_run r JOIN task t ON t.id = r.task_id
+         WHERE t.project_id = ?1 AND r.status = 'running'",
+        [project.to_string()],
+        |r| r.get(0),
+    )?)
 }
 
 /// Opens `task`'s next run with one track per task workspace, each on the workflow version the
@@ -519,7 +551,6 @@ pub(crate) fn claim(
     {
         let guards = Guards {
             dependencies_done: true,
-            ..Guards::default()
         };
         let to = lifecycle::transition(flow.lifecycle_state, LifecycleEvent::Start, &guards)
             .map_err(|e| anyhow!("{e}"))?;

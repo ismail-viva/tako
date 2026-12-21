@@ -2,7 +2,7 @@
 source: crates/tako-cli/tests/cli.rs
 expression: "String::from_utf8(out.stdout).unwrap()"
 ---
-You: a new task from a goal; the planner takes it from there
+You: a new task from a goal; intake takes it from there
 
 Usage: tako task new [OPTIONS] <GOAL>
 
@@ -10,10 +10,9 @@ Arguments:
   <GOAL>  What you want done, in your own words
 
 Options:
-      --json                           Print results as JSON
-      --project <PROJECT>              The project's key prefix; needed when there is more than one
-      --priority <PRIORITY>            0 (highest) to 4
-      --workspace <WORKSPACES>         A workspace the task touches (repeat for more); the planner picks when left out
-      --after <DEPENDS_ON>             A task this one waits for (repeat for more)
-      --plan-approval <PLAN_APPROVAL>  Plan approval for this task: always or never (the policy decides when left out) [possible values: always, never]
-  -h, --help                           Print help
+      --json                    Print results as JSON
+      --project <PROJECT>       The project's key prefix; needed when there is more than one
+      --priority <PRIORITY>     0 (highest) to 4
+      --workspace <WORKSPACES>  A workspace the task touches (repeat for more); the planner picks when left out
+      --after <DEPENDS_ON>      A task this one waits for (repeat for more)
+  -h, --help                    Print help

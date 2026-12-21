@@ -9,7 +9,6 @@ use tako_core::machine::lifecycle::{LifecycleState, from_legacy};
 use tako_core::status::TaskStatus;
 use tako_proto::setup::{Board, SummaryTask};
 
-use crate::components::badge::status_label;
 use crate::dashboard::model::age;
 
 /// Board or list.
@@ -221,7 +220,7 @@ pub(crate) struct Card {
     /// Overall progress in percent: the workflow's, or work items done while some but not all
     /// are.
     pub(crate) progress: Option<u32>,
-    /// In its project's queue (todo with a queue time), so it can be moved there.
+    /// In its project's queue (Ready), so it can be moved there.
     pub(crate) queued: bool,
     updated_at: i64,
 }
@@ -309,19 +308,11 @@ fn line(t: &SummaryTask, queued: bool) -> String {
 fn card(t: &SummaryTask, now: i64, meta: String) -> Card {
     let queued = is_queued(t);
     let lifecycle = lifecycle_of(t);
-    let progress = if t.engine == "workflow" {
-        (lifecycle == "in_progress" || !t.tracks.is_empty()).then_some(t.progress.min(100))
-    } else {
-        (t.items_total > 0 && t.items_done > 0 && t.items_done < t.items_total)
-            .then(|| t.items_done.saturating_mul(100) / t.items_total)
-    };
-    let status_label = if t.engine == "workflow" {
-        COLUMNS
-            .get(column_of(&lifecycle))
-            .map_or_else(String::new, |(_, l)| (*l).to_owned())
-    } else {
-        status_label(&t.status)
-    };
+    let progress =
+        (lifecycle == "in_progress" || !t.tracks.is_empty()).then_some(t.progress.min(100));
+    let status_label = COLUMNS
+        .get(column_of(&lifecycle))
+        .map_or_else(String::new, |(_, l)| (*l).to_owned());
     Card {
         id: t.id.clone(),
         project_id: t.project_id.clone(),
@@ -357,7 +348,7 @@ fn in_scope(t: &SummaryTask, project: Option<&str>, f: &Filters) -> bool {
 }
 
 fn is_queued(t: &SummaryTask) -> bool {
-    t.status == "todo" && t.queued_at.is_some()
+    lifecycle_of(t) == "ready"
 }
 
 /// Whether `t` passes the filters other than the query. Checked before a card is built, so a
@@ -555,12 +546,12 @@ pub(crate) fn cycle_priority(current: Option<u32>) -> Option<u32> {
     }
 }
 
-/// The task's project queue, in order: ids of `todo` tasks with a queue time (takod's order).
+/// The task's project queue, in order: ids of its Ready tasks (takod's order).
 fn queue_of<'a>(board: &'a Board, task: &SummaryTask) -> Vec<&'a str> {
     board
         .tasks
         .iter()
-        .filter(|t| t.project_id == task.project_id && t.status == "todo" && t.queued_at.is_some())
+        .filter(|t| t.project_id == task.project_id && is_queued(t))
         .map(|t| t.id.as_str())
         .collect()
 }

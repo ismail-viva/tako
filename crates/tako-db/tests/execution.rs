@@ -476,6 +476,9 @@ fn runs_handoffs_and_delivery_hold_their_rules() {
     }
 }
 
+/// 0008 put tasks that were running on the legacy workflow (run 1); 0012 then retired the
+/// legacy engine: that run ends as cancelled, the started task waits Blocked (back to Ready on
+/// unblock) and the one not started yet goes back to Inbox, both on the workflow engine.
 #[test]
 fn a_version_7_database_puts_running_tasks_on_the_legacy_workflow() {
     let dir = tempfile::tempdir().unwrap();
@@ -514,7 +517,7 @@ fn a_version_7_database_puts_running_tasks_on_the_legacy_workflow() {
     assert_eq!(runs[0].data.task_id, f.task);
     assert_eq!(
         (runs[0].data.run_no, runs[0].data.status),
-        (1, RunStatus::Running)
+        (1, RunStatus::Cancelled)
     );
     assert_eq!(runs[0].data.started_at, Some(UnixMs::from_millis(77)));
     assert!(runs.iter().all(|r| r.data.task_id != waiting));
@@ -523,9 +526,34 @@ fn a_version_7_database_puts_running_tasks_on_the_legacy_workflow() {
     for t in &tracks {
         assert_eq!(t.data.workflow_version_id, legacy_version());
         assert_eq!(t.data.resolved_from, ResolutionLevel::Legacy);
-        assert_eq!(t.data.status, TrackStatus::Running);
+        assert_eq!(t.data.status, TrackStatus::Cancelled);
         assert!(f.tws.contains(&t.data.task_workspace_id));
     }
+    let moved = |id: TaskId| -> (String, String, Option<String>, Option<String>) {
+        c.query_row(
+            "SELECT t.engine, t.lifecycle_state, t.blocked_from_state,
+                    (SELECT actor_kind || ' ' || to_state FROM task_transition
+                     WHERE task_id = t.id ORDER BY rowid DESC LIMIT 1)
+             FROM task t WHERE t.id = ?1",
+            [id.to_string()],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        moved(f.task),
+        (
+            "workflow".into(),
+            "blocked".into(),
+            Some("ready".into()),
+            Some("migration blocked".into())
+        )
+    );
+    // Already in Inbox: only the engine changed, so no transition row.
+    assert_eq!(
+        moved(waiting),
+        ("workflow".into(), "inbox".into(), None, None)
+    );
 
     // The older twin closed as replaced; the newer stays live.
     let state = |id: SessionId| -> (Option<i64>, Option<String>) {

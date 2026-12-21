@@ -19,7 +19,7 @@ The tables the workflow engine adds (migrations 0006 to 0009 in `crates/tako-db/
 | `task_source` | Where tasks come from: manual (one per project), GitHub, GitLab, Slack, Planio; config (never tokens), filters, policies such as `auto_approve`, sync cursor. |
 | `task_external_ref` | The issue or message a task was imported from, for re-sync and write-back. |
 | `task.lifecycle_state`, `blocked_from_state`, `needs_answer`, `progress`, `labels_json`, `fields_json` | The board state and card fields. |
-| `task.task_type_id`, `task.source_id`, `task.engine` | The task's type, source and engine (`legacy` or `workflow`). |
+| `task.task_type_id`, `task.source_id`, `task.engine` | The task's type, source and engine (always `workflow` since 0012; `legacy` was the old pipeline). |
 | `task_transition` | Every lifecycle move: from, to, event, who (you, an agent, a rule, the scheduler, a source or a migration) and why. |
 | `intake_decision` | Each field intake decided (type, workspaces, workflow, agents, priority...), by the agent or by you, with reason and confidence. Your newest decision wins. |
 | `task_workspace.workflow_override_id`, `depends_on_task_workspace_id`, `target_branch`, `recommended_by` | Per-workspace override, the workspace it waits for, where it merges, and who picked it. |
@@ -38,3 +38,7 @@ The tables the workflow engine adds (migrations 0006 to 0009 in `crates/tako-db/
 | `agent_session` | Now unique per live task + workspace + agent, so stages reuse one session. |
 
 The legacy pipeline is seeded as the `legacy` workflow, and tasks that were running when the flow changed got run 1 on it, so the Runs tab shows them too.
+
+## The old pipeline retired (0012)
+
+Migration 0012 moved every task left on the old pipeline to the workflow engine: tasks not started yet (backlog, clarifying, todo, planned) went back to Inbox; started ones (in progress, testing, in review, awaiting approval, merging, blocked) went to Blocked, back to Ready when you unblock them, with their legacy runs cancelled. `task.status`, `task.work_mode_id`, the `work_mode` table and the `work_item` table stay in the schema, unread and unwritten (new tasks keep `status = 'backlog'`), until a later migration rebuilds those tables.

@@ -79,6 +79,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "drop_unused_settings",
         sql: include_str!("../migrations/0011_drop_unused_settings.sql"),
     },
+    Migration {
+        version: 12,
+        name: "retire_legacy_engine",
+        sql: include_str!("../migrations/0012_retire_legacy_engine.sql"),
+    },
 ];
 
 /// The current time in unix ms, as SQL.

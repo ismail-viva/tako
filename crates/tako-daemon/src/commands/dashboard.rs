@@ -5,14 +5,13 @@ use std::collections::HashMap;
 
 use anyhow::Result;
 use rusqlite::{Connection, params};
-use tako_core::status::TaskStatus;
 use tako_proto::setup::{
     self as m, SUMMARY_ACTIVITY, Summary, SummaryActivity, SummaryApproval, SummarySession,
     SummarySlots, SummaryTask, SummaryTrack, SummaryType,
 };
 
 use crate::lifecycle::now;
-use crate::orchestrator::queue::{RUNNING, setting};
+use crate::orchestrator::queue::setting;
 
 /// How long a done task stays on the dashboard.
 const DONE_FOR_MS: i64 = 7 * 24 * 60 * 60 * 1000;
@@ -290,26 +289,19 @@ fn activity(c: &Connection) -> Result<Vec<SummaryActivity>> {
 }
 
 fn slots(c: &Connection) -> Result<Vec<SummarySlots>> {
-    let running = RUNNING
-        .iter()
-        .map(|s: &TaskStatus| format!("'{}'", s.as_str()))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let mut stmt = c.prepare(&format!(
-        "SELECT p.id, (SELECT count(*) FROM task t WHERE t.project_id = p.id AND t.status IN ({running}))
-         FROM project p WHERE p.archived_at IS NULL ORDER BY p.rowid"
-    ))?;
-    let rows: Vec<(String, i64)> = stmt
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+    let ids: Vec<String> = c
+        .prepare("SELECT id FROM project WHERE archived_at IS NULL ORDER BY rowid")?
+        .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
-    rows.into_iter()
-        .map(|(id, used)| {
-            let max = setting(c, id.parse()?, "automation.max_parallel_tasks")?
+    ids.into_iter()
+        .map(|id| {
+            let project = id.parse()?;
+            let max = setting(c, project, "automation.max_parallel_tasks")?
                 .as_i64()
                 .unwrap_or(0);
             Ok(SummarySlots {
                 project_id: id,
-                used: u32_of(used),
+                used: crate::orchestrator::scheduler::running_tasks(c, project)?,
                 max: u32_of(max),
             })
         })
@@ -341,6 +333,7 @@ mod tests {
             .unwrap();
         c.execute_batch(&format!(
             "UPDATE task SET status = 'in_progress', queued_at = 5 WHERE id = '{t}';
+             INSERT INTO execution_run (id, task_id, run_no, status) VALUES ('R1', '{t}', 1, 'running');
              INSERT INTO agent (id, name, code_name, role, rank, cli_adapter_id, default_worktree_mode)
                VALUES ('A1', 'Nova', 'nova', 'developer', 1, '{adapter}', 'own'),
                       ('A2', 'Orion', 'orion', 'developer', 1, '{adapter}', 'own');

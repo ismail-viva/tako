@@ -247,46 +247,16 @@ pub(crate) const APP: [Key; 2] = [
 ];
 
 /// Automation: the policy switches.
-pub(crate) const POLICY: [Key; 5] = [
-    key(
-        "automation.auto_queue",
-        "Queue valid tasks without me",
-        "A task that passes intake joins the queue",
-        Kind::Bool,
-        "true",
-    ),
-    key(
-        "automation.auto_assign",
-        "Let the planner pick agents",
-        "Off means you assign every work item",
-        Kind::Bool,
-        "true",
-    ),
-    key(
-        "automation.plan_approval",
-        "Approve plans before work starts",
-        "Agents wait until you accept the plan",
-        Kind::Bool,
-        "false",
-    ),
-    key(
-        "automation.auto_merge",
-        "Merge without my approval",
-        "Only when every required check passes",
-        Kind::Bool,
-        "false",
-    ),
-    key(
-        "automation.workflow_engine",
-        "Run new tasks on workflows",
-        "Structured intake, task types and per-workspace workflows",
-        Kind::Bool,
-        "false",
-    ),
-];
+pub(crate) const POLICY: [Key; 1] = [key(
+    "automation.auto_merge",
+    "Merge without my approval",
+    "Delivery merges once every workspace's workflow is done",
+    Kind::Bool,
+    "false",
+)];
 
 /// Automation: the limits.
-pub(crate) const LIMITS: [Key; 5] = [
+pub(crate) const LIMITS: [Key; 2] = [
     key(
         "automation.max_parallel_tasks",
         "Tasks running at once",
@@ -297,39 +267,6 @@ pub(crate) const LIMITS: [Key; 5] = [
             by: 1,
         },
         "2",
-    ),
-    key(
-        "automation.max_retries",
-        "Retries before reassigning",
-        "Per work item, 0 to 10",
-        Kind::Int {
-            min: 0,
-            max: 10,
-            by: 1,
-        },
-        "2",
-    ),
-    key(
-        "automation.max_qa_iterations",
-        "QA cycles before blocking",
-        "Test and fix rounds, 1 to 50",
-        Kind::Int {
-            min: 1,
-            max: 50,
-            by: 1,
-        },
-        "5",
-    ),
-    key(
-        "automation.stall_minutes",
-        "Minutes without progress",
-        "Then the task counts as stalled, 1 to 1440",
-        Kind::Int {
-            min: 1,
-            max: 1440,
-            by: 1,
-        },
-        "20",
     ),
     key(
         "automation.max_active_stages",
@@ -1719,8 +1656,8 @@ mod tests {
             (json!(3), Source::Global)
         );
         assert_eq!(
-            resolve(&s, &LIMITS[1], &p1),
-            (json!(2), Source::Default),
+            resolve(&s, &POLICY[0], &p1),
+            (json!(false), Source::Default),
             "no row: the schema default"
         );
         assert_eq!(Source::Global.note(&p1), "set globally");

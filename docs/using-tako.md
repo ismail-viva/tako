@@ -24,8 +24,7 @@ cargo build --release
 ./target/release/tako-app
 ```
 
-Set up a project and its repos with the CLI (see [the CLI walkthrough](cli-walkthrough.md) for
-the whole story):
+Set up a project and its repos with the CLI (see [the CLI](cli.md) for the whole setup):
 
 ```sh
 tako project create name=Shop key_prefix=SHOP
@@ -81,8 +80,8 @@ shared workflow.
 
 ![Task detail](screenshots/task-detail.png)
 
-Enter opens a task: its goal, scope, acceptance criteria, definition of done, dependencies and
-work items, with who is doing what. a launches the task's agents, s opens a shell in one of
+Enter opens a task: its goal, scope, acceptance criteria, definition of done and dependencies,
+with who is doing what (tasks from before workflows also list their work items). a launches the task's agents, s opens a shell in one of
 its worktrees, o shows that worktree in Finder (File Explorer, or your file manager), e opens it
 in your editor and Esc goes back. The editor is `$TAKO_EDITOR` if you set it (for example
 `code --wait`), else the first of zed, cursor, code, subl or idea on your PATH.
@@ -307,11 +306,9 @@ away and applies at once: takod reads a setting each time it uses it, so there i
 ![Settings: Automation](screenshots/settings.png)
 
 General picks the theme (or light and dark themes that follow the system) and whether Tako
-opens at login; the daemon keeps running either way. Automation holds the policy switches (queue
-tasks without you, let the planner pick agents, approve plans first, merge without your
-approval) and the limits, each with its range: tasks running at once, retries before
-reassigning, QA cycles before a task is blocked and minutes without progress before it counts as
-stalled. Switch the scope between Global and the current project with g; each row says whether
+opens at login; the daemon keeps running either way. Automation holds the merge switch (merge without your approval) and
+the limits, each with its range: tasks running at once per project and workflow stages running
+at once. Switch the scope between Global and the current project with g; each row says whether
 its value is set globally or for this project. Raising tasks running at once starts a waiting
 task straight away.
 

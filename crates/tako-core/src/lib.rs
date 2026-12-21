@@ -1,15 +1,14 @@
-//! Tako core types: ids, enums, handles, state machines and ranking (pure, no IO).
+//! Tako core types: ids, enums, handles and state machines (pure, no IO).
 //!
 //! This crate is the one source of truth for ids ([`ids`]), time ([`time`]), every status and
-//! kind value in the data model ([`status`]), session handles and task keys ([`handle`]) and the
-//! state machines that every status change goes through ([`machine`]), the assignment ranking
-//! ([`ranking`]), task types ([`task_type`]) and workflow graphs ([`workflow`]).
+//! kind value in the data model ([`status`]), session handles and task keys ([`handle`]), the
+//! state machines that every status change goes through ([`machine`]), task types
+//! ([`task_type`]) and workflow graphs ([`workflow`]).
 //! It never reads the clock, the disk or the network; callers pass those in.
 
 pub mod handle;
 pub mod ids;
 pub mod machine;
-pub mod ranking;
 pub mod status;
 pub mod task_type;
 pub mod time;

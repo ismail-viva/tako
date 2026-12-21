@@ -1,330 +1,36 @@
-//! Step 5.5, delivery: approved work is merged and verified, and the task closes cleanly.
-//!
-//! A task in `in_review` whose required checks all passed in the current iteration
-//! (`RequiredChecksPassed`) waits for its lead's review summary (`tako approval work`); the lead
-//! is asked once per review stage. The summary moves it to `awaiting_approval`. With
-//! `automation.auto_merge` on, Tako skips your approval and goes straight to `merging`.
-//!
-//! Your decision on the summary: approve moves the task to `merging`; request changes sends it
-//! back to `in_progress` for another iteration, with fix and re-check items carrying your
-//! feedback (as QA does for a failed check); reject cancels it and closes its sessions.
-//!
-//! In `merging`, each task branch is merged into its workspace's default branch in a
-//! short-lived worktree, `verify.command` runs there (argv, never a shell, with a time limit),
-//! and one `final_verification` check run records the result. Only when every workspace merged
-//! and verified do the default branches move (fast-forward to the verified merge), so a failure
-//! changes none of them. Then the task is done (`completed_at`), its workspaces are merged, its
-//! live sessions complete and its assignments close as finished; after an auto merge you get a
-//! `delivered` notice. A conflict, a failed or timed-out verification or a default branch that
-//! moved meanwhile raises a `failure` approval and blocks the task.
+//! The git side of a workflow task's delivery (used by [`super::pipeline`]): each task branch
+//! is merged into its workspace's target branch in a short-lived worktree, `verify.command`
+//! runs there (argv, never a shell, with a time limit), and only when every workspace merged
+//! and verified do the target branches move (fast-forward to the verified merge), so a failure
+//! changes none of them. [`wind_down`] closes a finished task's sessions and assignments.
 
-use std::collections::HashSet;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow, bail};
-use rusqlite::{Connection, OptionalExtension as _, params};
-use serde_json::json;
+use rusqlite::{Connection, params};
 use tako_config::lookup::{self, Context};
-use tako_core::ids::{ApprovalId, CheckRunId, SessionId, TaskId, TaskWorkspaceId, WorkspaceId};
-use tako_core::machine::Guards;
+use tako_core::ids::{SessionId, TaskWorkspaceId, WorkspaceId};
 use tako_core::machine::session::SessionEvent;
-use tako_core::machine::task::TaskEvent;
-use tako_core::status::{
-    ApprovalStatus, ApprovalType, CheckKind, CheckStatus, EntityType, SessionStatus,
-    StatusChangeActor, TaskStatus, TaskWorkspaceStatus, UnassignedReason,
-};
-use tako_db::repo::approval::Approval;
-use tako_db::repo::check_run::CheckRun;
-use tako_db::repo::task::{Assignment, Task, TaskWorkspace};
+use tako_core::status::{SessionStatus, StatusChangeActor, StopReason, UnassignedReason};
+use tako_db::repo::session::AgentSession;
+use tako_db::repo::task::{Assignment, Task};
 use tako_db::repo::{self, Record};
 use tako_git::merge::{Candidate, Delivery, MergeOutcome, prepare_delivery};
 use tako_git::worktree::{Layout, TaskRepo};
-use tracing::{info, warn};
+use tracing::warn;
 
-use super::qa::{self, Rework};
-use super::queue::setting;
-use crate::command::{self, Actor, Change};
-use crate::lifecycle::{now, random_u128};
-use crate::session::actor::Registry;
+use crate::command::Change;
+use crate::lifecycle::now;
 use crate::session::lifecycle::{self as session, Step};
-use crate::session::recovery;
-
-const DAEMON: Actor = Actor::daemon();
 
 /// How long `verify.command` may run in one workspace.
 pub(crate) const VERIFY_LIMIT: Duration = Duration::from_secs(30 * 60);
 
 /// Output kept from a verification, from its end.
 const OUTPUT_TAIL: usize = 4000;
-
-/// Tasks being merged now, so a pass doesn't start a second delivery of one.
-fn in_flight() -> &'static Mutex<HashSet<TaskId>> {
-    static SET: OnceLock<Mutex<HashSet<TaskId>>> = OnceLock::new();
-    SET.get_or_init(|| Mutex::new(HashSet::new()))
-}
-
-fn locked() -> std::sync::MutexGuard<'static, HashSet<TaskId>> {
-    in_flight()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-/// What one pass found to do outside the database lock.
-#[derive(Default)]
-struct Found {
-    restart: Vec<SessionId>,
-    kill: Vec<SessionId>,
-    merging: Vec<TaskId>,
-}
-
-/// One delivery pass: review stages, your decisions and merges. Merges run on threads of their
-/// own, so a long verification doesn't hold up the queue.
-pub(crate) fn pass(registry: &Arc<Registry>, layout: &Layout) {
-    let found = command::run(registry.db(), registry.events(), &DAEMON, |c| {
-        let mut found = Found::default();
-        let mut changes = Vec::new();
-        for (id, status) in tasks(c)? {
-            let task = repo::get::<Task>(c, id)?.ok_or_else(|| anyhow!("no task {id}"))?;
-            match status {
-                TaskStatus::InReview => changes.extend(review(c, &task, &mut found)?),
-                TaskStatus::AwaitingApproval => changes.extend(decided(c, task, &mut found)?),
-                TaskStatus::Merging => found.merging.push(id),
-                _ => {}
-            }
-        }
-        Ok((found, changes))
-    });
-    let found = match found {
-        Ok(f) => f,
-        Err(e) => {
-            warn!("delivery: pass failed: {e:#}");
-            return;
-        }
-    };
-    for id in found.kill {
-        registry.kill(id);
-    }
-    for id in found.restart {
-        if let Err(e) = recovery::resume(registry, id, true) {
-            warn!(session = %id, "delivery: starting the session again failed: {e:#}");
-        }
-    }
-    for id in found.merging {
-        if !locked().insert(id) {
-            continue;
-        }
-        let (r, l) = (Arc::clone(registry), layout.clone());
-        let spawned = std::thread::Builder::new()
-            .name("tako-deliver".into())
-            .spawn(move || {
-                if let Err(e) = deliver(&r, &l, id) {
-                    warn!(task = %id, "delivery failed: {e:#}");
-                }
-                locked().remove(&id);
-            });
-        if let Err(e) = spawned {
-            warn!(task = %id, "delivery: can't start a thread: {e}");
-            locked().remove(&id);
-        }
-    }
-}
-
-fn tasks(c: &Connection) -> Result<Vec<(TaskId, TaskStatus)>> {
-    let mut stmt = c.prepare(
-        "SELECT id, status FROM task
-         WHERE status IN ('in_review', 'awaiting_approval', 'merging') ORDER BY rowid",
-    )?;
-    let rows = stmt
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    rows.into_iter()
-        .map(|(i, s)| Ok((i.parse()?, s.parse()?)))
-        .collect()
-}
-
-/// Every required check has a passed run in the current iteration and none failed since the
-/// review stage started (a failure there is QA's to handle first).
-fn required_passed(c: &Connection, task: &Record<Task>) -> Result<bool> {
-    let (_, required) = qa::mode(c, &task.data)?;
-    let id = task.id.to_string();
-    let from = qa::since(c, task.id, TaskStatus::InReview)?;
-    let failed: bool = c
-        .prepare_cached(
-            "SELECT EXISTS (SELECT 1 FROM check_run WHERE task_id = ?1 AND iteration = ?2
-           AND created_at >= ?3 AND status = 'failed' AND kind <> 'final_verification')",
-        )?
-        .query_row(params![id, task.data.iteration, from], |r| r.get(0))?;
-    if failed {
-        return Ok(false);
-    }
-    for kind in required
-        .iter()
-        .filter(|k| **k != CheckKind::FinalVerification)
-    {
-        let passed: bool = c
-            .prepare_cached(
-                "SELECT EXISTS (SELECT 1 FROM check_run WHERE task_id = ?1 AND iteration = ?2
-               AND kind = ?3 AND status = 'passed')",
-            )?
-            .query_row(params![id, task.data.iteration, kind.as_str()], |r| {
-                r.get(0)
-            })?;
-        if !passed {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-/// A task in review: auto merge, take the lead's summary, or ask the lead for it once.
-fn review(c: &Connection, task: &Record<Task>, found: &mut Found) -> Result<Vec<Change>> {
-    if !required_passed(c, task)? {
-        return Ok(Vec::new());
-    }
-    let guards = Guards {
-        required_checks_passed: true,
-        ..Guards::default()
-    };
-    let key = task.data.key.to_string();
-    if setting(c, task.data.project_id, "automation.auto_merge")?
-        .as_bool()
-        .unwrap_or(false)
-    {
-        info!(task = %key, "delivery: auto merge");
-        return Ok(command::transition_task(c, task.id, TaskEvent::AutoMerge, &guards)?.1);
-    }
-    let summary: bool = c.query_row(
-        "SELECT EXISTS (SELECT 1 FROM approval WHERE task_id = ?1 AND type = 'work'
-           AND status = 'pending')",
-        [task.id.to_string()],
-        |r| r.get(0),
-    )?;
-    if summary {
-        info!(task = %key, "delivery: awaiting your approval");
-        return Ok(command::transition_task(c, task.id, TaskEvent::SubmitForApproval, &guards)?.1);
-    }
-    ask_lead(c, task, found)
-}
-
-/// The task's lead assignment: the lead, else the first assignment.
-fn lead(c: &Connection, task: TaskId) -> Result<Option<String>> {
-    Ok(c.query_row(
-        "SELECT twa.id FROM task_workspace_agent twa
-         JOIN task_workspace tw ON tw.id = twa.task_workspace_id
-         WHERE tw.task_id = ?1
-         ORDER BY twa.is_lead DESC, twa.role = 'lead' DESC, twa.unassigned_at IS NULL DESC,
-                  twa.rowid
-         LIMIT 1",
-        [task.to_string()],
-        |r| r.get(0),
-    )
-    .optional()?)
-}
-
-/// Asks the lead for the review summary, once per review stage; a completed lead session
-/// starts again for it.
-fn ask_lead(c: &Connection, task: &Record<Task>, found: &mut Found) -> Result<Vec<Change>> {
-    let from = qa::since(c, task.id, TaskStatus::InReview)?;
-    let asked: bool = c.query_row(
-        "SELECT EXISTS (SELECT 1 FROM activity_log WHERE entity_type = 'task'
-           AND entity_id = ?1 AND action = 'task.summary_requested' AND created_at >= ?2)",
-        params![task.id.to_string(), from],
-        |r| r.get(0),
-    )?;
-    if asked {
-        return Ok(Vec::new());
-    }
-    let (key, n, project) = (&task.data.key, task.data.iteration, task.data.project_id);
-    let mut changes = vec![Change {
-        project_id: Some(project),
-        entity_type: EntityType::Task,
-        entity_id: task.id.to_string(),
-        action: "task.summary_requested",
-        data: Some(json!({ "iteration": n })),
-    }];
-    let Some(a) = lead(c, task.id)? else {
-        warn!(task = %key, "delivery: no assignment to ask for the review summary");
-        return Ok(changes);
-    };
-    qa::reopen(c, a.parse()?)?;
-    let session: Option<(String, String, String)> = c
-        .query_row(
-            "SELECT id, handle, status FROM agent_session
-             WHERE assignment_id = ?1 AND closed_at IS NULL ORDER BY rowid DESC LIMIT 1",
-            [&a],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .optional()?;
-    let Some((s, handle, status)) = session else {
-        warn!(task = %key, "delivery: the lead has no open session for the review summary");
-        return Ok(changes);
-    };
-    let s: SessionId = s.parse()?;
-    let body = format!(
-        "Tako: every required check on {key} passed (iteration {n}). As lead, submit the review \
-         summary for approval: `tako approval work \"<one line>\" --body-file <file>`, with the \
-         changes per workspace, check results, criteria met, risks and merge readiness."
-    );
-    changes.extend(qa::note(c, project, task.id, (s, handle), &body)?);
-    if status.parse::<SessionStatus>()? == SessionStatus::Completed {
-        found.restart.push(s);
-    }
-    Ok(changes)
-}
-
-/// A task awaiting approval: act on your decision on the newest review summary.
-fn decided(c: &Connection, task: Record<Task>, found: &mut Found) -> Result<Vec<Change>> {
-    let row: Option<(String, Option<String>)> = c
-        .query_row(
-            "SELECT status, decision_note FROM approval WHERE task_id = ?1 AND type = 'work'
-             ORDER BY rowid DESC LIMIT 1",
-            [task.id.to_string()],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?;
-    let Some((status, note)) = row else {
-        return Ok(Vec::new());
-    };
-    let key = task.data.key.to_string();
-    let none = Guards::default();
-    match status.parse::<ApprovalStatus>()? {
-        ApprovalStatus::Approved => {
-            info!(task = %key, "delivery: approved, merging");
-            Ok(command::transition_task(c, task.id, TaskEvent::Approve, &none)?.1)
-        }
-        ApprovalStatus::ChangesRequested => {
-            let n = task.data.iteration;
-            let note = note.unwrap_or_else(|| "no note".to_owned());
-            let why = Rework {
-                source: None,
-                checker: None,
-                review: true,
-                summary: qa::truncate(&note, 200),
-                fix_title: format!("Changes you asked for: {}", qa::truncate(&note, 60)),
-                fix_why: format!("You requested changes in iteration {n}: {note}"),
-                note_why: format!("you requested changes on {key} in iteration {n}"),
-                feedback: note,
-            };
-            let (restart, changes) = qa::rework(c, task, why, TaskEvent::RequestChanges)?;
-            found.restart.extend(restart);
-            info!(task = %key, iteration = n + 1, "delivery: changes requested");
-            Ok(changes)
-        }
-        ApprovalStatus::Rejected => {
-            let (_, mut changes) = command::transition_task(c, task.id, TaskEvent::Reject, &none)?;
-            let (kill, more) = wind_down(c, &task, false)?;
-            found.kill.extend(kill);
-            changes.extend(more);
-            info!(task = %key, "delivery: rejected, cancelled");
-            Ok(changes)
-        }
-        _ => Ok(Vec::new()),
-    }
-}
 
 /// Ends a task's sessions and assignments: live sessions complete when `done` (else close),
 /// sessions that can't complete close, and every open assignment closes as finished.
@@ -359,7 +65,7 @@ pub(crate) fn wind_down(
                 kill.push(s);
             }
             _ => {
-                let (k, more) = super::health::close(c, s, why)?;
+                let (k, more) = close(c, s, why)?;
                 changes.extend(more);
                 if k {
                     kill.push(s);
@@ -383,6 +89,33 @@ pub(crate) fn wind_down(
         row.data.unassigned_reason = Some(UnassignedReason::Finished);
         repo::update(c, a, &row.data)?;
     }
+    Ok((kill, changes))
+}
+
+/// Ends a session's process for good, inside a transaction: live ones stop (from starting they
+/// fail). Returns whether a process should be killed.
+fn halt(c: &Connection, id: SessionId, why: &str) -> Result<(bool, Vec<Change>)> {
+    let status = repo::get::<AgentSession>(c, id)?
+        .ok_or_else(|| anyhow!("no session {id}"))?
+        .data
+        .status;
+    let event = match status {
+        SessionStatus::Starting => SessionEvent::Crash,
+        SessionStatus::Running | SessionStatus::Idle | SessionStatus::WaitingApproval => {
+            SessionEvent::Stop
+        }
+        _ => return Ok((false, Vec::new())),
+    };
+    let step = Step::new(event, StatusChangeActor::Daemon, why).stop_reason(StopReason::Error);
+    Ok((true, session::transition(c, id, &step, now())?.1))
+}
+
+/// Closes a session for good (its claims go too). Returns whether a process should be killed.
+pub(crate) fn close(c: &Connection, id: SessionId, why: &str) -> Result<(bool, Vec<Change>)> {
+    let (kill, mut changes) = halt(c, id, why)?;
+    let step = Step::new(SessionEvent::Unassign, StatusChangeActor::Daemon, why);
+    changes.extend(session::transition(c, id, &step, now())?.1);
+    crate::claims::release_all(c, id)?;
     Ok((kill, changes))
 }
 
@@ -476,41 +209,6 @@ pub(crate) fn targets(c: &Connection, task: &Record<Task>) -> Result<Vec<Target>
             })
         })
         .collect()
-}
-
-/// Merges, verifies and lands every workspace of a task in `merging`, then records it.
-fn deliver(registry: &Arc<Registry>, layout: &Layout, id: TaskId) -> Result<()> {
-    let (task, targets, auto) = {
-        let c = command::lock(registry.db());
-        let task = repo::get::<Task>(&c, id)?.ok_or_else(|| anyhow!("no task {id}"))?;
-        if task.data.status != TaskStatus::Merging {
-            return Ok(());
-        }
-        let auto: bool = c
-            .query_row(
-                "SELECT json_extract(data_json, '$.event') = 'auto_merge' FROM activity_log
-                 WHERE entity_type = 'task' AND entity_id = ?1 AND action = 'task.status_changed'
-                   AND json_extract(data_json, '$.to') = 'merging'
-                 ORDER BY seq DESC LIMIT 1",
-                [id.to_string()],
-                |r| r.get::<_, Option<bool>>(0),
-            )
-            .optional()?
-            .flatten()
-            .unwrap_or(false);
-        let targets = targets(&c, &task)?;
-        (task, targets, auto)
-    };
-    let key = task.data.key.to_string();
-    info!(task = %key, workspaces = targets.len(), "delivery: merging");
-    let outcome = merge_and_verify(layout, &key, &targets);
-    let kill = command::run(registry.db(), registry.events(), &DAEMON, |c| {
-        record(c, id, &outcome, auto)
-    })?;
-    for s in kill {
-        registry.kill(s);
-    }
-    Ok(())
 }
 
 /// Git and verification, outside the database lock.
@@ -832,146 +530,6 @@ pub(crate) fn tail(bytes: &[u8]) -> String {
     }
     let rest: String = text.chars().skip(count - OUTPUT_TAIL).collect();
     format!("…{rest}")
-}
-
-/// Records a delivery: the final verification run, then done or blocked.
-fn record(
-    c: &Connection,
-    id: TaskId,
-    out: &Outcome,
-    auto: bool,
-) -> Result<(Vec<SessionId>, Vec<Change>)> {
-    let mut task = repo::get::<Task>(c, id)?.ok_or_else(|| anyhow!("no task {id}"))?;
-    if task.data.status != TaskStatus::Merging {
-        warn!(task = %task.data.key, "delivery: the task left merging meanwhile");
-        return Ok((Vec::new(), Vec::new()));
-    }
-    let (key, project) = (task.data.key.to_string(), task.data.project_id);
-    let passed = out.failure.is_none();
-    let run = CheckRunId::from_parts(now(), random_u128());
-    let mut details = out.lines.join("\n");
-    for d in &out.details {
-        details.push_str("\n\n");
-        details.push_str(d);
-    }
-    repo::insert(
-        c,
-        run,
-        &CheckRun {
-            task_id: id,
-            iteration: task.data.iteration,
-            work_item_id: None,
-            kind: CheckKind::FinalVerification,
-            status: if passed {
-                CheckStatus::Passed
-            } else {
-                CheckStatus::Failed
-            },
-            summary: out
-                .failure
-                .clone()
-                .unwrap_or_else(|| "every workspace merged and verified".into()),
-            details: Some(details.clone()),
-            criteria_json: None,
-            session_id: None,
-        },
-    )?;
-    let mut changes = vec![Change {
-        project_id: Some(project),
-        entity_type: EntityType::CheckRun,
-        entity_id: run.to_string(),
-        action: if passed {
-            "check_run.passed"
-        } else {
-            "check_run.failed"
-        },
-        data: Some(json!({ "task": key, "kind": CheckKind::FinalVerification.to_string() })),
-    }];
-    let at = now();
-    for (tw, commit) in &out.landed {
-        let mut row =
-            repo::get::<TaskWorkspace>(c, *tw)?.ok_or_else(|| anyhow!("no task workspace {tw}"))?;
-        row.data.status = TaskWorkspaceStatus::Merged;
-        row.data.merged_at = Some(at);
-        row.data.merge_commit.clone_from(commit);
-        repo::update(c, *tw, &row.data)?;
-    }
-    if let Some(failure) = &out.failure {
-        task.data.blocked_reason = Some(failure.clone());
-        repo::update(c, id, &task.data)?;
-        changes
-            .extend(command::transition_task(c, id, TaskEvent::MergeFailed, &Guards::default())?.1);
-        changes.push(approval(
-            c,
-            &task,
-            ApprovalType::Failure,
-            format!(
-                "{key} couldn't be delivered: {}",
-                qa::truncate(failure, 120)
-            ),
-            details,
-            Some(run),
-        )?);
-        warn!(task = %key, "delivery: {failure}");
-        return Ok((Vec::new(), changes));
-    }
-    task.data.completed_at = Some(at);
-    task.data.blocked_reason = None;
-    repo::update(c, id, &task.data)?;
-    changes.extend(command::transition_task(c, id, TaskEvent::Merged, &Guards::default())?.1);
-    let (kill, more) = wind_down(c, &task, true)?;
-    changes.extend(more);
-    if auto {
-        changes.push(approval(
-            c,
-            &task,
-            ApprovalType::Delivered,
-            format!("{key} delivered: {}", task.data.title),
-            details,
-            Some(run),
-        )?);
-    }
-    info!(task = %key, "delivery: done");
-    Ok((kill, changes))
-}
-
-fn approval(
-    c: &Connection,
-    task: &Record<Task>,
-    ty: ApprovalType,
-    title: String,
-    body: String,
-    run: Option<CheckRunId>,
-) -> Result<Change> {
-    let id = ApprovalId::from_parts(now(), random_u128());
-    repo::insert(
-        c,
-        id,
-        &Approval {
-            project_id: task.data.project_id,
-            task_id: Some(task.id),
-            requested_by_agent_id: None,
-            approval_type: ty,
-            title,
-            body: Some(body),
-            options_json: None,
-            status: ApprovalStatus::Pending,
-            answer: None,
-            decision_note: None,
-            notified_at: None,
-            decided_at: None,
-            session_id: None,
-        },
-    )?;
-    Ok(Change {
-        project_id: Some(task.data.project_id),
-        entity_type: EntityType::Approval,
-        entity_id: id.to_string(),
-        action: "approval.created",
-        data: Some(json!({
-            "type": ty.to_string(), "check": run.map(|r| r.to_string()),
-        })),
-    })
 }
 
 #[cfg(test)]

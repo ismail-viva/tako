@@ -1,5 +1,5 @@
 //! The New task overlay (⌘N or Space n, from anywhere): the goal, then project, workspaces,
-//! priority, dependencies and the plan approval override. ⌘⏎ sends it to takod's
+//! priority and dependencies. ⌘⏎ sends it to takod's
 //! `task.create`, the call `tako task new` makes, so the task goes through intake the same way.
 //!
 //! Keys stay in the overlay while it's open: typing fills the goal or the dependency field,
@@ -16,7 +16,7 @@ use gpui::{
     ParentElement as _, Rgba, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 
-use self::model::{Field, NewTaskForm, PlanApproval};
+use self::model::{Field, NewTaskForm};
 use crate::app::TakoApp;
 use crate::components::badge::StatusBadge;
 use crate::components::button::{Button, ButtonKind};
@@ -255,28 +255,6 @@ impl TakoApp {
                     form.focus == field,
                     false,
                 ),
-                Field::PlanApproval => {
-                    let this = cx.entity().downgrade();
-                    let at = PlanApproval::ALL
-                        .iter()
-                        .position(|p| *p == form.plan)
-                        .unwrap_or(0);
-                    Segmented::new(
-                        t,
-                        "new-task-plan",
-                        PlanApproval::ALL.map(PlanApproval::label),
-                        at,
-                    )
-                    .on_select(move |i, _, cx| {
-                        let _gone = this.update(cx, |app, cx| {
-                            if let Some(f) = app.new_task.as_mut() {
-                                f.plan = PlanApproval::ALL[i.min(2)];
-                                cx.notify();
-                            }
-                        });
-                    })
-                    .into_any_element()
-                }
             };
             controls.push((field, control));
         }
@@ -438,11 +416,6 @@ impl TakoApp {
                 "Acceptance criteria",
                 "No acceptance criteria yet: they appear after it's created.",
             ))
-            .child(quiet(
-                path::ITEMS,
-                "Work items",
-                "The plan adds them after it's created.",
-            ))
             .child(quiet(path::SHIELD, "Check runs", "No check runs yet."))
             .child(quiet(
                 path::HISTORY,
@@ -453,7 +426,7 @@ impl TakoApp {
                 div()
                     .text_size(px(12.0))
                     .text_color(hsla(t.c.fg2))
-                    .child("Next: intake → plan → build → QA → you approve"),
+                    .child("Next: intake → you set it up → its workflow runs → delivery"),
             );
         let field = |f: Field, glyph, title: &'static str, body: AnyElement| {
             div()
@@ -503,12 +476,6 @@ impl TakoApp {
                         path::DOC,
                         "Depends on",
                         take(Field::DependsOn),
-                    ))
-                    .child(field(
-                        Field::PlanApproval,
-                        path::CHECK,
-                        "Plan approval",
-                        take(Field::PlanApproval),
                     ))
                     .child(
                         div()
@@ -725,9 +692,9 @@ mod tests {
             let form = app.new_task.as_ref().unwrap();
             assert_eq!(form.error.as_ref().map(|e| e.field), Some(Field::Goal));
         });
-        // Goal, then the backend workspace, P1, a dependency, Always.
+        // Goal, then the backend workspace, P1 and a dependency.
         cx.simulate_keystrokes("E x p o r t space C S V");
-        cx.simulate_keystrokes("tab right space tab 1 tab s h o p - 4 2 tab right");
+        cx.simulate_keystrokes("tab right space tab 1 tab s h o p - 4 2");
         cx.simulate_keystrokes(&platform_keys("cmd-enter"));
         let sent = asked.try_recv().unwrap();
         assert_eq!(
@@ -738,7 +705,6 @@ mod tests {
                 priority: Some(1),
                 workspaces: vec!["be".into()],
                 depends_on: vec!["SHOP-42".into()],
-                plan_approval: Some(true),
             })
         );
         view.read_with(cx, |app, _| {

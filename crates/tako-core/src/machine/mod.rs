@@ -1,9 +1,9 @@
-//! State machines for task, task lifecycle, work item, agent session, message delivery and
-//! approval statuses.
+//! State machines for the task lifecycle, agent session, message delivery and approval
+//! statuses.
 //!
 //! Every status change in Tako goes through one of these tables (from, event, guard, to); a move
-//! that is not in a table is rejected with a [`TransitionError`]. The tables follow the data
-//! model's workflow text ([`task`], [`work_item`]) and its session diagram ([`session`]).
+//! that is not in a table is rejected with a [`TransitionError`]. The tables follow the
+//! multi-workspace plan ([`lifecycle`]) and the data model's session diagram ([`session`]).
 //! [`Table::mermaid`] draws a table as a Mermaid state diagram for the docs.
 //!
 //! Guards are plain facts the caller looked up ([`Guards`]); this module never reads the
@@ -15,39 +15,28 @@ pub mod approval;
 pub mod delivery;
 pub mod lifecycle;
 pub mod session;
-pub mod task;
-pub mod work_item;
 
 /// Facts a guarded edge may need, looked up by the caller before it asks for a move.
 ///
-/// The default (all false) is the cautious reading: dependencies not done, required checks not
-/// passed, and both limits not reached, so a forgotten field never blocks a task early.
+/// The default (all false) is the cautious reading: dependencies not done.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Guards {
-    /// Every task or work item this one depends on is done.
+    /// Every task this one depends on is done.
     pub dependencies_done: bool,
-    /// Every check in `automation.required_checks` passed in the current iteration.
-    pub required_checks_passed: bool,
-    /// The task's QA `iteration` has reached `automation.max_qa_iterations`.
-    pub iteration_at_limit: bool,
-    /// The work item's `attempt` has reached `automation.max_retries`.
-    pub retries_at_limit: bool,
 }
 
 impl Guards {
-    /// Every combination of the four facts, for exhaustive tests.
+    /// Every combination of the facts, for exhaustive tests.
     #[must_use]
-    pub fn all_combinations() -> [Self; 16] {
-        let mut out = [Self::default(); 16];
-        for (bits, guards) in out.iter_mut().enumerate() {
-            *guards = Self {
-                dependencies_done: bits & 1 != 0,
-                required_checks_passed: bits & 2 != 0,
-                iteration_at_limit: bits & 4 != 0,
-                retries_at_limit: bits & 8 != 0,
-            };
-        }
-        out
+    pub const fn all_combinations() -> [Self; 2] {
+        [
+            Self {
+                dependencies_done: false,
+            },
+            Self {
+                dependencies_done: true,
+            },
+        ]
     }
 }
 
@@ -56,16 +45,6 @@ impl Guards {
 pub enum Guard {
     /// [`Guards::dependencies_done`] is true.
     DependenciesDone,
-    /// [`Guards::required_checks_passed`] is true.
-    RequiredChecksPassed,
-    /// [`Guards::iteration_at_limit`] is false.
-    IterationUnderLimit,
-    /// [`Guards::iteration_at_limit`] is true.
-    IterationAtLimit,
-    /// [`Guards::retries_at_limit`] is false.
-    RetriesUnderLimit,
-    /// [`Guards::retries_at_limit`] is true.
-    RetriesAtLimit,
 }
 
 impl Guard {
@@ -74,11 +53,6 @@ impl Guard {
     pub const fn holds(self, guards: &Guards) -> bool {
         match self {
             Self::DependenciesDone => guards.dependencies_done,
-            Self::RequiredChecksPassed => guards.required_checks_passed,
-            Self::IterationUnderLimit => !guards.iteration_at_limit,
-            Self::IterationAtLimit => guards.iteration_at_limit,
-            Self::RetriesUnderLimit => !guards.retries_at_limit,
-            Self::RetriesAtLimit => guards.retries_at_limit,
         }
     }
 
@@ -87,11 +61,6 @@ impl Guard {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::DependenciesDone => "dependencies done",
-            Self::RequiredChecksPassed => "required checks passed",
-            Self::IterationUnderLimit => "iteration under the limit",
-            Self::IterationAtLimit => "iteration at the limit",
-            Self::RetriesUnderLimit => "retries under the limit",
-            Self::RetriesAtLimit => "retries at the limit",
         }
     }
 }

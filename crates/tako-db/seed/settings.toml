@@ -3,17 +3,9 @@
 # keybindings.toml the keybinding rows hold.
 
 [settings]
-"automation.auto_queue" = true
-"automation.auto_assign" = true
-"automation.plan_approval" = false
 "automation.auto_merge" = false
-"automation.required_checks" = ["test", "review"]
 "automation.max_parallel_tasks" = 2
-"automation.workflow_engine" = false
 "automation.max_active_stages" = 8
-"automation.max_retries" = 2
-"automation.max_qa_iterations" = 5
-"automation.stall_minutes" = 20
 "automation.notify_on" = ["approval", "blocker", "clarification", "failure"]
 
 "verify.command" = "make test"

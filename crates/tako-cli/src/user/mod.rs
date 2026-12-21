@@ -36,11 +36,8 @@ pub(crate) fn run(command: Command, json: bool) -> Result<()> {
             | Command::Ack(_)
             | Command::Reply(_)
             | Command::Task(_)
-            | Command::Work(_)
             | Command::Stage(_)
             | Command::Intake(_)
-            | Command::Assign(_)
-            | Command::Unassign(_)
             | Command::Note(_)
             | Command::Status(_)
             | Command::Done(_)
@@ -67,7 +64,6 @@ pub(crate) fn task_new(a: &crate::agent::plan::NewArgs, json: bool) -> Result<()
             priority: a.priority,
             workspaces: a.workspaces.clone(),
             depends_on: a.depends_on.clone(),
-            plan_approval: a.plan_approval.as_deref().map(|p| p == "always"),
         };
         let out = c.call::<tako_proto::setup::TaskCreate>(&params).await?;
         print("task", &out, json);

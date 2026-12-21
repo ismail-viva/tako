@@ -57,22 +57,15 @@ enum Command {
     Ack(agent::talk::AckArgs),
     /// Agent mode: answer a message (it goes to its sender and is marked read).
     Reply(agent::talk::ReplyArgs),
-    /// Agent mode: shape a task (planner or lead): update it, add workspaces.
+    /// You: make a new task from a goal.
     #[command(subcommand)]
     Task(agent::plan::TaskCmd),
-    /// Agent mode: the task's work items (add, list, start, done, fail).
-    #[command(subcommand)]
-    Work(agent::work::WorkCmd),
     /// Agent mode: finish or fail the workflow stage your session is running.
     #[command(subcommand)]
     Stage(agent::stage::StageCmd),
     /// Agent mode: submit the structured intake proposal for your task.
     #[command(subcommand)]
     Intake(agent::intake::IntakeCmd),
-    /// Agent mode: assign an agent to the task in a workspace (needs may_assign).
-    Assign(agent::plan::AssignArgs),
-    /// Agent mode: end an agent's assignment, with a reason (needs may_assign).
-    Unassign(agent::plan::UnassignArgs),
     /// Agent mode: add a note, decision or feedback to your task.
     Note(agent::plan::NoteArgs),
     /// Agent mode: a one-line progress note shown in the app.
@@ -111,12 +104,8 @@ fn main() -> ExitCode {
         Command::Ack(c) => agent::run(agent::AgentCommand::Ack(c), cli.json),
         Command::Reply(c) => agent::run(agent::AgentCommand::Reply(c), cli.json),
         Command::Task(agent::plan::TaskCmd::New(a)) => user::task_new(&a, cli.json),
-        Command::Task(c) => agent::run(agent::AgentCommand::Task(c), cli.json),
-        Command::Work(c) => agent::run(agent::AgentCommand::Work(c), cli.json),
         Command::Stage(c) => agent::run(agent::AgentCommand::Stage(c), cli.json),
         Command::Intake(c) => agent::run(agent::AgentCommand::Intake(c), cli.json),
-        Command::Assign(c) => agent::run(agent::AgentCommand::Assign(c), cli.json),
-        Command::Unassign(c) => agent::run(agent::AgentCommand::Unassign(c), cli.json),
         Command::Note(c) => agent::run(agent::AgentCommand::Note(c), cli.json),
         Command::Status(c) => agent::run(agent::AgentCommand::Status(c), cli.json),
         Command::Done(c) => agent::run(agent::AgentCommand::Done(c), cli.json),

@@ -144,7 +144,6 @@ fn help_for_every_command() {
         &["approval", "blocker"],
         &["task"],
         &["task", "new"],
-        &["task", "update"],
     ];
     for args in all {
         let mut full = args.to_vec();

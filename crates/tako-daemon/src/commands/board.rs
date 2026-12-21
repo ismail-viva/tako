@@ -1,7 +1,8 @@
 //! The Tasks screen (step 7.3): its read, and the two changes it makes. The queue is a
-//! project's `todo` tasks with `queued_at`, in order of priority (0 first), then `queued_at`,
-//! as the queue reactor reads it (orchestrator/queue.rs). Moving a task in it changes only
-//! those two columns, so the reactor picks the new order with no other change.
+//! project's Ready tasks, in order of priority (0 first), then queue time (`queued_at`, else
+//! when it was made), as the scheduler opens their runs (orchestrator/scheduler.rs). Moving a
+//! task in it changes only `priority` and `queued_at`, so the scheduler picks the new order
+//! with no other change.
 
 use anyhow::{Result, anyhow, bail};
 use rusqlite::{Connection, OptionalExtension as _, params};
@@ -32,14 +33,14 @@ struct Row {
     id: String,
     key: String,
     project_id: String,
-    status: String,
+    lifecycle: String,
     priority: u32,
     queued_at: Option<i64>,
 }
 
 fn find(c: &Connection, id: &str) -> Result<Row> {
     c.query_row(
-        "SELECT id, key, project_id, status, priority, queued_at FROM task
+        "SELECT id, key, project_id, lifecycle_state, priority, queued_at FROM task
          WHERE id = ?1 OR key = ?1",
         [id],
         |r| {
@@ -47,7 +48,7 @@ fn find(c: &Connection, id: &str) -> Result<Row> {
                 id: r.get(0)?,
                 key: r.get(1)?,
                 project_id: r.get(2)?,
-                status: r.get(3)?,
+                lifecycle: r.get(3)?,
                 priority: r.get(4)?,
                 queued_at: r.get(5)?,
             })
@@ -76,8 +77,8 @@ pub(crate) fn set_priority(c: &Connection, p: &TaskPriorityParams) -> Result<(Va
         bail!("priority runs from 0 (urgent) to {LOWEST}");
     }
     let mut row = find(c, &p.id)?;
-    if matches!(row.status.as_str(), "done" | "cancelled" | "archived") {
-        bail!("{} is {}, so its priority stays", row.key, row.status);
+    if matches!(row.lifecycle.as_str(), "done" | "archived") {
+        bail!("{} is {}, so its priority stays", row.key, row.lifecycle);
     }
     if row.priority == p.priority {
         return Ok((answer(&row), vec![]));
@@ -101,12 +102,12 @@ pub(crate) fn set_priority(c: &Connection, p: &TaskPriorityParams) -> Result<(Va
 /// A queued task: id, priority, queue time.
 type Slot = (String, u32, i64);
 
-/// The project's queue, in the reactor's order.
-fn queue(c: &Connection, project_id: &str) -> Result<Vec<Slot>> {
+/// The project's queue, in the scheduler's order.
+pub(crate) fn queue(c: &Connection, project_id: &str) -> Result<Vec<Slot>> {
     let mut stmt = c.prepare(
-        "SELECT id, priority, queued_at FROM task
-         WHERE project_id = ?1 AND status = 'todo' AND queued_at IS NOT NULL
-         ORDER BY priority, queued_at, rowid",
+        "SELECT id, priority, ifnull(queued_at, created_at) FROM task
+         WHERE project_id = ?1 AND lifecycle_state = 'ready'
+         ORDER BY priority, ifnull(queued_at, created_at), rowid",
     )?;
     let rows = stmt.query_map([project_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -159,8 +160,12 @@ pub(crate) fn reorder(mut list: Vec<Slot>, moved: &str, before: Option<&str>) ->
 /// Moves a queued task before another queued task of its project, or last.
 pub(crate) fn queue_move(c: &Connection, p: &TaskQueueMoveParams) -> Result<(Value, Vec<Change>)> {
     let row = find(c, &p.id)?;
-    if row.status != "todo" || row.queued_at.is_none() {
-        bail!("{} isn't in the queue ({})", row.key, row.status);
+    if row.lifecycle != "ready" {
+        bail!(
+            "{} isn't in the queue ({})",
+            row.key,
+            row.lifecycle.replace('_', " ")
+        );
     }
     let before = match &p.before {
         Some(b) => {
@@ -168,7 +173,7 @@ pub(crate) fn queue_move(c: &Connection, p: &TaskQueueMoveParams) -> Result<(Val
             if b.id == row.id {
                 return Ok((answer(&row), vec![]));
             }
-            if b.project_id != row.project_id || b.status != "todo" || b.queued_at.is_none() {
+            if b.project_id != row.project_id || b.lifecycle != "ready" {
                 bail!("{} isn't in {}'s queue", b.key, row.key);
             }
             Some(b.id)
@@ -260,20 +265,20 @@ mod tests {
             .query_row("SELECT id FROM work_mode LIMIT 1", [], |r| r.get(0))
             .unwrap();
         c.execute_batch(&format!(
-            "INSERT INTO task (id, project_id, key, title, status, priority, work_mode_id, branch_name, queued_at)
-               VALUES ('01HZZZZZZZZZZZZZZZZZZZZZ02', '{p}', 'SHOP-2', 'a', 'todo', 2, '{mode}', 'b2', 100),
-                      ('01HZZZZZZZZZZZZZZZZZZZZZ03', '{p}', 'SHOP-3', 'b', 'todo', 2, '{mode}', 'b3', 101),
-                      ('01HZZZZZZZZZZZZZZZZZZZZZ04', '{p}', 'SHOP-4', 'c', 'todo', 3, '{mode}', 'b4', 50);"
+            "INSERT INTO task (id, project_id, key, title, status, priority, work_mode_id, branch_name, created_at)
+               VALUES ('01HZZZZZZZZZZZZZZZZZZZZZ02', '{p}', 'SHOP-2', 'a', 'backlog', 2, '{mode}', 'b2', 100),
+                      ('01HZZZZZZZZZZZZZZZZZZZZZ03', '{p}', 'SHOP-3', 'b', 'backlog', 2, '{mode}', 'b3', 101),
+                      ('01HZZZZZZZZZZZZZZZZZZZZZ04', '{p}', 'SHOP-4', 'c', 'backlog', 3, '{mode}', 'b4', 50);
+             UPDATE task SET engine = 'workflow', lifecycle_state = 'ready' WHERE key <> 'SHOP-1';"
         ))
         .unwrap();
-        let first =
-            |c: &Connection| crate::orchestrator::queue::due(c, f.project).unwrap()[0].to_string();
+        let first = |c: &Connection| queue(c, &p).unwrap()[0].0.clone();
         let keys = |c: &Connection| -> Vec<String> {
             board(c)
                 .unwrap()
                 .tasks
                 .into_iter()
-                .filter(|t| t.status == "todo")
+                .filter(|t| t.lifecycle == "ready")
                 .map(|t| t.key)
                 .collect()
         };
