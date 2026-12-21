@@ -73,11 +73,6 @@ Risks: {{task.risks}}
 """
 
 [[template]]
-kind = "message_header"
-name = "default"
-body = "[tako] {{message.priority}} message from {{message.from}} on {{task.key}}:"
-
-[[template]]
 kind = "clarification"
 name = "default"
 body = """

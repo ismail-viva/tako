@@ -45,7 +45,7 @@ impl Tooltip {
         }
     }
 
-    /// The label itself, for the gallery (a tooltip only shows on hover).
+    /// The label itself.
     pub(crate) fn element(&self) -> impl IntoElement {
         let t = &self.theme;
         div()
@@ -62,15 +62,6 @@ impl Tooltip {
             .text_color(hsla(t.c.fg))
             .child(self.text.clone())
             .children(self.shortcut.clone().map(|k| Kbd::new(t, k)))
-    }
-
-    /// A tooltip value for drawing in place.
-    pub(crate) fn preview(theme: &Arc<Theme>, text: &str, shortcut: Option<&str>) -> Self {
-        Self {
-            theme: Arc::clone(theme),
-            text: text.to_owned().into(),
-            shortcut: shortcut.map(|s| s.to_owned().into()),
-        }
     }
 }
 

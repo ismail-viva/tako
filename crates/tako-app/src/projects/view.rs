@@ -717,9 +717,6 @@ impl TakoApp {
             .child(ws_group(t, "Branches and merge"));
         let mut grid = grid;
         for (field, value, own) in &w.extra {
-            if *field == Field::Available {
-                grid = grid.child(ws_group(t, "Agents"));
-            }
             if *field == Field::Health {
                 grid = grid.child(ws_group(t, "After merge"));
             }

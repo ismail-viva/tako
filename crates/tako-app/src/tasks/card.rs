@@ -1,4 +1,4 @@
-//! A board card's face (step 11.1), shared by the Tasks board and the gallery: type icon, key,
+//! A board card's face (step 11.1), on the Tasks board: type icon, key,
 //! priority and flags (AI, waits on another task, needs your answer); the title; one chip per
 //! workspace track with its stage and a small progress line; the overall progress bar; agents,
 //! the card line and its age.
@@ -327,128 +327,9 @@ pub(crate) fn card_face(
         )
 }
 
-/// One card in every state, for the gallery: Inbox with the AI badge, Backlog needing an answer,
-/// Ready and waiting on another task, In Progress on two workspaces, Awaiting Approval,
-/// Blocked with a failed track, Done, Archived, and a legacy task.
-#[must_use]
-pub(crate) fn samples() -> Vec<Card> {
-    use tako_proto::setup::{Board, SummaryTask, SummaryTrack, SummaryType};
-    let ty = |code: &str, name: &str, icon: &str, color: &str| {
-        Some(SummaryType {
-            code: code.into(),
-            name: name.into(),
-            icon: icon.into(),
-            color: color.into(),
-        })
-    };
-    let tr = |ws: &str, stage: &str, progress: u32, status: &str| SummaryTrack {
-        workspace: ws.into(),
-        stage: stage.into(),
-        progress,
-        status: status.into(),
-    };
-    let base = |n: u32, title: &str, lifecycle: &str| SummaryTask {
-        id: format!("sample-{n}"),
-        project_id: "P".into(),
-        key: format!("SHOP-{n}"),
-        title: title.into(),
-        status: "in_progress".into(),
-        priority: n % 4,
-        engine: "workflow".into(),
-        lifecycle: lifecycle.into(),
-        updated_at: 50_000 - i64::from(n) * 600_000,
-        ..SummaryTask::default()
-    };
-    let mut tasks = Vec::new();
-    let mut t = base(41, "Add login with email and password", "inbox");
-    t.task_type = ty("feature", "Feature", "sparkles", "#3fcad8");
-    t.ai = true;
-    t.workspaces = vec!["BE".into(), "FE".into()];
-    t.source = Some("GitHub".into());
-    tasks.push(t);
-    let mut t = base(42, "Checkout total rounds to the wrong cent", "backlog");
-    t.task_type = ty("bug", "Bug Fix", "bug", "#ff6b6b");
-    t.needs_answer = true;
-    t.ai = true;
-    t.workspaces = vec!["BE".into()];
-    tasks.push(t);
-    let mut t = base(43, "Show saved cards on the payment page", "ready");
-    t.task_type = ty("feature", "Feature", "sparkles", "#3fcad8");
-    t.waiting = true;
-    t.workspaces = vec!["FE".into()];
-    tasks.push(t);
-    let mut t = base(44, "Implement user authentication", "in_progress");
-    t.task_type = ty("feature", "Feature", "sparkles", "#3fcad8");
-    t.ai = true;
-    t.progress = 55;
-    t.agents = vec!["Nova".into(), "Rex".into()];
-    t.tracks = vec![
-        tr("BE", "test", 70, "running"),
-        tr("FE", "build", 40, "running"),
-    ];
-    tasks.push(t);
-    let mut t = base(45, "Rename the order service tables", "awaiting_approval");
-    t.task_type = ty("refactor", "Refactor", "wrench", "#c892ff");
-    t.progress = 90;
-    t.pending = 1;
-    t.agents = vec!["Vega".into()];
-    t.tracks = vec![tr("BE", "human_approval", 90, "waiting")];
-    tasks.push(t);
-    let mut t = base(46, "Hotfix: payment webhook times out", "blocked");
-    t.task_type = ty("hotfix", "Hotfix", "flame", "#ff4f81");
-    t.progress = 35;
-    t.agents = vec!["Orion".into()];
-    t.tracks = vec![
-        tr("PAY", "fix", 30, "failed"),
-        tr("BE", "", 0, "waiting"),
-        tr("FE", "", 0, "pending"),
-        tr("DOC", "", 0, "pending"),
-    ];
-    tasks.push(t);
-    let mut t = base(47, "Document the refund API", "done");
-    t.task_type = ty("docs", "Documentation", "book", "#9ece6a");
-    t.progress = 100;
-    t.tracks = vec![tr("DOC", "", 100, "done")];
-    tasks.push(t);
-    let mut t = base(48, "Duplicate: login page typo", "archived");
-    t.task_type = ty("chore", "Chore", "broom", "#8f9bb3");
-    t.workspaces = vec!["FE".into()];
-    tasks.push(t);
-    let mut t = base(49, "Export orders as CSV", "");
-    t.engine = "legacy".into();
-    t.status = "testing".into();
-    t.items_done = 3;
-    t.items_total = 5;
-    t.workspaces = vec!["BE".into()];
-    t.agents = vec!["Nova".into()];
-    tasks.push(t);
-    let board = Board {
-        seq: 1,
-        now: 60_000,
-        tasks,
-    };
-    let m = super::model::build(
-        &board,
-        None,
-        &super::model::Filters::default(),
-        super::model::Sort::Key,
-    );
-    let mut cards = m.rows;
-    cards.reverse();
-    cards
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn samples_cover_every_column() {
-        let cards = samples();
-        for (id, _) in super::super::model::COLUMNS {
-            assert!(cards.iter().any(|c| c.lifecycle == *id), "{id}");
-        }
-    }
 
     #[test]
     fn type_colours_parse() {

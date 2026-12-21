@@ -5,8 +5,9 @@
 //! the database and returns an [`ImportPlan`] (its [`ImportPlan::diff`] is the dry run); nothing
 //! is written until [`apply`], which writes the plan in one transaction. Import adds and updates
 //! by natural key and never deletes. Only global templates are exported; project ones belong to
-//! their project. Files from before work modes were dropped may still hold `[[work_mode]]`
-//! entries and the `task.default_work_mode` setting; import reads and ignores them.
+//! their project. Older files may still hold `[[work_mode]]` entries, `message_header`
+//! templates and settings Tako no longer has ([`RETIRED_SETTINGS`]); import reads and ignores
+//! them.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -35,7 +36,19 @@ use crate::{ConfigError, schema, template};
 pub const VERSION: u32 = 1;
 
 /// Settings Tako no longer has; an older file may still hold them, and import skips them.
-const RETIRED_SETTINGS: &[&str] = &["task.default_work_mode"];
+const RETIRED_SETTINGS: &[&str] = &[
+    "task.default_work_mode",
+    "template.message_header",
+    "delivery.expire_minutes",
+    "delivery.merge_strategy",
+    "delivery.ci_checks",
+    "workspace.branch_pattern",
+    "workspace.agents_available",
+    "workspace.agents_preferred",
+];
+
+/// Template kinds older files may hold that Tako no longer has.
+const RETIRED_TEMPLATE_KINDS: &[&str] = &["message_header"];
 
 /// A config file. Sections are optional; a missing section changes nothing.
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
@@ -450,6 +463,9 @@ pub fn plan_file(
     let templates = repo::list::<PromptTemplate>(conn)?;
     seen.clear();
     for e in &file.templates {
+        if RETIRED_TEMPLATE_KINDS.contains(&e.kind.as_str()) {
+            continue;
+        }
         let at = format!("template {} {}", e.kind, e.name);
         once(&mut seen, &at)?;
         let kind = parse_enum::<PromptTemplateKind>(&at, "kind", &e.kind)?;

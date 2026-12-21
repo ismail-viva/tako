@@ -174,7 +174,6 @@ pub(crate) struct Avatar {
     role: String,
     color: String,
     size: f32,
-    badge: bool,
     ring: bool,
 }
 
@@ -186,7 +185,6 @@ impl Avatar {
             role: role.to_owned(),
             color: color.to_owned(),
             size: 20.0,
-            badge: false,
             ring: false,
         }
     }
@@ -204,18 +202,11 @@ impl Avatar {
         self.ring = ring;
         self
     }
-
-    /// Adds the role badge (Settings › Agents › Role icon).
-    #[must_use]
-    pub(crate) fn badge(mut self, badge: bool) -> Self {
-        self.badge = badge;
-        self
-    }
 }
 
 impl RenderOnce for Avatar {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let picture = image(&self.character, &self.role, &self.color, self.badge);
+        let picture = image(&self.character, &self.role, &self.color, false);
         let ring = self
             .ring
             .then(|| crate::theme::parse_color(&color_hex(&self.color)))

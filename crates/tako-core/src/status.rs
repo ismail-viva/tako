@@ -221,7 +221,6 @@ string_enums! {
         Launch => "launch",
         Recap => "recap",
         ReviewSummary => "review_summary",
-        MessageHeader => "message_header",
         Clarification => "clarification",
         DefinitionOfDone => "definition_of_done",
     }
@@ -519,7 +518,6 @@ string_enums! {
         Delivered => "delivered",
         Read => "read",
         Failed => "failed",
-        Expired => "expired",
     }
 
     /// What a check run checks.
@@ -681,7 +679,7 @@ mod tests {
         ),
         (
             "prompt_template.kind",
-            "intake, launch, recap, review_summary, message_header, clarification, definition_of_done",
+            "intake, launch, recap, review_summary, clarification, definition_of_done",
         ),
         (
             "task.status",
@@ -738,10 +736,7 @@ mod tests {
         ),
         ("message.to_kind", "agent, task, workspace, user"),
         ("message.priority", "urgent, normal"),
-        (
-            "delivery.state",
-            "queued, pasting, delivered, read, failed, expired",
-        ),
+        ("delivery.state", "queued, pasting, delivered, read, failed"),
         (
             "check_run.kind",
             "test, review, build, lint, final_verification",

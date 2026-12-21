@@ -107,8 +107,8 @@ Tako is pre-release. These are the gaps you are most likely to meet:
   merge approval as your required human gate for now.
 - **A workspace with no agents never starts its track,** and nothing says so. Check the agents in
   the Inbox setup sheet (`e`) before you approve.
-- Some saved settings aren't used yet: merge strategy, CI checks, task branch name, workspace
-  agent lists, auto-start and workspace detection.
+- Merges are always merge commits and task branches follow Tako's own naming; there is no
+  setting for the merge strategy, branch names or required CI checks yet.
 - The New task form is still the older one, and labels and workspaces can't be changed after
   intake.
 - Signed macOS bundles, the system tray and VoiceOver support are still to come.

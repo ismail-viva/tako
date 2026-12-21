@@ -7,7 +7,7 @@
 //! delivered, since nothing is pasted for it.
 
 use super::{Basis, Edge, Guards, Table, TransitionError, events};
-use crate::status::DeliveryState::{self, Delivered, Expired, Failed, Pasting, Queued, Read};
+use crate::status::DeliveryState::{self, Delivered, Failed, Pasting, Queued, Read};
 
 events! {
     /// What can happen to a delivery.
@@ -20,8 +20,6 @@ events! {
         Read => "read",
         /// Pasting kept failing.
         Fail => "fail",
-        /// The recipient's session is gone for good before it was pasted.
-        Expire => "expire",
     }
 }
 
@@ -48,7 +46,7 @@ pub static TABLE: Table<DeliveryState, DeliveryEvent> = Table {
     name: "delivery",
     initial: Queued,
     initial_label: "sent",
-    terminal: &[Read, Failed, Expired],
+    terminal: &[Read, Failed],
     edges: &[
         edge(
             Queued,
@@ -61,7 +59,6 @@ pub static TABLE: Table<DeliveryState, DeliveryEvent> = Table {
         edge(Delivered, E::Read, Read, "ack or reply"),
         edge(Queued, E::Read, Read, "ack or reply before it was pasted"),
         edge(Pasting, E::Fail, Failed, "pasting kept failing"),
-        edge(Queued, E::Expire, Expired, "the recipient is gone"),
     ],
 };
 

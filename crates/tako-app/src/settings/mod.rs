@@ -200,7 +200,7 @@ impl TakoApp {
                     back
                 )))
             }
-            Kind::Text | Kind::Names => {
+            Kind::Text => {
                 let scope = self.key_scope(key);
                 self.settings_open(Form::setting_text(key, scope, &now), cx);
                 None
@@ -956,7 +956,7 @@ impl TakoApp {
                     )
                     .into_any_element()
             }
-            Kind::Text | Kind::Names => self.text_setting_cell(t, k, &value, index),
+            Kind::Text => self.text_setting_cell(t, k, &value, index),
             Kind::Font => {
                 let now = value.as_str().unwrap_or_default().to_owned();
                 let which = k.key;

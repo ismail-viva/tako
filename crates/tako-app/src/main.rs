@@ -2,9 +2,8 @@
 //! running.
 //!
 //! `tako-app --first-frame` prints the time to the first frame and quits (the cold-start
-//! check); `--gallery` opens the hidden component gallery; `--version` prints the version. A
-//! `tako://` link (or a jump list's `--dock-action N`) opens where it points, in the running
-//! app when there is one.
+//! check); `--version` prints the version. A `tako://` link (or a jump list's `--dock-action N`)
+//! opens where it points, in the running app when there is one.
 
 mod activity;
 mod agents;
@@ -18,7 +17,6 @@ mod confirm;
 mod connection;
 mod dashboard;
 mod detail;
-mod gallery;
 mod inbox;
 mod keys;
 mod needs;
@@ -70,10 +68,6 @@ fn main() {
                 return;
             }
             "--first-frame" => first_frame = true,
-            "--gallery" => {
-                gallery::run();
-                return;
-            }
             other => {
                 eprintln!("tako-app: unknown argument {other:?}");
                 std::process::exit(2);

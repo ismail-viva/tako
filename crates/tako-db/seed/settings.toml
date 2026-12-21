@@ -21,12 +21,7 @@
 "delivery.release_tag" = ""
 "delivery.deploy_command" = ""
 "delivery.deploy_env" = ""
-"delivery.merge_strategy" = "merge"
 "delivery.target_branch" = ""
-"delivery.ci_checks" = []
-"workspace.branch_pattern" = "tako/{key}"
-"workspace.agents_available" = []
-"workspace.agents_preferred" = []
 "task.definition_of_done" = "- [ ] Tests added and passing\n- [ ] Reviewed by a reviewer agent\n- [ ] Docs updated"
 "task.default_priority" = 2
 
@@ -37,7 +32,6 @@
 "session.heartbeat_seconds" = 5
 "session.failed_after_seconds" = 30
 "delivery.max_attempts" = 3
-"delivery.expire_minutes" = 60
 
 "sessions.default_mode" = "attach"
 "sessions.launch_picker" = true

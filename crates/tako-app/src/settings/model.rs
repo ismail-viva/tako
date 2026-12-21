@@ -131,8 +131,6 @@ pub(crate) enum Kind {
     Font,
     /// One line of text, edited in a small form.
     Text,
-    /// A list of names, edited as comma separated text.
-    Names,
 }
 
 /// A setting the screen edits; `default` is takod's schema default, as JSON.
@@ -430,7 +428,7 @@ pub(crate) const TERMINAL: [Key; 6] = [
 ];
 
 /// Sessions: Health and messages.
-pub(crate) const HEALTH: [Key; 4] = [
+pub(crate) const HEALTH: [Key; 3] = [
     key(
         "session.heartbeat_seconds",
         "Heartbeat every",
@@ -463,17 +461,6 @@ pub(crate) const HEALTH: [Key; 4] = [
             by: 1,
         },
         "3",
-    ),
-    key(
-        "delivery.expire_minutes",
-        "Queued messages expire after",
-        "Minutes",
-        Kind::Int {
-            min: 5,
-            max: 1440,
-            by: 5,
-        },
-        "60",
     ),
 ];
 
@@ -575,27 +562,13 @@ pub(crate) const PIPELINE: [Key; 4] = [
 ];
 
 /// Delivery: how branches land.
-pub(crate) const MERGE: [Key; 4] = [
-    key(
-        "delivery.merge_strategy",
-        "Merge strategy",
-        "How a task branch lands on its target",
-        Kind::Choice(&["merge", "squash", "rebase"]),
-        r#""merge""#,
-    ),
+pub(crate) const MERGE: [Key; 2] = [
     key(
         "delivery.target_branch",
         "Target branch",
         "Empty uses each workspace's default branch",
         Kind::Text,
         r#""""#,
-    ),
-    key(
-        "delivery.ci_checks",
-        "Required CI checks",
-        "Check names, comma separated",
-        Kind::Names,
-        "[]",
     ),
     key(
         "delivery.deploy_env",
@@ -757,12 +730,11 @@ fn flag(v: &Value, k: &str) -> Option<bool> {
 }
 
 /// The template kinds, in the design's order; others follow by name.
-pub(crate) const KINDS: [&str; 7] = [
+pub(crate) const KINDS: [&str; 6] = [
     "launch",
     "intake",
     "recap",
     "review_summary",
-    "message_header",
     "clarification",
     "definition_of_done",
 ];
@@ -896,12 +868,6 @@ pub(crate) enum Field {
     Priority,
     /// Approve imported items that intake is sure about.
     AutoApprove,
-    /// Start approved items without waiting.
-    AutoStart,
-    /// Let intake pick workspaces.
-    Detect,
-    /// Let intake pick agents.
-    AutoAssign,
     /// A setting's text value.
     Value,
 }
@@ -939,9 +905,6 @@ impl Field {
             Self::DefaultType => "Default type",
             Self::Priority => "Default priority",
             Self::AutoApprove => "Auto-approve",
-            Self::AutoStart => "Auto-start",
-            Self::Detect => "Detect workspaces",
-            Self::AutoAssign => "Assign agents",
             Self::Value => "Value",
         }
     }
@@ -978,10 +941,7 @@ impl Field {
             | Self::Initial
             | Self::DefaultType
             | Self::Priority
-            | Self::AutoApprove
-            | Self::AutoStart
-            | Self::Detect
-            | Self::AutoAssign => "",
+            | Self::AutoApprove => "",
         }
     }
 
@@ -998,9 +958,6 @@ impl Field {
                 | Self::DefaultType
                 | Self::Priority
                 | Self::AutoApprove
-                | Self::AutoStart
-                | Self::Detect
-                | Self::AutoAssign
         )
     }
 
@@ -1039,11 +996,7 @@ impl Field {
         match self {
             Self::Strategy => &STRATEGIES,
             Self::Format => &FORMATS,
-            Self::IncludePrs
-            | Self::AutoApprove
-            | Self::AutoStart
-            | Self::Detect
-            | Self::AutoAssign => &["yes", "no"],
+            Self::IncludePrs | Self::AutoApprove => &["yes", "no"],
             Self::Initial => &["inbox", "backlog", "ready"],
             Self::Kind => &SOURCE_KINDS,
             Self::Priority => &["none", "0", "1", "2", "3", "4"],
@@ -1102,8 +1055,6 @@ pub(crate) enum FormKind {
         key: &'static str,
         /// Where it's written.
         scope: Scope,
-        /// A list of names (comma separated in the field).
-        names: bool,
     },
 }
 
@@ -1131,14 +1082,6 @@ pub(crate) struct Form {
     pub(crate) submitting: bool,
     /// Choices read from takod's rows (workflows, task types): (field, [(value, label)]).
     pub(crate) dynamic: Vec<(Field, Vec<(String, String)>)>,
-}
-
-fn split(text: &str) -> Vec<String> {
-    text.split([',', ' '])
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .collect()
 }
 
 impl Form {
@@ -1309,14 +1252,8 @@ impl Form {
             field,
             message: message.to_owned(),
         };
-        if let FormKind::SettingText { key, scope, names } = &self.kind {
-            let text = self.get(Field::Value).trim();
-            let value = if *names {
-                json!(split(text))
-            } else {
-                json!(text)
-            };
-            return Ok(set(key, scope, value));
+        if let FormKind::SettingText { key, scope } = &self.kind {
+            return Ok(set(key, scope, json!(self.get(Field::Value).trim())));
         }
         let name = self.get(Field::Name).trim();
         if name.is_empty() {

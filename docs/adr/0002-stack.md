@@ -26,7 +26,7 @@ Ismail chose the stack on 2026-12-13: a GPUI app over Tako's own Rust tokio daem
 - **Licenses:** GPUI pulls in three MPL-2.0 crates (`cbindgen` at build time on macOS, `dwrote` on Windows, `option-ext` under `dirs`). MPL is file-level copyleft and we do not modify those files, so deny.toml allows MPL-2.0 for exactly those three crates by name instead of allowing it globally. No git sources: `allow-git` stays empty.
 - **Build requirements:** Linux needs `libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libfreetype-dev libfontconfig-dev` (added to the ubuntu CI job; Wayland and Vulkan are loaded at runtime). macOS compiles Metal shaders with `xcrun metal`, which needs full Xcode; on a Mac with only the Command Line Tools, build the spike with `--features runtime-shaders` (slower cold start). Windows compiles shaders with `fxc.exe` from the Windows SDK.
 
-The spike lives in `spikes/stack-spike` (workspace member, built by `cargo xtask ci` and CI on all three OSes, not tested beyond a few unit tests). `.github/workflows/spike.yml` runs its measurements on the three CI runners on demand (`workflow_dispatch`).
+The spike lived in `spikes/stack-spike`, with `.github/workflows/spike.yml` to run its measurements on the three CI runners on demand. Both were removed on 2026-12-21 once the stack was settled; the numbers below are kept. To run the spike again, restore it from git history: commit dfda5b9 is the last one that has it (`git checkout dfda5b9 -- spikes .github/workflows/spike.yml`, and add `"spikes/*"` back to the workspace members).
 
 ## Measurements
 
@@ -73,11 +73,11 @@ Notes on the runner numbers:
 
 ### Not measured yet
 
-- **A real Mac and a real Windows laptop.** The build session has no Mac or Windows display; macOS and Windows were measured only on CI runners (above). Run on Ismail's Mac (the reference machine) and add the numbers to this ADR:
+- **A real Mac and a real Windows laptop.** The build session has no Mac or Windows display; macOS and Windows were measured only on CI runners (above). The spike has since been removed (see Decision); to get these numbers, restore it from commit dfda5b9, run it on Ismail's Mac (the reference machine) and add the numbers to this ADR:
   1. `cargo run --release -p stack-spike -- --cold-start 10` (add `--features runtime-shaders` only if `xcrun metal` is missing)
   2. `cargo run --release -p stack-spike -- --bench` with the window left in front, on the built-in display (120 Hz ProMotion if present) and, if available, a 60 Hz external display
   3. By hand: type in the shell, run `vim` and `htop`, resize the window, switch theme with ctrl-alt-t, scroll the list fast with Down held; note anything that feels slow or draws wrong.
-  The `spike` workflow (Actions, Stack spike measurements, Run workflow) repeats the runner numbers on demand.
+  The `spike` workflow that repeated the runner numbers on demand was removed with the spike.
 - **OS input path.** Synthetic dispatch skips the OS event queue; real key-to-glass latency needs a camera or the manual check above.
 - **9 panes streaming at 60 fps.** The spike has one pane by scope. One pane uses about 1 ms of draw time per frame, which suggests headroom, but this budget is first measured for real in step 3.1 (load test with 10 sessions) and step 7.6 (terminal pane), and gated in 8.3.
 - **Idle CPU, memory per session, RPC round trip, transcript search.** Not part of this spike; they belong to steps 2.x, 3.x and 8.3.

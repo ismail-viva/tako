@@ -257,10 +257,8 @@ stateDiagram-v2
     delivered --> read: ack or reply
     queued --> read: ack or reply before it was pasted
     pasting --> failed: pasting kept failing
-    queued --> expired: the recipient is gone
     read --> [*]
     failed --> [*]
-    expired --> [*]
 ```
 
 | From | Event | Guard | To | Basis |
@@ -271,7 +269,6 @@ stateDiagram-v2
 | delivered | read | - | read | doc |
 | queued | read | - | read | doc |
 | pasting | fail | - | failed | doc |
-| queued | expire | - | expired | doc |
 
 ## Approval
 

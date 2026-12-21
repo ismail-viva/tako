@@ -451,7 +451,6 @@ const DELIVERY_EDGES: Expected<D, DE> = &[
     (D::Delivered, DE::Read, None, D::Read),
     (D::Queued, DE::Read, None, D::Read),
     (D::Pasting, DE::Fail, None, D::Failed),
-    (D::Queued, DE::Expire, None, D::Expired),
 ];
 
 #[test]

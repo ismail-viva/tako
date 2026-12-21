@@ -162,9 +162,9 @@ fn flow_settings_go_task_source_workspace_project_global() {
             .is_ok()
     );
     assert!(
-        schema::find("workspace.agents_preferred")
+        schema::find("automation.required_checks")
             .unwrap()
-            .validate(SettingScope::Workspace, &json!(["ada", "ada"]))
+            .validate(SettingScope::Project, &json!(["test", "test"]))
             .is_err()
     );
 }
@@ -486,12 +486,18 @@ fn imported_agents_follow_the_agent_rules() {
 }
 
 #[test]
-fn an_older_file_with_work_modes_still_imports() {
+fn an_older_file_with_retired_entries_still_imports() {
     let db = seeded();
     let text = r#"version = 1
 
 [settings]
 "task.default_work_mode" = "tdd"
+"delivery.merge_strategy" = "squash"
+
+[[template]]
+kind = "message_header"
+name = "default"
+body = "[tako] {{message.priority}} message from {{message.from}} on {{task.key}}:"
 
 [[work_mode]]
 code = "tdd"

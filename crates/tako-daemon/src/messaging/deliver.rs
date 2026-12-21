@@ -87,7 +87,7 @@ pub(crate) fn mark(
             DeliveryEvent::Paste => d.attempts += 1,
             DeliveryEvent::Pasted => d.delivered_at = Some(at),
             DeliveryEvent::Read => d.read_at = Some(at),
-            DeliveryEvent::Fail | DeliveryEvent::Expire => d.error = error.map(str::to_owned),
+            DeliveryEvent::Fail => d.error = error.map(str::to_owned),
         }
         let retry = event == DeliveryEvent::Fail && d.attempts < MAX_ATTEMPTS;
         d.state = if retry {
@@ -111,7 +111,6 @@ pub(crate) fn mark(
                 (DeliveryEvent::Read, _) => "message.read",
                 (DeliveryEvent::Fail, true) => "message.retry",
                 (DeliveryEvent::Fail, false) => "message.failed",
-                (DeliveryEvent::Expire, _) => "message.expired",
             },
             data: Some(json!({
                 "delivery": id.to_string(),

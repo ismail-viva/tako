@@ -210,12 +210,7 @@ defs! {
     "delivery.release_tag", Text { multiline: false }, r#""""#, Project, "Release tag for a delivered workflow task, {key} is the task key (empty: none)";
     "delivery.deploy_command", Text { multiline: false }, r#""""#, Flow, "Deploy command after the health check, run in the repo (empty: no deploy)";
     "delivery.deploy_env", Text { multiline: false }, r#""""#, Flow, "Environment the deploy goes to, given to the command as TAKO_DEPLOY_ENV";
-    "delivery.merge_strategy", Choice(&["merge", "squash", "rebase"]), r#""merge""#, Workspace, "How a task branch lands on the target branch";
     "delivery.target_branch", Text { multiline: false }, r#""""#, Workspace, "Branch a task merges into (empty: the workspace's default branch)";
-    "delivery.ci_checks", List(ANY_NAME), "[]", Workspace, "CI checks that must pass before a merge";
-    "workspace.branch_pattern", Text { multiline: false }, r#""tako/{key}""#, Workspace, "Name of a task branch; {key} is the task key";
-    "workspace.agents_available", List(ANY_NAME), "[]", Workspace, "Agents that may work here (empty: any)";
-    "workspace.agents_preferred", List(ANY_NAME), "[]", Workspace, "Agents intake picks first";
     "task.definition_of_done", Text { multiline: true }, "\"- [ ] Tests added and passing\\n- [ ] Reviewed by a reviewer agent\\n- [ ] Docs updated\"", Project, "Checklist for new tasks";
     "task.default_priority", Int { min: 0, max: 4 }, "2", Project, "0 is urgent, 4 is low";
     "resume.on_start", Bool, "true", Global, "Resume interrupted sessions at start";
@@ -224,7 +219,6 @@ defs! {
     "session.heartbeat_seconds", Int { min: 1, max: 30 }, "5", Global, "Heartbeat every this many seconds while a session is alive";
     "session.failed_after_seconds", Int { min: 10, max: 300 }, "30", Global, "Seconds with no heartbeat and no process before a session counts as failed";
     "delivery.max_attempts", Int { min: 1, max: 10 }, "3", Global, "Delivery attempts before a message is marked failed";
-    "delivery.expire_minutes", Int { min: 5, max: 1440 }, "60", Global, "Queued messages expire after this many minutes";
     "sessions.default_mode", Choice(&["attach", "watch"]), r#""attach""#, Global, "Attach for live terminals, watch for read-only transcripts";
     "sessions.launch_picker", Bool, "true", Global, "Ask which sessions to open when a task has more than one";
     "watch.default_view", Choice(&["minimal", "everything"]), r#""minimal""#, Global, "Minimal shows prompts, replies and summaries";
@@ -268,7 +262,6 @@ defs! {
     "template.launch", Choice(ANY_NAME), r#""default""#, Agent, "Launch template name";
     "template.recap", Choice(ANY_NAME), r#""default""#, Agent, "Recap template name";
     "template.review_summary", Choice(ANY_NAME), r#""default""#, Agent, "Review summary template name";
-    "template.message_header", Choice(ANY_NAME), r#""default""#, Agent, "Message header template name";
     "template.clarification", Choice(ANY_NAME), r#""default""#, Agent, "Clarification template name";
     "template.definition_of_done", Choice(ANY_NAME), r#""default""#, Agent, "Definition of done template name";
 }

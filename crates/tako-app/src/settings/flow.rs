@@ -17,7 +17,7 @@ use tako_proto::setup::{
     UpdateParams,
 };
 
-use super::model::{Field, Form, FormKind, Invalid, Key, Kind, Scope};
+use super::model::{Field, Form, FormKind, Invalid, Key, Scope};
 use crate::agents::{mono_pill, pill, setcard, srow};
 use crate::app::TakoApp;
 use crate::components::button::{Button, ButtonKind};
@@ -125,9 +125,6 @@ pub(crate) struct SourceRow {
     pub(crate) workflow: Option<String>,
     pub(crate) priority: Option<i64>,
     pub(crate) auto_approve: bool,
-    pub(crate) auto_start: bool,
-    pub(crate) detect: bool,
-    pub(crate) auto_assign: bool,
     pub(crate) last_synced: Option<i64>,
     pub(crate) archived: bool,
 }
@@ -210,9 +207,6 @@ pub(crate) fn source_rows(setup: &Setup, project: &str) -> Vec<SourceRow> {
                 workflow: opt(v, "default_workflow_id"),
                 priority: v.get("default_priority").and_then(Value::as_i64),
                 auto_approve: flag("auto_approve", false),
-                auto_start: flag("auto_start", true),
-                detect: flag("detect_workspaces", true),
-                auto_assign: flag("auto_assign", true),
                 last_synced: v.get("last_synced_at").and_then(Value::as_i64),
                 archived: v.get("archived_at").is_some_and(|a| !a.is_null()),
                 config,
@@ -398,23 +392,13 @@ fn yes(b: bool) -> String {
 }
 
 impl Form {
-    /// A text setting (`names`: a list, comma separated) at `scope`, starting from `now`.
+    /// A text setting at `scope`, starting from `now`.
     pub(crate) fn setting_text(key: &Key, scope: Scope, now: &Value) -> Self {
-        let names = key.kind == Kind::Names;
-        let value = match now {
-            Value::Array(items) => items
-                .iter()
-                .filter_map(Value::as_str)
-                .collect::<Vec<_>>()
-                .join(", "),
-            Value::String(s) => s.clone(),
-            _ => String::new(),
-        };
+        let value = now.as_str().unwrap_or_default().to_owned();
         let mut f = Self::blank(
             FormKind::SettingText {
                 key: key.key,
                 scope,
-                names,
             },
             vec![(Field::Value, value)],
         );
@@ -554,9 +538,6 @@ impl Form {
                     .map_or_else(|| "none".to_owned(), |p| p.to_string()),
             ),
             (Field::AutoApprove, yes(s.auto_approve)),
-            (Field::AutoStart, yes(s.auto_start)),
-            (Field::Detect, yes(s.detect)),
-            (Field::AutoAssign, yes(s.auto_assign)),
         ]);
         out
     }
@@ -569,9 +550,6 @@ impl Form {
             token_env: default_token_env(kind).to_owned(),
             sync_minutes: SYNC_MINUTES,
             initial: "inbox".into(),
-            auto_start: true,
-            detect: true,
-            auto_assign: true,
             ..SourceRow::default()
         }
     }
@@ -833,9 +811,6 @@ impl Form {
             policies.insert("sync_minutes".into(), json!(sync));
         }
         policies.insert("auto_approve".into(), json!(is(Field::AutoApprove)));
-        policies.insert("auto_start".into(), json!(is(Field::AutoStart)));
-        policies.insert("detect_workspaces".into(), json!(is(Field::Detect)));
-        policies.insert("auto_assign".into(), json!(is(Field::AutoAssign)));
         f.insert("policies_json".into(), Value::Object(policies));
         f.insert("initial_state".into(), json!(self.get(Field::Initial)));
         let id_or_null = |field| {
@@ -1944,30 +1919,6 @@ impl TakoApp {
                 "Sure, complete items go straight to Ready",
                 "",
                 cell(Field::AutoApprove, yes_no(s.auto_approve)),
-                false,
-            ))
-            .child(srow(
-                t,
-                "Auto-start",
-                "Ready items start when a slot is free",
-                "",
-                cell(Field::AutoStart, yes_no(s.auto_start)),
-                false,
-            ))
-            .child(srow(
-                t,
-                "Detect workspaces",
-                "Intake picks the workspaces",
-                "",
-                cell(Field::Detect, yes_no(s.detect)),
-                false,
-            ))
-            .child(srow(
-                t,
-                "Assign agents",
-                "Intake picks an agent per stage",
-                "",
-                cell(Field::AutoAssign, yes_no(s.auto_assign)),
                 true,
             ));
         let (health_note, ok) = health(&s, now);
@@ -2280,7 +2231,7 @@ mod tests {
         assert_eq!(gh.repo, "acme/shop");
         assert_eq!(gh.labels, ["tako"]);
         assert_eq!(gh.sync_minutes, 10);
-        assert!(gh.auto_approve && gh.auto_start);
+        assert!(gh.auto_approve);
         assert!(health(gh, 1_000_000 + 5 * 60_000).1);
         assert!(!health(gh, 1_000_000 + 600 * 60_000).1);
         assert_eq!(health(&rows[0], 0).0, "Tasks you write");
@@ -2438,7 +2389,7 @@ mod tests {
     }
 
     #[test]
-    fn text_settings_write_text_or_a_list_at_their_scope() {
+    fn text_settings_write_text_at_their_scope() {
         let key = super::super::model::PIPELINE[1];
         let mut f = Form::setting_text(&key, Scope::Project("p1".into()), &json!("make check"));
         assert_eq!(f.get(Field::Value), "make check");
@@ -2450,13 +2401,5 @@ mod tests {
             (p.scope.as_str(), p.value),
             ("project", json!("make smoke"))
         );
-        let checks = super::super::model::MERGE[2];
-        let mut f = Form::setting_text(&checks, Scope::Global, &json!(["ci"]));
-        assert_eq!(f.get(Field::Value), "ci");
-        f.set(Field::Value, "ci, lint".into());
-        let SetupCall::SetSetting(p) = f.validate().unwrap() else {
-            panic!("not a setting");
-        };
-        assert_eq!(p.value, json!(["ci", "lint"]));
     }
 }

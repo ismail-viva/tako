@@ -1,8 +1,7 @@
 //! The component kit: every screen builds from these, so the app looks one way in every theme.
 //!
-//! Components take the theme explicitly (an `Arc<Theme>`, usually `cx.theme()`), so the gallery
-//! can draw the same component in every theme side by side. Stateless ones are `RenderOnce`
-//! builders with callbacks; the few with their own state (text input, split pane) are entities.
+//! Components take the theme explicitly (an `Arc<Theme>`, usually `cx.theme()`). Most are
+//! `RenderOnce` builders with callbacks.
 
 pub(crate) mod avatar;
 pub(crate) mod badge;
@@ -11,13 +10,10 @@ pub(crate) mod card;
 pub(crate) mod confirm;
 pub(crate) mod feedback;
 pub(crate) mod icon;
-pub(crate) mod input;
-pub(crate) mod list_row;
 pub(crate) mod look;
 pub(crate) mod menu;
 pub(crate) mod origin;
 pub(crate) mod segmented;
-pub(crate) mod split;
 pub(crate) mod toast;
 pub(crate) mod toggle;
 pub(crate) mod tooltip;

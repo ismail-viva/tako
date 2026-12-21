@@ -147,28 +147,14 @@ pub(crate) struct WorkspaceCard {
     pub(crate) workflows: Vec<(String, String)>,
 }
 
-/// The workspace sheet's flow settings: field, setting key, whether it is a list (takod's
-/// schema defaults are empty but for [`DEFAULTS`]).
-pub(crate) const EXTRA: [(Field, &str, bool); 9] = [
-    (Field::BranchPattern, "workspace.branch_pattern", false),
-    (Field::TargetBranch, "delivery.target_branch", false),
-    (Field::Strategy, "delivery.merge_strategy", false),
-    (Field::CiChecks, "delivery.ci_checks", true),
-    (Field::Available, "workspace.agents_available", true),
-    (Field::Preferred, "workspace.agents_preferred", true),
-    (Field::Health, "delivery.health_command", false),
-    (Field::Deploy, "delivery.deploy_command", false),
-    (Field::DeployEnv, "delivery.deploy_env", false),
+/// The workspace sheet's flow settings: field and setting key (takod's schema defaults are all
+/// empty text).
+pub(crate) const EXTRA: [(Field, &str); 4] = [
+    (Field::TargetBranch, "delivery.target_branch"),
+    (Field::Health, "delivery.health_command"),
+    (Field::Deploy, "delivery.deploy_command"),
+    (Field::DeployEnv, "delivery.deploy_env"),
 ];
-
-/// takod's schema defaults that aren't empty (checked against tako-config by a test).
-pub(crate) const DEFAULTS: [(&str, &str); 2] = [
-    ("workspace.branch_pattern", "tako/{key}"),
-    ("delivery.merge_strategy", "merge"),
-];
-
-/// The merge strategies takod knows.
-pub(crate) const STRATEGIES: [&str; 3] = ["merge", "squash", "rebase"];
 
 /// A setting value as the sheet shows it: text, or a list joined with commas.
 fn shown(v: &Value) -> String {
@@ -291,18 +277,12 @@ pub(crate) fn detail(setup: &Setup, id: &str) -> Option<Detail> {
                 .and_then(|v| v.as_str().map(str::to_owned));
             let extra = EXTRA
                 .iter()
-                .map(|(field, key, _)| {
+                .map(|(field, key)| {
                     let mine = setting(setup, key, "workspace", Some(&wid));
                     let value = mine
                         .clone()
                         .or_else(|| setting(setup, key, "project", Some(id)))
                         .or_else(|| setting(setup, key, "global", None))
-                        .or_else(|| {
-                            DEFAULTS
-                                .iter()
-                                .find(|(k, _)| k == key)
-                                .map(|(_, v)| json!(v))
-                        })
                         .unwrap_or(Value::Null);
                     (*field, shown(&value), mine.is_some())
                 })
@@ -434,18 +414,8 @@ pub(crate) enum Field {
     Verify,
     /// What the planner reads about the workspace.
     About,
-    /// A task branch's name pattern.
-    BranchPattern,
     /// The branch tasks merge into.
     TargetBranch,
-    /// Merge, squash or rebase.
-    Strategy,
-    /// CI checks that must pass, comma separated.
-    CiChecks,
-    /// Agents that may work here, comma separated.
-    Available,
-    /// Agents intake picks first, comma separated.
-    Preferred,
     /// The health check after merging.
     Health,
     /// The deploy command.
@@ -466,12 +436,7 @@ impl Field {
             Self::Branch => "Branch",
             Self::Verify => "Verify",
             Self::About => "About",
-            Self::BranchPattern => "Task branches",
             Self::TargetBranch => "Merges into",
-            Self::Strategy => "Merge strategy",
-            Self::CiChecks => "CI checks",
-            Self::Available => "Agents",
-            Self::Preferred => "Preferred",
             Self::Health => "Health check",
             Self::Deploy => "Deploy",
             Self::DeployEnv => "Environment",
@@ -490,12 +455,7 @@ impl Field {
             Self::Branch => "The repo's default branch",
             Self::Verify => "Command that must pass before merge, like cargo test",
             Self::About => "The planner reads this to pick workspaces",
-            Self::BranchPattern => "tako/{key}",
             Self::TargetBranch => "Empty: the branch above",
-            Self::Strategy => "merge, squash or rebase",
-            Self::CiChecks => "None, e.g. build, lint",
-            Self::Available => "Any agent; or code names, comma separated",
-            Self::Preferred => "None; or code names intake picks first",
             Self::Health => "None, e.g. ./scripts/smoke",
             Self::Deploy => "None, e.g. ./scripts/deploy",
             Self::DeployEnv => "None, e.g. staging",
@@ -511,12 +471,7 @@ impl Field {
                 | Self::ShortCode
                 | Self::Branch
                 | Self::Verify
-                | Self::BranchPattern
                 | Self::TargetBranch
-                | Self::Strategy
-                | Self::CiChecks
-                | Self::Available
-                | Self::Preferred
                 | Self::Health
                 | Self::Deploy
                 | Self::DeployEnv
@@ -826,15 +781,6 @@ impl Form {
                 "Give a command that must pass, like cargo test.",
             ));
         }
-        if !STRATEGIES.contains(&get(Field::Strategy).as_str()) {
-            return Err(bad(Field::Strategy, "Use merge, squash or rebase."));
-        }
-        if !get(Field::BranchPattern).contains("{key}") {
-            return Err(bad(
-                Field::BranchPattern,
-                "Put {key} in it, so each task gets its own branch.",
-            ));
-        }
         let mut calls = Vec::new();
         let mut row = Map::new();
         for (field, column) in [
@@ -863,22 +809,10 @@ impl Form {
         if changed(Field::Verify) {
             calls.push(set("verify.command", json!(get(Field::Verify))));
         }
-        for (field, key, list) in EXTRA {
-            if !changed(field) {
-                continue;
+        for (field, key) in EXTRA {
+            if changed(field) {
+                calls.push(set(key, json!(get(field))));
             }
-            let text = get(field);
-            let value = if list {
-                json!(
-                    text.split(',')
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .collect::<Vec<_>>()
-                )
-            } else {
-                json!(text)
-            };
-            calls.push(set(key, value));
         }
         match calls.len() {
             0 => Err(bad(self.focused(), "Nothing changed yet.")),
@@ -1123,13 +1057,9 @@ mod tests {
 
     #[test]
     fn the_sheet_defaults_match_takods_schema() {
-        for (field, key, list) in EXTRA {
+        for (field, key) in EXTRA {
             let def = tako_config::schema::find(key).unwrap();
-            let ours = DEFAULTS.iter().find(|(k, _)| *k == key).map_or_else(
-                || if list { json!([]) } else { json!("") },
-                |(_, v)| json!(v),
-            );
-            assert_eq!(def.default_value(), ours, "{field:?}");
+            assert_eq!(def.default_value(), json!(""), "{field:?}");
         }
     }
 
@@ -1148,14 +1078,7 @@ mod tests {
             status: "active".into(),
             extra: EXTRA
                 .iter()
-                .map(|(f, _, _)| {
-                    let v = match f {
-                        Field::BranchPattern => "tako/{key}",
-                        Field::Strategy => "merge",
-                        _ => "",
-                    };
-                    (*f, v.to_owned(), false)
-                })
+                .map(|(f, _)| (*f, String::new(), false))
                 .collect(),
             workflows: Vec::new(),
         };
@@ -1180,12 +1103,8 @@ mod tests {
         // Several changes go as one batch: the row, then each setting.
         f.focus_on(Field::About);
         f.type_text("Orders API");
-        f.focus_on(Field::Preferred);
-        f.type_text("ada, bo");
-        f.focus_on(Field::Strategy);
-        f.backspace();
-        assert_eq!(f.validate().unwrap_err().field, Field::Strategy);
-        f.type_text("e");
+        f.focus_on(Field::DeployEnv);
+        f.type_text("staging");
         let SetupCall::Batch(calls) = f.validate().unwrap() else {
             panic!("not a batch");
         };
@@ -1193,7 +1112,7 @@ mod tests {
         assert!(matches!(&calls[0], SetupCall::UpdateWorkspace(p)
             if p.fields["description"] == "Orders API"));
         assert!(matches!(&calls[2], SetupCall::SetSetting(p)
-            if p.key == "workspace.agents_preferred" && p.value == json!(["ada", "bo"])));
+            if p.key == "delivery.deploy_env" && p.value == json!("staging")));
     }
 
     fn setup() -> Setup {

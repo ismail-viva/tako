@@ -27,7 +27,6 @@ pub(crate) struct ConfirmDialog {
     body: SharedString,
     confirm: SharedString,
     danger: bool,
-    inline: bool,
     on_confirm: Option<Callback>,
     on_cancel: Option<Callback>,
 }
@@ -46,7 +45,6 @@ impl ConfirmDialog {
             body: body.into(),
             confirm: confirm.into(),
             danger: true,
-            inline: false,
             on_confirm: None,
             on_cancel: None,
         }
@@ -56,13 +54,6 @@ impl ConfirmDialog {
     #[must_use]
     pub(crate) fn safe(mut self) -> Self {
         self.danger = false;
-        self
-    }
-
-    /// Drawn in place, without the dimmed window (the gallery).
-    #[must_use]
-    pub(crate) fn inline(mut self) -> Self {
-        self.inline = true;
         self
     }
 
@@ -189,9 +180,6 @@ impl RenderOnce for ConfirmDialog {
                             }),
                     ),
             );
-        if self.inline {
-            return div().child(sheet).into_any_element();
-        }
         div()
             .id("confirm-scrim")
             .absolute()

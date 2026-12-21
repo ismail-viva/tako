@@ -391,8 +391,7 @@ fn keys_match_takods_schema() {
             }
             (Kind::Bool, SettingType::Bool)
             | (Kind::Theme | Kind::Font, SettingType::Choice(_))
-            | (Kind::Text, SettingType::Text { .. })
-            | (Kind::Names, SettingType::List([])) => {}
+            | (Kind::Text, SettingType::Text { .. }) => {}
             (kind, ty) => panic!("{}: {kind:?} vs {ty:?}", k.key),
         }
     }

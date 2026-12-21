@@ -460,8 +460,8 @@ fn workspace_update_changes_only_its_editable_fields() {
     call(
         &s,
         "setting.set",
-        json!({"scope": "workspace", "scope_id": id, "key": "workspace.agents_preferred",
-               "value": ["ada"]}),
+        json!({"scope": "workspace", "scope_id": id, "key": "delivery.target_branch",
+               "value": "release"}),
     )
     .unwrap();
 }

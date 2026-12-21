@@ -17,12 +17,8 @@ pub(crate) const TOAST_FOR: Duration = Duration::from_secs(4);
 /// What a toast says it's about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ToastKind {
-    /// Something finished.
-    Success,
     /// Something to know.
     Info,
-    /// Something failed.
-    Error,
 }
 
 /// The toast itself; a screen keeps it in its state and clears it after [`TOAST_FOR`].
@@ -60,9 +56,7 @@ impl RenderOnce for Toast {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let t = &self.theme;
         let dot = match self.kind {
-            ToastKind::Success => t.c.green,
             ToastKind::Info => t.c.blue,
-            ToastKind::Error => t.c.red,
         };
         div()
             .flex()

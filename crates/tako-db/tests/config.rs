@@ -1115,3 +1115,51 @@ fn migration_10_drops_the_default_work_mode_setting() {
         .unwrap();
     assert_eq!(left, 0);
 }
+
+#[test]
+fn migration_11_drops_unread_settings_and_message_header_templates() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tako.db");
+    {
+        let mut conn = Connection::open(&path).unwrap();
+        tako_db::conn::configure(&conn).unwrap();
+        for m in &migrate::MIGRATIONS[..10] {
+            let tx = conn.transaction().unwrap();
+            tx.execute_batch(&migrate::expand(m).unwrap()).unwrap();
+            tx.pragma_update(None, "user_version", m.version).unwrap();
+            tx.commit().unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO setting (id, scope, scope_id, key, value_json) VALUES
+                 ('01HZZZZZZZZZZZZZZZZZZZZZ01', 'global', '', 'delivery.merge_strategy', '\"squash\"'),
+                 ('01HZZZZZZZZZZZZZZZZZZZZZ02', 'global', '', 'template.message_header', '\"default\"'),
+                 ('01HZZZZZZZZZZZZZZZZZZZZZ03', 'global', '', 'delivery.release_tag', '\"v{key}\"');
+             -- Today's schema no longer lists message_header; older databases' CHECK did.
+             PRAGMA ignore_check_constraints = ON;
+             INSERT INTO prompt_template (id, kind, name, body, is_builtin) VALUES
+                 ('01HZZZZZZZZZZZZZZZZZZZZZ04', 'message_header', 'default', 'x', 1),
+                 ('01HZZZZZZZZZZZZZZZZZZZZZ05', 'message_header', 'mine', 'y', 0);
+             PRAGMA ignore_check_constraints = OFF;",
+        )
+        .unwrap();
+    }
+    let c = tako_db::open(&path).unwrap();
+    let count = |sql: &str| -> i64 { c.query_row(sql, [], |r| r.get(0)).unwrap() };
+    assert_eq!(
+        count(
+            "SELECT count(*) FROM setting WHERE key IN ('delivery.merge_strategy', 'template.message_header')"
+        ),
+        0
+    );
+    assert_eq!(
+        count(
+            "SELECT count(*) FROM setting WHERE key = 'delivery.release_tag' AND scope = 'global' AND value_json = '\"v{key}\"'"
+        ),
+        1,
+        "other settings stay"
+    );
+    assert_eq!(
+        count("SELECT count(*) FROM prompt_template WHERE kind = 'message_header'"),
+        0
+    );
+}

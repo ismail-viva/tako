@@ -1,7 +1,7 @@
 //! Theme tokens: the colours, fonts, sizes and radii every component reads.
 //!
 //! Themes come from takod's `theme` table (`setup.list`); the built-in ones are also compiled in
-//! from tako-db's seed file, so the first frame and the gallery need no daemon. Which theme is
+//! from tako-db's seed file, so the first frame needs no daemon. Which theme is
 //! active follows the `ui.theme*` settings and, with `ui.follow_system`, the system appearance.
 //!
 //! [`Theme::contrast_failures`] is the WCAG AA check for text tokens; every built-in theme must
