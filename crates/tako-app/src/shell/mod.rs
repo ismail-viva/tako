@@ -617,6 +617,71 @@ mod tests {
         });
     }
 
+    /// Clicks and a double click on the title bar's sidebar button cycle the sidebar without
+    /// asking the window to move or zoom, which makes a tiling compositor such as Hyprland
+    /// re-tile and flicker. A press on the bare bar moves the window only once dragged.
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    #[gpui::test]
+    fn title_bar_buttons_never_move_or_zoom_the_window(cx: &mut TestAppContext) {
+        use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, point, px};
+
+        use super::chrome::{GESTURES, Gesture};
+        let none = Modifiers::none();
+        let (view, cx, _tx) = open(cx, None);
+        GESTURES.take();
+
+        let at = |cx: &mut VisualTestContext| {
+            cx.debug_bounds("titlebar-sidebar")
+                .expect("sidebar button")
+                .center()
+        };
+        // Full to icons, icons to hidden, then the second press of a double click.
+        for click_count in [1, 1, 2] {
+            let p = at(cx);
+            cx.simulate_event(MouseDownEvent {
+                position: p,
+                modifiers: none,
+                button: MouseButton::Left,
+                click_count,
+                first_mouse: false,
+            });
+            cx.simulate_event(MouseUpEvent {
+                position: p,
+                modifiers: none,
+                button: MouseButton::Left,
+                click_count,
+            });
+        }
+        view.read_with(cx, |app, _| assert_eq!(app.shell.sidebar, PanelMode::Full));
+        assert_eq!(
+            GESTURES.take(),
+            Vec::<Gesture>::new(),
+            "buttons keep their presses"
+        );
+
+        let search = cx.debug_bounds("titlebar-search").expect("search box");
+        let bar = cx.debug_bounds("titlebar").expect("title bar");
+        let blank = point(search.origin.x - px(12.0), bar.center().y);
+        cx.simulate_click(blank, none);
+        assert_eq!(
+            GESTURES.take(),
+            Vec::<Gesture>::new(),
+            "a click doesn't move"
+        );
+        cx.simulate_mouse_down(blank, MouseButton::Left, none);
+        cx.simulate_mouse_move(point(blank.x - px(8.0), blank.y), MouseButton::Left, none);
+        cx.simulate_mouse_up(point(blank.x - px(8.0), blank.y), MouseButton::Left, none);
+        assert_eq!(GESTURES.take(), [Gesture::Move]);
+        cx.simulate_event(MouseDownEvent {
+            position: blank,
+            modifiers: none,
+            button: MouseButton::Left,
+            click_count: 2,
+            first_mouse: false,
+        });
+        assert_eq!(GESTURES.take(), [Gesture::Zoom]);
+    }
+
     /// ⌘B cycles full, icons, hidden; ⌥⌘B cycles the side panel only where there is one.
     #[gpui::test]
     fn the_sidebar_and_side_panel_keys_cycle(cx: &mut TestAppContext) {

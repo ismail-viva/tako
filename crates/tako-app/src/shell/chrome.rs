@@ -2,7 +2,7 @@
 //! (Linux and Windows), the drag area, and resize edges for client-drawn windows on Linux.
 
 use gpui::{
-    AnyElement, CursorStyle, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+    AnyElement, CursorStyle, InteractiveElement, IntoElement, MouseButton, ParentElement as _,
     ResizeEdge, StatefulInteractiveElement as _, Styled as _, Window, WindowControlArea, div, px,
     rgb,
 };
@@ -12,17 +12,71 @@ pub(crate) const NATIVE_LIGHTS: bool = cfg!(target_os = "macos");
 
 /// Makes `d` move the window when dragged: the OS's hit-test on macOS and Windows, a window
 /// move on Linux, where the window draws its own frame.
+///
+/// On Linux the move starts only once the pointer moves with the button held, so a plain click
+/// never asks the compositor to move the window. A tiling compositor (Hyprland, Sway) takes a
+/// move request on a tiled window as a drag out of the layout and re-tiles, which shows as a
+/// flicker. Buttons inside the area use [`no_drag`] so a press on them, or a double click
+/// (zoom), stays theirs.
 pub(crate) fn drag(d: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
     d.window_control_area(WindowControlArea::Drag)
         .when_linux(|d| {
             d.on_mouse_down(MouseButton::Left, |e, window, _| {
                 if e.click_count >= 2 {
-                    window.zoom_window();
+                    PRESSED.set(false);
+                    gesture(window, Gesture::Zoom);
                 } else {
-                    window.start_window_move();
+                    PRESSED.set(true);
                 }
             })
+            .on_mouse_move(|e, window, _| {
+                if e.pressed_button == Some(MouseButton::Left) && PRESSED.replace(false) {
+                    gesture(window, Gesture::Move);
+                }
+            })
+            .on_mouse_up(MouseButton::Left, |_, _, _| PRESSED.set(false))
+            .on_mouse_up_out(MouseButton::Left, |_, _, _| PRESSED.set(false))
         })
+}
+
+/// Keeps a left press on `e`, a control inside a [`drag`] area, from moving or zooming the
+/// window. Its own click still fires.
+pub(crate) fn no_drag<E: InteractiveElement>(e: E) -> E {
+    e.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+}
+
+thread_local! {
+    /// A left press landed on a drag area itself and the window hasn't moved yet.
+    static PRESSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// What a drag area asks of the window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Gesture {
+    /// The compositor's interactive move.
+    Move,
+    /// Maximise or restore (a double click).
+    Zoom,
+}
+
+#[cfg(not(test))]
+fn gesture(window: &mut Window, g: Gesture) {
+    match g {
+        Gesture::Move => window.start_window_move(),
+        Gesture::Zoom => window.zoom_window(),
+    }
+}
+
+/// Tests record the gestures instead: the test window can't move or zoom.
+#[cfg(test)]
+fn gesture(_: &mut Window, g: Gesture) {
+    GESTURES.with_borrow_mut(|v| v.push(g));
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static GESTURES: std::cell::RefCell<Vec<Gesture>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 trait WhenLinux: Sized {
@@ -44,8 +98,7 @@ pub(crate) fn traffic_lights(id: &'static str) -> Option<AnyElement> {
         return None;
     }
     let light = |name: &'static str, fill: u32, area: WindowControlArea| {
-        div()
-            .id(name)
+        no_drag(div().id(name))
             .size(px(12.0))
             .rounded_full()
             .bg(rgb(fill))

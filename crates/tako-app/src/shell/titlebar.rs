@@ -45,8 +45,8 @@ impl TakoApp {
         let (title, subtitle) = self.title_text();
         let hidden = self.shell.sidebar == PanelMode::Hidden;
         let button = |id: &'static str, d: crate::components::icon::Glyph, on: bool| {
-            div()
-                .id(id)
+            super::chrome::no_drag(div().id(id))
+                .debug_selector(move || id.to_owned())
                 .w(px(30.0))
                 .h(px(28.0))
                 .flex()
@@ -65,6 +65,7 @@ impl TakoApp {
             .then(|| super::chrome::traffic_lights("titlebar-lights"))
             .flatten();
         super::chrome::drag(div().id("titlebar"))
+            .debug_selector(|| "titlebar".to_owned())
             .h(px(TOP))
             .flex_none()
             .flex()
@@ -141,8 +142,8 @@ impl TakoApp {
             )
             .child(div().flex_1())
             .child(
-                div()
-                    .id("titlebar-search")
+                super::chrome::no_drag(div().id("titlebar-search"))
+                    .debug_selector(|| "titlebar-search".to_owned())
                     .w(px(300.0))
                     .h(px(28.0))
                     .flex()
@@ -193,11 +194,13 @@ impl TakoApp {
                 )
             })
             .child(
-                Button::new(t, "titlebar-new-task", "New task")
-                    .kind(ButtonKind::Primary)
-                    .icon(path::PLUS)
-                    .when_some(self.key_hint("task.new"), Button::shortcut)
-                    .on_click(|_, window, cx| window.dispatch_action(Box::new(NewTask), cx)),
+                super::chrome::no_drag(div()).child(
+                    Button::new(t, "titlebar-new-task", "New task")
+                        .kind(ButtonKind::Primary)
+                        .icon(path::PLUS)
+                        .when_some(self.key_hint("task.new"), Button::shortcut)
+                        .on_click(|_, window, cx| window.dispatch_action(Box::new(NewTask), cx)),
+                ),
             )
             .into_any_element()
     }
