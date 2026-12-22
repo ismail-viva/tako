@@ -23,9 +23,13 @@ Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
 
+### Which-key panel in any window - 2026-12-22 - see the step report for the commit - no tag
+Verified: fmt, clippy with warnings as errors and the tako-app tests on Linux; checked by eye on Sessions in Tako Dark and Tako Light at 1280x820, 760x480, 480x1100 and 1600x640. New test: keys the_which_key_panel_stays_in_the_window.
+Notes: on top of Ismail's clickable panel (e07707d), which already keeps it inside the window. It now has one column in a narrow window and more than two in a wide, short one; when it still doesn't fit, Up, Down, Page Up, Page Down, Home and End scroll it and the header says so.
+
 ### Command palette fits its rows - 2026-12-22 - see the step report for the commit - no tag
 Verified: fmt, clippy with warnings as errors and the tako-app tests on Linux; checked by eye in Tako Dark and Tako Light with many, few and no rows, and at 760x480. New test: keys the_palette_panel_fits_its_rows.
-Notes: the scrim is a flex row and stretched the panel to its full height (now items_start). The list scrolls to keep the selection in view and gives way in a small window. Open: the which-key panel runs off the top of a small window (its own fixed height, not this cause).
+Notes: the scrim is a flex row and stretched the panel to its full height (now items_start). The list scrolls to keep the selection in view and gives way in a small window.
 
 ### Clean-up: what nothing read - 2026-12-22 - see the step report for the commits - no tag
 Verified: fmt, clippy with warnings as errors, the whole test suite with the end-to-end scenarios (693 tests), doc tests and cargo deny, all local on Linux; migration 19 is tested on an existing database; the smaller permission list was reviewed by hand.

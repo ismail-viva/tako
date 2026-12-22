@@ -47,6 +47,54 @@ pub(crate) struct Section {
     pub(crate) hints: Vec<Hint>,
 }
 
+/// A line's height in the panel, in pixels.
+pub(crate) const LINE: f32 = 28.0;
+/// A block's heading, a block's padding, and the space between blocks (and around them all).
+pub(crate) const HEADING: f32 = 24.0;
+pub(crate) const BLOCK_PAD: f32 = 4.0;
+pub(crate) const BLOCK_GAP: f32 = 8.0;
+/// The panel's top line, with its rule.
+pub(crate) const TOP: f32 = 41.0;
+/// A column's width when there's room, and the narrowest that still reads.
+pub(crate) const COLUMN: f32 = 330.0;
+const NARROW_COLUMN: f32 = 250.0;
+
+/// How the panel fits the room it has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Fit {
+    /// Columns of lines.
+    pub(crate) columns: usize,
+    /// The blocks are taller than the room, so they scroll.
+    pub(crate) scrolls: bool,
+}
+
+/// Fits blocks of `lines` lines into `width` by `height`: two columns, one when it's narrow,
+/// more when two are too tall and it's wide enough. `headed` blocks have a heading.
+#[must_use]
+pub(crate) fn fit(lines: &[usize], headed: bool, width: f32, height: f32) -> Fit {
+    let longest = lines.iter().copied().max().unwrap_or(1).max(1);
+    let widest = (2..=longest)
+        .take_while(|&c| c as f32 * NARROW_COLUMN <= width)
+        .last()
+        .unwrap_or(if width < 2.0 * NARROW_COLUMN { 1 } else { 2 });
+    let heading = if headed { HEADING } else { 0.0 };
+    let tall = |columns: usize| {
+        let blocks: f32 = lines
+            .iter()
+            .map(|n| 2.0 * BLOCK_PAD + heading + n.div_ceil(columns) as f32 * LINE)
+            .sum();
+        // 2: the panel's border.
+        2.0 + TOP + blocks + (lines.len() + 1) as f32 * BLOCK_GAP
+    };
+    let columns = (widest.min(2)..=widest)
+        .find(|&c| tall(c) <= height)
+        .unwrap_or(widest);
+    Fit {
+        columns,
+        scrolls: tall(columns) > height,
+    }
+}
+
 /// Commands that only move the selection or focus; the panel leaves them out.
 const MOVING_COMMANDS: &[&str] = &[
     "list.next",

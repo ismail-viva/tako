@@ -264,6 +264,7 @@ impl TakoApp {
         self.palette = None;
         self.switcher_open = false;
         self.leader = Some(Vec::new());
+        self.leader_scroll = gpui::ScrollHandle::new();
         cx.notify();
     }
 
@@ -290,6 +291,7 @@ impl TakoApp {
         match key.as_str() {
             "escape" => self.leader = None,
             "backspace" => {
+                self.leader_scroll = gpui::ScrollHandle::new();
                 let mut p = prefix;
                 if p.pop().is_some() {
                     self.leader = Some(p);
@@ -306,7 +308,9 @@ impl TakoApp {
                     let mut p = prefix;
                     p.push(key);
                     self.leader = Some(p);
+                    self.leader_scroll = gpui::ScrollHandle::new();
                 }
+                Step::Nothing if self.scroll_leader(&key) => {}
                 Step::Nothing if prefix.is_empty() && self.is_page_key(&key) => {
                     // A key the panel lists for this screen: close the panel and let the
                     // screen take it, as if the leader hadn't been pressed.
@@ -327,6 +331,30 @@ impl TakoApp {
             },
         }
         cx.notify();
+    }
+
+    /// Up, Down, Page Up, Page Down, Home and End scroll a which-key panel taller than its
+    /// window; `false` for any other key, or when everything shows.
+    fn scroll_leader(&self, key: &str) -> bool {
+        let most = self.leader_scroll.max_offset().y;
+        if most <= px(0.0) {
+            return false;
+        }
+        let page = self.leader_scroll.bounds().size.height;
+        let step = px(2.0 * leader::LINE);
+        let by = match key {
+            "down" => step,
+            "up" => -step,
+            "pagedown" => page,
+            "pageup" => -page,
+            "end" => most,
+            "home" => -most,
+            _ => return false,
+        };
+        let mut at = self.leader_scroll.offset();
+        at.y = (at.y - by).clamp(-most, px(0.0));
+        self.leader_scroll.set_offset(at);
+        true
     }
 
     /// The palette's rows for the current query.
@@ -561,15 +589,22 @@ impl TakoApp {
     }
 
     /// One line of the panel: key, icon, what it does; a click presses the key.
-    fn leader_row(&self, h: leader::Hint, page: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn leader_row(
+        &self,
+        h: leader::Hint,
+        page: bool,
+        columns: usize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let t = &self.theme;
         let id = format!("leader-{}-{}", if page { "page" } else { "key" }, h.key);
         let press = h.press;
         div()
             .id(gpui::SharedString::from(id.clone()))
             .debug_selector(move || id)
-            .w(gpui::relative(0.5))
-            .h(px(28.0))
+            // A hair under its share, so rounding never wraps the last column.
+            .w(gpui::relative(1.0 / columns as f32 - 0.0005))
+            .h(px(leader::LINE))
             .flex()
             .flex_row()
             .items_center()
@@ -598,32 +633,50 @@ impl TakoApp {
             .into_any_element()
     }
 
-    /// The which-key panel, while the leader is active; a click outside closes it.
-    pub(crate) fn leader_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The which-key panel, while the leader is active, inside a window of this size; a click
+    /// outside closes it.
+    pub(crate) fn leader_panel(
+        &self,
+        window: gpui::Size<gpui::Pixels>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        // Room kept around the panel; below is the status bar's too.
+        const ABOVE: f32 = 24.0;
+        const BESIDE: f32 = 16.0;
+        const BELOW: f32 = crate::shell::status_bar::HEIGHT + 12.0;
         let prefix = self.leader.as_ref()?;
         let t = &self.theme;
         let root = prefix.is_empty();
         let has_page = root && !self.page_hints().is_empty();
+        let sections = self.which_key_sections(prefix);
+        let lines: Vec<usize> = sections.iter().map(|s| s.hints.len()).collect();
+        let fit = leader::fit(
+            &lines,
+            root,
+            f32::from(window.width) - 2.0 * BESIDE,
+            f32::from(window.height) - ABOVE - BELOW,
+        );
         let mut body = div()
             .id("leader-body")
             .flex()
             .flex_col()
             .min_h_0()
-            .gap(px(8.0))
-            .p(px(8.0))
-            .overflow_y_scroll();
-        for (i, section) in self.which_key_sections(prefix).into_iter().enumerate() {
+            .gap(px(leader::BLOCK_GAP))
+            .p(px(leader::BLOCK_GAP))
+            .overflow_y_scroll()
+            .track_scroll(&self.leader_scroll);
+        for (i, section) in sections.into_iter().enumerate() {
             let page = has_page && i == 0;
             let mut grid = div().flex().flex_row().flex_wrap();
             for h in section.hints {
-                grid = grid.child(self.leader_row(h, page, cx));
+                grid = grid.child(self.leader_row(h, page, fit.columns, cx));
             }
             body = body.child(
                 div()
                     .flex()
                     .flex_col()
                     .flex_none()
-                    .p(px(4.0))
+                    .p(px(leader::BLOCK_PAD))
                     .rounded(px(t.radii.control))
                     .when(page, |d| d.bg(hsla(t.c.raised)))
                     .when(root, |d| {
@@ -635,7 +688,7 @@ impl TakoApp {
                                 .items_center()
                                 .gap(px(6.0))
                                 .px(px(8.0))
-                                .py(px(4.0))
+                                .h(px(leader::HEADING))
                                 .text_size(px(11.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(hsla(color))
@@ -647,7 +700,7 @@ impl TakoApp {
             );
         }
         let head = div()
-            .h(px(40.0))
+            .h(px(leader::TOP))
             .flex_none()
             .flex()
             .flex_row()
@@ -684,6 +737,11 @@ impl TakoApp {
                         .child("back"),
                 )
             })
+            .when(fit.scrolls, |d| {
+                d.child(Kbd::new(t, "↑"))
+                    .child(Kbd::new(t, "↓"))
+                    .child("scroll")
+            })
             .child(Kbd::new(t, "esc"))
             .child("close");
         Some(
@@ -697,9 +755,9 @@ impl TakoApp {
                 .flex()
                 .items_end()
                 .justify_center()
-                .pt(px(24.0))
-                .px(px(16.0))
-                .pb(px(crate::shell::status_bar::HEIGHT + 12.0))
+                .pt(px(ABOVE))
+                .px(px(BESIDE))
+                .pb(px(BELOW))
                 .on_mouse_down(
                     gpui::MouseButton::Left,
                     cx.listener(|app, _, _, cx| app.close_leader(cx)),
@@ -708,7 +766,7 @@ impl TakoApp {
                     div()
                         .id("leader-panel")
                         .debug_selector(|| "leader-panel".to_owned())
-                        .w(px(660.0))
+                        .w(px(leader::COLUMN * fit.columns.max(2) as f32))
                         .max_w_full()
                         .max_h_full()
                         .flex()
@@ -1102,6 +1160,54 @@ mod tests {
         cx.simulate_keystrokes(&platform_keys("cmd-k"));
         cx.simulate_keystrokes("escape");
         view.read_with(cx, |app, _| assert!(app.palette.is_none()));
+    }
+
+    /// The which-key panel stays inside any window, with every key showing or a scroll away.
+    #[gpui::test]
+    fn the_which_key_panel_stays_in_the_window(cx: &mut TestAppContext) {
+        let (view, cx, _tx) = open(cx);
+        view.update(cx, |app, cx| app.go(Destination::Sessions, cx));
+        // Normal, a quarter tile, a tall strip, a short strip, tiny: columns, and if it scrolls.
+        for (w, h, columns, scrolls) in [
+            (1280.0, 820.0, 2, false),
+            (760.0, 480.0, 2, true),
+            (480.0, 1400.0, 1, false),
+            (1600.0, 640.0, 3, false),
+            (320.0, 300.0, 1, true),
+        ] {
+            cx.simulate_resize(gpui::size(px(w), px(h)));
+            cx.simulate_keystrokes("space");
+            cx.run_until_parked();
+            let at = format!("{w}x{h}");
+            let panel = cx.debug_bounds("leader-panel").expect("panel");
+            assert!(panel.left() >= px(16.0), "{at} {panel:?}");
+            assert!(panel.right() <= px(w - 16.0), "{at} {panel:?}");
+            assert!(panel.top() >= px(24.0), "{at} {panel:?}");
+            assert!(panel.bottom() <= px(h - 40.0), "{at} {panel:?}");
+            let (most, fit) = view.read_with(cx, |app, _| {
+                let sections = app.which_key_sections(&[]);
+                let lines: Vec<usize> = sections.iter().map(|s| s.hints.len()).collect();
+                (
+                    app.leader_scroll.max_offset().y,
+                    leader::fit(&lines, true, w - 32.0, h - 64.0),
+                )
+            });
+            // The computed fit, which shows the scroll keys, agrees with the real layout.
+            assert_eq!(fit, leader::Fit { columns, scrolls }, "{at}");
+            assert_eq!(most > px(0.0), scrolls, "{at} {most:?}");
+            if scrolls {
+                cx.simulate_keystrokes("end");
+                view.read_with(cx, |app, _| {
+                    assert_eq!(app.leader_scroll.offset().y, -most);
+                });
+                cx.simulate_keystrokes("up");
+                view.read_with(cx, |app, _| {
+                    assert!(app.leader.is_some(), "scrolling keeps the panel open");
+                    assert!(app.leader_scroll.offset().y > -most);
+                });
+            }
+            cx.simulate_keystrokes("escape");
+        }
     }
 
     /// The palette's panel is as tall as its rows, scrolls a long list with the selection in

@@ -333,6 +333,8 @@ pub(crate) struct TakoApp {
     pub(crate) rewrite: Option<crate::rewrite::Rewrite>,
     /// The keys pressed since the leader, while the which-key panel is open.
     pub(crate) leader: Option<Vec<String>>,
+    /// Where the which-key panel is scrolled to, in a window too small for all of it.
+    pub(crate) leader_scroll: gpui::ScrollHandle,
     /// The New task overlay, while open.
     pub(crate) new_task: Option<crate::new_task::model::NewTaskForm>,
     /// The Dashboard's selected task row.
@@ -552,6 +554,7 @@ impl TakoApp {
             confirm: None,
             rewrite: None,
             leader: None,
+            leader_scroll: gpui::ScrollHandle::new(),
             new_task: None,
             dash_sel: 0,
             active_only: false,
