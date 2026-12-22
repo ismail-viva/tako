@@ -116,6 +116,22 @@ fn idle_needs_the_prompt_at_the_bottom() {
 }
 
 #[test]
+fn an_unsent_paste_is_told_from_an_answer() {
+    let a = builtin("claude");
+    let lines = |t: &str| t.lines().map(str::to_owned).collect::<Vec<_>>();
+    let before = lines("hello\n> \n─────\n  ? for shortcuts\n");
+    let holds = |now: &str| a.detector.holds(&before, &lines(now), "do the last thing");
+    assert!(holds("hello\n> first\n  do the last thing\n─────\n"));
+    assert!(holds("hello\n> [Pasted text #1 +20 lines]\n─────\n"));
+    // Sent: the box is empty again, or the CLI printed something under the text.
+    assert!(!holds("> do the last thing\n⏺ On it.\n> \n─────\n"));
+    assert!(!holds("> do the last thing\n⏺ On it.\n"));
+    assert!(!holds(
+        "> do the last thing\n─────\nBash command\nDo you want to proceed?\n❯ 1. Yes\n  2. No\n"
+    ));
+}
+
+#[test]
 fn capture_refuses_an_unsafe_id() {
     let mut r = row("x", Some("x --id {resume_token}"), ResumeStrategy::Capture);
     r.resume_pattern = Some(r"id: (\S+)".into());

@@ -128,20 +128,27 @@ impl Detector {
 
     /// Whether pasted text still sits in the CLI's input box: at or below the last idle prompt
     /// the screen shows `tail`, the paste's last line, or the placeholder CLIs fold a long
-    /// paste into.
+    /// paste into, and under it only what stood under the prompt `before` the paste. Anything
+    /// more there is the CLI's answer, maybe a question an Enter would say yes to.
     #[must_use]
-    pub fn holds(&self, lines: &[String], tail: &str) -> bool {
-        let Some(row) = self.prompt_at(lines) else {
+    pub fn holds(&self, before: &[String], lines: &[String], tail: &str) -> bool {
+        let (Some(was), Some(row)) = (self.prompt_at(before), self.prompt_at(lines)) else {
             return false;
         };
         // The end of the line is enough, and all that a narrow box may show.
         let end: String = {
-            let chars: Vec<char> = tail.chars().collect();
+            let chars: Vec<char> = tail.trim().chars().collect();
             chars[chars.len().saturating_sub(20)..].iter().collect()
         };
-        lines[row..]
+        let end = end.trim();
+        let Some(at) = lines[row..]
             .iter()
-            .any(|l| l.contains("[Pasted ") || (!end.trim().is_empty() && l.contains(end.trim())))
+            .rposition(|l| l.contains("[Pasted ") || (!end.is_empty() && l.contains(end)))
+        else {
+            return false;
+        };
+        let (had, has) = (filled(&before[was + 1..]), filled(&lines[row + at + 1..]));
+        has.len() <= had.len() && has.first().is_none_or(|l| had.first() == Some(l))
     }
 
     /// The CLI's own session id, from the last `resume_pattern` match on screen, if it is a
@@ -159,6 +166,15 @@ impl Detector {
             .to_owned();
         check_token(&id).is_ok().then_some(id)
     }
+}
+
+/// The lines with something on them, trimmed.
+fn filled(lines: &[String]) -> Vec<&str> {
+    lines
+        .iter()
+        .map(|l| l.trim())
+        .filter(|l| !l.is_empty())
+        .collect()
 }
 
 /// The line holding byte `at`, trimmed and cut to [`PROMPT_CHARS`].

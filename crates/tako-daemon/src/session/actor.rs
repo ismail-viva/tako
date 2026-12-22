@@ -781,6 +781,8 @@ struct Typed {
     ids: Vec<DeliveryId>,
     /// Its last line, to find it in the input box.
     tail: String,
+    /// The screen just before the paste, to tell the box's own frame from an answer.
+    before: Vec<String>,
     /// When it was pasted, then when Enter was last pressed.
     at: Instant,
     /// How often Enter was pressed.
@@ -961,10 +963,10 @@ impl SessionActor {
         if typed.at.elapsed() < ENTER_AGAIN || self.pty.quiet_for() < SETTLE {
             return Ok(());
         }
-        let unsent = self
-            .adapter
-            .as_ref()
-            .is_some_and(|a| a.detector.holds(&self.pty.visible_text(), &typed.tail));
+        let unsent = self.adapter.as_ref().is_some_and(|a| {
+            a.detector
+                .holds(&typed.before, &self.pty.visible_text(), &typed.tail)
+        });
         if unsent && typed.enters < MAX_ENTERS {
             typed.enters += 1;
             typed.at = Instant::now();
@@ -1016,6 +1018,7 @@ impl SessionActor {
             Ok(((), deliver::mark(c, &ids, DeliveryEvent::Paste, None)?))
         })?;
         let text = lanes::text(&batch.items);
+        let before = self.pty.visible_text();
         let typed = (|| {
             if batch.interrupt
                 && let Some(keys) = self.adapter.as_ref().map(|a| a.interrupt.as_slice())
@@ -1033,6 +1036,7 @@ impl SessionActor {
         self.typed = Some(Typed {
             ids,
             tail: text.lines().last().unwrap_or_default().trim().to_owned(),
+            before,
             at: Instant::now(),
             enters: 0,
         });
