@@ -23,6 +23,10 @@ Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
 
+### Built-in agent avatars in any colour - 2026-12-22 - see the step report for the commit - no tag
+Verified: cargo xtask ci on Linux; used by hand under Xvfb, dark and light: picked from the chart, typed a hex, saved, and saw the list and the sidebar follow. New tests: components/mascot.rs (the shipped colour gives the artwork as drawn, other colours leave the fixed parts alone), the custom colour form, migration 22.
+Notes: the six characters are PNGs with a tint mask (tako-app/assets/builtin), recoloured in OKLab. The Analyst wears the planner's. Small avatars show the face, 41 px and up the whole figure. Built-in agents ship in their artwork's colours; migration 22 moves those still in the old shipped colour. `image` is a direct dependency of tako-app now (it was in the graph through gpui).
+
 ### Terminals per workspace, Attach for agents only - 2026-12-22 - see the step report for the commit - no tag
 Verified: fmt, clippy with warnings as errors, the whole test suite with the end-to-end scenarios and doc tests on Linux; used by hand under Xvfb with two workspaces and four stand-in agent CLIs that keep a transcript and resume it by id, dark and light. New tests: a_task_has_a_shell_per_workspace (a real shell on every OS), picker terminals_open_per_workspace. The new methods were reviewed by hand: only you may call them, a client names a task and a workspace and never a path or a program, and the shell gets none of an agent's identity.
 Notes: Ismail: Attach means agent CLI sessions, Terminal means a shell per workspace. Shells live in takod (session/shell.rs), one per task and workspace, and answer to the session methods under `shell:<task>:<code>`, so they share the panes. They aren't stored. Attach's picker also lists stopped agents, not selected. A session with a transcript is now always resumed, also after a start that failed, and one whose transcript the CLI has deleted starts fresh with the recap instead of failing.

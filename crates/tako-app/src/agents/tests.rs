@@ -121,6 +121,22 @@ fn agents_are_made_and_changed_from_the_keys(cx: &mut TestAppContext) {
     cx.run_until_parked();
     view.read_with(cx, |app, _| assert!(app.agents_ui.form.is_none()));
 
+    // C opens the colour form; what's typed there is what takod gets.
+    cx.simulate_keystrokes("1 shift-c");
+    view.update(cx, |app, _| {
+        let form = app.agents_ui.form.as_mut().unwrap();
+        assert_eq!(form.kind, FormKind::Color { id: "a1".into() });
+        form.pick(Field::Color, "#12abe");
+    });
+    cx.simulate_keystrokes("f enter");
+    let Request::Setup(SetupCall::UpdateAgent(p)) = asked.try_recv().unwrap() else {
+        panic!("not an agent update");
+    };
+    assert_eq!(p.fields["color"], "#12ABEF");
+    tx.unbounded_send(Update::SetupDone(Ok("Saved Nova".into())))
+        .unwrap();
+    cx.run_until_parked();
+
     // Escape closes the rules form without asking takod.
     cx.simulate_keystrokes("3 e escape");
     view.read_with(cx, |app, _| assert!(app.agents_ui.form.is_none()));

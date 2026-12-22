@@ -4,11 +4,13 @@
 //!
 //! `assets/avatars.json` holds the design's SVG for every character and role with the colour
 //! left as `{c}` and its shades as `{c<amount>}` (the design's `shade(c, amount)`), generated
-//! from the design's `avatarSVG`; [`svg`] fills them in.
+//! from the design's `avatarSVG`; [`svg`] fills them in. The built-in agents have their own
+//! drawn characters instead (see `mascot.rs`).
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     App, Image, ImageFormat, IntoElement, ParentElement as _, RenderOnce, Styled as _, Window, div,
     img, px,
@@ -205,8 +207,26 @@ impl Avatar {
 }
 
 impl RenderOnce for Avatar {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let picture = image(&self.character, &self.role, &self.color, false);
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        // What the picture itself takes: the ring leaves a 1 px gap around it.
+        let side = if self.ring {
+            self.size - 2.0
+        } else {
+            self.size
+        };
+        let drawn = super::mascot::image(
+            &self.character,
+            &color_hex(&self.color),
+            side,
+            window.scale_factor(),
+        );
+        let round = self.ring || drawn.is_some();
+        let picture = match drawn {
+            Some(i) => img(i),
+            None => img(image(&self.character, &self.role, &self.color, false)),
+        }
+        .size(px(side))
+        .when(round, gpui::Styled::rounded_full);
         let ring = self
             .ring
             .then(|| crate::theme::parse_color(&color_hex(&self.color)))
@@ -221,11 +241,8 @@ impl RenderOnce for Avatar {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(img(picture).size(px(self.size - 2.0)).rounded_full()),
-            None => div()
-                .flex_none()
-                .size(px(self.size))
-                .child(img(picture).size(px(self.size))),
+                .child(picture),
+            None => div().flex_none().size(px(self.size)).child(picture),
         }
     }
 }

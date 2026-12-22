@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 use tako_core::handle::CodeName;
 use tako_proto::setup::{CreateParams, UpdateParams};
 
-use crate::components::avatar;
+use crate::components::{avatar, mascot};
 use crate::connection::SetupCall;
 use crate::store::{Setup, WorkRows};
 
@@ -72,12 +72,16 @@ pub(crate) fn role_label(code: &str) -> &'static str {
         .map_or("Custom", |(_, l)| l)
 }
 
-/// The avatar character: the agent's icon when it names one, else one picked from its code
-/// name, so it stays the same everywhere.
-pub(crate) fn character(icon: &str, code_name: &str) -> String {
+/// The avatar character: the agent's icon when it names one, else a built-in agent's own
+/// (`builtin` is its code, empty for yours), else one picked from its code name, so it stays the
+/// same everywhere.
+pub(crate) fn character(icon: &str, builtin: &str, code_name: &str) -> String {
     let chars = avatar::characters();
-    if chars.iter().any(|c| c == icon) && icon != "human" {
+    if mascot::is(icon) || (chars.iter().any(|c| c == icon) && icon != "human") {
         return icon.to_owned();
+    }
+    if let Some(own) = mascot::of_builtin(builtin) {
+        return own.to_owned();
     }
     let pool: Vec<&String> = chars.iter().filter(|c| *c != "human").collect();
     if pool.is_empty() {
@@ -178,7 +182,7 @@ pub(crate) fn roster(setup: &Setup, work: Option<&WorkRows>, archived: bool) -> 
                 sub: format!("{who} · {}", cli_code(setup, &text(a, "cli_adapter_id"))),
                 name: text(a, "name"),
                 status: text(a, "status"),
-                character: character(&text(a, "icon"), &code),
+                character: character(&text(a, "icon"), &text(a, "builtin"), &code),
                 color: color(&text(a, "color"), &code),
                 role,
                 live,
@@ -241,7 +245,7 @@ pub(crate) fn detail(setup: &Setup, id: &str) -> Option<Detail> {
         title: text(a, "title"),
         role: text(a, "role"),
         status: text(a, "status"),
-        character: character(&text(a, "icon"), &code),
+        character: character(&text(a, "icon"), &text(a, "builtin"), &code),
         color: color(&text(a, "color"), &code),
         rank: int(a, "rank"),
         instructions: text(a, "instructions"),
@@ -267,7 +271,7 @@ impl Detail {
         let code = code_from(&name);
         Self {
             id: String::new(),
-            character: character("", &code),
+            character: character("", "", &code),
             color: color("", &code),
             code_name: code,
             name,
@@ -403,6 +407,8 @@ pub(crate) enum Field {
     Args,
     /// The agent's rules.
     Rules,
+    /// The avatar's colour, as `#RRGGBB`.
+    Color,
 }
 
 impl Field {
@@ -417,6 +423,7 @@ impl Field {
             Self::Model => "Model",
             Self::Args => "Arguments",
             Self::Rules => "Rules",
+            Self::Color => "Colour",
         }
     }
 
@@ -430,6 +437,7 @@ impl Field {
             Self::Model => "The CLI's default",
             Self::Args => "Added to the launch command, like --verbose",
             Self::Rules => "Markdown the agent gets at launch",
+            Self::Color => "#FFB01F",
         }
     }
 
@@ -442,7 +450,7 @@ impl Field {
     pub(crate) const fn mono(self) -> bool {
         matches!(
             self,
-            Self::CodeName | Self::Model | Self::Args | Self::Rules
+            Self::CodeName | Self::Model | Self::Args | Self::Rules | Self::Color
         )
     }
 }
@@ -463,6 +471,11 @@ pub(crate) enum FormKind {
         id: String,
         /// Its name, for the title.
         name: String,
+    },
+    /// An agent's own colour.
+    Color {
+        /// The agent.
+        id: String,
     },
 }
 
@@ -544,6 +557,24 @@ impl Form {
         );
         f.set(Field::Rules, &d.instructions);
         f
+    }
+
+    /// A form for any colour, starting from the agent's.
+    pub(crate) fn color(d: &Detail) -> Self {
+        let mut f = Self::with(
+            FormKind::Color { id: d.id.clone() },
+            &[Field::Color],
+            Vec::new(),
+        );
+        f.set(Field::Color, &avatar::color_hex(&d.color).to_uppercase());
+        f
+    }
+
+    /// The colour form's colour, once what's typed is one.
+    pub(crate) fn typed_color(&self) -> Option<String> {
+        matches!(self.kind, FormKind::Color { .. })
+            .then(|| parse_hex(self.get(Field::Color)))
+            .flatten()
     }
 
     fn with(kind: FormKind, fields: &[Field], clis: Vec<String>) -> Self {
@@ -712,6 +743,10 @@ impl Form {
                     fields,
                 }))
             }
+            FormKind::Color { id } => match self.typed_color() {
+                Some(hex) => Ok(update(id, "color", json!(hex))),
+                None => Err(bad(Field::Color, "Use six hex digits, like #FFB01F.")),
+            },
             FormKind::Rules { id, .. } => {
                 let rules = self.get(Field::Rules).trim_end().to_owned();
                 Ok(update(
@@ -726,6 +761,35 @@ impl Form {
             }
         }
     }
+}
+
+/// The colours the custom picker charts: a row of greys, then twelve hues from light to dark.
+pub(crate) fn color_chart() -> Vec<Vec<String>> {
+    const HUES: [&str; 12] = [
+        "#F04438", "#FF7A2A", "#FFB01F", "#F2D024", "#9BD62F", "#2FC46B", "#1FC4B0", "#2FC3EE",
+        "#2E93FF", "#5B6CF5", "#A55CF2", "#F04FA0",
+    ];
+    let greys = (0..12u32).map(|i| {
+        let v = 255 - i * 21;
+        format!("#{v:02X}{v:02X}{v:02X}")
+    });
+    let mut rows = vec![greys.collect()];
+    for amount in [0.6, 0.3, 0.0, -0.25, -0.5] {
+        rows.push(
+            HUES.iter()
+                .map(|h| avatar::shade(h, amount).to_uppercase())
+                .collect(),
+        );
+    }
+    rows
+}
+
+/// `#RRGGBB` in upper case from what was typed; the `#` may be left out.
+pub(crate) fn parse_hex(typed: &str) -> Option<String> {
+    let digits = typed.trim();
+    let digits = digits.strip_prefix('#').unwrap_or(digits);
+    (digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| format!("#{}", digits.to_ascii_uppercase()))
 }
 
 /// A code name from a display name: lower case, spaces and dots as `-`, other marks dropped.

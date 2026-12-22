@@ -127,16 +127,24 @@ impl TakoApp {
             Some(a) => {
                 let code_name = text(a, "code_name");
                 Avatar::new(
-                    &crate::agents::model::character(&text(a, "icon"), &code_name),
+                    &crate::agents::model::character(
+                        &text(a, "icon"),
+                        &text(a, "builtin"),
+                        &code_name,
+                    ),
                     crate::agents::model::outfit(&text(a, "role")),
                     &crate::agents::model::color(&text(a, "color"), &code_name),
                 )
                 .size(size)
                 .ring(true)
             }
-            None => Avatar::new(&crate::agents::model::character("", who), "human", "gray")
-                .size(size)
-                .ring(true),
+            None => Avatar::new(
+                &crate::agents::model::character("", "", who),
+                "human",
+                "gray",
+            )
+            .size(size)
+            .ring(true),
         }
     }
 }

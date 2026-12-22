@@ -3,7 +3,8 @@
 //! calls `tako config` makes; the assignment reactor picks agents from the same rows.
 //!
 //! Keys (fixed on this screen): j/k or ↓/↑ pick an agent, n adds one, 1 to 5 pick a tab, e edits
-//! (the rules on the Rules tab), r steps the role, c the colour, i the CLI, [ and ] change
+//! (the rules on the Rules tab), r steps the role, c the colour, C picks any
+//! colour, i the CLI, [ and ] change
 //! live sessions at once, - and + the rank, d disables or enables, x archives (asks first) or
 //! un-archives, b puts a built-in agent back as
 //! Tako ships it (asks first), and
@@ -32,6 +33,7 @@ use crate::components::badge::{Kbd, status_label};
 use crate::components::button::{Button, ButtonKind};
 use crate::components::feedback::StateView;
 use crate::components::icon::{Icon, path};
+use crate::components::mascot;
 use crate::components::toggle::Toggle;
 use crate::components::{hsla, wash};
 use crate::confirm::{Confirm, ConfirmAction};
@@ -139,6 +141,13 @@ impl TakoApp {
                 Form::edit(&d)
             };
             self.agents_open(form, cx);
+        }
+    }
+
+    /// `C`: the form for any colour, on the Profile tab.
+    fn agents_color(&mut self, cx: &mut Context<Self>) {
+        if let Some(d) = self.agents_detail() {
+            self.agents_open(Form::color(&d), cx);
         }
     }
 
@@ -359,6 +368,7 @@ impl TakoApp {
             }
             _ if detail.is_none() => return false,
             "e" => self.agents_edit(cx),
+            "C" => self.agents_color(cx),
             "r" | "R" | "c" | "i" | "[" | "]" | "-" | "+" | "=" | "d" => {
                 if let Some(d) = &detail {
                     self.agents_step(d, &key, cx);
@@ -469,7 +479,13 @@ impl TakoApp {
         self.agents_ui.weak = Some(cx.entity().downgrade());
         let t = Arc::clone(&self.theme);
         let rows = self.roster_rows();
-        let detail = self.agents_detail();
+        let mut detail = self.agents_detail();
+        // The details try on the colour being picked; the list keeps the saved one.
+        if let Some(d) = detail.as_mut()
+            && let Some(hex) = self.agents_ui.form.as_ref().and_then(Form::typed_color)
+        {
+            d.color = hex;
+        }
         // A new agent shows the details view of a blank agent, its fields open.
         let blank = self
             .agents_ui
@@ -756,20 +772,19 @@ impl TakoApp {
                             })
                             .when(off, |e| e.child(pill(t, "Disabled", c.orange))),
                     )
-                    .child(
-                        div()
-                            .text_size(px(12.5))
-                            .text_color(hsla(c.fg2))
-                            .child(format!(
-                                "{} · dressed for the role: {}",
-                                if d.title.is_empty() {
-                                    model::role_label(&d.role)
-                                } else {
-                                    d.title.as_str()
-                                },
-                                model::role_look(&d.role)
-                            )),
-                    )
+                    .child(div().text_size(px(12.5)).text_color(hsla(c.fg2)).child({
+                        let title = if d.title.is_empty() {
+                            model::role_label(&d.role)
+                        } else {
+                            d.title.as_str()
+                        };
+                        if mascot::is(&d.character) {
+                            title.to_owned()
+                        } else {
+                            let look = model::role_look(&d.role);
+                            format!("{title} · dressed for the role: {look}")
+                        }
+                    }))
                     .child(
                         div()
                             .text_size(px(11.5))
@@ -973,6 +988,8 @@ impl TakoApp {
                         .into_any_element(),
                 })
         };
+        // A built-in agent looks the same in every role, so its roles are names alone.
+        let dresses = !mascot::is(&d.character);
         let mut roles = div().flex().flex_row().flex_wrap().gap(px(6.0));
         for (i, (code, label)) in model::ROLES.iter().enumerate() {
             let on = d.role == *code;
@@ -1000,41 +1017,28 @@ impl TakoApp {
                     } else {
                         self.agents_set_click("role", json!(code))
                     })
-                    .child(
-                        Avatar::new(&d.character, model::outfit(code), &d.color)
-                            .size(56.0)
-                            .ring(true),
-                    )
+                    .when(dresses, |e| {
+                        e.child(
+                            Avatar::new(&d.character, model::outfit(code), &d.color)
+                                .size(56.0)
+                                .ring(true),
+                        )
+                    })
                     .child(
                         div()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(hsla(c.fg))
                             .child(*label),
                     )
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(hsla(c.fg2))
-                            .text_center()
-                            .child(model::role_look(code)),
-                    ),
-            );
-        }
-        let mut swatches = div().flex().flex_row().gap(px(10.0));
-        for (i, (name, hex)) in avatar::COLORS.iter().enumerate() {
-            let on = d.color == *name || d.color.eq_ignore_ascii_case(hex);
-            let fill = parse_color(hex).map_or(hsla(c.accent), hsla);
-            swatches = swatches.child(
-                div()
-                    .id(("swatch", i))
-                    .size(px(26.0))
-                    .rounded_full()
-                    .p(px(3.0))
-                    .border_2()
-                    .border_color(if on { fill } else { gpui::transparent_black() })
-                    .cursor_pointer()
-                    .on_click(self.agents_set_click("color", json!(name)))
-                    .child(div().size_full().rounded_full().bg(fill)),
+                    .when(dresses, |e| {
+                        e.child(
+                            div()
+                                .text_size(px(11.0))
+                                .text_color(hsla(c.fg2))
+                                .text_center()
+                                .child(model::role_look(code)),
+                        )
+                    }),
             );
         }
         div()
@@ -1058,7 +1062,11 @@ impl TakoApp {
                 t,
                 path::FLAG,
                 "Role",
-                "the same character dresses for each role",
+                if dresses {
+                    "the same character dresses for each role"
+                } else {
+                    "what it does on a task"
+                },
                 "r",
             ))
             .child(roles)
@@ -1067,20 +1075,139 @@ impl TakoApp {
                     t,
                     path::GOAL,
                     "Colour",
-                    "the ring and outfit accents",
+                    if dresses {
+                        "the ring and outfit accents"
+                    } else {
+                        "the ring and the character"
+                    },
                     "c",
                 ))
-                .child(swatches)
+                .child(self.agents_swatches(t, d))
             })
-            .child(
-                div()
-                    .text_size(px(t.sizes.small))
-                    .text_color(hsla(c.fg3))
-                    .child(
-                        "Character artwork is a placeholder until the final set lands. A photo \
-                         upload comes with it.",
-                    ),
-            )
+            .when(dresses, |e| {
+                e.child(
+                    div()
+                        .text_size(px(t.sizes.small))
+                        .text_color(hsla(c.fg3))
+                        .child(
+                            "Character artwork is a placeholder until the final set lands. A \
+                             photo upload comes with it.",
+                        ),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// The named colours and Custom; Custom opens a chart of colours and a field for any other.
+    fn agents_swatches(&self, t: &Arc<Theme>, d: &Detail) -> AnyElement {
+        let c = &t.c;
+        let picking = self.form_has(Field::Color);
+        // While picking, a swatch tries the colour on; else it sets it.
+        let pick = |value: &str, hex: &str| {
+            if picking {
+                self.agents_form_pick(Field::Color, hex.to_ascii_uppercase())
+            } else {
+                self.agents_set_click("color", json!(value))
+            }
+        };
+        let mut named = div().flex().flex_row().items_center().gap(px(10.0));
+        for (i, (name, hex)) in avatar::COLORS.iter().enumerate() {
+            let on = d.color == *name || d.color.eq_ignore_ascii_case(hex);
+            named = named.child(
+                swatch(t, ("swatch", i), hex, on)
+                    .rounded_full()
+                    .on_click(pick(name, hex)),
+            );
+        }
+        let own = !avatar::COLORS
+            .iter()
+            .any(|(n, hex)| d.color == *n || d.color.eq_ignore_ascii_case(hex));
+        let hex = avatar::color_hex(&d.color).to_uppercase();
+        named = named.child(
+            div()
+                .id("swatch-custom")
+                .debug_selector(|| "agent-color-custom".into())
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(7.0))
+                .h(px(26.0))
+                .px(px(10.0))
+                .rounded(px(13.0))
+                .border_1()
+                .border_color(hsla(if own || picking {
+                    c.accent_ring
+                } else {
+                    c.line2
+                }))
+                .bg(hsla(if own || picking {
+                    c.accent_soft
+                } else {
+                    c.raised2
+                }))
+                .text_size(px(12.0))
+                .text_color(hsla(c.fg))
+                .cursor_pointer()
+                .on_click(self.agents_click(|app, cx| app.agents_color(cx)))
+                .when(own, |e| {
+                    e.child(
+                        div()
+                            .size(px(12.0))
+                            .rounded_full()
+                            .bg(parse_color(&hex).map_or(hsla(c.accent), hsla)),
+                    )
+                })
+                .child(if own {
+                    format!("Custom {hex}")
+                } else {
+                    "Custom…".to_owned()
+                })
+                .child(Kbd::new(t, "C")),
+        );
+        let chart = picking.then(|| {
+            let mut rows = div().flex().flex_col().gap(px(2.0));
+            for (y, row) in model::color_chart().into_iter().enumerate() {
+                let mut line = div().flex().flex_row().gap(px(2.0));
+                for (x, hex) in row.into_iter().enumerate() {
+                    let on = d.color.eq_ignore_ascii_case(&hex);
+                    line = line.child(
+                        swatch(t, ("chart", y * 100 + x), &hex, on)
+                            .rounded(px(6.0))
+                            .on_click(pick(&hex, &hex)),
+                    );
+                }
+                rows = rows.child(line);
+            }
+            section_card(t)
+                .flex()
+                .flex_col()
+                .gap(px(12.0))
+                .child(rows)
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(10.0))
+                        .child(
+                            div()
+                                .w(px(120.0))
+                                .children(self.agents_input(t, Field::Color)),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(t.sizes.small))
+                                .text_color(hsla(c.fg3))
+                                .child("Pick one, or type any colour's hex. Enter saves it."),
+                        ),
+                )
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .child(named)
+            .children(chart)
             .into_any_element()
     }
 
@@ -1445,10 +1572,28 @@ impl TakoApp {
 /// The tab a form field sits on.
 fn field_tab(f: Field) -> usize {
     match f {
-        Field::Name | Field::CodeName | Field::Title | Field::Role => 0,
+        Field::Name | Field::CodeName | Field::Title | Field::Role | Field::Color => 0,
         Field::Cli | Field::Model | Field::Args => 1,
         Field::Rules => 2,
     }
+}
+
+/// A clickable colour, ringed when it's the agent's; the caller rounds it.
+fn swatch(t: &Theme, id: (&'static str, usize), hex: &str, on: bool) -> gpui::Stateful<gpui::Div> {
+    let fill = parse_color(hex).map_or(hsla(t.c.accent), hsla);
+    div()
+        .id(id)
+        .size(px(26.0))
+        .p(px(3.0))
+        .border_2()
+        .border_color(if on { fill } else { gpui::transparent_black() })
+        .cursor_pointer()
+        .child(
+            div()
+                .size_full()
+                .rounded(px(if id.0 == "swatch" { 13.0 } else { 3.0 }))
+                .bg(fill),
+        )
 }
 
 /// What sessions, tasks and permissions show before the agent is saved.
