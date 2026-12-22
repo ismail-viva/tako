@@ -205,10 +205,18 @@ pub(crate) fn user_call(
     }
 }
 
-/// The approvals, pending ones only unless `all`, newest first.
-fn list(c: &Connection, all: bool) -> Result<Vec<ApprovalRow>> {
+/// The approvals, newest first; unless `all`, only pending ones of projects that aren't archived
+/// (what `Counts::pending_approvals` counts).
+pub(crate) fn list(c: &Connection, all: bool) -> Result<Vec<ApprovalRow>> {
+    let mut stmt = c.prepare("SELECT id FROM project WHERE archived_at IS NOT NULL")?;
+    let archived: Vec<String> = stmt
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
     let mut rows = repo::list::<Approval>(c)?;
-    rows.retain(|r| all || r.data.status == ApprovalStatus::Pending);
+    rows.retain(|r| {
+        all || (r.data.status == ApprovalStatus::Pending
+            && !archived.contains(&r.data.project_id.to_string()))
+    });
     rows.sort_by(|a, b| b.created_at.cmp(&a.created_at).then(b.id.cmp(&a.id)));
     rows.iter().map(|r| row(c, r)).collect()
 }

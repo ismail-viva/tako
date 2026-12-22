@@ -427,7 +427,7 @@ pub struct Counts {
     pub tasks: std::collections::BTreeMap<String, u64>,
     /// Sessions not closed.
     pub live_sessions: u64,
-    /// Approvals waiting for you.
+    /// Approvals waiting for you, of projects that aren't archived.
     pub pending_approvals: u64,
     /// The newest activity entry's seq when counted; 0 when there is none.
     pub seq: i64,

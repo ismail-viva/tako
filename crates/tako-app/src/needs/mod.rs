@@ -1,4 +1,4 @@
-//! Needs you (step 7.5): every pending approval of the project in one list, oldest first, with
+//! Needs you (step 7.5): every pending approval, of every project, in one list, oldest first, with
 //! the selected one on the right and its decisions in the footer. It reads takod's
 //! `approval.list` (re-read after every event) and decides through `approval.decide`, so the
 //! agent that asked carries on as it does from the CLI.
@@ -50,13 +50,12 @@ impl TakoApp {
         self.shell.destination == Destination::NeedsYou && !self.on_detail()
     }
 
-    /// The pending approvals of the project on show, oldest first.
+    /// The pending approvals of every project, oldest first: what the sidebar's badge counts.
     pub(crate) fn needs_rows(&self) -> Vec<&ApprovalRow> {
-        let project = self.current_project().map(|p| p.id.as_str());
         self.store
             .approvals
             .as_deref()
-            .map_or_else(Vec::new, |list| model::rows(list, project))
+            .map_or_else(Vec::new, model::rows)
     }
 
     /// The selected approval and its place in the list.
