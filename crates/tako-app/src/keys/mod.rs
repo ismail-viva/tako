@@ -179,9 +179,6 @@ impl TakoApp {
         if self.confirm.is_some() {
             return self.confirm_key(ks, cx);
         }
-        if self.rewrite.is_some() {
-            return self.rewrite_key(ks, cx);
-        }
         if self.inbox_edit.is_some() && self.on_inbox() {
             return self.edit_key(ks, cx);
         }

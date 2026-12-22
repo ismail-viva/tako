@@ -330,8 +330,6 @@ pub(crate) struct TakoApp {
     pub(crate) palette: Option<PaletteState>,
     /// The confirmation popup, while open.
     pub(crate) confirm: Option<crate::confirm::Confirm>,
-    /// The Rewrite popup, while open.
-    pub(crate) rewrite: Option<crate::rewrite::Rewrite>,
     /// The keys pressed since the leader, while the which-key panel is open.
     pub(crate) leader: Option<Vec<String>>,
     /// Where the which-key panel is scrolled to, in a window too small for all of it.
@@ -402,6 +400,10 @@ impl TakoApp {
                     }
                     if let Update::TaskChanged(result) = update {
                         app.task_changed(result, cx);
+                        return;
+                    }
+                    if let Update::WriterOpened(result) = update {
+                        app.writer_opened(result, cx);
                         return;
                     }
                     if let Update::Launched(result) = update {
@@ -555,7 +557,6 @@ impl TakoApp {
             keymap,
             palette: None,
             confirm: None,
-            rewrite: None,
             leader: None,
             leader_scroll: gpui::ScrollHandle::new(),
             new_task: None,

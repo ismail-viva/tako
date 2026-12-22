@@ -97,10 +97,13 @@ criteria, open questions and, per workspace, why it was picked, the workflow it 
 the stage agents. Each value carries a chip saying where it came from: AI (hover for the
 reason), Inherited (and from which level) or Override (your change). Press a to approve the task
 to Ready, b to send it to Backlog, x to reject it or d to archive it as a duplicate (both ask
-first: Enter confirms, Esc cancels), Shift+W to have it rewritten, and Enter to open it. In the
-Rewrite popup, say what to change (or nothing, to go over the whole task), press Tab to switch
-between Rewrite and Goal, and Enter to send it. The same key works on a task's own screen until it
-starts.
+first: Enter confirms, Esc cancels), Shift+W to have it rewritten, and Enter to open it. Shift+W
+opens the Writer's terminal: the first time it starts writing the task, and later it is the same
+session with its conversation, where you press i and type what to change. The same key works on a
+task's own screen until it starts.
+
+The Writer picks the type, priority, workspaces and workflow from your words and the code. What you
+set yourself, in New task or with e, is kept.
 
 Press e (or Edit) to change the task's setup in a sheet: its type, priority and, per workspace,
 the workflow, the workspace it waits for and its agents by role. Move with j and k, change a
@@ -131,7 +134,8 @@ The Overview timeline also shows the task's lifecycle moves and who decided what
 
 ![Needs you](screenshots/needs-you.png)
 
-Needs you (Ctrl+2) is one list of everything waiting on you, oldest first: questions from
+Needs you (Ctrl+2) is one list of everything waiting on you in every project, oldest first
+(archived projects stay out until you bring them back): questions from
 agents, permission prompts, blockers, workflow stages that wait for you (Human Approval) and
 merges to approve. The
 sidebar badge and the Go menu show how many are waiting.

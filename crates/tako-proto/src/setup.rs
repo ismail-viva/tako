@@ -387,7 +387,7 @@ pub struct TaskCreateParams {
     pub project: Option<String>,
     /// The goal, in your words. Its first line is the task's title until the planner sets one.
     pub goal: String,
-    /// 0 (highest) to 4; 2 when left out.
+    /// 0 (highest) to 4; the writer picks it (2 until then) when left out.
     #[serde(default)]
     pub priority: Option<u8>,
     /// Workspaces (short code or name) the task touches; the planner picks when empty.
@@ -408,7 +408,7 @@ pub struct TaskCreateParams {
 pub struct TaskRewriteParams {
     /// The task, by id or key.
     pub id: String,
-    /// What to change, in your words; empty asks for a general rewrite.
+    /// What to change, in your words; empty only opens the writer on a task it has written.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
     /// `rewrite` or `goal`; the task's own mode when left out.
@@ -998,7 +998,8 @@ methods! {
     ConfigImport = "config.import" (ConfigImportParams) -> ConfigImportResult;
     /// Creates a task from your words; the Writer (or the Analyst) completes it.
     TaskCreate = "task.create" (TaskCreateParams) -> Value;
-    /// Opens the Writer (or the Analyst) on a task that hasn't started, to refine or rewrite it.
+    /// Opens the Writer (or the Analyst) on a task that hasn't started, in the session it wrote it
+    /// in; answers with `key`, `agent`, `mode`, `session` and `handle`.
     TaskRewrite = "task.rewrite" (TaskRewriteParams) -> Value;
     /// The dashboard's counts, read in one transaction.
     DashboardCounts = "dashboard.counts" (()) -> Counts;

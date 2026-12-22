@@ -475,3 +475,78 @@ async fn launch_resumes_the_tasks_stopped_sessions() {
     assert!(l.registry.has_process(running));
     l.registry.shutdown().await.unwrap();
 }
+
+/// Rewrite opens the writer once per task: again while it runs, then with the same conversation
+/// after it ended. It is only prompted when it has something new to go on.
+#[tokio::test]
+async fn a_rewrite_goes_back_to_the_same_session() {
+    let l = live();
+    l.fake_adapter(FLAG, FRESH, AGAIN);
+    command::lock(&l.db)
+        .execute(
+            "UPDATE agent SET cli_adapter_id = (SELECT id FROM cli_adapter WHERE code = ?1)
+             WHERE builtin = 'writer'",
+            [FLAG],
+        )
+        .unwrap();
+    let shared = crate::rpc::Shared {
+        db: Arc::clone(&l.db),
+        events: bus::new(bus::CAPACITY),
+        stop: Arc::default(),
+        user_token_hash: "".into(),
+        sessions: Arc::clone(&l.registry),
+    };
+    let rewrite = |note: Option<&str>| -> SessionId {
+        let params = serde_json::json!({ "id": "SHOP-1", "note": note });
+        let out = crate::orchestrator::intake::command_rewrite(&shared, Some(params)).unwrap();
+        assert_eq!(out["handle"], "writer@SHOP-1");
+        out["session"].as_str().unwrap().parse().unwrap()
+    };
+    let prompts = || -> i64 {
+        command::lock(&l.db)
+            .query_row(
+                "SELECT count(*) FROM message WHERE kind = 'prompt'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+
+    let id = rewrite(None);
+    wait_live_screen(&l.registry, id, "got a line").await;
+    assert_eq!((rewrite(None), prompts()), (id, 1), "only shown");
+    assert_eq!((rewrite(Some("Shorter")), prompts()), (id, 2));
+    // Until it is written, a lost conversation is asked to write, not to build.
+    let recap = launch::recap(&command::lock(&l.db), id).unwrap().unwrap();
+    assert!(recap.contains("tako intake submit -"), "{recap}");
+
+    // `tako done` completes it with its CLI still open.
+    let done = Step::new(
+        SessionEvent::Submitted,
+        StatusChangeActor::Agent,
+        "tako done",
+    );
+    l.registry.apply(id, &done).unwrap();
+    assert!(l.registry.has_process(id));
+    let transcript = l.dir.path().join("transcript.jsonl");
+    write_file(&transcript, "{}").unwrap();
+    {
+        let c = command::lock(&l.db);
+        c.execute(
+            "UPDATE agent_session SET transcript_path = ?1 WHERE id = ?2",
+            [transcript.display().to_string(), id.to_string()],
+        )
+        .unwrap();
+        c.execute(
+            "UPDATE activity_log SET action = 'intake.submitted'
+             WHERE action = 'task.rewrite_requested'",
+            [],
+        )
+        .unwrap();
+        assert!(launch::recap(&c, id).unwrap().is_none());
+    }
+    let token = l.row(id).resume_token.unwrap();
+    assert_eq!((rewrite(None), prompts()), (id, 2));
+    wait_live_screen(&l.registry, id, &format!("resumed {token}")).await;
+    l.registry.shutdown().await.unwrap();
+}

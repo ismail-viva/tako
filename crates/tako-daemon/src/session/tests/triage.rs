@@ -277,6 +277,50 @@ fn only_a_good_proposal_from_the_intake_session_is_taken() {
     );
 }
 
+/// What you set yourself stays when the task is written; a reset gives it back to the writer.
+#[test]
+fn the_writer_keeps_what_you_set() {
+    let a = setup();
+    let set = |field: &str, workspace: Option<&str>, value: serde_json::Value| {
+        let conn = a.f.db.lock().unwrap();
+        crate::commands::inbox::configure(
+            &conn,
+            &tako_proto::setup::TaskConfigureParams {
+                id: "SHOP-1".into(),
+                field: field.into(),
+                value,
+                workspace: workspace.map(Into::into),
+            },
+        )
+        .unwrap();
+    };
+    let state = || {
+        one(
+            &a.f.db.lock().unwrap(),
+            "SELECT t.priority || ' ' || tt.code || ' ' || ifnull(d.name, '-') FROM task t
+             JOIN task_type tt ON tt.id = t.task_type_id
+             JOIN task_workspace tw ON tw.task_id = t.id JOIN workspace w ON w.id = tw.workspace_id
+             LEFT JOIN workflow_definition d ON d.id = tw.workflow_override_id
+             WHERE w.short_code = 'be'",
+        )
+    };
+    let auth = AUTH.replacen(
+        r#""reason": "login API and tokens","#,
+        r#""reason": "login API", "workflow": "TDD","#,
+        1,
+    );
+    submit(&a, &auth).unwrap();
+    assert_eq!(state(), "1 feature TDD", "all picked for you");
+    set("priority", None, 4.into());
+    set("type", None, "chore".into());
+    set("workflow", Some("be"), "Debug".into());
+    submit(&a, &auth).unwrap();
+    assert_eq!(state(), "4 chore Debug");
+    set("priority", None, serde_json::Value::Null);
+    submit(&a, &auth).unwrap();
+    assert_eq!(state(), "1 chore Debug");
+}
+
 /// The Writer's words replace yours on the task, yours are kept, and a rewrite works from both:
 /// it can drop a workspace, and a goal-mode one asks you first.
 #[test]
@@ -322,8 +366,8 @@ fn a_written_task_can_be_rewritten() {
         .unwrap();
     let (out, _) = rewrite(None, "Backend only").unwrap();
     assert_eq!(
-        (&out["agent"], &out["mode"]),
-        (&"writer".into(), &"rewrite".into())
+        (out.name.as_str(), out.mode.as_str()),
+        ("writer", "rewrite")
     );
     let prompt = |note| {
         let conn = a.f.db.lock().unwrap();

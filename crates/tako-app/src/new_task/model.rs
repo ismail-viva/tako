@@ -16,7 +16,7 @@ pub(crate) const fn mode_note(goal: bool) -> &'static str {
     if goal {
         "The Analyst asks you about the goal in Needs you, then writes the task."
     } else {
-        "The Writer turns your words into a complete task."
+        "The Writer turns your words into a complete task and picks its type, priority, workspaces and workflow."
     }
 }
 
@@ -92,8 +92,8 @@ pub(crate) struct NewTaskForm {
     pub(crate) workspaces: Vec<String>,
     /// The highlighted workspace chip: 0 is "Let the Writer choose", then each workspace.
     pub(crate) ws_cursor: usize,
-    /// 0 (highest) to 4.
-    pub(crate) priority: u8,
+    /// 0 (highest) to 4; none lets the writer choose.
+    pub(crate) priority: Option<u8>,
     /// Task keys, as typed (comma or space between them).
     pub(crate) depends_on: String,
     /// The field with the keys.
@@ -118,7 +118,7 @@ impl NewTaskForm {
             ask: false,
             workspaces: Vec::new(),
             ws_cursor: 0,
-            priority: 2,
+            priority: None,
             depends_on: String::new(),
             focus: Field::Goal,
             submitting: false,
@@ -194,7 +194,8 @@ impl NewTaskForm {
                 self.ws_cursor = shift(self.ws_cursor, n);
             }
             Field::Priority => {
-                self.priority = u8::try_from(shift(self.priority.into(), 5)).unwrap_or(2)
+                let at = self.priority.map_or(0, |p| usize::from(p) + 1);
+                self.priority = shift(at, 6).checked_sub(1).and_then(|p| p.try_into().ok());
             }
             Field::Goal | Field::DependsOn => {}
         }
@@ -275,7 +276,7 @@ impl NewTaskForm {
                 });
             }
         }
-        if self.priority > 4 {
+        if self.priority.is_some_and(|p| p > 4) {
             return Err(bad(Field::Priority, "Priority runs from P0 to P4."));
         }
         let mut depends_on: Vec<String> = Vec::new();
@@ -306,7 +307,7 @@ impl NewTaskForm {
             project: Some(project.key.clone()),
             goal: goal.to_owned(),
             mode: Some(MODES[usize::from(self.ask)].0.to_owned()),
-            priority: Some(self.priority),
+            priority: self.priority,
             workspaces: self.workspaces.clone(),
             depends_on,
         })
@@ -402,7 +403,6 @@ mod tests {
             TaskCreateParams {
                 project: Some("SHOP".into()),
                 goal: "Add CSV export".into(),
-                priority: Some(2),
                 mode: Some("rewrite".into()),
                 ..TaskCreateParams::default()
             }
@@ -427,7 +427,7 @@ mod tests {
         f.toggle_workspace();
         f.toggle_workspace();
         f.tab(false);
-        f.step(-2);
+        f.step(1);
         f.tab(false);
         f.type_text("shop-1, @SHOP-7 shop-1");
         assert_eq!(f.focus, Field::DependsOn);
@@ -456,7 +456,7 @@ mod tests {
         f.workspaces = vec!["zz".into()];
         assert_eq!(f.validate(&known()).unwrap_err().field, Field::Workspaces);
         f.workspaces.clear();
-        f.priority = 7;
+        f.priority = Some(7);
         assert_eq!(f.validate(&known()).unwrap_err().field, Field::Priority);
         let none = NewTaskForm {
             goal: "x".into(),

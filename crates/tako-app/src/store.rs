@@ -223,6 +223,8 @@ pub(crate) enum Update {
     },
     /// The answer to a launch agents: what it did, or why takod refused it.
     Launched(Result<String, String>),
+    /// takod opened a task's writer, or why it didn't.
+    WriterOpened(Result<crate::rewrite::Writer, String>),
     /// The pending approvals, read after any event.
     Approvals(Vec<ApprovalRow>),
     /// The answer to a decision: what was decided, or why takod refused it.
@@ -443,6 +445,7 @@ impl Store {
             Update::TaskCreated(_)
             | Update::TaskChanged(_)
             | Update::Launched(_)
+            | Update::WriterOpened(_)
             | Update::Decided(_)
             | Update::SetupDone(_)
             | Update::Preview { .. }

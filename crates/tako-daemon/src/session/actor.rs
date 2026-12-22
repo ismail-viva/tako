@@ -308,9 +308,10 @@ impl Registry {
             // A CLI that never came up, or ended before it wrote a word of its transcript, has
             // no conversation to resume: asking for one makes it exit at once, every time.
             let never_began = session.stop_reason == Some(StopReason::Error)
-                || (session.stop_reason == Some(StopReason::Crash)
-                    && session.transcript_path.is_none()
-                    && adapter.transcript_locator.is_some());
+                || (session.transcript_path.is_none()
+                    && adapter.transcript_locator.is_some()
+                    // An id the CLI showed itself is a conversation, unless it crashed.
+                    && (session.stop_reason == Some(StopReason::Crash) || adapter.picks_token()));
             if never_began {
                 session.resume_token = None;
             }

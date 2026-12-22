@@ -228,9 +228,10 @@ pub(crate) fn prompt_with(
          - acceptance_criteria: checks with a yes or no answer that prove each goal.\n\
          - definition_of_done: what must also hold before it counts as done (tests, docs, no \
          regressions).\n\
-         - type, priority (0 urgent to 4 low), and the tasks it waits for, if any.\n\
-         - workspaces: only those it changes, each with a reason. Leave workflow out to use the \
-         type's own, and an agent role out to use the project's default agent. Roles: lead, \
+         - type, priority (0 urgent to 4 low), and the tasks it waits for, if any. Judge them \
+         from what the user wrote and the code; what the user set themselves is kept.\n\
+         - workspaces: only those it changes, each with a reason. Name the workflow whose use fits the work, or \
+         leave it out for the type's own; leave an agent role out to use the project's default agent. Roles: lead, \
          developer, tester, reviewer. Set depends_on when one workspace needs another's work \
          first.\n\
          - open_questions: only what the user alone can answer and the task can't go without. \
@@ -250,6 +251,34 @@ pub(crate) fn prompt_with(
          \"open_questions\": [], \"confidence\": 80}\n",
     );
     Ok(out)
+}
+
+/// Whether a writer has submitted the task.
+///
+/// # Errors
+///
+/// A database error.
+pub(crate) fn written(c: &Connection, task: TaskId) -> Result<bool> {
+    Ok(c.query_row(
+        "SELECT EXISTS (SELECT 1 FROM activity_log WHERE entity_type = 'task' AND entity_id = ?1
+                        AND action = 'intake.submitted')",
+        [task.to_string()],
+        |r| r.get(0),
+    )?)
+}
+
+/// Whether you set `field` last (on the task, or on `tw`), so the writer must keep it. A reset
+/// (null) gives it back.
+fn yours(c: &Connection, task: TaskId, tw: Option<TaskWorkspaceId>, field: &str) -> Result<bool> {
+    Ok(c.query_row(
+        "SELECT decided_by = 'human' AND value_json <> 'null' FROM intake_decision
+         WHERE task_id = ?1 AND task_workspace_id IS ?2 AND field = ?3
+         ORDER BY created_at DESC, rowid DESC LIMIT 1",
+        params![task.to_string(), tw.map(|t| t.to_string()), field],
+        |r| r.get(0),
+    )
+    .optional()?
+    .unwrap_or(false))
 }
 
 /// The words the task was made from, once a writer has replaced them.
@@ -439,6 +468,12 @@ pub(crate) fn submit(
     if p.priority.is_some_and(|n| n > 4) {
         return Err(bad("priority runs from 0 (urgent) to 4"));
     }
+    let keep_type = yours(c, task.id, None, "type")?;
+    let priority = if yours(c, task.id, None, "priority")? {
+        None
+    } else {
+        p.priority
+    };
     let picked: Vec<&str> = p.workspaces.iter().map(|w| w.workspace.as_str()).collect();
     let type_id: TaskTypeId = c
         .query_row(
@@ -501,7 +536,7 @@ pub(crate) fn submit(
     if !p.risks.is_empty() {
         task.data.risks = Some(bullets(&p.risks));
     }
-    if let Some(n) = p.priority {
+    if let Some(n) = priority {
         task.data.priority = u32::from(n);
     }
     if !p.acceptance_criteria.is_empty() {
@@ -509,16 +544,20 @@ pub(crate) fn submit(
     }
     repo::update(c, task.id, &task.data)?;
     let mut flow = task_flow::flow(c, task.id)?.ok_or_else(|| anyhow!("no task {}", task.id))?;
-    flow.task_type_id = Some(type_id);
+    if !keep_type {
+        flow.task_type_id = Some(type_id);
+        d.record(
+            None,
+            "type",
+            &json!(p.task_type),
+            Some(p.type_reason.as_str()),
+            at,
+        )?;
+    }
+    // Its questions are the ones it asks now.
+    flow.needs_answer = false;
     task_flow::set_flow(c, task.id, &flow)?;
-    d.record(
-        None,
-        "type",
-        &json!(p.task_type),
-        Some(p.type_reason.as_str()),
-        at,
-    )?;
-    if let Some(n) = p.priority {
+    if let Some(n) = priority {
         d.record(None, "priority", &json!(n), None, at)?;
     }
     if !p.acceptance_criteria.is_empty() {
@@ -610,7 +649,9 @@ pub(crate) fn submit(
             Some(w.reason.as_str()),
             at,
         )?;
-        if let Some(name) = &w.workflow {
+        if let Some(name) = &w.workflow
+            && !yours(c, task.id, Some(tw), "workflow")?
+        {
             let def: String = c
                 .query_row(
                     "SELECT id FROM workflow_definition WHERE name = ?1

@@ -141,7 +141,8 @@ pub(crate) fn intro(conn: &Connection, session: &AgentSession) -> Result<String>
 
 /// What a session relaunched without its conversation is told (step 3.5): the recap template,
 /// then its running stage's whole prompt, or for a session that writes a task that prompt.
-/// `None` for a session with no task.
+/// `None` for a session with no task, or one whose task is already written: it has nothing to
+/// carry on with, and must not start building.
 ///
 /// # Errors
 ///
@@ -153,6 +154,10 @@ pub(crate) fn recap(conn: &Connection, id: SessionId) -> Result<Option<String>> 
     };
     let agent = need::<Agent>(conn, session.agent_id, "agent")?.data;
     let task = need::<Task>(conn, task_id, "task")?;
+    let writes = session.assignment_id.is_none() && session.task_workspace_id.is_none();
+    if writes && crate::orchestrator::triage::written(conn, task_id)? {
+        return Ok(None);
+    }
     let workspace = match session.task_workspace_id {
         Some(id) => {
             let tw = need::<TaskWorkspace>(conn, id, "task workspace")?.data;
@@ -170,6 +175,10 @@ pub(crate) fn recap(conn: &Connection, id: SessionId) -> Result<Option<String>> 
         &unread(conn, id)?,
     )?;
     if let Some(job) = crate::orchestrator::brief::again(conn, id)? {
+        text = format!("{}\n\n{job}", text.trim_end());
+    }
+    if writes {
+        let job = crate::orchestrator::triage::prompt(conn, &task, &agent)?;
         text = format!("{}\n\n{job}", text.trim_end());
     }
     Ok(Some(text))

@@ -81,7 +81,7 @@ pub(crate) enum Request {
     Configure(TaskConfigureParams),
     /// `task.move` (approve, backlog, reject); answered with [`Update::TaskChanged`].
     MoveTask(TaskMoveParams),
-    /// `task.rewrite`; answered with [`Update::TaskChanged`].
+    /// `task.rewrite`; answered with [`Update::WriterOpened`].
     Rewrite(TaskRewriteParams),
     /// `workflow.get`; answered with [`Update::Workflow`].
     WorkflowGet(String),
@@ -680,14 +680,13 @@ async fn answer(client: &mut Client, request: Request, tx: &UnboundedSender<Upda
             }))
         }
         Request::Rewrite(params) => {
-            let asks = params.mode.as_deref() == Some("goal");
             let out = client.call::<TaskRewrite>(&params).await;
-            Update::TaskChanged(out.map_err(|e| e.to_string()).map(|row| {
-                let key = row.get("key").and_then(Value::as_str).unwrap_or_default();
-                if asks {
-                    format!("{key}: questions will come to Needs you")
-                } else {
-                    format!("{key} is being rewritten")
+            Update::WriterOpened(out.map_err(|e| e.to_string()).map(|row| {
+                let text = |name| row[name].as_str().unwrap_or_default().to_owned();
+                crate::rewrite::Writer {
+                    key: text("key"),
+                    session: text("session"),
+                    handle: text("handle"),
                 }
             }))
         }
