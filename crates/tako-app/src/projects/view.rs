@@ -116,7 +116,7 @@ impl TakoApp {
             .flex_none()
             .w(px(236.0))
             .h_full()
-            .bg(hsla(c.win))
+            .bg(t.glass.pane(c.win))
             .border_r_1()
             .border_color(hsla(c.line))
             .px(px(10.0))

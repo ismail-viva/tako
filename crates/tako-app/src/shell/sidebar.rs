@@ -70,7 +70,7 @@ impl TakoApp {
             .h_full()
             .flex()
             .flex_col()
-            .bg(super::chrome::glass(t.c.side, 0.78))
+            .bg(t.glass.sidebar(t.c.side))
             .border_r_1()
             .border_color(hsla(t.c.line))
             .child(

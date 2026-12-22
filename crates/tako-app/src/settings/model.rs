@@ -149,7 +149,7 @@ const fn key(
 }
 
 /// General: Appearance.
-pub(crate) const APPEARANCE: [Key; 8] = [
+pub(crate) const APPEARANCE: [Key; 10] = [
     key(
         "ui.follow_system",
         "Match the system",
@@ -184,6 +184,24 @@ pub(crate) const APPEARANCE: [Key; 8] = [
         "Auto follows the system's accent, else the theme's own",
         Kind::Choice(&["auto", "indigo", "violet", "blue", "teal", "coral"]),
         "\"auto\"",
+    ),
+    key(
+        "ui.glass",
+        "Glass effect",
+        "Behind the sidebar or the whole window; auto is the sidebar where the system blurs",
+        Kind::Choice(&["auto", "off", "sidebar", "window"]),
+        "\"auto\"",
+    ),
+    key(
+        "ui.glass_opacity",
+        "Glass opacity",
+        "Percent; lower lets more of the desktop through",
+        Kind::Int {
+            min: 40,
+            max: 100,
+            by: 5,
+        },
+        "85",
     ),
     key(
         "ui.font",

@@ -1543,7 +1543,7 @@ impl TakoApp {
             .id(("terminal", i))
             .size_full()
             .p(px(PAD))
-            .bg(hsla(palette.background))
+            // The pane around it paints the background, so glass isn't tinted twice.
             .cursor_text()
             .on_mouse_down(
                 MouseButton::Left,

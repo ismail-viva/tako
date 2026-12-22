@@ -409,6 +409,8 @@ pub(crate) struct Theme {
     pub(crate) sizes: Sizes,
     /// Corner radii.
     pub(crate) radii: Radii,
+    /// How see-through the window's surfaces are (`ui.glass`).
+    pub(crate) glass: crate::glass::Glass,
 }
 
 impl Theme {
@@ -455,6 +457,7 @@ impl Theme {
             fonts: Fonts::for_platform(&t.fonts.ui, &t.fonts.mono),
             sizes: t.sizes,
             radii: t.radii,
+            glass: crate::glass::Glass::OFF,
         })
     }
 
@@ -784,6 +787,7 @@ pub(crate) fn emergency() -> Theme {
             input: 6.0,
             chip: 4.0,
         },
+        glass: crate::glass::Glass::OFF,
     }
 }
 

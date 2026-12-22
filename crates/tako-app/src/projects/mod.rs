@@ -517,7 +517,6 @@ impl TakoApp {
             .size_full()
             .flex()
             .flex_row()
-            .bg(hsla(t.c.content))
             .child(nav)
             .child(div().flex_1().min_w_0().h_full().child(main))
             .into_any_element()

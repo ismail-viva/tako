@@ -292,7 +292,7 @@ impl TakoApp {
                 .h_full()
                 .overflow_y_scroll()
                 .p(px(10.0))
-                .bg(hsla(t.c.win))
+                .bg(t.glass.pane(t.c.win))
                 .border_r_1()
                 .border_color(hsla(t.c.line))
                 .child(
@@ -463,7 +463,7 @@ impl TakoApp {
             .py(px(12.0))
             .border_t_1()
             .border_color(hsla(t.c.line))
-            .bg(hsla(t.c.win))
+            .bg(t.glass.pane(t.c.win))
             .child(note)
             .child(
                 row()

@@ -25,6 +25,8 @@
 "ui.theme_dark" = "tako-dark"
 "ui.follow_system" = false
 "ui.accent" = "auto"
+"ui.glass" = "auto"
+"ui.glass_opacity" = 85
 "ui.font" = "System"
 "ui.font_mono" = "JetBrainsMono Nerd Font"
 "ui.font_size" = 13

@@ -508,6 +508,13 @@ Tako fits in with the rest of your system:
   link goes to that window.
 - **Accent colour:** Auto follows your system's accent (macOS, Windows and GNOME), or pick one
   of Tako's own in Settings, General.
+- **Glass effect:** lets the blurred desktop show through Tako. In Settings, General, pick
+  sidebar, window (every screen, terminals and the status bar too) or off; auto uses the sidebar
+  where the system is known to blur (macOS, Windows, and Hyprland or KDE on Wayland). Glass
+  opacity goes from 40 to 100 percent; lower lets more through. Changes show at once. From the
+  command line: `tako config set ui.glass window` and `tako config set ui.glass_opacity 65`.
+  On Linux the compositor does the blur (on Hyprland, `decoration:blur`); without it the
+  desktop shows through sharp.
 
 Tako registers its links and login item only for a normal install; with `TAKO_HOME` set (test
 and development runs) it leaves your system alone.

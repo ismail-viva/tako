@@ -404,7 +404,7 @@ impl TakoApp {
             .overflow_y_scroll()
             .border_l_1()
             .border_color(hsla(t.c.line))
-            .bg(hsla(t.c.win))
+            .bg(t.glass.pane(t.c.win))
             .child(
                 div()
                     .flex()

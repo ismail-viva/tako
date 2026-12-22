@@ -243,6 +243,7 @@ impl TakoApp {
             .min_w_0()
             .flex()
             .flex_col()
+            .bg(t.glass.content(t.c.content))
             .children(banner)
             .child(
                 div()
@@ -250,8 +251,8 @@ impl TakoApp {
                     .min_h_0()
                     .flex()
                     .flex_row()
-                    .bg(hsla(t.c.content))
-                    .child(div().flex_1().min_w_0().child(main))
+                    // Clipped, or a screen too wide for its room shows through a glass side panel.
+                    .child(div().flex_1().min_w_0().overflow_hidden().child(main))
                     .children(side_panel),
             );
         let mut root = div()
@@ -273,7 +274,7 @@ impl TakoApp {
             .size_full()
             .font(t.fonts.ui.clone())
             .text_size(px(t.sizes.ui))
-            .when(!chrome::GLASS, |d| d.bg(hsla(t.c.content)))
+            .when(!t.glass.on(), |d| d.bg(hsla(t.c.content)))
             .text_color(hsla(t.c.fg))
             .on_action(
                 cx.listener(|app, _: &GoDashboard, _, cx| app.go_main(Destination::Dashboard, cx)),
@@ -510,7 +511,7 @@ impl TakoApp {
             .gap(px(8.0))
             .p(px(if full { 16.0 } else { 10.0 }))
             .items_center()
-            .bg(hsla(t.c.win))
+            .bg(t.glass.pane(t.c.win))
             .border_l_1()
             .border_color(hsla(t.c.line))
             .when(to == Destination::Dashboard, |d| {

@@ -591,10 +591,14 @@ impl TakoApp {
                 .flex_col()
                 .overflow_hidden()
                 .rounded(px(10.0))
-                .bg(hsla(c.term))
+                // On window glass the grid's own tint is the only one, and a shadow would show
+                // through the pane.
+                .when(!t.glass.window(), |d| d.bg(hsla(c.term)))
                 .map(|d| {
                     if on {
-                        d.border(px(2.0)).border_color(hsla(ws)).shadow_lg()
+                        d.border(px(2.0))
+                            .border_color(hsla(ws))
+                            .when(!t.glass.window(), gpui::Styled::shadow_lg)
                     } else {
                         // The padding makes up for the thinner border: moving the focus must
                         // not resize the grids, or every program would draw itself again.
@@ -610,7 +614,7 @@ impl TakoApp {
                     div()
                         .flex_1()
                         .min_h_0()
-                        .bg(hsla(t.terminal.background))
+                        .bg(t.glass.pane(t.terminal.background))
                         .child(
                             div()
                                 .size_full()

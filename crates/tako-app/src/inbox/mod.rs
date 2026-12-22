@@ -232,7 +232,7 @@ impl TakoApp {
             .p(px(10.0))
             .border_r_1()
             .border_color(hsla(t.c.line))
-            .bg(hsla(t.c.win));
+            .bg(t.glass.pane(t.c.win));
         for (i, item) in rows.iter().enumerate() {
             list = list.child(list_row(&t, item, i == at, cx));
         }
@@ -516,7 +516,7 @@ impl TakoApp {
             .py(px(12.0))
             .border_t_1()
             .border_color(hsla(c.line))
-            .bg(hsla(c.win))
+            .bg(t.glass.pane(c.win))
             .child(
                 Button::new(t, "inbox-approve", "Approve")
                     .kind(ButtonKind::Primary)

@@ -203,7 +203,7 @@ impl TakoApp {
             .items_center()
             .gap(px(12.0))
             .px(px(12.0))
-            .bg(hsla(c.win))
+            .bg(t.glass.bar(c.win))
             .border_t_1()
             .border_color(hsla(c.line))
             .text_size(px(11.5))

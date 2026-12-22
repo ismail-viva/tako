@@ -18,6 +18,7 @@ mod confirm;
 mod connection;
 mod dashboard;
 mod detail;
+mod glass;
 mod inbox;
 mod keys;
 mod needs;

@@ -269,7 +269,6 @@ impl TakoApp {
             .size_full()
             .flex()
             .flex_col()
-            .bg(hsla(t.c.content))
             .child(bar)
             .child(div().flex_1().min_h_0().child(body))
             .into_any_element()

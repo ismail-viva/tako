@@ -44,6 +44,8 @@ pub(crate) struct Look {
     pub(crate) native: NativeSettings,
     /// `ui.font`, `ui.font_mono` and `ui.font_size`.
     pub(crate) text: TextSettings,
+    /// `ui.glass` and `ui.glass_opacity`.
+    pub(crate) glass: crate::glass::GlassSettings,
 }
 
 /// The interface font, the code font and the interface size.
@@ -632,6 +634,7 @@ mod tests {
             themes: vec![serde_json::json!({"name": "x"})],
             choice: Choice::default(),
             native: NativeSettings::default(),
+            glass: crate::glass::GlassSettings::default(),
             text: TextSettings::default(),
         };
         assert!(store.apply(Update::Look(look.clone())));
