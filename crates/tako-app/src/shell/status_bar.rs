@@ -104,7 +104,7 @@ pub(crate) fn hints(app: &TakoApp) -> &'static [(&'static str, &'static str)] {
             ("⏎", "open"),
         ],
         Destination::Sessions => &[
-            ("h l", "session"),
+            ("j k", "session"),
             ("⏎", "attach or detach"),
             ("o", "only this"),
             ("/", "find"),
