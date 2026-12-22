@@ -241,23 +241,15 @@ fn settings_part_two_round_trips(cx: &mut TestAppContext) {
         })
     );
 
-    // Sessions and terminal, then Watch and transcripts: plain setting rows.
+    // Sessions: plain setting rows.
     cx.simulate_keystrokes("7 space");
     let SetupCall::SetSetting(p) = one(&mut asked) else {
         panic!("not setting.set");
     };
     assert_eq!((p.key.as_str(), p.value), ("resume.on_start", json!(false)));
-    cx.simulate_keystrokes("7 ] space");
-    let SetupCall::SetSetting(p) = one(&mut asked) else {
-        panic!("not setting.set");
-    };
-    assert_eq!(
-        (p.key.as_str(), p.value),
-        ("watch.default_view", json!("everything"))
-    );
 
     // Keybindings: ⏎ records the next keys; Esc cancels; x turns a row off; p flips presets.
-    cx.simulate_keystrokes("7 ] ] enter escape");
+    cx.simulate_keystrokes("8 enter escape");
     view.update(cx, |app, _| assert!(app.settings_ui.recording.is_none()));
     assert!(calls(&mut asked).0.is_empty());
     cx.simulate_keystrokes("enter alt-9");
@@ -285,7 +277,7 @@ fn settings_part_two_round_trips(cx: &mut TestAppContext) {
     view.update(cx, |app, _| assert_eq!(app.settings_key_rows().len(), 1));
 
     // Themes: ⏎ uses the focused theme.
-    cx.simulate_keystrokes("7 ] ] ] enter");
+    cx.simulate_keystrokes("9 enter");
     let SetupCall::SetSetting(p) = one(&mut asked) else {
         panic!("not setting.set");
     };
@@ -293,7 +285,7 @@ fn settings_part_two_round_trips(cx: &mut TestAppContext) {
     assert!(p.value.is_string());
 
     // Data and daemon: asks takod's status, backs up, restores on the second press, exports.
-    cx.simulate_keystrokes("7 ] ] ] ]");
+    cx.simulate_keystrokes("0");
     cx.run_until_parked();
     assert_eq!(calls(&mut asked).1, 1, "daemon.status asked once");
     tx.unbounded_send(Update::Daemon(Ok(Box::new(
@@ -373,7 +365,7 @@ fn template_form_previews_as_you_type(cx: &mut TestAppContext) {
 #[test]
 fn keys_match_takods_schema() {
     let all: Vec<_> = (0..model::SECTIONS.len()).flat_map(model::keys).collect();
-    assert!(all.len() > 30);
+    assert!(all.len() > 15);
     for k in &all {
         let def = schema::find(k.key).unwrap_or_else(|| panic!("{} isn't a setting", k.key));
         assert_eq!(

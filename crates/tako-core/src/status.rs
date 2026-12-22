@@ -206,12 +206,8 @@ string_enums! {
 
     /// What a prompt template is for.
     PromptTemplateKind ("prompt template kind") ["prompt_template.kind"] {
-        Intake => "intake",
         Launch => "launch",
         Recap => "recap",
-        ReviewSummary => "review_summary",
-        Clarification => "clarification",
-        DefinitionOfDone => "definition_of_done",
     }
 
     /// Where a task stands with you: one board column per state (step 9.4). The machine is
@@ -657,10 +653,7 @@ mod tests {
             "project_role_default.role",
             "lead, developer, tester, reviewer",
         ),
-        (
-            "prompt_template.kind",
-            "intake, launch, recap, review_summary, clarification, definition_of_done",
-        ),
+        ("prompt_template.kind", "launch, recap"),
         ("task_note.kind", "note, decision, feedback"),
         ("task_workspace.worktree_mode", "own, shared, shared_aware"),
         (

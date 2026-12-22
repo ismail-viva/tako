@@ -16,7 +16,7 @@ pub(crate) const LIMIT: u32 = 1000;
 /// What the screen shows of each kind.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum View {
-    /// Prompts, replies and summaries only (`watch.default_view`).
+    /// Prompts, replies and summaries only.
     Minimal,
     /// Every entry.
     #[default]

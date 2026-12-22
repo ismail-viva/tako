@@ -53,7 +53,6 @@ pub(crate) mod tests {
 
     mod adapters;
     mod approvals;
-    mod claims;
     mod identity;
     mod intake;
     mod messaging;
@@ -101,8 +100,6 @@ pub(crate) mod tests {
                     color: None,
                     status: AgentStatus::Active,
                     rank: 1,
-                    reports_to_agent_id: None,
-                    capabilities_json: "[]".into(),
                     instructions: None,
                     permissions_json: "{}".into(),
                     cli_adapter_id: cli.parse().unwrap(),

@@ -32,52 +32,8 @@ pub(crate) fn role_look(role: &str) -> &'static str {
     }
 }
 
-/// The design's reasoning efforts (shown, not stored: takod has no field for them yet).
-pub(crate) const EFFORTS: [&str; 3] = ["low", "medium", "high"];
-
-/// The design's permission modes (shown, not stored: takod has no field for them yet).
-pub(crate) const PERM_MODES: [&str; 3] = [
-    "Ask each time",
-    "Auto-approve edits",
-    "Full auto in worktree",
-];
-
-/// The permission flags: key, label and what it allows (the design's `PERMS`).
-pub(crate) const PERMS: [(&str, &str, &str); 6] = [
-    (
-        "may_merge",
-        "May merge",
-        "Merge the task branch after approval",
-    ),
-    (
-        "may_approve",
-        "May approve work",
-        "Pass reviews for agents of lower rank",
-    ),
-    (
-        "may_assign",
-        "May assign agents",
-        "Pick who works on each item",
-    ),
-    (
-        "may_spawn_agents",
-        "May start helper agents",
-        "Open extra sessions for sub-work",
-    ),
-    (
-        "may_message_user",
-        "May message you",
-        "Ask you questions while working",
-    ),
-    (
-        "may_create_task",
-        "May create tasks",
-        "File follow-up tasks it finds",
-    ),
-];
-
-/// The tools the editor offers (the design's `TOOLS`).
-pub(crate) const TOOLS: [&str; 5] = ["Read", "Edit", "Bash", "WebFetch", "tako"];
+/// The one permission takod checks: whether the agent may send you messages.
+pub(crate) const MESSAGE_USER: &str = "may_message_user";
 
 /// The detail's tabs, with their keys.
 pub(crate) const TABS: [(&str, &str); 5] = [
@@ -253,13 +209,9 @@ pub(crate) struct Detail {
     pub(crate) color: String,
     /// Lower is more senior.
     pub(crate) rank: i64,
-    /// The manager's name.
-    pub(crate) reports_to: Option<String>,
-    /// What the planner matches work against.
-    pub(crate) capabilities: Vec<String>,
     /// The agent's own rules (Markdown, sent at launch).
     pub(crate) instructions: String,
-    /// The permission flags and allowed tools.
+    /// The permission flags.
     pub(crate) permissions: Map<String, Value>,
     /// The CLI adapter's id.
     pub(crate) cli_id: String,
@@ -286,7 +238,6 @@ pub(crate) fn detail(setup: &Setup, id: &str) -> Option<Detail> {
     let code = text(a, "code_name");
     let cli_id = text(a, "cli_adapter_id");
     let adapter = setup.cli_adapters.iter().find(|c| text(c, "id") == cli_id);
-    let boss = text(a, "reports_to_agent_id");
     Some(Detail {
         id: id.to_owned(),
         name: text(a, "name"),
@@ -296,20 +247,6 @@ pub(crate) fn detail(setup: &Setup, id: &str) -> Option<Detail> {
         character: character(&text(a, "icon"), &code),
         color: color(&text(a, "color"), &code),
         rank: int(a, "rank"),
-        reports_to: setup
-            .agents
-            .iter()
-            .find(|b| !boss.is_empty() && text(b, "id") == boss)
-            .map(|b| text(b, "name")),
-        capabilities: json_col(a, "capabilities_json")
-            .as_array()
-            .map(|l| {
-                l.iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default(),
         instructions: text(a, "instructions"),
         permissions: json_col(a, "permissions_json")
             .as_object()
@@ -341,8 +278,6 @@ impl Detail {
             role: form.get(Field::Role).to_owned(),
             status: "active".into(),
             rank: 2,
-            reports_to: None,
-            capabilities: Vec::new(),
             instructions: String::new(),
             permissions: Map::new(),
             cli_id: String::new(),
@@ -377,18 +312,6 @@ impl Detail {
     pub(crate) fn flag(&self, key: &str) -> bool {
         self.permissions.get(key).and_then(Value::as_bool) == Some(true)
     }
-
-    /// Whether a tool is allowed: every tool is, until a list names some.
-    pub(crate) fn tool(&self, tool: &str) -> bool {
-        tool_allowed(&self.permissions, tool)
-    }
-}
-
-fn tool_allowed(perms: &Map<String, Value>, tool: &str) -> bool {
-    perms
-        .get("allowed_tools")
-        .and_then(Value::as_array)
-        .is_none_or(|l| l.iter().any(|t| t.as_str() == Some(tool)))
 }
 
 /// The permissions with `flag` flipped (off drops the key, so the row stays small).
@@ -398,34 +321,6 @@ pub(crate) fn toggle_flag(perms: &Map<String, Value>, flag: &str) -> Map<String,
         out.remove(flag);
     } else {
         out.insert(flag.to_owned(), json!(true));
-    }
-    out
-}
-
-/// The permissions with `tool` allowed or blocked. With no list every tool is allowed; blocking
-/// one writes the list of the others; a list that allows every offered tool again is dropped.
-/// Tools the editor doesn't offer stay as they were.
-pub(crate) fn toggle_tool(perms: &Map<String, Value>, tool: &str) -> Map<String, Value> {
-    let mut list: Vec<String> = match perms.get("allowed_tools").and_then(Value::as_array) {
-        Some(l) => l
-            .iter()
-            .filter_map(Value::as_str)
-            .map(str::to_owned)
-            .collect(),
-        None => TOOLS.iter().map(|t| (*t).to_owned()).collect(),
-    };
-    if list.iter().any(|t| t == tool) {
-        list.retain(|t| t != tool);
-    } else {
-        list.push(tool.to_owned());
-    }
-    let mut out = perms.clone();
-    let everything = TOOLS.iter().all(|t| list.iter().any(|l| l == t));
-    let extra = list.iter().any(|l| !TOOLS.contains(&l.as_str()));
-    if everything && !extra {
-        out.remove("allowed_tools");
-    } else {
-        out.insert("allowed_tools".into(), json!(list));
     }
     out
 }
@@ -509,8 +404,6 @@ pub(crate) enum Field {
     Model,
     /// Extra launch arguments.
     Args,
-    /// Comma-separated capabilities.
-    Capabilities,
     /// The agent's rules.
     Rules,
 }
@@ -526,7 +419,6 @@ impl Field {
             Self::Cli => "CLI",
             Self::Model => "Model",
             Self::Args => "Arguments",
-            Self::Capabilities => "Skills",
             Self::Rules => "Rules",
         }
     }
@@ -540,7 +432,6 @@ impl Field {
             Self::Role | Self::Cli => "",
             Self::Model => "The CLI's default",
             Self::Args => "Added to the launch command, like --verbose",
-            Self::Capabilities => "Comma separated, like rust, api",
             Self::Rules => "Markdown the agent gets at launch",
         }
     }
@@ -554,7 +445,7 @@ impl Field {
     pub(crate) const fn mono(self) -> bool {
         matches!(
             self,
-            Self::CodeName | Self::Model | Self::Args | Self::Capabilities | Self::Rules
+            Self::CodeName | Self::Model | Self::Args | Self::Rules
         )
     }
 }
@@ -614,13 +505,7 @@ impl Form {
     pub(crate) fn new_agent(clis: Vec<String>) -> Self {
         let mut f = Self::with(
             FormKind::New,
-            &[
-                Field::Name,
-                Field::CodeName,
-                Field::Role,
-                Field::Cli,
-                Field::Capabilities,
-            ],
+            &[Field::Name, Field::CodeName, Field::Role, Field::Cli],
             clis,
         );
         f.set(Field::Role, "developer");
@@ -633,20 +518,13 @@ impl Form {
     pub(crate) fn edit(d: &Detail) -> Self {
         let mut f = Self::with(
             FormKind::Edit { id: d.id.clone() },
-            &[
-                Field::Name,
-                Field::Title,
-                Field::Model,
-                Field::Args,
-                Field::Capabilities,
-            ],
+            &[Field::Name, Field::Title, Field::Model, Field::Args],
             Vec::new(),
         );
         f.set(Field::Name, &d.name);
         f.set(Field::Title, &d.title);
         f.set(Field::Model, &d.model);
         f.set(Field::Args, &d.extra_args);
-        f.set(Field::Capabilities, &d.capabilities.join(", "));
         f
     }
 
@@ -776,11 +654,6 @@ impl Form {
             field,
             message: message.to_owned(),
         };
-        let caps: Vec<String> = get(Field::Capabilities)
-            .split(',')
-            .map(|c| c.trim().to_lowercase())
-            .filter(|c| !c.is_empty())
-            .collect();
         match &self.kind {
             FormKind::New => {
                 let name = get(Field::Name);
@@ -813,7 +686,6 @@ impl Form {
                 fields.insert("cli_adapter_id".into(), json!(cli_id));
                 fields.insert("default_worktree_mode".into(), json!("shared"));
                 fields.insert("max_concurrent_sessions".into(), json!(2));
-                fields.insert("capabilities_json".into(), json!(caps));
                 fields.insert("permissions_json".into(), json!(default_perms(&role)));
                 Ok(SetupCall::CreateAgent(CreateParams { fields }))
             }
@@ -831,7 +703,6 @@ impl Form {
                 fields.insert("title".into(), opt(Field::Title));
                 fields.insert("model".into(), opt(Field::Model));
                 fields.insert("extra_args".into(), opt(Field::Args));
-                fields.insert("capabilities_json".into(), json!(caps));
                 Ok(SetupCall::UpdateAgent(UpdateParams {
                     id: id.clone(),
                     fields,
@@ -866,12 +737,11 @@ pub(crate) fn code_from(name: &str) -> String {
     out.trim_end_matches('-').to_owned()
 }
 
-/// What a new agent may do: a planner assigns and messages you; others start with nothing.
+/// What a new agent may do: a planner messages you; others start with nothing.
 fn default_perms(role: &str) -> Map<String, Value> {
     let mut m = Map::new();
     if role == "planner" {
-        m.insert("may_assign".into(), json!(true));
-        m.insert("may_message_user".into(), json!(true));
+        m.insert(MESSAGE_USER.into(), json!(true));
     }
     m
 }

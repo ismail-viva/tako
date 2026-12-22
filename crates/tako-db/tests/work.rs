@@ -145,8 +145,6 @@ fn agent(conn: &Connection, code_name: &str, cli: CliAdapterId) -> AgentId {
             color: None,
             status: AgentStatus::Active,
             rank: 1,
-            reports_to_agent_id: None,
-            capabilities_json: "[]".to_owned(),
             instructions: None,
             permissions_json: "{}".to_owned(),
             cli_adapter_id: cli,

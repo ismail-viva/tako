@@ -840,7 +840,7 @@ impl TakoApp {
             .and_then(|p| p.selection)
             .is_some_and(|s| s.anchor != s.head);
         if selected {
-            // terminal.copy_on_select is on by default.
+            // A finished selection is copied.
             self.term_copy(cx);
         } else if let Some(p) = self.sessions.cur_mut() {
             p.selection = None;

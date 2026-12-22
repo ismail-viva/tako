@@ -83,7 +83,7 @@ previous one's commits. Delivery merges the task branch; there are no per-agent 
 | Task review | Inbox: approve, backlog, reject, duplicate, or have it rewritten | Manual; automated for a source set to auto approve, the manual one included | Projects › Sources |
 | Questions about a goal | Needs you: answer the Analyst | Manual, in Goal mode only | New task, or Rewrite |
 | Open questions | Inbox or Backlog: edit the setup, then approve | Manual | The Writer's confidence and questions |
-| Agent permission prompts | Needs you: allow or deny | Manual | The agent's Permissions tab |
+| Agent permission prompts | Needs you: allow or deny | Manual | The agent CLI's own permission settings |
 | Human Approval stage (or any stage set to manual) | Needs you: approve, request changes, reject; the Runs tab: `a` approves, `Shift+X` rejects; `tako stage approve\|reject KEY` | Manual | The workflow |
 | Merge approval | Needs you: approve, request changes, reject | Manual by default; automated with **Merge without my approval** | Settings › Automation, or Projects › Delivery |
 | Verification | none | Automated, blocks on failure | The workspace's Verify field |

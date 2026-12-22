@@ -923,8 +923,8 @@ methods! {
     ProjectArchive = "project.archive" (IdParams) -> Value;
     /// Adds a git repo to a project.
     WorkspaceAdd = "workspace.add" (WorkspaceAddParams) -> Value;
-    /// Creates an agent. `capabilities_json` is a list of strings, `permissions_json` an
-    /// object of the documented permission keys (either as JSON or as JSON text).
+    /// Creates an agent. `permissions_json` is an object of the documented permission keys (as
+    /// JSON or as JSON text).
     AgentCreate = "agent.create" (CreateParams) -> Value;
     /// Changes an agent; `code_name` never changes.
     AgentUpdate = "agent.update" (UpdateParams) -> Value;

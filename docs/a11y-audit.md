@@ -38,7 +38,7 @@ Main story, keys only (vim preset; the Mac preset differs only where docs/using-
 1. Ctrl+N (Cmd+N, or Space n) opens New task, type the goal, Tab through workspaces, mode,
    priority and approval, Ctrl+Enter creates it. Checked under Xvfb.
 2. Needs you (Ctrl+2): j/k picks the plan approval, Enter opens the task, a approves, c asks
-   for changes, x denies, u undoes. Covered by GPUI tests in `needs/` and `dashboard/`.
+   for changes and x denies. Covered by GPUI tests in `needs/` and `dashboard/`.
 3. Watch (w on a session or task): j/k through entries, / searches, Ctrl+C copies an entry.
    Covered by `watch/tests.rs`.
 4. Sessions (Ctrl+4): j/k, Enter opens a pane, i types into the agent, Ctrl+Space stops
@@ -65,9 +65,8 @@ terminal's text on its background (4.5:1) and on the selection highlight (3:1). 
 
 ## Text size
 
-The terminal font size is a setting (Settings, Sessions and terminal, 10 to 18 pt). The
-interface uses fixed sizes from the theme (13 pt body, 11.5 pt meta) and many components still
-set sizes in pixels directly, so a "text size" setting would scale only part of the window.
+The interface size is a setting (Settings, General, 11 to 16 pt) and scales the theme's sizes,
+the terminal included; many components still set sizes in pixels directly.
 Follow-up: move every component's size onto the theme's `sizes`, then scale them by a
 setting and by the system text size (macOS has no system-wide Dynamic Type for desktop apps;
 Windows "Make text bigger" is readable from the registry). **Manual**: Windows display scaling

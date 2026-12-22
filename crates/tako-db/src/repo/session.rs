@@ -1,9 +1,9 @@
-//! `agent_session`, `session_status_change`, `terminal_snapshot` and `file_claim`.
+//! `agent_session`, `session_status_change` and `terminal_snapshot`.
 
 use tako_core::UnixMs;
 use tako_core::ids::{
-    AgentId, AssignmentId, FileClaimId, ProjectId, SessionId, SessionStatusChangeId, TaskId,
-    TaskWorkspaceId, TerminalSnapshotId,
+    AgentId, AssignmentId, ProjectId, SessionId, SessionStatusChangeId, TaskId, TaskWorkspaceId,
+    TerminalSnapshotId,
 };
 use tako_core::status::{CloseReason, SessionStatus, StatusChangeActor, StopReason, WorktreeMode};
 
@@ -97,24 +97,5 @@ table_row! {
         rows: u32,
         /// Grid and scrollback, zstd ([`crate::blob`]).
         grid_zstd: Vec<u8>,
-    }
-}
-
-table_row! {
-    /// A path a session claims in a shared worktree (deleted with its session or task
-    /// workspace). Open while `released_at` is null.
-    FileClaim = "file_claim", id FileClaimId {
-        /// The task workspace.
-        task_workspace_id: TaskWorkspaceId,
-        /// The claiming session.
-        session_id: SessionId,
-        /// e.g. `src/auth/**`.
-        path_glob: String,
-        /// Why.
-        note: Option<String>,
-        /// When the claim lapses.
-        expires_at: Option<UnixMs>,
-        /// When it was released.
-        released_at: Option<UnixMs>,
     }
 }

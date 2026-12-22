@@ -13,7 +13,9 @@ use tako_config::{ConfigError, template};
 use tako_core::UnixMs;
 use tako_core::ids::{AgentId, ProjectId, TaskId, TaskSourceId, WorkspaceId};
 use tako_core::status::SettingScope;
-use tako_db::repo::{self, prompt_template::PromptTemplate, setting::Setting, theme::Theme};
+use tako_db::repo::{
+    self, agent::Agent, prompt_template::PromptTemplate, setting::Setting, theme::Theme,
+};
 
 struct Db {
     _dir: tempfile::TempDir,
@@ -215,10 +217,10 @@ fn bad_values_come_back_readable() {
             "automation.auto_merge must be true or false, got 1",
         ),
         (
-            "ui.density",
+            "keys.preset",
             SettingScope::Global,
-            json!("tiny"),
-            "ui.density must be one of compact, regular, roomy, got \"tiny\"",
+            json!("emacs"),
+            "keys.preset must be one of vim, mac, got \"emacs\"",
         ),
         (
             "automation.notify_on",
@@ -349,7 +351,7 @@ fn import_adds_updates_and_shows_a_dry_run() {
     let mut theme = file.themes[0].clone();
     theme.name = "mine".into();
     file.themes.push(theme);
-    let mut agent_toml = r#"
+    let agent_toml = r#"
         version = 1
         [[agent]]
         code_name = "nova"
@@ -360,7 +362,6 @@ fn import_adds_updates_and_shows_a_dry_run() {
         cli_adapter = "claude"
         default_worktree_mode = "shared"
         max_concurrent_sessions = 2
-        capabilities = ["rust"]
         permissions = {}
         [[agent]]
         code_name = "chief"
@@ -371,12 +372,9 @@ fn import_adds_updates_and_shows_a_dry_run() {
         cli_adapter = "claude"
         default_worktree_mode = "shared"
         max_concurrent_sessions = 1
-        capabilities = []
         permissions = {}
-    "#
-    .to_owned();
-    agent_toml = agent_toml.replacen("rank = 1", "rank = 1\nreports_to = \"chief\"", 1);
-    let agents: toml_io::ConfigFile = toml::from_str(&agent_toml).unwrap();
+    "#;
+    let agents: toml_io::ConfigFile = toml::from_str(agent_toml).unwrap();
     file.agents = agents.agents;
 
     let plan = toml_io::plan_file(&db.conn, &file, NOW).unwrap();
@@ -431,7 +429,7 @@ fn bad_imports_name_the_problem_and_change_nothing() {
             "keybinding task j appears twice in the file",
         ),
         (
-            "version = 1\n[[agent]]\ncode_name = \"nova\"\nname = \"N\"\nrole = \"developer\"\nstatus = \"active\"\nrank = 0\ncli_adapter = \"nope\"\ndefault_worktree_mode = \"shared\"\nmax_concurrent_sessions = 1\ncapabilities = []\npermissions = {}",
+            "version = 1\n[[agent]]\ncode_name = \"nova\"\nname = \"N\"\nrole = \"developer\"\nstatus = \"active\"\nrank = 0\ncli_adapter = \"nope\"\ndefault_worktree_mode = \"shared\"\nmax_concurrent_sessions = 1\npermissions = {}",
             "agent nova: cli_adapter names \"nope\", which is not in this file or the database",
         ),
     ];
@@ -449,7 +447,7 @@ fn agent(code: &str, adapter: &str, extra: &str) -> String {
     format!(
         "[[agent]]\ncode_name = \"{code}\"\nname = \"{code}\"\nrole = \"developer\"\nrank = 0\n{extra}\n\
          cli_adapter = \"{adapter}\"\ndefault_worktree_mode = \"shared\"\nmax_concurrent_sessions = 1\n\
-         capabilities = []\npermissions = {{}}\n"
+         permissions = {{}}\n"
     )
 }
 
@@ -475,28 +473,13 @@ fn imported_agents_follow_the_agent_rules() {
     let v = "version = 1\n";
     let cases = [
         (
-            format!(
-                "{v}{}{}",
-                agent("a", "mine", "status = \"active\"\nreports_to = \"c\""),
-                agent("c", "mine", "status = \"active\"\nreports_to = \"a\"")
-            ),
-            "agent a: reports_to would make a reporting loop",
-        ),
-        (
-            format!(
-                "{v}{}",
-                agent("a", "mine", "status = \"active\"\nreports_to = \"b\"")
-            ),
-            "agent a: reports_to names b, who is retired",
-        ),
-        (
             format!("{v}{}", agent("b", "mine", "status = \"active\"")),
             "agent b: status is retired for good",
         ),
         (
             format!("{v}{}", agent("a", "mine", "status = \"active\""))
                 .replace("permissions = {}", "permissions = { may_fly = true }"),
-            "agent a: permissions has unknown \"may_fly\"; known: may_merge, may_approve, may_assign, may_spawn_agents, may_message_user, may_create_task, allowed_tools",
+            "agent a: permissions has unknown \"may_fly\"; known: may_message_user",
         ),
         (
             format!("{v}{}", agent("a", "mine", "status = \"active\"")).replace(
@@ -520,6 +503,18 @@ fn an_older_file_with_retired_entries_still_imports() {
 [settings]
 "task.default_work_mode" = "tdd"
 "delivery.merge_strategy" = "squash"
+"terminal.font_size" = 14
+"template.intake" = "mine"
+
+[[keybinding]]
+context = "approval"
+keys = "u"
+command = "approval.undo"
+
+[[template]]
+kind = "clarification"
+name = "mine"
+body = "{{approval.question}}"
 
 [[template]]
 kind = "message_header"
@@ -535,6 +530,28 @@ allow_code_changes = true
     let plan = toml_io::plan_import(&db.conn, text, NOW).unwrap();
     assert!(plan.is_noop(), "{}", plan.diff());
     assert!(!toml_io::export(&db.conn).unwrap().contains("work_mode"));
+
+    // An agent's dropped fields and flags are left out; the live flag stays.
+    let old = format!(
+        "version = 1\n{}",
+        agent(
+            "nova",
+            "claude",
+            "status = \"active\"\nreports_to = \"chief\"\ncapabilities = [\"rust\"]"
+        )
+    )
+    .replace(
+        "permissions = {}",
+        "permissions = { may_merge = true, may_message_user = true, allowed_tools = [\"Read\"] }",
+    );
+    let plan = toml_io::plan_import(&db.conn, &old, NOW).unwrap();
+    assert_eq!(toml_io::apply(&db.conn, &plan).unwrap(), 1);
+    let agents = repo::list::<Agent>(&db.conn).unwrap();
+    let nova = agents
+        .iter()
+        .find(|a| a.data.code_name.as_str() == "nova")
+        .unwrap();
+    assert_eq!(nova.data.permissions_json, r#"{"may_message_user":true}"#);
 }
 
 #[test]

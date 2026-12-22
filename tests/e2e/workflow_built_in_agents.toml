@@ -42,7 +42,6 @@ rank = 101
 cli_adapter = "fake"
 default_worktree_mode = "shared"
 max_concurrent_sessions = 3
-capabilities = []
 permissions = {}
 instructions = "Own rule of the lead."
 
@@ -55,7 +54,6 @@ rank = 101
 cli_adapter = "fake"
 default_worktree_mode = "shared"
 max_concurrent_sessions = 3
-capabilities = []
 permissions = {}
 instructions = "Own rule of the writer."
 
@@ -68,7 +66,6 @@ rank = 101
 cli_adapter = "fake"
 default_worktree_mode = "shared"
 max_concurrent_sessions = 3
-capabilities = []
 permissions = {}
 instructions = "Own rule of the analyst."
 
@@ -81,7 +78,6 @@ rank = 101
 cli_adapter = "fake"
 default_worktree_mode = "shared"
 max_concurrent_sessions = 3
-capabilities = []
 permissions = {}
 instructions = "Own rule of the developer."
 
@@ -94,7 +90,6 @@ rank = 101
 cli_adapter = "fake"
 default_worktree_mode = "shared"
 max_concurrent_sessions = 3
-capabilities = []
 permissions = {}
 instructions = "Own rule of the tester."
 
@@ -107,7 +102,6 @@ rank = 101
 cli_adapter = "fake"
 default_worktree_mode = "shared"
 max_concurrent_sessions = 3
-capabilities = []
 permissions = {}
 instructions = "Own rule of the reviewer."
 """

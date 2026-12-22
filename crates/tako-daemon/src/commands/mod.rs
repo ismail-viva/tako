@@ -575,9 +575,9 @@ mod tests {
                 .unwrap()
                 .query_row("SELECT id FROM cli_adapter LIMIT 1", [], |r| r.get(0))
                 .unwrap();
-        let a = call(&s, "agent.create", json!({"fields": {"name": "Nova", "code_name": "nova", "role": "developer", "rank": 1, "cli_adapter_id": cli, "default_worktree_mode": "shared", "capabilities_json": ["rust"], "permissions_json": {"may_merge": false}}})).unwrap();
+        let a = call(&s, "agent.create", json!({"fields": {"name": "Nova", "code_name": "nova", "role": "developer", "rank": 1, "cli_adapter_id": cli, "default_worktree_mode": "shared", "permissions_json": {"may_message_user": false}}})).unwrap();
         let aid = a["id"].as_str().unwrap();
-        assert!(call(&s, "agent.create", json!({"fields": {"name": "B", "code_name": "bad", "role": "developer", "rank": 1, "cli_adapter_id": cli, "default_worktree_mode": "shared", "capabilities_json": "[]", "permissions_json": {"may_fly": true}}})).is_err());
+        assert!(call(&s, "agent.create", json!({"fields": {"name": "B", "code_name": "bad", "role": "developer", "rank": 1, "cli_adapter_id": cli, "default_worktree_mode": "shared", "permissions_json": {"may_fly": true}}})).is_err());
         let r1 = call(
             &s,
             "role_default.set",
@@ -594,12 +594,6 @@ mod tests {
             (r1["id"].clone(), r2["sort"].clone()),
             (r2["id"].clone(), json!(1))
         );
-        let boss = call(&s, "agent.create", json!({"fields": {"name": "Boss", "code_name": "boss", "role": "developer", "rank": 2, "cli_adapter_id": cli, "default_worktree_mode": "shared", "reports_to_agent_id": aid}})).unwrap();
-        let bid = boss["id"].as_str().unwrap();
-        for to in [aid, bid] {
-            let loops = json!({"id": aid, "fields": {"reports_to_agent_id": to}});
-            assert!(call(&s, "agent.update", loops).is_err(), "{to}");
-        }
         assert_eq!(
             call(&s, "agent.retire", json!({"id": aid})).unwrap()["status"],
             "retired"
@@ -608,8 +602,6 @@ mod tests {
             let back = json!({"id": aid, "fields": {"status": status}});
             assert!(call(&s, "agent.update", back).is_err());
         }
-        let to_retired = json!({"id": bid, "fields": {"reports_to_agent_id": aid}});
-        assert!(call(&s, "agent.update", to_retired).is_err());
 
         let t = call(
             &s,
@@ -709,7 +701,7 @@ mod tests {
                 .unwrap()
                 .query_row("SELECT count(*) FROM activity_log", [], |r| r.get(0))
                 .unwrap();
-        assert_eq!(entries, 13);
+        assert_eq!(entries, 12);
         assert!(
             dispatch(
                 &s,

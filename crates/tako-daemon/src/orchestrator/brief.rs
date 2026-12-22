@@ -361,7 +361,6 @@ fn team_rules(c: &Connection, tw: &str, stage: &Stage, graph: &WorkflowGraph) ->
         "# Working with the team\n\
          - Do this stage only. Don't start other stages or other agents; Tako does the handoffs.\n\
          - Commit what you change on the task branch, in this folder. Don't push or merge.\n\
-         - `tako claim <path>` before you edit a file someone else may touch.\n\
          - `tako status \"...\"` says what you are doing. `tako who` lists the team.\n\
          - `tako send @lead \"...\"`, or `@task` or a handle, reaches an agent; `tako inbox` \
          shows what they sent you.\n\

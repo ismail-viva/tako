@@ -84,7 +84,6 @@ Agents run these inside their Tako session, which gives them their own token.
 | `tako stage done TEXT [--result NAME] [--artifact PATH]` | Finish the running workflow stage |
 | `tako stage fail TEXT` | Fail it; the workflow retries or follows its fail path |
 | `tako send`, `ask`, `inbox`, `ack`, `reply` | Messages between agents and you |
-| `tako claim`, `claims`, `release` | File claims in a shared worktree |
 | `tako status`, `note`, `done` | Progress notes |
 | `tako check pass\|fail` | Record a check result (test, build, lint, review) on the task |
 | `tako approval clarify\|blocker` | Ask you a question, or raise a blocker, while a stage runs |

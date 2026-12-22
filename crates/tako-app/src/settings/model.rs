@@ -19,7 +19,7 @@ pub(crate) struct Section {
 }
 
 /// Settings' sections. What belongs to one project (its sources and delivery) is on Projects.
-pub(crate) const SECTIONS: [Section; 11] = [
+pub(crate) const SECTIONS: [Section; 10] = [
     Section {
         name: "General",
         desc: "How Tako looks and how it starts.",
@@ -41,7 +41,8 @@ pub(crate) const SECTIONS: [Section; 11] = [
     },
     Section {
         name: "Prompt templates",
-        desc: "Text Tako gives to agents or shows you. One template per kind is active.",
+        desc: "What Tako tells an agent when it starts and when it picks up again. One template per \
+               kind is active.",
     },
     Section {
         name: "Agent CLIs",
@@ -49,13 +50,8 @@ pub(crate) const SECTIONS: [Section; 11] = [
                patterns it watches for and where transcripts live.",
     },
     Section {
-        name: "Sessions and terminal",
-        desc: "How agent sessions resume, how terminals look and when Tako calls a session \
-               failed.",
-    },
-    Section {
-        name: "Watch and transcripts",
-        desc: "The read-only view of saved transcripts, and how long they are kept.",
+        name: "Sessions",
+        desc: "How agent sessions resume and when Tako calls a session failed.",
     },
     Section {
         name: "Keybindings",
@@ -84,20 +80,18 @@ pub(crate) const WORKFLOWS: usize = 3;
 pub(crate) const TEMPLATES: usize = 4;
 /// Agent CLIs.
 pub(crate) const CLIS: usize = 5;
-/// Sessions and terminal.
+/// Sessions.
 pub(crate) const SESSIONS: usize = 6;
-/// Watch and transcripts.
-pub(crate) const WATCH: usize = 7;
 /// Keybindings.
-pub(crate) const KEYS: usize = 8;
+pub(crate) const KEYS: usize = 7;
 /// Themes.
-pub(crate) const THEMES: usize = 9;
+pub(crate) const THEMES: usize = 8;
 /// Data and daemon.
-pub(crate) const DATA: usize = 10;
+pub(crate) const DATA: usize = 9;
 /// A project's task sources: a tab on Projects, drawn and edited like a section here.
-pub(crate) const SOURCES: usize = 11;
+pub(crate) const SOURCES: usize = 10;
 /// A project's delivery pipeline: a tab on Projects too.
-pub(crate) const DELIVERY: usize = 12;
+pub(crate) const DELIVERY: usize = 11;
 
 /// What kind of control a key gets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -300,62 +294,8 @@ pub(crate) const RESUME: [Key; 3] = [
     ),
 ];
 
-/// Sessions: Terminal.
-pub(crate) const TERMINAL: [Key; 6] = [
-    key(
-        "terminal.font",
-        "Font",
-        "Used by every session pane",
-        Kind::Font,
-        r#""JetBrainsMono Nerd Font""#,
-    ),
-    key(
-        "terminal.font_size",
-        "Font size",
-        "Points",
-        Kind::Int {
-            min: 10,
-            max: 18,
-            by: 1,
-        },
-        "12",
-    ),
-    key(
-        "terminal.scrollback",
-        "Scrollback",
-        "Lines kept per session",
-        Kind::Int {
-            min: 1000,
-            max: 100_000,
-            by: 1000,
-        },
-        "10000",
-    ),
-    key(
-        "terminal.cursor",
-        "Cursor",
-        "Its shape",
-        Kind::Choice(&["block", "bar", "underline"]),
-        r#""block""#,
-    ),
-    key(
-        "terminal.copy_on_select",
-        "Copy on select",
-        "Selected text goes to the clipboard",
-        Kind::Bool,
-        "true",
-    ),
-    key(
-        "terminal.bell",
-        "Bell",
-        "What a bell in a session does",
-        Kind::Choice(&["off", "visual", "sound"]),
-        r#""visual""#,
-    ),
-];
-
-/// Sessions: Health and messages.
-pub(crate) const HEALTH: [Key; 3] = [
+/// Sessions: Health.
+pub(crate) const HEALTH: [Key; 2] = [
     key(
         "session.heartbeat_seconds",
         "Heartbeat every",
@@ -377,82 +317,6 @@ pub(crate) const HEALTH: [Key; 3] = [
             by: 10,
         },
         "30",
-    ),
-    key(
-        "delivery.max_attempts",
-        "Delivery attempts",
-        "Then a message is marked failed",
-        Kind::Int {
-            min: 1,
-            max: 10,
-            by: 1,
-        },
-        "3",
-    ),
-];
-
-/// Watch: Watch mode.
-pub(crate) const WATCH_MODE: [Key; 5] = [
-    key(
-        "watch.default_view",
-        "Default view",
-        "Minimal shows prompts, replies and summaries",
-        Kind::Choice(&["minimal", "everything"]),
-        r#""minimal""#,
-    ),
-    key(
-        "watch.tabs_position",
-        "Session tabs",
-        "Where the tabs sit",
-        Kind::Choice(&["top", "bottom"]),
-        r#""top""#,
-    ),
-    key(
-        "watch.follow_live",
-        "Follow live sessions",
-        "F pauses",
-        Kind::Bool,
-        "true",
-    ),
-    key(
-        "watch.fold_lines",
-        "Fold tool output longer than",
-        "Lines",
-        Kind::Int {
-            min: 4,
-            max: 80,
-            by: 2,
-        },
-        "12",
-    ),
-    key(
-        "watch.dim_thinking",
-        "Dim thinking",
-        "Thinking shows fainter than replies",
-        Kind::Bool,
-        "true",
-    ),
-];
-
-/// Watch: Transcripts.
-pub(crate) const TRANSCRIPTS: [Key; 2] = [
-    key(
-        "transcript.retention_days",
-        "Keep bodies of archived tasks",
-        "Days. 0 keeps them. Summaries always stay",
-        Kind::Int {
-            min: 0,
-            max: 365,
-            by: 30,
-        },
-        "0",
-    ),
-    key(
-        "transcript.search",
-        "Full-text search",
-        "Indexes summaries and bodies",
-        Kind::Bool,
-        "true",
     ),
 ];
 
@@ -518,15 +382,7 @@ pub(crate) fn groups(at: usize) -> Vec<(&'static str, &'static str, &'static [Ke
             ("Pipeline", "enter edits", &PIPELINE),
             ("Merge and deploy", "", &MERGE),
         ],
-        SESSIONS => vec![
-            ("Resume", "", &RESUME),
-            ("Terminal", "", &TERMINAL),
-            ("Health and messages", "", &HEALTH),
-        ],
-        WATCH => vec![
-            ("Watch mode", "", &WATCH_MODE),
-            ("Transcripts", "", &TRANSCRIPTS),
-        ],
+        SESSIONS => vec![("Resume", "", &RESUME), ("Health", "", &HEALTH)],
         _ => Vec::new(),
     }
 }
@@ -656,15 +512,8 @@ fn flag(v: &Value, k: &str) -> Option<bool> {
     }
 }
 
-/// The template kinds, in the design's order; others follow by name.
-pub(crate) const KINDS: [&str; 6] = [
-    "launch",
-    "intake",
-    "recap",
-    "review_summary",
-    "clarification",
-    "definition_of_done",
-];
+/// The template kinds, in order; others follow by name.
+pub(crate) const KINDS: [&str; 2] = ["launch", "recap"];
 
 /// A kind as a heading says it.
 pub(crate) fn kind_label(kind: &str) -> String {

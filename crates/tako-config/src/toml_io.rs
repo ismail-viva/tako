@@ -5,9 +5,9 @@
 //! the database and returns an [`ImportPlan`] (its [`ImportPlan::diff`] is the dry run); nothing
 //! is written until [`apply`], which writes the plan in one transaction. Import adds and updates
 //! by natural key and never deletes. Only global templates are exported; project ones belong to
-//! their project. Older files may still hold `[[work_mode]]` entries, `message_header`
-//! templates and settings Tako no longer has ([`RETIRED_SETTINGS`]); import reads and ignores
-//! them, and templates that name the old work mode variables get their text instead.
+//! their project. Older files may still hold `[[work_mode]]` entries, and settings, template
+//! kinds, keybinding commands and agent fields Tako no longer has ([`RETIRED_SETTINGS`] and the
+//! lists after it); import reads and ignores them, and templates that name the old work mode variables get their text instead.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -15,12 +15,12 @@ use std::fmt::Write as _;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
+use tako_core::UnixMs;
 use tako_core::ids::{AgentId, CliAdapterId, KeybindingId, PromptTemplateId, SettingId, ThemeId};
 use tako_core::status::{
     AgentRole, AgentStatus, KeyContext, PromptTemplateKind, ResumeStrategy, SettingScope,
     StringEnum, ThemeBase, TranscriptFormat, WorktreeMode,
 };
-use tako_core::{CodeName, UnixMs};
 use tako_db::DbError;
 use tako_db::repo::agent::Agent;
 use tako_db::repo::cli_adapter::CliAdapter;
@@ -45,10 +45,69 @@ const RETIRED_SETTINGS: &[&str] = &[
     "workspace.branch_pattern",
     "workspace.agents_available",
     "workspace.agents_preferred",
+    "delivery.max_attempts",
+    "sessions.default_mode",
+    "sessions.launch_picker",
+    "task.default_priority",
+    "template.clarification",
+    "template.definition_of_done",
+    "template.intake",
+    "template.review_summary",
+    "terminal.bell",
+    "terminal.copy_on_select",
+    "terminal.cursor",
+    "terminal.font",
+    "terminal.font_size",
+    "terminal.scrollback",
+    "transcript.retention_days",
+    "transcript.search",
+    "ui.agent_click",
+    "ui.avatar_photos",
+    "ui.avatar_ring",
+    "ui.avatar_role_icon",
+    "ui.density",
+    "ui.inspector",
+    "ui.sidebar",
+    "ui.sound",
+    "usage.currency",
+    "usage.monthly_budget",
+    "usage.price_table",
+    "usage.track_cache",
+    "watch.default_view",
+    "watch.dim_thinking",
+    "watch.fold_lines",
+    "watch.follow_live",
+    "watch.tabs_position",
 ];
 
 /// Template kinds older files may hold that Tako no longer has.
-const RETIRED_TEMPLATE_KINDS: &[&str] = &["message_header"];
+const RETIRED_TEMPLATE_KINDS: &[&str] = &[
+    "message_header",
+    "intake",
+    "review_summary",
+    "clarification",
+    "definition_of_done",
+];
+
+/// Keybinding commands older files may hold that never did anything.
+const RETIRED_COMMANDS: &[&str] = &[
+    "approval.undo",
+    "focus.next",
+    "layout.equalize",
+    "task.move_stage",
+    "theme.twin",
+    "usage.open_task",
+];
+
+/// Agent permissions older files may hold that takod never checked.
+const RETIRED_PERMISSIONS: &[&str] = &[
+    "may_merge",
+    "may_approve",
+    "may_assign",
+    "may_spawn_agents",
+    "may_create_task",
+    "allowed_tools",
+];
 
 /// A config file. Sections are optional; a missing section changes nothing.
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
@@ -74,7 +133,7 @@ pub struct ConfigFile {
     /// Keybindings.
     #[serde(default, rename = "keybinding", skip_serializing_if = "Vec::is_empty")]
     pub keybindings: Vec<KeybindingEntry>,
-    /// Agents; `cli_adapter` and `reports_to` name an adapter code and an agent code name.
+    /// Agents; `cli_adapter` names an adapter code.
     #[serde(default, rename = "agent", skip_serializing_if = "Vec::is_empty")]
     pub agents: Vec<AgentEntry>,
 }
@@ -154,7 +213,8 @@ pub struct AgentEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
     pub rank: i64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// From a file written before Tako dropped it; read and ignored.
+    #[serde(default, skip_serializing)]
     pub reports_to: Option<String>,
     pub cli_adapter: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -165,7 +225,9 @@ pub struct AgentEntry {
     pub max_concurrent_sessions: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instructions: Option<String>,
-    pub capabilities: toml::Value,
+    /// From a file written before Tako dropped them; read and ignored.
+    #[serde(default, skip_serializing)]
+    pub capabilities: Option<toml::Value>,
     pub permissions: toml::Value,
 }
 
@@ -328,10 +390,6 @@ pub fn export_file(conn: &Connection) -> Result<ConfigFile, ConfigError> {
         .iter()
         .map(|r| (r.id, r.data.code.as_str()))
         .collect();
-    let agent_code: HashMap<AgentId, String> = agents
-        .iter()
-        .map(|r| (r.id, r.data.code_name.to_string()))
-        .collect();
     for r in &agents {
         let a = r.data.clone();
         let at = format!("agent {}", a.code_name);
@@ -340,10 +398,8 @@ pub fn export_file(conn: &Connection) -> Result<ConfigFile, ConfigError> {
                 .get(&a.cli_adapter_id)
                 .map(|c| (*c).to_owned())
                 .unwrap_or_default(),
-            reports_to: a
-                .reports_to_agent_id
-                .and_then(|id| agent_code.get(&id).cloned()),
-            capabilities: to_toml(&a.capabilities_json, &at)?,
+            reports_to: None,
+            capabilities: None,
             permissions: to_toml(&a.permissions_json, &at)?,
             code_name: a.code_name.to_string(),
             name: a.name,
@@ -519,6 +575,9 @@ pub fn plan_file(
     let keys = repo::list::<Keybinding>(conn)?;
     seen.clear();
     for e in &file.keybindings {
+        if RETIRED_COMMANDS.contains(&e.command.as_str()) {
+            continue;
+        }
         let at = format!("keybinding {} {}", e.context, e.keys);
         once(&mut seen, &at)?;
         let context = parse_enum::<KeyContext>(&at, "context", &e.context)?;
@@ -548,31 +607,10 @@ pub fn plan_file(
     }
 
     let agents = repo::list::<Agent>(conn)?;
-    let mut agent_ids: HashMap<String, AgentId> = agents
-        .iter()
-        .map(|r| (r.data.code_name.to_string(), r.id))
-        .collect();
     seen.clear();
-    let mut all: HashMap<AgentId, Agent> = agents.iter().map(|r| (r.id, r.data.clone())).collect();
-    let mut bosses = Vec::new();
     for e in &file.agents {
         let at = format!("agent {}", e.code_name);
         once(&mut seen, &at)?;
-        let code: CodeName = e
-            .code_name
-            .parse()
-            .map_err(|err| invalid(&format!("{at}: code_name"), format!("{err}")))?;
-        let id = agents
-            .iter()
-            .find(|r| r.data.code_name == code)
-            .map_or_else(
-                || AgentId::from_parts(now, fresh("agent", &e.code_name)),
-                |r| r.id,
-            );
-        agent_ids.insert(e.code_name.clone(), id);
-    }
-    for e in &file.agents {
-        let at = format!("agent {}", e.code_name);
         let existing = agents
             .iter()
             .find(|r| r.data.code_name.as_str() == e.code_name);
@@ -585,21 +623,6 @@ pub fn plan_file(
                 ),
             )
         })?;
-        let reports_to_agent_id = match &e.reports_to {
-            None => None,
-            Some(boss) if *boss == e.code_name => {
-                return Err(invalid(
-                    &format!("{at}: reports_to"),
-                    "can't be the agent itself".into(),
-                ));
-            }
-            Some(boss) => Some(*agent_ids.get(boss).ok_or_else(|| {
-                invalid(
-                    &format!("{at}: reports_to"),
-                    format!("names {boss:?}, which is not in this file or the database"),
-                )
-            })?),
-        };
         let old = existing.map(|r| &r.data);
         let row = Agent {
             name: e.name.clone(),
@@ -613,15 +636,10 @@ pub fn plan_file(
             color: e.color.clone(),
             status: parse_enum::<AgentStatus>(&at, "status", &e.status)?,
             rank: e.rank,
-            reports_to_agent_id,
-            capabilities_json: keep_json(
-                old.map(|o| o.capabilities_json.as_str()),
-                &to_json(&e.capabilities),
-            ),
             instructions: e.instructions.clone(),
             permissions_json: keep_json(
                 old.map(|o| o.permissions_json.as_str()),
-                &to_json(&e.permissions),
+                &live_permissions(&e.permissions),
             ),
             cli_adapter_id,
             model: e.model.clone(),
@@ -634,20 +652,10 @@ pub fn plan_file(
             max_concurrent_sessions: e.max_concurrent_sessions,
         };
         crate::agent::check(&at, &row, old)?;
-        let id = agent_ids[&e.code_name];
-        let new_boss = old.is_none_or(|o| o.reports_to_agent_id != row.reports_to_agent_id);
-        bosses.push((at, id, row.reports_to_agent_id, new_boss));
-        all.insert(id, row.clone());
-        let (id, action) = classify(existing, &row, || id);
+        let (id, action) = classify(existing, &row, || {
+            AgentId::from_parts(now, fresh("agent", &e.code_name))
+        });
         plan.push("agent", e.code_name.clone(), action, Op::Agent(id, row));
-    }
-    // Loops are checked on the agents as they'll be once the whole file is applied.
-    for (at, id, boss, new_boss) in bosses {
-        crate::agent::check_reports(&at, id, boss, new_boss, |up| {
-            all.get(&up)
-                .cloned()
-                .ok_or_else(|| invalid(&at, format!("reports to unknown agent {up}")))
-        })?;
     }
     Ok(plan)
 }
@@ -662,10 +670,9 @@ pub fn plan_file(
 pub fn apply(conn: &Connection, plan: &ImportPlan) -> Result<usize, ConfigError> {
     Ok(repo::write(conn, |c| {
         let mut written = 0;
-        // New agents go in after the adapters they use and without a manager, so `reports_to`
-        // can name any agent; then every agent change is written in full.
+        // The plan lists agents last, so they go in after the adapters they use.
         for change in &plan.changes {
-            if change.action == Action::Unchanged || matches!(change.op, Op::Agent(..)) {
+            if change.action == Action::Unchanged {
                 continue;
             }
             let add = change.action == Action::Add;
@@ -675,23 +682,9 @@ pub fn apply(conn: &Connection, plan: &ImportPlan) -> Result<usize, ConfigError>
                 Op::Template(id, row) => put(c, add, *id, row)?,
                 Op::Theme(id, row) => put(c, add, *id, row)?,
                 Op::Keybinding(id, row) => put(c, add, *id, row)?,
-                Op::Agent(..) => continue,
+                Op::Agent(id, row) => put(c, add, *id, row)?,
             }
             written += 1;
-        }
-        for change in &plan.changes {
-            if let (Action::Add, Op::Agent(id, row)) = (change.action, &change.op) {
-                let mut first = row.clone();
-                first.reports_to_agent_id = None;
-                repo::insert(c, *id, &first)?;
-            }
-        }
-        for change in &plan.changes {
-            if let (Action::Add | Action::Update, Op::Agent(id, row)) = (change.action, &change.op)
-            {
-                put(c, false, *id, row)?;
-                written += 1;
-            }
         }
         Ok(written)
     })?)
@@ -766,6 +759,15 @@ fn to_toml(json: &str, at: &str) -> Result<toml::Value, ConfigError> {
         .map_err(|e| invalid(at, format!("holds a value that is not JSON: {e}")))?;
     toml::Value::try_from(value)
         .map_err(|e| invalid(at, format!("holds a value TOML can't write: {e}")))
+}
+
+/// The permissions without the flags Tako dropped.
+fn live_permissions(value: &toml::Value) -> Json {
+    let mut json = to_json(value);
+    if let Json::Object(flags) = &mut json {
+        flags.retain(|k, _| !RETIRED_PERMISSIONS.contains(&k.as_str()));
+    }
+    json
 }
 
 fn to_json(value: &toml::Value) -> Json {

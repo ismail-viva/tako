@@ -149,8 +149,6 @@ id_types! {
     MessageId => "message";
     /// Id of a `delivery` row.
     DeliveryId => "delivery";
-    /// Id of a `file_claim` row.
-    FileClaimId => "file_claim";
     /// Id of a `check_run` row.
     CheckRunId => "check_run";
     /// Id of an `approval` row.
@@ -205,8 +203,9 @@ mod tests {
 
     #[test]
     fn one_id_type_per_table() {
-        // The data model doc's heading says "Tables (29)"; steps 9.3, 9.4 and 9.5 add 4, 4 and 6.
-        assert_eq!(TABLES.len(), 42);
+        // The data model doc's heading says "Tables (29)"; work_mode and file_claim are gone, and steps 9.3, 9.4 and
+        // 9.5 add 4, 4 and 6.
+        assert_eq!(TABLES.len(), 41);
         let unique: HashSet<_> = TABLES.iter().collect();
         assert_eq!(unique.len(), TABLES.len());
     }

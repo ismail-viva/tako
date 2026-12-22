@@ -103,8 +103,6 @@ pub(super) fn seed(conn: &Connection) -> Result<usize, DbError> {
                 color: Some(a.color),
                 status: AgentStatus::Active,
                 rank: RANK + 1 + i64::try_from(i).unwrap_or_default(),
-                reports_to_agent_id: None,
-                capabilities_json: "[]".to_owned(),
                 instructions: Some(a.instructions.trim().to_owned()),
                 permissions_json: "{}".to_owned(),
                 cli_adapter_id: cli.parse().map_err(|_| bad("bad cli id".to_owned()))?,

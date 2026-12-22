@@ -25,10 +25,6 @@ table_row! {
         status: AgentStatus,
         /// Rank for ordering and seniority.
         rank: i64,
-        /// The agent this one reports to (set null when that agent is deleted).
-        reports_to_agent_id: Option<AgentId>,
-        /// JSON array of capabilities.
-        capabilities_json: String,
         /// Standing instructions.
         instructions: Option<String>,
         /// JSON object of permissions.

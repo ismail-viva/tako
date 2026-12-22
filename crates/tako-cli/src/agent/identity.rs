@@ -108,12 +108,12 @@ mod tests {
             worktree_mode: "shared".into(),
             role: Some("developer".into()),
             lead: true,
-            permissions: vec!["may_assign".into()],
+            permissions: vec!["may_message_user".into()],
         };
         assert_eq!(
             whoami_text(&me),
             "nova@SHOP-1.be (Nova, developer)\ntask: SHOP-1 Fix login [in_progress]\n\
-             workspace: be · worktree: shared · role: developer · lead\npermissions: may_assign\n"
+             workspace: be · worktree: shared · role: developer · lead\npermissions: may_message_user\n"
         );
         let mate = Teammate {
             code_name: "kai".into(),

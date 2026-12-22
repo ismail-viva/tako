@@ -38,7 +38,7 @@ pub struct SpawnSpec {
     pub cols: u16,
     /// Visible lines.
     pub rows: u16,
-    /// Lines of scrollback (the `terminal.scrollback` setting).
+    /// Lines of scrollback.
     pub scrollback: usize,
 }
 

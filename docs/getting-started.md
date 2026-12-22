@@ -83,7 +83,7 @@ for each one; yours go first:
 | Lyra | Reviewer | Claude Code | Reviews on both repos |
 
 An agent's tabs set its model and extra arguments (Model and CLI), the rules it gets at launch
-(Rules) and what it may do without asking (Permissions).
+(Rules) and whether it may message you on its own (Permissions).
 
 ![Agents](screenshots/agents.png)
 

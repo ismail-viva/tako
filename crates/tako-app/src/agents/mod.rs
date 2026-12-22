@@ -6,7 +6,7 @@
 //! (the rules on the Rules tab), r steps the role, c the colour, i the CLI, [ and ] change
 //! live sessions at once, - and + the rank, d disables or enables, b puts a built-in agent back as
 //! Tako ships it (asks first), and
-//! on Permissions f/F move between the switches and space flips one.
+//! on Permissions space flips the switch.
 
 pub(crate) mod model;
 pub(crate) mod parts;
@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 use tako_proto::setup::IdParams;
 
 use self::model::{Detail, Field, Form, FormKind, Row, WorkRow};
-use self::parts::{ctitle, section_card, seg_disabled, tab_seg};
+use self::parts::{ctitle, section_card, tab_seg};
 use crate::app::TakoApp;
 use crate::components::avatar::{self, Avatar};
 use crate::components::badge::{Kbd, status_label};
@@ -52,8 +52,6 @@ pub(crate) struct AgentsState {
     pub(crate) select_code: Option<String>,
     /// The tab on show (index into [`model::TABS`]).
     pub(crate) tab: usize,
-    /// The focused switch on Permissions: the flags, then the tools.
-    pub(crate) perm: usize,
     /// The open form.
     pub(crate) form: Option<Form>,
     /// The window's app, for click handlers.
@@ -61,9 +59,6 @@ pub(crate) struct AgentsState {
 }
 
 pub(crate) type OnClick = Box<dyn Fn(&ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static>;
-
-/// How many switches Permissions has.
-const SWITCHES: usize = model::PERMS.len() + model::TOOLS.len();
 
 impl TakoApp {
     /// Whether Agents is what shows.
@@ -363,16 +358,9 @@ impl TakoApp {
                     self.agents_put_back(d, cx);
                 }
             }
-            "f" | "F" if self.agents_ui.tab == 3 => {
-                self.agents_ui.perm = if key == "f" {
-                    (self.agents_ui.perm + 1) % SWITCHES
-                } else {
-                    (self.agents_ui.perm + SWITCHES - 1) % SWITCHES
-                };
-            }
             "space" | " " if self.agents_ui.tab == 3 => {
                 if let Some(d) = &detail {
-                    let perms = switch(d, self.agents_ui.perm);
+                    let perms = model::toggle_flag(&d.permissions, model::MESSAGE_USER);
                     self.projects_send(model::update(&d.id, "permissions_json", json!(perms)), cx);
                 }
             }
@@ -1185,22 +1173,6 @@ impl TakoApp {
             ))
             .child(srow(
                 t,
-                "Reasoning effort",
-                "Higher thinks longer and costs more · not saved yet",
-                "",
-                seg_disabled(t, &model::EFFORTS, 1),
-                false,
-            ))
-            .child(srow(
-                t,
-                "Permission mode",
-                "What the CLI may do before Tako asks you · not saved yet",
-                "",
-                seg_disabled(t, &model::PERM_MODES, 0),
-                false,
-            ))
-            .child(srow(
-                t,
                 "Live sessions at once",
                 "Across all projects",
                 "[ ]",
@@ -1273,32 +1245,13 @@ impl TakoApp {
                         .map(|l| div().min_h(px(20.0)).child(l.to_owned())),
                 )
             });
-        let caps = if let Some(input) = self.agents_input(t, Field::Capabilities) {
-            input
-        } else if d.capabilities.is_empty() {
-            div()
-                .text_color(hsla(c.fg3))
-                .child("None yet · press e to add some")
-                .into_any_element()
-        } else {
-            let mut row = div().flex().flex_row().flex_wrap().gap(px(6.0));
-            for cap in &d.capabilities {
-                row = row.child(mono_pill(t, cap));
-            }
-            row.into_any_element()
-        };
-        let reports = d
-            .reports_to
-            .clone()
-            .unwrap_or_else(|| "nobody (top of the roster)".into());
         let rank = div()
             .flex()
             .flex_row()
             .items_center()
             .gap(px(8.0))
             .child(div().flex_1().min_w_0().text_color(hsla(c.fg2)).child(format!(
-                "At launch Tako sends these rules with the task. Reports to {reports}. Rank {} \
-                 (lower is more senior).",
+                "At launch Tako sends these rules with the task. Rank {} (lower is picked first).",
                 d.rank
             )))
             .child(stepper(t, "−", "rank-less", self.agents_set_click("rank", json!((d.rank - 1).max(0)))))
@@ -1319,66 +1272,29 @@ impl TakoApp {
                 Some(input) => input,
                 None => rules_view.into_any_element(),
             })
-            .child(ctitle(
-                t,
-                path::LIST,
-                "Capabilities",
-                "the planner matches work against these",
-                "e",
-            ))
-            .child(caps)
             .child(section_card(t).child(rank))
             .into_any_element()
     }
 
     fn agents_perms_tab(&self, t: &Arc<Theme>, d: &Detail) -> AnyElement {
         let c = &t.c;
-        let mut card = setcard(t);
-        for (i, (k, label, help)) in model::PERMS.iter().enumerate() {
-            let on = d.flag(k);
-            let cursor = self.agents_ui.perm == i;
-            let id = d.id.clone();
-            let perms = model::toggle_flag(&d.permissions, k);
-            let this = self.agents_ui.weak.clone();
-            let control = div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(10.0))
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .font(t.fonts.mono.clone())
-                        .text_color(hsla(c.fg3))
-                        .child(*k),
-                )
-                .child(Toggle::new(t, ("perm", i), on).on_toggle(move |_, _, cx| {
-                    if let Some(this) = &this {
-                        let _gone = this.update(cx, |app, cx| {
-                            app.projects_send(
-                                model::update(&id, "permissions_json", json!(perms)),
-                                cx,
-                            );
-                        });
-                    }
-                }));
-            card = card.child(
-                div()
-                    .mx(px(-8.0))
-                    .px(px(8.0))
-                    .rounded(px(6.0))
-                    .when(cursor, |e| e.bg(hsla(c.sel)))
-                    .child(srow(t, label, help, "", control.into_any_element(), false)),
-            );
-        }
-        let base = model::PERMS.len();
-        let tools = chips_tools(self, t, d, self.agents_ui.perm.checked_sub(base));
-        card = card.child(srow(
+        let on = d.flag(model::MESSAGE_USER);
+        let id = d.id.clone();
+        let perms = model::toggle_flag(&d.permissions, model::MESSAGE_USER);
+        let this = self.agents_ui.weak.clone();
+        let control = Toggle::new(t, "perm-message-user", on).on_toggle(move |_, _, cx| {
+            if let Some(this) = &this {
+                let _gone = this.update(cx, |app, cx| {
+                    app.projects_send(model::update(&id, "permissions_json", json!(perms)), cx);
+                });
+            }
+        });
+        let card = setcard(t).child(srow(
             t,
-            "Allowed tools",
-            "Struck-out tools are blocked for this agent",
-            "",
-            tools,
+            "May message you",
+            "Send you messages of its own; questions and blockers always reach you",
+            "space",
+            control.into_any_element(),
             true,
         ));
         div()
@@ -1390,7 +1306,7 @@ impl TakoApp {
                 div()
                     .text_size(px(t.sizes.small))
                     .text_color(hsla(c.fg3))
-                    .child("f and F move between the switches; space flips the one marked."),
+                    .child("Tools and other limits are the agent CLI's own; set them there."),
             )
             .into_any_element()
     }
@@ -1521,7 +1437,7 @@ fn field_tab(f: Field) -> usize {
     match f {
         Field::Name | Field::CodeName | Field::Title | Field::Role => 0,
         Field::Cli | Field::Model | Field::Args => 1,
-        Field::Capabilities | Field::Rules => 2,
+        Field::Rules => 2,
     }
 }
 
@@ -1532,52 +1448,6 @@ fn after_saved(t: &Arc<Theme>) -> AnyElement {
         .text_color(hsla(t.c.fg3))
         .child("Available after the agent is saved.")
         .into_any_element()
-}
-
-/// The permissions after flipping switch `at` (flags, then tools).
-fn switch(d: &Detail, at: usize) -> serde_json::Map<String, Value> {
-    match model::PERMS.get(at) {
-        Some((k, _, _)) => model::toggle_flag(&d.permissions, k),
-        None => {
-            let tool = model::TOOLS[(at - model::PERMS.len()).min(model::TOOLS.len() - 1)];
-            model::toggle_tool(&d.permissions, tool)
-        }
-    }
-}
-
-/// The tool chips; `cursor` is the marked one.
-fn chips_tools(app: &TakoApp, t: &Arc<Theme>, d: &Detail, cursor: Option<usize>) -> AnyElement {
-    let c = &t.c;
-    let mut row = div().flex().flex_row().gap(px(6.0));
-    for (i, tool) in model::TOOLS.iter().enumerate() {
-        let on = d.tool(tool);
-        let perms = model::toggle_tool(&d.permissions, tool);
-        let marked = cursor == Some(i);
-        row = row.child(
-            div()
-                .id(("tool", i))
-                .px(px(9.0))
-                .py(px(3.0))
-                .rounded(px(t.radii.chip))
-                .border_1()
-                .border_color(hsla(if marked {
-                    c.accent_ring
-                } else if on {
-                    c.line2
-                } else {
-                    c.line
-                }))
-                .bg(hsla(if on { c.raised2 } else { c.content }))
-                .font(t.fonts.mono.clone())
-                .text_size(px(12.0))
-                .text_color(hsla(if on { c.fg } else { c.fg3 }))
-                .when(!on, |e| e.line_through())
-                .cursor_pointer()
-                .on_click(app.agents_set_click("permissions_json", json!(perms)))
-                .child(*tool),
-        );
-    }
-    row.into_any_element()
 }
 
 /// A small rounded label.

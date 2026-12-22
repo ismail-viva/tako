@@ -318,7 +318,6 @@ text_columns!(
     ids::TerminalSnapshotId,
     ids::MessageId,
     ids::DeliveryId,
-    ids::FileClaimId,
     ids::ActivityLogId,
     ids::DaemonInstanceId,
     ids::EventConsumerId,

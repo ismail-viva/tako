@@ -1,7 +1,6 @@
 //! Tako git support: a repo's top, default branch and remote when a workspace is added; task
-//! branches ([`branch`]), the task's worktree per workspace ([`worktree`]), delivery merges
-//! ([`merge`]) and commit detection ([`watch`]). Git runs as the `git` CLI
-//! with argv, never through a shell.
+//! branches ([`branch`]), the task's worktree per workspace ([`worktree`]) and delivery
+//! merges ([`merge`]). Git runs as the `git` CLI with argv, never through a shell.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -9,7 +8,6 @@ use std::process::Command;
 
 pub mod branch;
 pub mod merge;
-pub mod watch;
 pub mod worktree;
 
 /// What went wrong reading a repo.

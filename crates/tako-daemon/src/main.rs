@@ -16,7 +16,6 @@ mod approvals;
 mod auth;
 mod bus;
 mod checks;
-mod claims;
 mod command;
 mod commands;
 mod lifecycle;
@@ -203,11 +202,6 @@ fn run(exit_on_stdin_close: bool) -> Result<()> {
             shared.events.clone(),
             worktrees,
         ));
-        let notes = tokio::spawn(claims::watch(
-            shared.db.clone(),
-            shared.events.clone(),
-            claims::WATCH_EVERY,
-        ));
         let mut tick = tokio::time::interval(Duration::from_secs(every.max(1)));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         tick.tick().await;
@@ -241,7 +235,6 @@ fn run(exit_on_stdin_close: bool) -> Result<()> {
         }
         server.abort();
         reactors.abort();
-        notes.abort();
         intake.abort();
         queue.abort();
         if let Some(resuming) = resuming {

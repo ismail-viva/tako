@@ -2,21 +2,13 @@
 //! config import.
 
 use serde_json::Value;
-use tako_core::ids::AgentId;
 use tako_core::status::{AgentStatus, WorktreeMode};
 use tako_db::repo::agent::Agent;
 
 use crate::ConfigError;
 
-/// The data model's permission flags; `allowed_tools` is a list of strings.
-pub const FLAGS: &[&str] = &[
-    "may_merge",
-    "may_approve",
-    "may_assign",
-    "may_spawn_agents",
-    "may_message_user",
-    "may_create_task",
-];
+/// The permission flags takod checks.
+pub const FLAGS: &[&str] = &["may_message_user"];
 
 /// Checks the row's own fields, and that a retired agent stays retired (`old` is the row before).
 ///
@@ -34,82 +26,26 @@ pub fn check(at: &str, row: &Agent, old: Option<&Agent>) -> Result<(), ConfigErr
             "own is gone: agents work in the task's worktree; use shared or shared_aware".into(),
         ));
     }
-    let caps: Value = serde_json::from_str(&row.capabilities_json)
-        .map_err(|e| invalid(at, "capabilities", e.to_string()))?;
-    if !caps
-        .as_array()
-        .is_some_and(|a| a.iter().all(Value::is_string))
-    {
-        return Err(invalid(
-            at,
-            "capabilities",
-            "must be a list of strings".into(),
-        ));
-    }
     let perms: Value = serde_json::from_str(&row.permissions_json)
         .map_err(|e| invalid(at, "permissions", e.to_string()))?;
     let Some(perms) = perms.as_object() else {
         return Err(invalid(at, "permissions", "must be a table".into()));
     };
     for (k, v) in perms {
-        let ok = match k.as_str() {
-            "allowed_tools" => v.as_array().is_some_and(|a| a.iter().all(Value::is_string)),
-            k if FLAGS.contains(&k) => v.is_boolean(),
-            _ => {
-                return Err(invalid(
-                    at,
-                    "permissions",
-                    format!(
-                        "has unknown {k:?}; known: {}, allowed_tools",
-                        FLAGS.join(", ")
-                    ),
-                ));
-            }
-        };
-        if !ok {
+        if !FLAGS.contains(&k.as_str()) {
+            return Err(invalid(
+                at,
+                "permissions",
+                format!("has unknown {k:?}; known: {}", FLAGS.join(", ")),
+            ));
+        }
+        if !v.is_boolean() {
             return Err(invalid(
                 at,
                 "permissions",
                 format!("{k:?} has the wrong type"),
             ));
         }
-    }
-    Ok(())
-}
-
-/// Walks `reports_to` up from agent `me`, refusing a loop, and a retired manager when
-/// `new_boss` (the field is being set). `get` looks an agent up.
-///
-/// # Errors
-///
-/// [`ConfigError::Invalid`], or what `get` returns.
-pub fn check_reports(
-    at: &str,
-    me: AgentId,
-    boss: Option<AgentId>,
-    new_boss: bool,
-    mut get: impl FnMut(AgentId) -> Result<Agent, ConfigError>,
-) -> Result<(), ConfigError> {
-    let mut seen = vec![me];
-    let mut next = boss;
-    while let Some(id) = next {
-        if seen.contains(&id) {
-            return Err(invalid(
-                at,
-                "reports_to",
-                "would make a reporting loop".into(),
-            ));
-        }
-        let up = get(id)?;
-        if seen.len() == 1 && new_boss && up.status == AgentStatus::Retired {
-            return Err(invalid(
-                at,
-                "reports_to",
-                format!("names {}, who is retired", up.code_name),
-            ));
-        }
-        seen.push(id);
-        next = up.reports_to_agent_id;
     }
     Ok(())
 }

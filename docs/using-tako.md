@@ -277,10 +277,10 @@ own default is used. Clicking a chip, a card or a button does the same as its ke
 Agents is the global roster: every project uses these agents. The list on the left shows each
 agent in its role's outfit (placeholder art until the final characters land), its title and
 CLI, how many sessions it has live, and Off when it is disabled. The right side shows the chosen
-agent in five tabs: Profile (name, title, role and colour), Model and CLI (the CLI, model, default
-worktree, live sessions at once, extra arguments and the launch command Tako runs), Rules (the
-Markdown it gets at launch, its capabilities and rank), Permissions (what it may do and which
-tools it may use) and Work (its live sessions and finished ones, newest first). Six agents are built
+agent in five tabs: Profile (name, title, role and colour), Model and CLI (the CLI, model,
+live sessions at once, extra arguments and the launch command Tako runs), Rules (the
+Markdown it gets at launch, and its rank), Permissions (whether it may message you on its own)
+and Work (its live sessions and finished ones, newest first). Six agents are built
 in: Lead, Writer, Analyst, Developer, Tester and Reviewer. Your own go first for the same role, so
 a new reviewer made here is the one Tako sends reviews to.
 
@@ -290,8 +290,8 @@ a new reviewer made here is the one Tako sends reviews to.
 | --- | --- |
 | j, k | Pick an agent |
 | 1 to 5 | Pick a tab |
-| n | Add an agent (name, code name, role, CLI, skills) |
-| e | Edit the name, title, model, extra arguments and skills; on Rules, edit the rules |
+| n | Add an agent (name, code name, role and CLI) |
+| e | Edit the name, title, model and extra arguments; on Rules, edit the rules |
 | r, R | Next or previous role |
 | c | Next colour |
 | i | Next CLI |
@@ -299,7 +299,7 @@ a new reviewer made here is the one Tako sends reviews to.
 | -, + | Lower or raise the rank (lower is more senior) |
 | d | Disable or enable: a disabled agent gets no new work |
 | b | Reset a built-in agent to how Tako ships it (asks first) |
-| f, F then space | On Permissions, move between the switches and flip one |
+| space | On Permissions, let the agent message you or stop it |
 
 In a form, Tab moves between fields, ← and → pick a role or CLI, Enter saves and Esc closes. The
 code name comes from the name when left empty and never changes. Clicking a role tile, a swatch,
@@ -307,9 +307,8 @@ a chip, a switch or a button does the same as its key.
 
 ## Settings
 
-Settings (Ctrl+, or Cmd+, on a Mac) has eleven sections on the left: General, Automation, Task
-types, Workflows, Prompt templates, Agent CLIs, Sessions and terminal, Watch and transcripts,
-Keybindings, Themes, and Data and daemon. A project's sources and delivery are in Projects. Every change goes to `takod` straight
+Settings (Ctrl+, or Cmd+, on a Mac) has ten sections on the left: General, Automation, Task
+types, Workflows, Prompt templates, Agent CLIs, Sessions, Keybindings, Themes, and Data and daemon. A project's sources and delivery are in Projects. Every change goes to `takod` straight
 away and applies at once: takod reads a setting each time it uses it, so there is nothing to save or restart.
 
 ![Settings: Automation](screenshots/settings.png)
@@ -323,7 +322,8 @@ task straight away.
 
 ![Settings: editing a prompt template](screenshots/settings-templates.png)
 
-Prompt templates lists the templates by kind, with the active one of each kind marked. The right
+Prompt templates lists the two kinds Tako sends agents, Launch (a new session) and Recap (one that
+picks up again), with the active one of each marked. The right
 side shows the body, the variables it uses and a preview filled with sample values. In the edit
 form the preview follows as you type, and an unknown variable is named before you save. Making a
 template active sets `template.<kind>`, and the next agent launch uses it.
@@ -337,10 +337,8 @@ its format. Edit, duplicate and add CLIs in a form; built-ins can be reset. Test
 the launch command's program with `--version`, without a shell, and shows what it answered or
 that it isn't on your PATH.
 
-Sessions and terminal holds how interrupted sessions resume, the terminal's font, size,
-scrollback, cursor, copy on select and bell, and when a session counts as failed and how long
-messages wait for delivery. Watch and transcripts holds Watch mode's defaults (view, tab bar,
-following, folded lines, dimmed thinking) and how long transcripts are kept.
+Sessions holds how interrupted sessions resume and when a session counts as failed. Terminals use
+the code font from General and keep 10,000 lines per session.
 
 ![Settings: Keybindings](screenshots/settings-keybindings.png)
 

@@ -7,14 +7,13 @@ fn setup() -> Setup {
         agents: vec![
             json!({"id": "a1", "name": "Nova", "code_name": "nova", "role": "developer",
                    "status": "active", "title": "Backend developer", "rank": 3,
-                   "cli_adapter_id": "c1", "capabilities_json": "[\"rust\",\"api\"]",
-                   "permissions_json": "{\"may_merge\":true}", "model": "large",
+                   "cli_adapter_id": "c1",
+                   "permissions_json": "{\"may_message_user\":true}", "model": "large",
                    "extra_args": "--verbose", "default_worktree_mode": "shared",
-                   "max_concurrent_sessions": 2, "reports_to_agent_id": "a2",
-                   "color": "teal", "icon": "ika"}),
+                   "max_concurrent_sessions": 2, "color": "teal", "icon": "ika"}),
             json!({"id": "a2", "name": "Atlas", "code_name": "atlas", "role": "planner",
                    "status": "inactive", "rank": 1, "cli_adapter_id": "c2",
-                   "capabilities_json": "[]", "permissions_json": "{}",
+                   "permissions_json": "{}",
                    "default_worktree_mode": "shared", "max_concurrent_sessions": 1}),
             json!({"id": "a3", "name": "Old", "code_name": "old", "role": "tester",
                    "status": "retired", "rank": 1, "cli_adapter_id": "c1"}),
@@ -76,14 +75,13 @@ fn the_roster_reads_the_setup_rows() {
     assert_ne!(rows[1].character, "human");
 
     let d = detail(&setup(), "a1").unwrap();
-    assert_eq!(d.capabilities, ["rust", "api"]);
-    assert_eq!(d.reports_to.as_deref(), Some("Atlas"));
     assert_eq!(d.cli, "claude");
     assert_eq!(
         d.launch_line(),
         "claude --session-id {resume_token} --model large --verbose"
     );
-    assert!(d.flag("may_merge") && !d.flag("may_assign"));
+    assert!(d.flag(MESSAGE_USER));
+    assert!(!detail(&setup(), "a2").unwrap().flag(MESSAGE_USER));
     assert!(detail(&setup(), "a3").is_none(), "retired");
 }
 
@@ -102,42 +100,18 @@ fn work_splits_live_sessions_from_history() {
 }
 
 #[test]
-fn the_permission_editor_flips_flags_and_tools() {
-    let none = Map::new();
-    let merged = toggle_flag(&none, "may_merge");
-    assert_eq!(Value::Object(merged.clone()), json!({"may_merge": true}));
+fn the_permission_switch_flips_one_flag() {
+    let on = toggle_flag(&Map::new(), MESSAGE_USER);
+    assert_eq!(Value::Object(on.clone()), json!({"may_message_user": true}));
     assert!(
-        toggle_flag(&merged, "may_merge").is_empty(),
+        toggle_flag(&on, MESSAGE_USER).is_empty(),
         "off drops the key"
     );
-
-    // Every tool is allowed until one is blocked.
-    let d = detail(&setup(), "a1").unwrap();
-    assert!(TOOLS.iter().all(|t| d.tool(t)));
-    let no_bash = toggle_tool(&merged, "Bash");
-    assert_eq!(
-        no_bash["allowed_tools"],
-        json!(["Read", "Edit", "WebFetch", "tako"])
-    );
-    assert_eq!(no_bash["may_merge"], true, "flags stay");
-    assert!(!tool_allowed(&no_bash, "Bash") && tool_allowed(&no_bash, "Read"));
-    // Allowing it again drops the list.
-    assert_eq!(toggle_tool(&no_bash, "Bash"), merged);
-    // A tool the editor doesn't offer is kept.
-    let mut odd = Map::new();
-    odd.insert("allowed_tools".into(), json!(["Read", "Grep"]));
-    assert_eq!(
-        toggle_tool(&odd, "Edit")["allowed_tools"],
-        json!(["Read", "Grep", "Edit"])
-    );
-    assert_eq!(toggle_tool(&odd, "Read")["allowed_tools"], json!(["Grep"]));
-
-    // The flags and tools go out as one permissions_json update.
-    let SetupCall::UpdateAgent(p) = update("a1", "permissions_json", json!(no_bash)) else {
+    let SetupCall::UpdateAgent(p) = update("a1", "permissions_json", json!(on)) else {
         panic!("not an update");
     };
     assert_eq!(p.id, "a1");
-    assert_eq!(p.fields["permissions_json"]["may_merge"], true);
+    assert_eq!(p.fields["permissions_json"]["may_message_user"], true);
 }
 
 #[test]
@@ -156,11 +130,7 @@ fn a_new_agent_needs_a_name_a_code_name_and_a_cli() {
     // Typing a role does nothing; ← → pick one.
     let mut f = form(
         empty.clone(),
-        &[
-            (Field::Name, "Lyra Two"),
-            (Field::Role, "xyz"),
-            (Field::Capabilities, "Review, , security "),
-        ],
+        &[(Field::Name, "Lyra Two"), (Field::Role, "xyz")],
     );
     assert_eq!(f.get(Field::Role), "developer");
     f.focus_on(Field::Role);
@@ -177,8 +147,7 @@ fn a_new_agent_needs_a_name_a_code_name_and_a_cli() {
         Value::Object(p.fields),
         json!({"code_name": "lyra-two", "name": "Lyra Two", "role": "reviewer", "rank": 2,
                "cli_adapter_id": "c2", "default_worktree_mode": "shared",
-               "max_concurrent_sessions": 2, "capabilities_json": ["review", "security"],
-               "permissions_json": {}})
+               "max_concurrent_sessions": 2, "permissions_json": {}})
     );
 
     // A CLI takod doesn't have is refused.
@@ -186,7 +155,7 @@ fn a_new_agent_needs_a_name_a_code_name_and_a_cli() {
     let none = form(none, &[(Field::Name, "Nova")]);
     assert_eq!(none.validate(&[]).unwrap_err().field, Field::Cli);
 
-    // A planner may assign and message you from the start.
+    // A planner may message you from the start.
     let mut p = form(empty, &[(Field::Name, "Atlas")]);
     p.pick(Field::Role, "planner");
     let SetupCall::CreateAgent(p) = p.validate(&clis()).unwrap() else {
@@ -194,7 +163,7 @@ fn a_new_agent_needs_a_name_a_code_name_and_a_cli() {
     };
     assert_eq!(
         p.fields["permissions_json"],
-        json!({"may_assign": true, "may_message_user": true})
+        json!({"may_message_user": true})
     );
 }
 
@@ -202,7 +171,6 @@ fn a_new_agent_needs_a_name_a_code_name_and_a_cli() {
 fn the_edit_and_rules_forms_send_updates() {
     let d = detail(&setup(), "a1").unwrap();
     let mut f = Form::edit(&d);
-    assert_eq!(f.get(Field::Capabilities), "rust, api");
     f.focus_on(Field::Model);
     for _ in 0.."large".len() {
         f.backspace();
@@ -214,7 +182,6 @@ fn the_edit_and_rules_forms_send_updates() {
     };
     assert_eq!(p.fields["name"], "Nova X");
     assert_eq!(p.fields["model"], Value::Null, "an empty model clears it");
-    assert_eq!(p.fields["capabilities_json"], json!(["rust", "api"]));
 
     let mut cleared = Form::edit(&d);
     cleared.focus_on(Field::Name);

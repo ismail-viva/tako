@@ -239,7 +239,7 @@ async fn an_agent_sees_its_handle_task_and_teammates() {
     {
         let conn = command::lock(&s.live.db);
         conn.execute(
-            "UPDATE agent SET permissions_json = '{\"may_assign\": true}' WHERE id = ?1",
+            "UPDATE agent SET permissions_json = '{\"may_message_user\": true}' WHERE id = ?1",
             [s.live.f.agent.to_string()],
         )
         .unwrap();
@@ -254,7 +254,7 @@ async fn an_agent_sees_its_handle_task_and_teammates() {
             "nova@SHOP-1.be (Nova, developer)",
             "task: SHOP-1",
             "workspace: be · worktree: shared · role: developer · lead",
-            "permissions: may_assign",
+            "permissions: may_message_user",
             "* nova@SHOP-1.be  Nova  developer",
             "kai (be)  KAI  reviewer  not started",
             "not permitted",

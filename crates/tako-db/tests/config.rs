@@ -94,8 +94,6 @@ fn agent_data(code_name: &str, cli: CliAdapterId) -> Agent {
         color: None,
         status: AgentStatus::Active,
         rank: 1,
-        reports_to_agent_id: None,
-        capabilities_json: "[]".to_owned(),
         instructions: None,
         permissions_json: "{}".to_owned(),
         cli_adapter_id: cli,
@@ -421,9 +419,8 @@ fn every_table_round_trips() {
     let boss = agent(c, "boss", cli);
     let a = agent_data("nova", cli);
     let mut b = a.clone();
-    b.reports_to_agent_id = Some(boss);
     b.default_worktree_mode = WorktreeMode::SharedAware;
-    b.capabilities_json = r#"["rust"]"#.to_owned();
+    b.permissions_json = r#"{"may_message_user":true}"#.to_owned();
     round_trip(c, new_id!(AgentId), a, b);
 
     let a = project_data("SHOP");
@@ -524,7 +521,6 @@ fn defaults_apply_when_a_column_is_left_out() {
     .unwrap();
     let a = &repo::list::<Agent>(c).unwrap()[0].data;
     assert_eq!(a.status, AgentStatus::Active);
-    assert_eq!(a.capabilities_json, "[]");
     assert_eq!(a.permissions_json, "{}");
     assert_eq!(a.max_concurrent_sessions, 3);
 
@@ -611,7 +607,7 @@ fn unique_keys_are_enforced() {
     )
     .unwrap();
     let mut other_kind = template_data(None, "default");
-    other_kind.kind = PromptTemplateKind::Intake;
+    other_kind.kind = PromptTemplateKind::Recap;
     repo::insert(c, new_id!(PromptTemplateId), &other_kind).unwrap();
 
     let s = setting_data(SettingScope::Project, &p.to_string(), "theme");
@@ -727,12 +723,8 @@ fn checks_reject_bad_values() {
             "UPDATE cli_adapter SET resume_strategy = 'capture'",
         ),
         (
-            "capabilities_json is an array",
-            "UPDATE agent SET capabilities_json = '{}'",
-        ),
-        (
-            "capabilities_json is JSON",
-            "UPDATE agent SET capabilities_json = 'nope'",
+            "permissions_json is JSON",
+            "UPDATE agent SET permissions_json = 'nope'",
         ),
         (
             "permissions_json is an object",
@@ -892,23 +884,12 @@ fn foreign_keys_set_null() {
     let c = &db.conn;
     let cli = adapter(c, "claude");
     let boss = agent(c, "boss", cli);
-    let mut nova = agent_data("nova", cli);
-    nova.reports_to_agent_id = Some(boss);
-    let nova = repo::insert(c, new_id!(AgentId), &nova).unwrap();
     let mut p = project_data("SHOP");
     p.lead_agent_id = Some(boss);
     let p = repo::insert(c, new_id!(ProjectId), &p).unwrap();
 
     c.execute("DELETE FROM agent WHERE id = ?1", [boss.to_string()])
         .unwrap();
-    assert_eq!(
-        repo::get::<Agent>(c, nova.id)
-            .unwrap()
-            .unwrap()
-            .data
-            .reports_to_agent_id,
-        None
-    );
     assert_eq!(
         repo::get::<Project>(c, p.id)
             .unwrap()
@@ -1100,7 +1081,7 @@ fn migration_17_gives_every_project_its_own_delivery_settings() {
              INSERT INTO setting (id, scope, scope_id, key, value_json) VALUES
                  ('01HZZZZZZZZZZZZZZZZZZZZZ01', 'global', '', 'delivery.release_tag', '\"v{key}\"'),
                  ('01HZZZZZZZZZZZZZZZZZZZZZ02', 'global', '', 'delivery.deploy_env', '\"\"'),
-                 ('01HZZZZZZZZZZZZZZZZZZZZZ03', 'global', '', 'delivery.max_attempts', '3'),
+                 ('01HZZZZZZZZZZZZZZZZZZZZZ03', 'global', '', 'keys.preset', '\"mac\"'),
                  ('01HZZZZZZZZZZZZZZZZZZZZZ04', 'project', '01HZZZZZZZZZZZZZZZZZZZZZP2',
                   'delivery.release_tag', '\"blog-{key}\"');",
         )
@@ -1120,7 +1101,7 @@ fn migration_17_gives_every_project_its_own_delivery_settings() {
     assert_eq!(
         left,
         [
-            "global - delivery.max_attempts 3",
+            "global - keys.preset \"mac\"",
             "project BLOG delivery.release_tag \"blog-{key}\"",
             "project SHOP delivery.release_tag \"v{key}\"",
         ]
@@ -1187,4 +1168,73 @@ fn migration_18_drops_the_unused_fields_and_keeps_who_leads() {
         .map(|s| s.data.value_json)
         .collect();
     assert_eq!(settings, ["\"a\"", "\"./ship\""]);
+}
+
+/// 0019: what nothing read goes from an existing database, and everything else stays.
+#[test]
+fn migration_19_drops_what_nothing_read_and_keeps_the_rest() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tako.db");
+    {
+        let mut conn = Connection::open(&path).unwrap();
+        tako_db::conn::configure(&conn).unwrap();
+        for m in &migrate::MIGRATIONS[..18] {
+            let tx = conn.transaction().unwrap();
+            tx.execute_batch(&migrate::expand(m).unwrap()).unwrap();
+            tx.pragma_update(None, "user_version", m.version).unwrap();
+            tx.commit().unwrap();
+        }
+        let cli = adapter(&conn, "claude");
+        let (atlas, nova) = (agent(&conn, "atlas", cli), agent(&conn, "nova", cli));
+        conn.execute_batch(&format!(
+            "UPDATE agent SET reports_to_agent_id = '{atlas}', capabilities_json = '[\"rust\"]',
+                 permissions_json = '{{\"may_merge\":true,\"may_message_user\":true,\"allowed_tools\":[\"Read\"]}}'
+                 WHERE id = '{nova}';
+             INSERT INTO setting (id, scope, scope_id, key, value_json) VALUES
+                 ('01HZZZZZZZZZZZZZZZZZZZZZ01', 'global', '', 'terminal.font_size', '14'),
+                 ('01HZZZZZZZZZZZZZZZZZZZZZ02', 'agent', '{nova}', 'template.intake', '\"mine\"'),
+                 ('01HZZZZZZZZZZZZZZZZZZZZZ03', 'global', '', 'ui.font_size', '15'),
+                 ('01HZZZZZZZZZZZZZZZZZZZZZ04', 'global', '', 'template.launch', '\"mine\"');
+             INSERT INTO keybinding (id, context, keys, command, is_builtin) VALUES
+                 ('01HZZZZZZZZZZZZZZZZZZZZZ05', 'approval', 'u', 'approval.undo', 1),
+                 ('01HZZZZZZZZZZZZZZZZZZZZZ06', 'approval', 'a', 'approval.approve', 1);
+             -- Today's schema no longer lists intake; older databases' CHECK did.
+             PRAGMA ignore_check_constraints = ON;
+             INSERT INTO prompt_template (id, kind, name, body, is_builtin) VALUES
+                 ('01HZZZZZZZZZZZZZZZZZZZZZ07', 'intake', 'mine', 'x', 0),
+                 ('01HZZZZZZZZZZZZZZZZZZZZZ08', 'launch', 'mine', 'y', 0);
+             PRAGMA ignore_check_constraints = OFF;"
+        ))
+        .unwrap();
+    }
+    let c = tako_db::open(&path).unwrap();
+    let agents = repo::list::<Agent>(&c).unwrap();
+    let perms: Vec<_> = agents
+        .iter()
+        .map(|a| a.data.permissions_json.as_str())
+        .collect();
+    assert_eq!(perms, ["{}", r#"{"may_message_user":true}"#]);
+    let texts = |sql: &str| -> Vec<String> {
+        c.prepare(sql)
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    assert_eq!(
+        texts("SELECT key FROM setting ORDER BY key"),
+        ["template.launch", "ui.font_size"]
+    );
+    assert_eq!(
+        texts("SELECT command FROM keybinding"),
+        ["approval.approve"]
+    );
+    assert_eq!(texts("SELECT kind FROM prompt_template"), ["launch"]);
+    assert!(texts("SELECT name FROM sqlite_schema WHERE name LIKE 'file_claim%'").is_empty());
+    assert!(
+        texts("SELECT name FROM pragma_table_info('agent')")
+            .iter()
+            .all(|n| n != "reports_to_agent_id" && n != "capabilities_json")
+    );
 }

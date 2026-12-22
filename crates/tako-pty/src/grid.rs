@@ -91,8 +91,7 @@ pub struct Grid {
 }
 
 impl Grid {
-    /// A blank grid of `cols` by `rows` keeping `scrollback` lines of history
-    /// (the `terminal.scrollback` setting).
+    /// A blank grid of `cols` by `rows` keeping `scrollback` lines of history.
     pub fn new(cols: u16, rows: u16, scrollback: usize) -> Self {
         let listener = Listener::default();
         let config = Config {

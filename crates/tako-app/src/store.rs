@@ -646,7 +646,7 @@ mod tests {
         for e in ["project", "agent", "task", "session", "approval"] {
             assert!(affects_counts(e), "{e}");
         }
-        for e in ["message", "setting", "work_item", "file_claim"] {
+        for e in ["message", "setting", "work_item", "check_run"] {
             assert!(!affects_counts(e), "{e}");
         }
     }

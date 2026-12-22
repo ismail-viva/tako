@@ -197,8 +197,6 @@ fn seed(home: &Path) -> Duration {
                     color: None,
                     status: AgentStatus::Active,
                     rank: i64::from(i) + 1,
-                    reports_to_agent_id: None,
-                    capabilities_json: "[]".into(),
                     instructions: None,
                     permissions_json: "{}".into(),
                     cli_adapter_id: adapter.id,

@@ -15,7 +15,6 @@ use super::{connect, list, print, resolve, value};
 const REFS: &[(&str, &str)] = &[
     ("project_id", "project"),
     ("lead_agent_id", "agent"),
-    ("reports_to_agent_id", "agent"),
     ("agent_id", "agent"),
     ("cli_adapter_id", "cli_adapter"),
     ("workspace_id", "workspace"),

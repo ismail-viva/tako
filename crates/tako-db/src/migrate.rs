@@ -114,6 +114,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "drop_unused_fields",
         sql: include_str!("../migrations/0018_drop_unused_fields.sql"),
     },
+    Migration {
+        version: 19,
+        name: "drop_what_nothing_read",
+        sql: include_str!("../migrations/0019_drop_what_nothing_read.sql"),
+    },
 ];
 
 /// The current time in unix ms, as SQL.

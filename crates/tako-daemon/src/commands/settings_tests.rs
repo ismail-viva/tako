@@ -143,7 +143,7 @@ fn a_backup_restores() {
         call(
             &s,
             "setting.set",
-            json!({"key": "terminal.font_size", "scope": "global", "value": v}),
+            json!({"key": "ui.font_size", "scope": "global", "value": v}),
         )
         .unwrap();
     };
@@ -151,8 +151,8 @@ fn a_backup_restores() {
     let made = call(&s, "data.backup", json!(null)).unwrap();
     let path = made["path"].as_str().unwrap().to_owned();
     assert!(made["name"].as_str().unwrap().starts_with("tako-"));
-    set(17);
-    assert_eq!(global(&s, "terminal.font_size"), 17);
+    set(16);
+    assert_eq!(global(&s, "ui.font_size"), 16);
 
     let status = call(&s, "daemon.status", json!(null)).unwrap();
     assert!(status["database"].as_str().unwrap().ends_with("tako.db"));
@@ -172,7 +172,7 @@ fn a_backup_restores() {
     );
 
     call(&s, "data.restore", json!({"path": path})).unwrap();
-    assert_eq!(global(&s, "terminal.font_size"), 14);
+    assert_eq!(global(&s, "ui.font_size"), 14);
     // The database it replaced was kept as a backup too.
     let after = call(&s, "daemon.status", json!(null)).unwrap();
     assert!(

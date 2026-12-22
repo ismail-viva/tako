@@ -3,7 +3,6 @@
 //! agent's permissions on every call.
 
 pub(crate) mod check;
-pub(crate) mod claim;
 pub(crate) mod identity;
 pub(crate) mod intake;
 pub(crate) mod plan;
@@ -41,9 +40,6 @@ pub(crate) enum AgentCommand {
     Note(plan::NoteArgs),
     Status(plan::TextArgs),
     Done(plan::TextArgs),
-    Claim(claim::ClaimArgs),
-    Claims(claim::ClaimsArgs),
-    Release(claim::ReleaseArgs),
     Check(check::CheckCmd),
     Approval(check::ApprovalCmd),
 }
@@ -68,9 +64,6 @@ pub(crate) fn run(command: AgentCommand, json: bool) -> Result<()> {
             AgentCommand::Note(a) => plan::note(&mut client, &a, json).await,
             AgentCommand::Status(a) => plan::status(&mut client, &a, json).await,
             AgentCommand::Done(a) => plan::done(&mut client, &a, json).await,
-            AgentCommand::Claim(a) => claim::claim(&mut client, &a, json).await,
-            AgentCommand::Claims(a) => claim::claims(&mut client, &a, json).await,
-            AgentCommand::Release(a) => claim::release(&mut client, &a, json).await,
             AgentCommand::Check(c) => check::check(&mut client, &c, json).await,
             AgentCommand::Approval(c) => check::approval(&mut client, &c, json).await,
         }

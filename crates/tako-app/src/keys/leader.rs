@@ -45,8 +45,6 @@ const MOVING_COMMANDS: &[&str] = &[
     "list.prev",
     "board.column_prev",
     "board.column_next",
-    "focus.next",
-    "focus.prev",
 ];
 
 /// Keys that move around in every list; the panel leaves them out, in table form or as the

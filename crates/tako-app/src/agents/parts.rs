@@ -100,42 +100,6 @@ pub(crate) fn tab_seg(
     seg.into_any_element()
 }
 
-/// A segmented row shown but not usable (no field stores it yet): `selected` is lifted.
-pub(crate) fn seg_disabled(
-    t: &Arc<Theme>,
-    options: &[&'static str],
-    selected: usize,
-) -> AnyElement {
-    let c = &t.c;
-    let mut seg = div()
-        .flex()
-        .flex_row()
-        .flex_none()
-        .p(px(2.0))
-        .gap(px(2.0))
-        .rounded(px(7.0))
-        .bg(hsla(c.raised2))
-        .border_1()
-        .border_color(hsla(c.line2))
-        .opacity(0.55);
-    for (i, label) in options.iter().enumerate() {
-        let on = i == selected;
-        seg = seg.child(
-            div()
-                .flex()
-                .items_center()
-                .h(px(22.0))
-                .px(px(10.0))
-                .rounded(px(5.0))
-                .text_size(px(12.0))
-                .text_color(hsla(if on { c.fg } else { c.fg2 }))
-                .when(on, |e| e.bg(hsla(c.content)).shadow_sm())
-                .child(*label),
-        );
-    }
-    seg.into_any_element()
-}
-
 /// A plain raised card (the design's `.card`) for a block of controls.
 pub(crate) fn section_card(t: &Arc<Theme>) -> gpui::Div {
     div()

@@ -22,9 +22,6 @@ pub const ALL: &[&str] = &[
     crate::work::StageDone::NAME,
     crate::work::StageFail::NAME,
     crate::work::IntakeSubmit::NAME,
-    crate::claim::Claim::NAME,
-    crate::claim::Claims::NAME,
-    crate::claim::Release::NAME,
     crate::approval::Check::NAME,
     crate::approval::Request::NAME,
 ];
@@ -64,7 +61,7 @@ pub struct WhoamiResult {
     pub role: Option<String>,
     /// Whether this agent leads the task.
     pub lead: bool,
-    /// The permission flags that are on, like `may_assign`.
+    /// The permission flags that are on, like `may_message_user`.
     pub permissions: Vec<String>,
 }
 
@@ -256,11 +253,11 @@ pub struct AnswersParams {
 
 #[cfg(test)]
 mod tests {
-    /// Every work and claim method is callable in agent mode (step 13.1 found `tako stage
+    /// Every work method is callable in agent mode (step 13.1 found `tako stage
     /// done|fail` and `tako intake submit` refused because they were missing here).
     #[test]
-    fn agent_mode_has_every_work_and_claim_method() {
-        for method in crate::work::ALL.iter().chain(crate::claim::ALL) {
+    fn agent_mode_has_every_work_method() {
+        for method in crate::work::ALL {
             assert!(super::ALL.contains(method), "{method} is not in agent mode");
         }
     }

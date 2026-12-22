@@ -165,8 +165,6 @@ fn home_with_sessions(token: &str) -> (tempfile::TempDir, SessionId, SessionId) 
             color: None,
             status: AgentStatus::Active,
             rank: 1,
-            reports_to_agent_id: None,
-            capabilities_json: "[]".into(),
             instructions: None,
             permissions_json: "{}".into(),
             cli_adapter_id: cli,
@@ -370,7 +368,7 @@ fn every_setup_method_works_over_the_socket() {
         let a = timeout(c.call::<AgentCreate>(&fields(json!({
             "name": "Nova", "code_name": "nova", "role": "developer", "rank": 1,
             "cli_adapter_id": cli_id, "default_worktree_mode": "shared",
-            "capabilities_json": ["rust"], "permissions_json": {"may_merge": false}
+            "permissions_json": {"may_message_user": false}
         }))))
         .await
         .unwrap();
@@ -378,7 +376,7 @@ fn every_setup_method_works_over_the_socket() {
         let bad_agent = timeout(c.call::<AgentCreate>(&fields(json!({
             "name": "B", "code_name": "bad", "role": "developer", "rank": 1,
             "cli_adapter_id": cli_id, "default_worktree_mode": "shared",
-            "capabilities_json": "[]", "permissions_json": {"may_fly": true}
+            "permissions_json": {"may_fly": true}
         }))))
         .await;
         assert!(bad_agent.is_err());
@@ -688,12 +686,12 @@ fn bad_setup_input_is_refused_and_leaves_the_connection_usable() {
             .is_err()
         );
 
-        // Agent validation: capabilities and permissions shapes, retiring through update.
+        // Agent validation: permissions shapes, retiring through update.
         let agent = |extra: Value| {
             let mut f = json!({
                 "name": "A", "code_name": "aa", "role": "developer", "rank": 1,
                 "cli_adapter_id": cli_id, "default_worktree_mode": "shared",
-                "capabilities_json": [], "permissions_json": {}
+                "permissions_json": {}
             });
             f.as_object_mut()
                 .unwrap()
@@ -701,11 +699,10 @@ fn bad_setup_input_is_refused_and_leaves_the_connection_usable() {
             fields(f)
         };
         for bad in [
-            json!({"capabilities_json": [1]}),
-            json!({"capabilities_json": {"a": 1}}),
             json!({"permissions_json": []}),
-            json!({"permissions_json": {"allowed_tools": [1]}}),
-            json!({"permissions_json": {"may_merge": "yes"}}),
+            json!({"permissions_json": {"may_merge": true}}),
+            json!({"permissions_json": {"may_message_user": "yes"}}),
+            json!({"capabilities_json": []}),
             json!({"nope": 1}),
         ] {
             assert!(
@@ -716,7 +713,7 @@ fn bad_setup_input_is_refused_and_leaves_the_connection_usable() {
             );
         }
         let a = timeout(c.call::<AgentCreate>(&agent(
-            json!({"permissions_json": {"allowed_tools": ["Read"]}}),
+            json!({"permissions_json": {"may_message_user": true}}),
         )))
         .await
         .unwrap();

@@ -148,8 +148,6 @@ fn home_with_sessions(token: &str) -> (tempfile::TempDir, SessionId, SessionId) 
             color: None,
             status: AgentStatus::Active,
             rank: 1,
-            reports_to_agent_id: None,
-            capabilities_json: "[]".into(),
             instructions: None,
             permissions_json: "{}".into(),
             cli_adapter_id: cli,

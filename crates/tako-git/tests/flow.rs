@@ -7,7 +7,6 @@ use std::path::Path;
 use std::process::Command;
 
 use tako_git::branch;
-use tako_git::watch::CommitWatch;
 use tako_git::worktree::{self, Layout, TaskRepo};
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -79,14 +78,8 @@ fn a_task_across_two_repos() {
     // Asking again finds the same checkout.
     assert_eq!(worktree::prepare(&layout, be_t).unwrap(), be_wt);
 
-    // Commit detection.
-    let mut watch = CommitWatch::from(be_base.clone());
+    // Commits in the worktree land on the task branch.
     commit(&be_wt.path, "README", "one\nnova\n", "nova edits");
-    let seen = watch.poll(&be_wt.path).unwrap();
-    assert_eq!(seen.len(), 1);
-    assert_eq!(seen[0].subject, "nova edits");
-    assert_eq!(seen[0].files, ["README"]);
-    assert!(watch.poll(&be_wt.path).unwrap().is_empty());
     commit(&be_wt.path, "kai.txt", "k", "kai adds");
     let task_files = git(&be, &["ls-tree", "--name-only", &tb]);
     assert!(

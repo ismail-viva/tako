@@ -1,4 +1,4 @@
-//! The Settings screen (⌘,): General, Automation, Task types, Workflows, Prompt templates, Agent CLIs, Sessions and terminal, Watch and transcripts, Keybindings,
+//! The Settings screen (⌘,): General, Automation, Task types, Workflows, Prompt templates, Agent CLIs, Sessions, Keybindings,
 //! Themes, and Data and daemon.
 //!
 //! Every change is one takod call (`setting.set`, `template.*`,
@@ -854,7 +854,7 @@ impl TakoApp {
             .into_any_element()
     }
 
-    /// Titled cards of setting rows (General, Automation, Sessions and terminal, Watch).
+    /// Titled cards of setting rows (General, Automation, Sessions).
     pub(crate) fn settings_keys_view(&self, t: &Arc<Theme>, at: usize) -> AnyElement {
         let groups = model::groups(at);
         let mut out = div().flex().flex_col().gap(px(10.0));
@@ -1747,7 +1747,7 @@ pub(crate) fn choice_pill(
 
 /// Each section's icon in the side list, after the design's `SET_SECTIONS`.
 fn section_icon(i: usize) -> Glyph {
-    const ICONS: [Glyph; 11] = [
+    const ICONS: [Glyph; 10] = [
         path::SETTINGS,
         path::ROCKET,
         path::TAG,
@@ -1755,7 +1755,6 @@ fn section_icon(i: usize) -> Glyph {
         path::DOC,
         path::AGENTS,
         path::SESSIONS,
-        path::WATCH,
         path::KEYBOARD,
         path::THEME,
         path::DATABASE,

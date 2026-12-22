@@ -57,7 +57,6 @@ pub(crate) fn pending(c: &Connection, session: SessionId) -> Result<Vec<Pending>
             id: id.parse()?,
             state: state.parse()?,
             number,
-            // Nobody: you, or Tako's own note to a worktree (claims::CommitNotes).
             from,
             urgent: priority == "urgent",
             sent_at: UnixMs::from_millis(sent_at),

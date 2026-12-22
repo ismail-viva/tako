@@ -254,11 +254,10 @@ fn done(c: &Connection, me: &Identity, summary: &str) -> Result<(Value, Vec<Chan
         "tako done",
     );
     let (to, mut changes) = session::transition(c, session_id, &step, now())?;
-    let released = crate::claims::release_all(c, session_id)?;
     changes.push(session_change(
         me,
         "session.done",
-        json!({ "summary": summary.trim_end(), "claims_released": released }),
+        json!({ "summary": summary.trim_end() }),
     )?);
     Ok((changed(format!("{}: {to}", me.handle()))?, changes))
 }

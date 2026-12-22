@@ -30,7 +30,7 @@ the project's three tabs: Overview, Sources and Delivery.
   CLIs.
 - **Agents** (Ctrl+8): your team, shared by all projects. `n` adds an agent with a name, role
   (planner, developer, tester, reviewer, designer or custom) and CLI. Its tabs set the model,
-  extra arguments, rules, permissions and how many sessions it may run at once. `d` disables an
+  extra arguments, rules, whether it may message you and how many sessions it may run at once. `d` disables an
   agent so it gets no new work.
 - **Built-in agents:** Lead, Writer, Analyst, Developer, Tester and Reviewer come with Tako, so a
   new project can run a task right away. Change them like any other agent; `b` resets one to how
@@ -90,7 +90,6 @@ Tako from a terminal that has them.
 
 ## The rest of Settings
 
-General (theme, fonts, interface size, open at login), Prompt templates, Sessions and terminal,
-Watch and transcripts, Keybindings (Vim or Mac preset, any key can be changed), Themes, and Data
+General (theme, fonts, interface size, open at login), Prompt templates, Sessions, Keybindings (Vim or Mac preset, any key can be changed), Themes, and Data
 and daemon (backups, restore, export, restart). Each is described in
 [Using Tako › Settings](using-tako.md#settings).

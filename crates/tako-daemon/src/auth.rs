@@ -2,7 +2,7 @@
 //! daemon finds the open session whose stored hash matches, on every request, so a closed
 //! session stops working at once and a cleared conversation (a new tab sharing the token) keeps
 //! working with a stale `TAKO_SESSION_ID`. What the agent may do comes from its row's
-//! `permissions_json`; every agent command calls [`Identity::require`] for its flag.
+//! `permissions_json`: a command that needs a flag calls [`Identity::require`].
 
 use rusqlite::{Connection, OptionalExtension as _, params};
 use serde_json::Value;
@@ -13,33 +13,17 @@ use tako_proto::token;
 /// A permission flag from `permissions_json`. A missing flag is off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Permission {
-    Merge,
-    Approve,
-    Assign,
-    SpawnAgents,
+    /// Send you messages (`tako send @user`).
     MessageUser,
-    CreateTask,
 }
 
 impl Permission {
-    pub(crate) const ALL: [Self; 6] = [
-        Self::Merge,
-        Self::Approve,
-        Self::Assign,
-        Self::SpawnAgents,
-        Self::MessageUser,
-        Self::CreateTask,
-    ];
+    pub(crate) const ALL: [Self; 1] = [Self::MessageUser];
 
     /// Its key in `permissions_json`.
     pub(crate) const fn key(self) -> &'static str {
         match self {
-            Self::Merge => "may_merge",
-            Self::Approve => "may_approve",
-            Self::Assign => "may_assign",
-            Self::SpawnAgents => "may_spawn_agents",
             Self::MessageUser => "may_message_user",
-            Self::CreateTask => "may_create_task",
         }
     }
 }
@@ -268,10 +252,6 @@ mod tests {
             }
             let on = me(&format!(r#"{{"{}": true}}"#, p.key()));
             assert!(on.require(p).is_ok());
-            // One flag grants nothing else.
-            for other in Permission::ALL.into_iter().filter(|o| *o != p) {
-                assert!(on.require(other).is_err());
-            }
         }
         assert_eq!(
             me("{}").task().unwrap_err().kind(),

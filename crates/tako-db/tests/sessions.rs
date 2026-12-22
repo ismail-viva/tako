@@ -11,9 +11,8 @@ use std::sync::{Arc, Barrier};
 use rusqlite::Connection;
 use tako_core::ids::{
     ActivityLogId, AgentId, ApprovalId, AssignmentId, CheckRunId, CliAdapterId, DaemonInstanceId,
-    DeliveryId, EventConsumerId, FileClaimId, MessageId, ProjectId, SessionId,
-    SessionStatusChangeId, TaskId, TaskNoteId, TaskWorkspaceId, TerminalSnapshotId,
-    TranscriptEntryId, WorkspaceId,
+    DeliveryId, EventConsumerId, MessageId, ProjectId, SessionId, SessionStatusChangeId, TaskId,
+    TaskNoteId, TaskWorkspaceId, TerminalSnapshotId, TranscriptEntryId, WorkspaceId,
 };
 use tako_core::status::{
     ActivityActor, AgentRole, AgentStatus, ApprovalStatus, ApprovalType, AssignmentRole, CheckKind,
@@ -30,7 +29,7 @@ use tako_db::repo::check_run::CheckRun;
 use tako_db::repo::cli_adapter::CliAdapter;
 use tako_db::repo::message::{Delivery, Message};
 use tako_db::repo::project::Project;
-use tako_db::repo::session::{AgentSession, FileClaim, SessionStatusChange, TerminalSnapshot};
+use tako_db::repo::session::{AgentSession, SessionStatusChange, TerminalSnapshot};
 use tako_db::repo::task::{self, Assignment, Task, TaskNote, TaskWorkspace};
 use tako_db::repo::transcript::{self, NewEntry};
 use tako_db::repo::workspace::Workspace;
@@ -139,8 +138,6 @@ fn agent(conn: &Connection, code_name: &str, cli: CliAdapterId) -> AgentId {
             color: None,
             status: AgentStatus::Active,
             rank: 1,
-            reports_to_agent_id: None,
-            capabilities_json: "[]".to_owned(),
             instructions: None,
             permissions_json: "{}".to_owned(),
             cli_adapter_id: cli,
@@ -353,7 +350,7 @@ fn approval_data(project_id: ProjectId, task_id: Option<TaskId>) -> Approval {
     }
 }
 
-const TABLES: [&str; 42] = [
+const TABLES: [&str; 41] = [
     "project",
     "workspace",
     "agent",
@@ -373,7 +370,6 @@ const TABLES: [&str; 42] = [
     "terminal_snapshot",
     "message",
     "delivery",
-    "file_claim",
     "check_run",
     "approval",
     "activity_log",
@@ -398,14 +394,13 @@ const TABLES: [&str; 42] = [
     "delivery_step",
 ];
 
-const NEW_TABLES: [&str; 10] = [
+const NEW_TABLES: [&str; 9] = [
     "agent_session",
     "session_status_change",
     "transcript_entry",
     "terminal_snapshot",
     "message",
     "delivery",
-    "file_claim",
     "activity_log",
     "daemon_instance",
     "event_consumer",
@@ -529,11 +524,11 @@ fn activity_entry(seq: i64) -> ActivityLog {
 // ---------- schema ----------
 
 #[test]
-fn all_42_tables_exist_strict_with_their_triggers() {
+fn all_41_tables_exist_strict_with_their_triggers() {
     let db = db();
     let c = &db.conn;
-    assert_eq!(migrate::latest_version(), 18);
-    assert_eq!(migrate::current_version(c).unwrap(), 18);
+    assert_eq!(migrate::latest_version(), 19);
+    assert_eq!(migrate::current_version(c).unwrap(), 19);
     let mut stmt = c
         .prepare(
             "SELECT name FROM pragma_table_list \
@@ -547,9 +542,9 @@ fn all_42_tables_exist_strict_with_their_triggers() {
         .unwrap();
     let expected: BTreeSet<String> = TABLES.iter().map(|t| (*t).to_owned()).collect();
     assert_eq!(found, expected);
-    assert_eq!(found.len(), 42);
-    // tako-core has one id type per table, for the same 42 (29 from the data model less
-    // work_mode, then 4, 4 and 6 from steps 9.3, 9.4 and 9.5).
+    assert_eq!(found.len(), 41);
+    // tako-core has one id type per table, for the same 41 (29 from the data model less
+    // work_mode and file_claim, then 4, 4 and 6 from steps 9.3, 9.4 and 9.5).
     let core: BTreeSet<String> = ids::TABLES.iter().map(|t| (*t).to_owned()).collect();
     assert_eq!(core, expected);
     for table in NEW_TABLES {
@@ -634,12 +629,6 @@ fn every_index_from_the_data_model_exists() {
         index_columns(c, "delivery_recipient_state_created"),
         ["recipient_session_id", "state", "created_at"]
     );
-    // file_claim: (task_workspace_id) where released_at is null.
-    assert_eq!(
-        index_flags(c, "file_claim", "file_claim_open"),
-        (false, true)
-    );
-    assert_eq!(index_columns(c, "file_claim_open"), ["task_workspace_id"]);
     // activity_log: (entity_type, entity_id, created_at) and (project_id, created_at).
     assert_eq!(
         index_columns(c, "activity_log_entity"),
@@ -660,7 +649,6 @@ fn every_index_from_the_data_model_exists() {
     };
     assert!(sql("agent_session_live_assignment").contains("WHERE closed_at IS NULL"));
     assert!(sql("agent_session_live_handle").contains("WHERE closed_at IS NULL"));
-    assert!(sql("file_claim_open").contains("WHERE released_at IS NULL"));
 }
 
 #[test]
@@ -874,21 +862,10 @@ fn status_changes_and_snapshots_go_with_their_session() {
         Constraint::Unique
     );
 
-    let claim = FileClaim {
-        task_workspace_id: w.task_workspace,
-        session_id: s,
-        path_glob: "src/auth/**".to_owned(),
-        note: None,
-        expires_at: None,
-        released_at: None,
-    };
-    repo::insert(c, new_id!(FileClaimId), &claim).unwrap();
-
     c.execute("DELETE FROM agent_session WHERE id = ?1", [s.to_string()])
         .unwrap();
     assert_eq!(count(c, "session_status_change"), 0);
     assert_eq!(count(c, "terminal_snapshot"), 0);
-    assert_eq!(count(c, "file_claim"), 0);
 }
 
 #[test]

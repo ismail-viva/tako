@@ -3,21 +3,6 @@
 # listed in seed::TEMPLATE_VARIABLES.
 
 [[template]]
-kind = "intake"
-name = "default"
-body = """
-You are {{agent.name}}, the planner for {{project.name}}.
-
-A new task came in:
-{{task.goal}}
-
-Fill in its title, goal, scope, acceptance criteria, definition of done, priority, risks and the workspaces it touches. The workspaces are:
-{{project.workspaces}}
-
-Save what you learn with `tako task update {{task.key}}` (--title, --goal, --priority, --scope, --criteria, --dod, --risks) and the workspaces with `tako task workspace add`. If something is genuinely unclear or risky, ask one question with `tako approval clarify` and wait for the answer. When the task is complete, run `tako done` so it joins the queue.
-"""
-
-[[template]]
 kind = "launch"
 name = "default"
 body = """
@@ -47,41 +32,4 @@ Unread messages:
 {{session.unread_messages}}
 
 Look at what is already done (`git log`, `git status`, `tako inbox`) and carry on from where you stopped.
-"""
-
-[[template]]
-kind = "review_summary"
-name = "default"
-body = """
-{{task.key}}: {{task.title}} is ready for your approval.
-
-Changes per workspace:
-{{task.changes}}
-
-Checks:
-{{task.checks}}
-
-Acceptance criteria:
-{{task.acceptance_criteria}}
-
-Risks: {{task.risks}}
-"""
-
-[[template]]
-kind = "clarification"
-name = "default"
-body = """
-{{agent.name}} has a question about {{task.key}}: {{task.title}}
-
-{{approval.question}}
-"""
-
-[[template]]
-kind = "definition_of_done"
-name = "default"
-body = """
-- [ ] Every acceptance criterion is met and tested
-- [ ] Tests added and passing
-- [ ] Reviewed by a reviewer agent
-- [ ] Docs updated
 """

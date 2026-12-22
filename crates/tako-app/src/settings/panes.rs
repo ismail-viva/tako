@@ -1253,7 +1253,7 @@ fn table_use(name: &str) -> &'static str {
         "message" | "message_delivery" => "Inbox and agent messages",
         "project" | "workspace" => "Projects",
         "prompt_template" => "Settings, Prompt templates",
-        "session" => "Sessions and Watch",
+        "session" => "Sessions",
         "setting" => "Settings",
         "task" | "work_item" => "Tasks",
         "theme" => "Settings, Themes",

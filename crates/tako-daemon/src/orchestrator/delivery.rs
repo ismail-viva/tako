@@ -61,7 +61,6 @@ pub(crate) fn wind_down(
             SessionStatus::Running | SessionStatus::Idle if done => {
                 let step = Step::new(SessionEvent::Submitted, StatusChangeActor::Daemon, why);
                 changes.extend(session::transition(c, s, &step, now())?.1);
-                crate::claims::release_all(c, s)?;
                 kill.push(s);
             }
             _ => {
@@ -110,12 +109,11 @@ fn halt(c: &Connection, id: SessionId, why: &str) -> Result<(bool, Vec<Change>)>
     Ok((true, session::transition(c, id, &step, now())?.1))
 }
 
-/// Closes a session for good (its claims go too). Returns whether a process should be killed.
+/// Closes a session for good. Returns whether a process should be killed.
 pub(crate) fn close(c: &Connection, id: SessionId, why: &str) -> Result<(bool, Vec<Change>)> {
     let (kill, mut changes) = halt(c, id, why)?;
     let step = Step::new(SessionEvent::Unassign, StatusChangeActor::Daemon, why);
     changes.extend(session::transition(c, id, &step, now())?.1);
-    crate::claims::release_all(c, id)?;
     Ok((kill, changes))
 }
 

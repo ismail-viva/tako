@@ -12,7 +12,6 @@
 "task.writer" = ""
 "task.analyst" = ""
 "task.definition_of_done" = "- [ ] Tests added and passing\n- [ ] Reviewed by a reviewer agent\n- [ ] Docs updated"
-"task.default_priority" = 2
 
 "resume.on_start" = true
 "resume.max_parallel" = 3
@@ -20,26 +19,6 @@
 
 "session.heartbeat_seconds" = 5
 "session.failed_after_seconds" = 30
-"delivery.max_attempts" = 3
-
-"sessions.default_mode" = "attach"
-"sessions.launch_picker" = true
-
-"watch.default_view" = "minimal"
-"watch.tabs_position" = "top"
-"watch.follow_live" = true
-"watch.fold_lines" = 12
-"watch.dim_thinking" = true
-
-"transcript.retention_days" = 0
-"transcript.search" = true
-
-"terminal.font" = "JetBrainsMono Nerd Font"
-"terminal.font_size" = 12
-"terminal.scrollback" = 10000
-"terminal.cursor" = "block"
-"terminal.copy_on_select" = true
-"terminal.bell" = "visual"
 
 "ui.theme" = "tako-dark"
 "ui.theme_light" = "tako-light"
@@ -49,21 +28,8 @@
 "ui.font" = "System"
 "ui.font_mono" = "JetBrainsMono Nerd Font"
 "ui.font_size" = 13
-"ui.density" = "regular"
-"ui.sidebar" = "full"
-"ui.inspector" = "auto"
-"ui.agent_click" = "profile"
-"ui.avatar_role_icon" = false
-"ui.avatar_ring" = true
-"ui.avatar_photos" = true
 "ui.menu_bar" = true
 "ui.launch_at_login" = false
-"ui.sound" = false
-
-"usage.monthly_budget" = 300
-"usage.currency" = "USD"
-"usage.track_cache" = true
-"usage.price_table" = "built-in"
 
 "keys.leader" = "space"
 "keys.preset" = "vim"
