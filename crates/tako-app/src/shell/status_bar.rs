@@ -59,7 +59,6 @@ pub(crate) fn hints(app: &TakoApp) -> &'static [(&'static str, &'static str)] {
             ("tab", "sessions"),
             ("⇧W", "rewrite"),
             ("r", "review"),
-            ("␣", "leader"),
         ];
     }
     match app.shell.destination {
@@ -148,12 +147,12 @@ pub(crate) fn hints(app: &TakoApp) -> &'static [(&'static str, &'static str)] {
             ("d", "disable"),
             ("b", "reset a built-in one"),
         ],
-        Destination::Settings => &[("j k", "section"), ("␣", "leader"), ("⌘K", "commands")],
+        Destination::Settings => &[("j k", "section"), ("⌘K", "commands")],
     }
 }
 
 impl TakoApp {
-    pub(crate) fn status_bar(&self, _: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn status_bar(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = &self.theme;
         let c = &t.c;
         let (label, fill) = mode(self);
@@ -182,6 +181,9 @@ impl TakoApp {
             .text_size(px(11.5))
             .text_color(hsla(c.fg2))
             .child(pill);
+        if self.new_task.is_none() && self.palette.is_none() {
+            row = row.children(self.leader_button("status-leader", cx));
+        }
         let mac = cfg!(target_os = "macos");
         for (keys, what) in hints(self) {
             let keys = if mac {

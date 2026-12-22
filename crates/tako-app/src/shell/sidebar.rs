@@ -140,9 +140,14 @@ impl TakoApp {
                                     .child(what)
                             })
                         };
-                        let leader = (self.keymap.leader_bindings("global").next().is_some())
-                            .then(|| self.keymap.show(crate::keys::bindings::LEADER));
-                        d.children(pair(leader, "Leader"))
+                        let leader = self.leader_button("side-leader", cx).map(|b| {
+                            div()
+                                .ml(px(4.0))
+                                .text_size(px(11.0))
+                                .text_color(hsla(t.c.fg2))
+                                .child(b)
+                        });
+                        d.children(leader)
                             .children(pair(self.key_hint("palette.open"), "Commands"))
                     }),
             )

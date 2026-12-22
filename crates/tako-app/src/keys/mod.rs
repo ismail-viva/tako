@@ -12,8 +12,8 @@ pub(crate) mod registry;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, ClipboardItem, Context, FontWeight, InteractiveElement as _, IntoElement,
-    KeyContext, Keystroke, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
-    Window, div, px,
+    KeyContext, Keystroke, OperatingSystem, ParentElement as _, StatefulInteractiveElement as _,
+    Styled as _, Window, div, px,
 };
 
 use self::bindings::Keymap;
@@ -22,7 +22,7 @@ use self::palette::{Item, PaletteState, Run};
 use crate::app::TakoApp;
 use crate::components::badge::Kbd;
 use crate::components::hsla;
-use crate::components::icon::{Icon, path};
+use crate::components::icon::{Glyph, Icon, path};
 use crate::shell::actions::base_bindings;
 
 /// The context the leader reads until screens add their own.
@@ -190,6 +190,11 @@ impl TakoApp {
         if self.palette.is_some() {
             return self.palette_key(ks, window, cx);
         }
+        // Before the forms: a click can open the panel over one.
+        if self.leader.is_some() {
+            self.leader_key(ks, window, cx);
+            return true;
+        }
         if self.projects_ui.form.is_some() && self.on_projects() {
             return self.projects_form_key(ks, cx);
         }
@@ -203,10 +208,6 @@ impl TakoApp {
         }
         if self.settings_ui.recording.is_some() && self.on_settings() {
             return self.settings_record(ks, cx);
-        }
-        if self.leader.is_some() {
-            self.leader_key(ks, window, cx);
-            return true;
         }
         if self.tasks.typing && self.on_tasks() {
             return self.tasks_filter_key(ks, cx);
@@ -429,6 +430,17 @@ impl TakoApp {
         }
     }
 
+    /// The icon of the screen on show.
+    fn page_icon(&self) -> Glyph {
+        if self.on_watch() {
+            path::WATCH
+        } else if self.on_detail() {
+            path::TASKS
+        } else {
+            self.shell.destination.icon()
+        }
+    }
+
     /// The screen's own keys for the panel: its keymap rows, then what the status bar lists
     /// that the keymap doesn't, without the moving keys.
     fn page_hints(&self) -> Vec<leader::Hint> {
@@ -465,6 +477,7 @@ impl TakoApp {
             let first = prefix.first().map_or("", String::as_str);
             return vec![leader::Section {
                 title: leader::group_name(first).to_owned(),
+                icon: leader::group_icon(first),
                 hints,
             }];
         }
@@ -473,6 +486,7 @@ impl TakoApp {
         if !page.is_empty() {
             out.push(leader::Section {
                 title: format!("{} · press directly", self.page_name()),
+                icon: self.page_icon(),
                 hints: page,
             });
         }
@@ -480,106 +494,235 @@ impl TakoApp {
         out
     }
 
-    /// The which-key panel, while the leader is active.
-    pub(crate) fn leader_panel(&self) -> Option<AnyElement> {
+    /// Closes the which-key panel.
+    fn close_leader(&mut self, cx: &mut Context<Self>) {
+        self.leader = None;
+        cx.notify();
+    }
+
+    /// A click on the panel's line for `press`, as if its key was pressed: a `page` key goes to
+    /// the screen, any other to the leader.
+    fn leader_click(
+        &mut self,
+        press: &str,
+        page: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !page {
+            let ks = Keystroke {
+                key: press.to_owned(),
+                key_char: Some(press.to_owned()),
+                ..Keystroke::default()
+            };
+            self.leader_key(&ks, window, cx);
+            return;
+        }
+        self.close_leader(cx);
+        let strokes: Vec<Keystroke> = press
+            .split_whitespace()
+            // The OS only matters for `secondary-` keys, which the table doesn't have.
+            .filter_map(|s| Keystroke::parse_with_os(s, OperatingSystem::Unknown).ok())
+            .collect();
+        window.defer(cx, move |window, cx| {
+            for ks in strokes {
+                window.dispatch_keystroke(ks, cx);
+            }
+        });
+    }
+
+    /// The leader key as a button that opens the which-key panel; `None` when the keymap has
+    /// no leader keys.
+    pub(crate) fn leader_button(
+        &self,
+        id: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        self.keymap.leader_bindings(LEADER_CONTEXT).next()?;
+        let t = &self.theme;
+        Some(
+            div()
+                .id(id)
+                .debug_selector(|| id.to_owned())
+                .flex()
+                .flex_row()
+                .flex_none()
+                .items_center()
+                .gap(px(5.0))
+                .px(px(4.0))
+                .rounded(px(t.radii.control))
+                .cursor_pointer()
+                .hover(|s| s.bg(hsla(t.c.hover)))
+                .on_click(cx.listener(|app, _, _, cx| app.open_leader(cx)))
+                .child(Kbd::new(t, self.keymap.show(bindings::LEADER)))
+                .child("Leader")
+                .into_any_element(),
+        )
+    }
+
+    /// One line of the panel: key, icon, what it does; a click presses the key.
+    fn leader_row(&self, h: leader::Hint, page: bool, cx: &mut Context<Self>) -> AnyElement {
+        let t = &self.theme;
+        let id = format!("leader-{}-{}", if page { "page" } else { "key" }, h.key);
+        let press = h.press;
+        div()
+            .id(gpui::SharedString::from(id.clone()))
+            .debug_selector(move || id)
+            .w(gpui::relative(0.5))
+            .h(px(28.0))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.0))
+            .px(px(8.0))
+            .rounded(px(t.radii.control))
+            .when(!press.is_empty(), |d| {
+                d.cursor_pointer()
+                    .hover(|s| s.bg(hsla(t.c.hover)))
+                    .on_click(cx.listener(move |app, _, window, cx| {
+                        app.leader_click(&press, page, window, cx);
+                    }))
+            })
+            .child(
+                div()
+                    .min_w(px(34.0))
+                    .flex()
+                    .flex_none()
+                    .child(Kbd::new(t, h.key)),
+            )
+            .child(Icon::new(h.icon, if page { t.c.accent_fg } else { t.c.fg2 }).size(14.0))
+            .child(div().flex_1().min_w_0().truncate().child(h.label))
+            .when(h.group, |d| {
+                d.child(Icon::new(path::FORWARD, t.c.fg3).size(14.0))
+            })
+            .into_any_element()
+    }
+
+    /// The which-key panel, while the leader is active; a click outside closes it.
+    pub(crate) fn leader_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let prefix = self.leader.as_ref()?;
         let t = &self.theme;
+        let root = prefix.is_empty();
+        let has_page = root && !self.page_hints().is_empty();
         let mut body = div()
             .id("leader-body")
             .flex()
             .flex_col()
-            .gap(px(10.0))
-            .max_h(px(600.0))
+            .min_h_0()
+            .gap(px(8.0))
+            .p(px(8.0))
             .overflow_y_scroll();
         for (i, section) in self.which_key_sections(prefix).into_iter().enumerate() {
-            let mut grid = div().flex().flex_row().flex_wrap().gap_y(px(2.0));
+            let page = has_page && i == 0;
+            let mut grid = div().flex().flex_row().flex_wrap();
             for h in section.hints {
-                grid = grid.child(
-                    div()
-                        .w(px(270.0))
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(6.0))
-                        .px(px(6.0))
-                        .py(px(3.0))
-                        .child(Kbd::new(t, h.key))
-                        .when(h.group, |d| {
-                            d.child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .text_color(hsla(t.c.accent_fg))
-                                    .child("→"),
-                            )
-                        })
-                        .child(div().truncate().child(h.label)),
-                );
+                grid = grid.child(self.leader_row(h, page, cx));
             }
             body = body.child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(4.0))
-                    .when(i > 0, |d| {
-                        d.pt(px(8.0)).border_t_1().border_color(hsla(t.c.line))
+                    .flex_none()
+                    .p(px(4.0))
+                    .rounded(px(t.radii.control))
+                    .when(page, |d| d.bg(hsla(t.c.raised)))
+                    .when(root, |d| {
+                        let color = if page { t.c.accent_fg } else { t.c.fg3 };
+                        d.child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(6.0))
+                                .px(px(8.0))
+                                .py(px(4.0))
+                                .text_size(px(11.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(hsla(color))
+                                .child(Icon::new(section.icon, color).size(13.0))
+                                .child(section.title),
+                        )
                     })
-                    .child(
-                        div()
-                            .px(px(6.0))
-                            .text_size(px(11.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(if i == 0 && prefix.is_empty() {
-                                hsla(t.c.accent_fg)
-                            } else {
-                                hsla(t.c.fg3)
-                            })
-                            .child(section.title),
-                    )
                     .child(grid),
             );
         }
-        let hint = if prefix.is_empty() {
-            "esc to cancel"
-        } else {
-            "⌫ back · esc cancel"
-        };
-        Some(
-            div()
-                .id("leader-panel")
-                .absolute()
-                .right(px(18.0))
-                .bottom(px(40.0))
-                .w(px(572.0))
-                .p(px(14.0))
-                .flex()
-                .flex_col()
-                .gap(px(10.0))
-                .bg(hsla(t.c.win))
-                .rounded(px(12.0))
-                .border_1()
-                .border_color(hsla(t.c.line2))
-                .shadow(crate::components::pop_shadow(t.is_dark()))
-                .child(
+        let head = div()
+            .h(px(40.0))
+            .flex_none()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.0))
+            .px(px(16.0))
+            .border_b_1()
+            .border_color(hsla(t.c.line))
+            .child(Kbd::new(t, self.keymap.show(bindings::LEADER)))
+            .child(
+                div()
+                    .flex_1()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(leader::title(prefix)),
+            )
+            .text_size(px(12.0))
+            .when(!root, |d| {
+                d.child(
                     div()
+                        .id("leader-back")
+                        .debug_selector(|| "leader-back".to_owned())
                         .flex()
                         .flex_row()
                         .items_center()
-                        .gap(px(8.0))
-                        .child(Kbd::new(t, self.keymap.show(bindings::LEADER)))
-                        .child(
-                            div()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(leader::title(prefix)),
-                        )
-                        .child(div().flex_1())
-                        .child(
-                            div()
-                                .text_size(px(11.5))
-                                .text_color(hsla(t.c.fg2))
-                                .child(hint),
-                        ),
+                        .gap(px(4.0))
+                        .px(px(4.0))
+                        .rounded(px(t.radii.control))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(hsla(t.c.hover)))
+                        .on_click(cx.listener(|app, _, window, cx| {
+                            app.leader_click("backspace", false, window, cx);
+                        }))
+                        .child(Kbd::new(t, "⌫"))
+                        .child("back"),
                 )
-                .child(body)
+            })
+            .child(Kbd::new(t, "esc"))
+            .child("close");
+        Some(
+            div()
+                .id("leader-scrim")
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .occlude()
+                .flex()
+                .items_end()
+                .justify_center()
+                .pt(px(24.0))
+                .px(px(16.0))
+                .pb(px(crate::shell::status_bar::HEIGHT + 12.0))
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(|app, _, _, cx| app.close_leader(cx)),
+                )
+                .child(
+                    div()
+                        .id("leader-panel")
+                        .debug_selector(|| "leader-panel".to_owned())
+                        .w(px(660.0))
+                        .max_w_full()
+                        .max_h_full()
+                        .flex()
+                        .flex_col()
+                        .overflow_hidden()
+                        .bg(hsla(t.c.win))
+                        .rounded(px(13.0))
+                        .border_1()
+                        .border_color(hsla(t.c.line2))
+                        .shadow(crate::components::pop_shadow(t.is_dark()))
+                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(head)
+                        .child(body),
+                )
                 .into_any_element(),
         )
     }
@@ -802,8 +945,8 @@ mod tests {
         cx.simulate_keystrokes("space");
         view.read_with(cx, |app, _| {
             assert_eq!(app.leader, Some(Vec::new()));
-            assert!(app.leader_panel().is_some());
         });
+        assert!(cx.debug_bounds("leader-panel").is_some());
         cx.simulate_keystrokes("g");
         view.read_with(cx, |app, _| {
             assert_eq!(app.leader, Some(vec!["g".to_owned()]))
@@ -837,7 +980,13 @@ mod tests {
             let titles: Vec<&str> = sections.iter().map(|s| s.title.as_str()).collect();
             assert_eq!(
                 titles,
-                ["Tasks · press directly", "General", "Go to", "Panes"]
+                [
+                    "Tasks · press directly",
+                    "Everywhere",
+                    "Go to",
+                    "View",
+                    "Panes"
+                ]
             );
             let page = &sections[0].hints;
             assert!(page.iter().any(|h| h.key == "v"), "{page:?}");
@@ -849,7 +998,7 @@ mod tests {
                 );
             }
             assert!(sections[2].hints.iter().any(|h| h.key == "g" && h.group));
-            assert!(sections[3].hints.iter().any(|h| h.key == "w" && h.group));
+            assert!(sections[4].hints.iter().any(|h| h.key == "w" && h.group));
             app.tasks.view
         });
         cx.simulate_keystrokes("v");
@@ -865,6 +1014,58 @@ mod tests {
             assert_eq!(sections.len(), 1);
             assert_eq!(sections[0].title, "Go to");
         });
+    }
+
+    /// The status bar's and the sidebar's leader buttons open the panel, its lines press their
+    /// keys, and a click outside closes it.
+    #[gpui::test]
+    fn the_which_key_panel_works_by_mouse(cx: &mut TestAppContext) {
+        fn click(cx: &mut VisualTestContext, name: &'static str) {
+            cx.run_until_parked();
+            let b = cx.debug_bounds(name).unwrap_or_else(|| panic!("no {name}"));
+            cx.simulate_click(b.center(), gpui::Modifiers::none());
+            cx.run_until_parked();
+        }
+        let (view, cx, _tx) = open(cx);
+        cx.simulate_resize(gpui::size(px(1280.0), px(820.0)));
+        view.update(cx, |app, cx| app.go(Destination::Tasks, cx));
+        for button in ["status-leader", "side-leader"] {
+            click(cx, button);
+            view.read_with(cx, |app, _| assert_eq!(app.leader, Some(Vec::new())));
+            // Inside the panel, off its lines: stays open.
+            let panel = cx.debug_bounds("leader-panel").unwrap();
+            let inside = panel.origin + gpui::point(px(200.0), px(20.0));
+            cx.simulate_click(inside, gpui::Modifiers::none());
+            view.read_with(cx, |app, _| assert!(app.leader.is_some()));
+            // On the button again, which is outside: closes, and doesn't open again.
+            click(cx, button);
+            view.read_with(cx, |app, _| assert_eq!(app.leader, None));
+        }
+
+        let before = view.read_with(cx, |app, _| app.tasks.view);
+        click(cx, "status-leader");
+        click(cx, "leader-page-v");
+        view.read_with(cx, |app, _| {
+            assert_eq!(app.leader, None);
+            assert_ne!(app.tasks.view, before);
+        });
+
+        click(cx, "status-leader");
+        click(cx, "leader-key-g");
+        click(cx, "leader-back");
+        view.read_with(cx, |app, _| assert_eq!(app.leader, Some(Vec::new())));
+        click(cx, "leader-key-g");
+        click(cx, "leader-key-u");
+        view.read_with(cx, |app, _| {
+            assert_eq!(app.leader, None);
+            assert_eq!(app.shell.destination, Destination::Usage);
+        });
+
+        // A small window keeps the whole panel on screen.
+        cx.simulate_resize(gpui::size(px(800.0), px(480.0)));
+        click(cx, "status-leader");
+        let panel = cx.debug_bounds("leader-panel").unwrap();
+        assert!(panel.top() >= px(0.0) && panel.bottom() <= px(480.0));
     }
 
     /// ⌘K opens the palette; typing narrows it; Enter runs the row; tasks are found too.

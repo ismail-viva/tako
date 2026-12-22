@@ -2,11 +2,13 @@
 //! what each next key does. Sequences come from the keymap's `<leader>` rows.
 //!
 //! At its first level the panel is page-aware: it opens with the keys of the screen you're on,
-//! then the leader's own keys grouped by what they do. Moving keys (`j`, `k`, arrows, Enter,
+//! then the leader's own keys grouped by what they do, the most used first. Moving keys (`j`, `k`, arrows, Enter,
 //! Tab) are left out, since every list has them.
 
-use super::bindings::Keymap;
+use super::bindings::{Keymap, platform_keys};
+use super::palette::command_icon;
 use super::registry::Command;
+use crate::components::icon::{Glyph, path};
 
 /// What a key does after the leader and the keys so far.
 #[derive(Debug, PartialEq)]
@@ -28,13 +30,19 @@ pub(crate) struct Hint {
     pub(crate) label: String,
     /// It opens a group rather than running a command.
     pub(crate) group: bool,
+    /// What it does, as an icon.
+    pub(crate) icon: Glyph,
+    /// The keystrokes a click on the line sends; empty when it stands for several keys (`1–3`).
+    pub(crate) press: String,
 }
 
 /// One titled block of the which-key panel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Section {
-    /// The block's heading (the screen's name, `General`, `Go to`).
+    /// The block's heading (the screen's name, `Everywhere`, `Go to`).
     pub(crate) title: String,
+    /// The heading's icon.
+    pub(crate) icon: Glyph,
     /// Its lines; keys are already written for display.
     pub(crate) hints: Vec<Hint>,
 }
@@ -87,6 +95,46 @@ pub(crate) fn group_name(key: &str) -> &'static str {
     }
 }
 
+/// A group's icon.
+pub(crate) fn group_icon(key: &str) -> Glyph {
+    match key {
+        "g" => path::ARROW_RIGHT,
+        "w" => path::COLUMNS,
+        _ => path::MORE,
+    }
+}
+
+/// The icon for a key only the status bar lists, by what it says there.
+fn listed_icon(what: &str) -> Glyph {
+    match what {
+        "approve" => path::CHECK,
+        "changes" | "edit" => path::EDIT,
+        "deny" | "reject" | "skip" => path::CLOSE,
+        "pick" => path::CHECKS,
+        "tab" | "tabs" | "next tab" => path::COLUMNS,
+        "board" => path::BOARD,
+        "list" => path::LIST,
+        "filter" | "kind" => path::FILTER,
+        "find" => path::SEARCH,
+        "new task" | "new source" | "add workspace" => path::PLUS,
+        "add project" => path::FOLDER_ADD,
+        "new agent" => path::PERSON_ADD,
+        "agent row" | "reassign" => path::PERSON,
+        "backlog" => path::ITEMS,
+        "duplicate" => path::DOC,
+        "rewrite" => path::SPARKLES,
+        "only this" => path::ZOOM,
+        "review" | "preview import" => path::EYE,
+        "archive" => path::ARCHIVE,
+        "colour" => path::PALETTE,
+        "disable" => path::PAUSE,
+        "reset a built-in one" => path::UNDO,
+        "retry" => path::REFRESH,
+        "resume" => path::PLAY,
+        _ => path::COMMAND,
+    }
+}
+
 /// The step for `key` after `prefix` (the keys pressed since the leader).
 #[must_use]
 pub(crate) fn step(map: &Keymap, context: &str, prefix: &[String], key: &str) -> Step {
@@ -127,6 +175,12 @@ pub(crate) fn hints(map: &Keymap, context: &str, prefix: &[String]) -> Vec<Hint>
                 command.title.to_owned()
             },
             group,
+            icon: if group {
+                group_icon(key)
+            } else {
+                command_icon(command)
+            },
+            press: key.to_owned(),
         });
     }
     out
@@ -151,6 +205,8 @@ pub(crate) fn page_hints(map: &Keymap, context: &str) -> Vec<Hint> {
             key: map.show(keys),
             label: command.title.to_owned(),
             group: false,
+            icon: command_icon(command),
+            press: platform_keys(keys),
         });
     }
     out
@@ -173,28 +229,37 @@ pub(crate) fn extra_hints(listed: &[(&str, &str)], known: &[Hint], mac: bool) ->
             if let Some(first) = label.get(..1) {
                 label = first.to_uppercase() + &label[1..];
             }
+            let mut chars = keys.chars();
+            let press = match (chars.next(), chars.next(), chars.next()) {
+                (Some(c), None, _) => c.to_string(),
+                (Some('⇧'), Some(c), None) => format!("shift-{}", c.to_lowercase()),
+                _ => String::new(),
+            };
             Hint {
                 key,
                 label,
                 group: false,
+                icon: listed_icon(what),
+                press,
             }
         })
         .filter(|h| !known.iter().any(|k| k.key == h.key))
         .collect()
 }
 
-/// The leader's own keys at the first level, grouped: `General`, `Go to` (screens), then
-/// `Panes`, each in binding order. Keys are written for display.
+/// The leader's own keys at the first level, most used first: `Everywhere`, `Go to` (screens),
+/// `View`, then `Panes`, each in binding order. Keys are written for display.
 #[must_use]
 pub(crate) fn leader_sections(map: &Keymap, context: &str) -> Vec<Section> {
     let mut general = Vec::new();
     let mut go = Vec::new();
+    let mut view = Vec::new();
     let mut panes = Vec::new();
     for h in hints(map, context, &[]) {
-        let navigates = !h.group
-            && map
-                .leader_bindings(context)
-                .any(|(rest, c)| rest == [h.key.as_str()] && c.command == "nav.go");
+        let command = map
+            .leader_bindings(context)
+            .find(|(rest, _)| *rest == [h.key.as_str()])
+            .map(|(_, c)| c);
         // A group's own block already names it, so its line says what it holds.
         let label = match (h.group, h.key.as_str()) {
             (true, "g") => "More screens".to_owned(),
@@ -204,23 +269,30 @@ pub(crate) fn leader_sections(map: &Keymap, context: &str) -> Vec<Section> {
         let shown = Hint {
             key: map.show(&h.key),
             label,
-            group: h.group,
+            ..h.clone()
         };
         match (h.group, h.key.as_str()) {
             (true, "g") => go.push(shown),
             (true, "w") => panes.push(shown),
-            _ if navigates => go.push(shown),
+            _ if command.is_some_and(|c| c.command == "nav.go") => go.push(shown),
+            _ if command.is_some_and(|c| c.group == "View") => view.push(shown),
             _ => general.push(shown),
         }
     }
-    [("General", general), ("Go to", go), ("Panes", panes)]
-        .into_iter()
-        .filter(|(_, hints)| !hints.is_empty())
-        .map(|(title, hints)| Section {
-            title: title.to_owned(),
-            hints,
-        })
-        .collect()
+    [
+        ("Everywhere", path::COMMAND, general),
+        ("Go to", group_icon("g"), go),
+        ("View", path::MONITOR, view),
+        ("Panes", group_icon("w"), panes),
+    ]
+    .into_iter()
+    .filter(|(_, _, hints)| !hints.is_empty())
+    .map(|(title, icon, hints)| Section {
+        title: title.to_owned(),
+        icon,
+        hints,
+    })
+    .collect()
 }
 
 /// The panel's title.
@@ -282,7 +354,7 @@ mod tests {
 
         let sections = leader_sections(&map, "global");
         let titles: Vec<&str> = sections.iter().map(|s| s.title.as_str()).collect();
-        assert_eq!(titles, ["General", "Go to", "Panes"]);
+        assert_eq!(titles, ["Everywhere", "Go to", "View", "Panes"]);
         let general: Vec<&str> = sections[0].hints.iter().map(|h| h.key.as_str()).collect();
         assert!(
             general.contains(&"k") && general.contains(&"n"),
@@ -307,20 +379,23 @@ mod tests {
             ("⏎", "open"),
             ("⌘K", "commands"),
             ("1–3", "tabs"),
+            ("⇧W", "rewrite"),
         ];
-        let known = vec![Hint {
-            key: "a".into(),
-            label: "Approve".into(),
+        let hint = |key: &str, label: &str, icon, press: &str| Hint {
+            key: key.into(),
+            label: label.into(),
             group: false,
-        }];
+            icon,
+            press: press.into(),
+        };
+        let known = vec![hint("a", "Approve", path::CHECK, "a")];
         let extra = extra_hints(&listed, &known, false);
         assert_eq!(
             extra,
-            vec![Hint {
-                key: "1–3".into(),
-                label: "Tabs".into(),
-                group: false,
-            }]
+            vec![
+                hint("1–3", "Tabs", path::COLUMNS, ""),
+                hint("⇧W", "Rewrite", path::SPARKLES, "shift-w"),
+            ]
         );
         assert!(is_moving("enter", None));
         assert!(is_moving("x", Some("list.next")));

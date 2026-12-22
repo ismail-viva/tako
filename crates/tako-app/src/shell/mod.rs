@@ -463,7 +463,7 @@ impl TakoApp {
         if self.switcher_open {
             root = root.child(self.switcher(cx));
         }
-        if let Some(panel) = self.leader_panel() {
+        if let Some(panel) = self.leader_panel(cx) {
             root = root.child(panel);
         }
         if let Some(palette) = self.palette_view(cx) {
