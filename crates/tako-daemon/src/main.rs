@@ -164,6 +164,7 @@ fn run(exit_on_stdin_close: bool) -> Result<()> {
                 Box::new(messaging::deliver::Escalate {
                     after: messaging::deliver::ESCALATE_AFTER,
                 }),
+                Box::new(orchestrator::watch::Watch::default()),
                 Box::new(session::actor::FailureWatch {
                     registry: Arc::clone(&sessions),
                     after: Duration::from_secs(failed_after.max(1)),

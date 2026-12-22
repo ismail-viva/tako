@@ -57,6 +57,10 @@ impl Daemon {
         let mut child = Command::new(env!("CARGO_BIN_EXE_takod"))
             .arg("--exit-on-stdin-close")
             .env("TAKO_HOME", home)
+            .env(
+                "PATH",
+                tako_testkit::path_without_agents(&home.join("stubs")).unwrap(),
+            )
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -463,7 +467,8 @@ fn every_setup_method_works_over_the_socket() {
         );
         assert_eq!(list(&mut c, "workspace").await.len(), 1);
         assert_eq!(list(&mut c, "project").await.len(), 1);
-        assert_eq!(list(&mut c, "agent").await.len(), 1);
+        // Nova and the six built-in ones.
+        assert_eq!(list(&mut c, "agent").await.len(), 7);
         assert!(
             timeout(c.call::<SetupList>(&ListParams {
                 table: "nope".into()

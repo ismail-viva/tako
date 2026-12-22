@@ -8,7 +8,10 @@
 //!
 //! The parent integration stage: a track whose last node is a Validate stage waits there until
 //! every track of its run has reached its last node (or is done), so the validation runs over
-//! all workspaces' finished work. [`at_barrier`] is that check; the scheduler applies it.
+//! all workspaces' finished work. A track that waits for this one to finish first (its workspace
+//! dependency, direct or through another) can't get there before it, so it isn't waited for: it
+//! validates the whole when its own turn comes. [`at_barrier`] is that check; the scheduler
+//! applies it.
 
 use anyhow::Result;
 use rusqlite::{Connection, params};
@@ -31,6 +34,7 @@ use crate::lifecycle::random_u128;
 
 /// A run's track as the parent sees it.
 struct Track {
+    id: String,
     status: TrackStatus,
     current: Option<String>,
     progress: u32,
@@ -46,9 +50,9 @@ fn tracks(c: &Connection, run: &str) -> Result<Vec<Track>> {
     };
     ids.into_iter()
         .map(|id| {
-            let id: WorkspaceExecutionId = id.parse()?;
-            let (row, graph) = executor::track_graph(c, id)?;
+            let (row, graph) = executor::track_graph(c, id.parse()?)?;
             Ok(Track {
+                id,
                 status: row.data.status,
                 current: row.data.current_stage_key,
                 progress: row.data.progress,
@@ -77,14 +81,28 @@ pub(crate) fn is_integration(graph: &WorkflowGraph, stage: &Stage) -> bool {
         && graph.nodes().last() == Some(&stage.key)
 }
 
-/// Whether every track of the run `run` has reached its last node (or is done), so an
-/// integration stage may start.
+/// Whether every track of the run `run` that `track` can wait for has reached its last node (or
+/// is done), so its integration stage may start.
 ///
 /// # Errors
 ///
 /// A database error, or a bad snapshotted graph.
-pub(crate) fn at_barrier(c: &Connection, run: &str) -> Result<bool> {
-    Ok(tracks(c, run)?.iter().all(at_end))
+pub(crate) fn at_barrier(c: &Connection, track: WorkspaceExecutionId, run: &str) -> Result<bool> {
+    let behind: Vec<String> = c
+        .prepare_cached(
+            "WITH RECURSIVE behind (tw) AS (
+               SELECT task_workspace_id FROM workspace_execution WHERE id = ?1
+               UNION
+               SELECT tw.id FROM task_workspace tw
+                 JOIN behind ON tw.depends_on_task_workspace_id = behind.tw)
+             SELECT we.id FROM workspace_execution we JOIN behind ON behind.tw = we.task_workspace_id
+             WHERE we.run_id = ?2",
+        )?
+        .query_map(params![track.to_string(), run], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(tracks(c, run)?
+        .iter()
+        .all(|t| at_end(t) || behind.contains(&t.id)))
 }
 
 /// Updates task progress and closes finished runs into delivery (see the module docs).

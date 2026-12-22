@@ -126,6 +126,24 @@ impl Detector {
             .rposition(|l| self.idle.is_match(&format!("{}\n", l.trim_end())))
     }
 
+    /// Whether pasted text still sits in the CLI's input box: at or below the last idle prompt
+    /// the screen shows `tail`, the paste's last line, or the placeholder CLIs fold a long
+    /// paste into.
+    #[must_use]
+    pub fn holds(&self, lines: &[String], tail: &str) -> bool {
+        let Some(row) = self.prompt_at(lines) else {
+            return false;
+        };
+        // The end of the line is enough, and all that a narrow box may show.
+        let end: String = {
+            let chars: Vec<char> = tail.chars().collect();
+            chars[chars.len().saturating_sub(20)..].iter().collect()
+        };
+        lines[row..]
+            .iter()
+            .any(|l| l.contains("[Pasted ") || (!end.trim().is_empty() && l.contains(end.trim())))
+    }
+
     /// The CLI's own session id, from the last `resume_pattern` match on screen, if it is a
     /// safe value. `None` when the adapter has no resume pattern.
     #[must_use]

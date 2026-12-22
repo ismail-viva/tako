@@ -1,0 +1,16 @@
+---
+source: crates/tako-cli/tests/cli.rs
+expression: "String::from_utf8(out.stdout).unwrap()"
+---
+You: have the Writer go over a task that hasn't started yet
+
+Usage: tako task rewrite [OPTIONS] <KEY> [NOTE]
+
+Arguments:
+  <KEY>   The task's key
+  [NOTE]  What to change, in your own words; the whole task when left out
+
+Options:
+      --ask   Have the Analyst ask you about it first
+      --json  Print results as JSON
+  -h, --help  Print help

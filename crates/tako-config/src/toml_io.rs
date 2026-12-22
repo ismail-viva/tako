@@ -404,6 +404,10 @@ pub fn plan_file(
             continue;
         }
         let json = to_json(value);
+        // Files from before delivery moved into projects carry its empty defaults.
+        if json == "" && schema::find(key).is_some_and(|d| !d.scopes.allows(SettingScope::Global)) {
+            continue;
+        }
         schema::validate(key, SettingScope::Global, &json)?;
         let existing = settings
             .iter()

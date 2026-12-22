@@ -224,7 +224,7 @@ fn reset_restores_one_edited_row() {
         .into_iter()
         .find(|t| t.data.kind == PromptTemplateKind::Launch)
         .unwrap();
-    assert!(launch.data.body.contains("{{task.goal}}"));
+    assert!(launch.data.body.contains("{{task.brief}}"));
 }
 
 #[test]

@@ -241,11 +241,21 @@ pub(crate) fn import(
             format!("{}\n\n{}", item.title, item.body)
         };
         if let Some((ref_id, task)) = known {
-            let changed = c.execute(
-                "UPDATE task SET title = ?2, goal = ?3 WHERE id = ?1
-                   AND (title IS NOT ?2 OR goal IS NOT ?3)",
-                params![task, item.title.trim(), text],
-            )?;
+            // Once the Writer has written the task its text is kept: the source's words are the
+            // request it was written from.
+            let changed = if super::triage::request(c, task.parse()?)?.is_some() {
+                c.execute(
+                    "UPDATE intake_decision SET value_json = ?2 WHERE task_id = ?1
+                       AND field = 'request' AND value_json IS NOT ?2",
+                    params![task, json!(text).to_string()],
+                )?
+            } else {
+                c.execute(
+                    "UPDATE task SET title = ?2, goal = ?3 WHERE id = ?1
+                       AND (title IS NOT ?2 OR goal IS NOT ?3)",
+                    params![task, item.title.trim(), text],
+                )?
+            };
             c.execute(
                 "UPDATE task_external_ref SET synced_at = ?2, url = ?3 WHERE id = ?1",
                 params![ref_id, at.as_millis(), item.url],

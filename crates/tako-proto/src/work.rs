@@ -87,6 +87,21 @@ pub struct IntakeProposal {
     /// What only a person can answer; any routes the task to Backlog.
     #[serde(default)]
     pub open_questions: Vec<String>,
+    /// A better title than the task has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// What it is about and why, for someone who wasn't there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// What it should achieve.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub goals: Vec<String>,
+    /// What must be true before it counts as done.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub definition_of_done: Vec<String>,
+    /// What could go wrong.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub risks: Vec<String>,
     /// How sure intake is, 0 to 100.
     pub confidence: u8,
 }

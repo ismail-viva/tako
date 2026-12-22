@@ -30,7 +30,12 @@ rendered with the agent, task, workspace and session. The agent's own rules fill
 `{{agent.instructions}}`; shared rules belong in the template, per-agent rules on the agent.
 Work modes are gone: migration 0015 replaced `{{work_mode.name}}` and
 `{{work_mode.instructions}}` in your templates with the Standard mode's text, and importing an
-older config file does the same. The text is delivered as a paste once the CLI is first idle. Resumed sessions get no instructions (step 3.5 adds a recap).
+older config file does the same. That text opens the prompt of a workflow
+stage; `orchestrator::brief` adds the workflow, the stage, earlier results and how to finish. The
+prompt is a stored message (`message.kind` = `prompt`): it is pasted whole once the CLI is idle, and
+Enter follows only when the CLI has taken the paste in, because CLIs drop an Enter that arrives with
+a long paste. A daemon restart, a relaunch without a conversation and a cleared conversation all
+send it again. Resumed sessions keep their conversation and get no instructions.
 
 ## Detection
 

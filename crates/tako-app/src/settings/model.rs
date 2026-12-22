@@ -18,8 +18,8 @@ pub(crate) struct Section {
     pub(crate) desc: &'static str,
 }
 
-/// Settings' sections, in the design's order (step 11.7: the flow's panes after Automation).
-pub(crate) const SECTIONS: [Section; 13] = [
+/// Settings' sections. What belongs to one project (its sources and delivery) is on Projects.
+pub(crate) const SECTIONS: [Section; 11] = [
     Section {
         name: "General",
         desc: "How Tako looks and how it starts.",
@@ -38,16 +38,6 @@ pub(crate) const SECTIONS: [Section; 13] = [
         name: "Workflows",
         desc: "The stages a task's workspace goes through. Templates are read only: make a copy, \
                edit its draft, then publish. Running tasks keep the version they started on.",
-    },
-    Section {
-        name: "Sources",
-        desc: "Where this project's tasks come from. New items land in the state you pick and \
-               go through intake.",
-    },
-    Section {
-        name: "Delivery",
-        desc: "What happens after every workspace of a task is done: approval, merge, checks, \
-               deploy, release and cleanup. Workspaces can override these in Projects.",
     },
     Section {
         name: "Prompt templates",
@@ -90,24 +80,24 @@ pub(crate) const AUTOMATION: usize = 1;
 pub(crate) const TYPES: usize = 2;
 /// The workflow builder (step 11.5).
 pub(crate) const WORKFLOWS: usize = 3;
-/// Task sources (step 11.7).
-pub(crate) const SOURCES: usize = 4;
-/// The delivery pipeline (step 11.7).
-pub(crate) const DELIVERY: usize = 5;
 /// Prompt templates.
-pub(crate) const TEMPLATES: usize = 6;
+pub(crate) const TEMPLATES: usize = 4;
 /// Agent CLIs.
-pub(crate) const CLIS: usize = 7;
+pub(crate) const CLIS: usize = 5;
 /// Sessions and terminal.
-pub(crate) const SESSIONS: usize = 8;
+pub(crate) const SESSIONS: usize = 6;
 /// Watch and transcripts.
-pub(crate) const WATCH: usize = 9;
+pub(crate) const WATCH: usize = 7;
 /// Keybindings.
-pub(crate) const KEYS: usize = 10;
+pub(crate) const KEYS: usize = 8;
 /// Themes.
-pub(crate) const THEMES: usize = 11;
+pub(crate) const THEMES: usize = 9;
 /// Data and daemon.
-pub(crate) const DATA: usize = 12;
+pub(crate) const DATA: usize = 10;
+/// A project's task sources: a tab on Projects, drawn and edited like a section here.
+pub(crate) const SOURCES: usize = 11;
+/// A project's delivery pipeline: a tab on Projects too.
+pub(crate) const DELIVERY: usize = 12;
 
 /// What kind of control a key gets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

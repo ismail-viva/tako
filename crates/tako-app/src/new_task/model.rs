@@ -8,14 +8,28 @@ use crate::store::{Pick, ProjectInfo};
 /// The longest goal accepted, in characters.
 pub(crate) const GOAL_MAX: usize = 10_000;
 
+/// How a task gets written: `task.create`'s mode and its label.
+pub(crate) const MODES: [(&str, &str); 2] = [("rewrite", "Rewrite"), ("goal", "Goal")];
+
+/// What a mode does, in a line.
+pub(crate) const fn mode_note(goal: bool) -> &'static str {
+    if goal {
+        "The Analyst asks you about the goal in Needs you, then writes the task."
+    } else {
+        "The Writer turns your words into a complete task."
+    }
+}
+
 /// A field of the form, in Tab order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Field {
     /// The goal text.
     Goal,
+    /// Rewrite it, or ask about it first.
+    Mode,
     /// Which project (only with more than one).
     Project,
-    /// Which workspaces, or let the planner choose.
+    /// Which workspaces, or let the Writer choose.
     Workspaces,
     /// P0 to P4.
     Priority,
@@ -25,8 +39,9 @@ pub(crate) enum Field {
 
 impl Field {
     /// Every field in Tab order.
-    pub(crate) const ALL: [Self; 5] = [
+    pub(crate) const ALL: [Self; 6] = [
         Self::Goal,
+        Self::Mode,
         Self::Project,
         Self::Workspaces,
         Self::Priority,
@@ -37,7 +52,8 @@ impl Field {
     #[must_use]
     pub(crate) const fn label(self) -> &'static str {
         match self {
-            Self::Goal => "Goal",
+            Self::Goal => "Task",
+            Self::Mode => "How to write it",
             Self::Project => "Project",
             Self::Workspaces => "Workspaces",
             Self::Priority => "Priority",
@@ -70,9 +86,11 @@ pub(crate) struct NewTaskForm {
     pub(crate) project: usize,
     /// The goal, as typed.
     pub(crate) goal: String,
-    /// Chosen workspace codes; empty lets the planner choose.
+    /// The Analyst asks about it before it is written.
+    pub(crate) ask: bool,
+    /// Chosen workspace codes; empty lets the Writer choose.
     pub(crate) workspaces: Vec<String>,
-    /// The highlighted workspace chip: 0 is "Let the planner choose", then each workspace.
+    /// The highlighted workspace chip: 0 is "Let the Writer choose", then each workspace.
     pub(crate) ws_cursor: usize,
     /// 0 (highest) to 4.
     pub(crate) priority: u8,
@@ -97,6 +115,7 @@ impl NewTaskForm {
             projects,
             project,
             goal: String::new(),
+            ask: false,
             workspaces: Vec::new(),
             ws_cursor: 0,
             priority: 2,
@@ -168,6 +187,7 @@ impl NewTaskForm {
             usize::try_from((at + step).rem_euclid(n)).unwrap_or(0)
         };
         match self.focus {
+            Field::Mode => self.ask = !self.ask,
             Field::Project => self.pick_project(shift(self.project, self.projects.len())),
             Field::Workspaces => {
                 let n = self.project().map_or(0, |p| p.workspace_picks.len()) + 1;
@@ -236,10 +256,10 @@ impl NewTaskForm {
         };
         let goal = self.goal.trim();
         if goal.is_empty() {
-            return Err(bad(Field::Goal, "Describe the goal first."));
+            return Err(bad(Field::Goal, "Describe the task first."));
         }
         if goal.chars().count() > GOAL_MAX {
-            return Err(bad(Field::Goal, "The goal is too long."));
+            return Err(bad(Field::Goal, "The text is too long."));
         }
         let project = self.project().ok_or_else(|| {
             bad(
@@ -285,6 +305,7 @@ impl NewTaskForm {
         Ok(TaskCreateParams {
             project: Some(project.key.clone()),
             goal: goal.to_owned(),
+            mode: Some(MODES[usize::from(self.ask)].0.to_owned()),
             priority: Some(self.priority),
             workspaces: self.workspaces.clone(),
             depends_on,
@@ -382,6 +403,7 @@ mod tests {
                 project: Some("SHOP".into()),
                 goal: "Add CSV export".into(),
                 priority: Some(2),
+                mode: Some("rewrite".into()),
                 ..TaskCreateParams::default()
             }
         );
@@ -391,6 +413,9 @@ mod tests {
     fn every_field_reaches_the_parameters() {
         let mut f = NewTaskForm::new(projects(), Some("p1"));
         f.type_text("Export orders");
+        f.tab(false);
+        assert_eq!(f.focus, Field::Mode);
+        f.step(1);
         f.tab(false);
         assert_eq!(f.focus, Field::Project);
         f.tab(false);
@@ -409,6 +434,7 @@ mod tests {
         let p = f.validate(&known()).unwrap();
         assert_eq!(p.workspaces, ["be", "fe"]);
         assert_eq!(p.priority, Some(0));
+        assert_eq!(p.mode.as_deref(), Some("goal"));
         assert_eq!(p.depends_on, ["SHOP-1", "SHOP-7"]);
         // Tab wraps; shift-Tab goes back.
         f.tab(false);

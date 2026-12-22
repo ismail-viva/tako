@@ -704,3 +704,95 @@ fn a_human_approval_stage_waits_for_your_decision() {
     };
     assert!(crate::commands::runs::action(&tx, &p).is_err());
 }
+
+/// A task nobody staffed still runs: the first stage goes to the project's own lead, the rest
+/// to the active agents of each role.
+#[test]
+fn the_projects_lead_starts_a_task_nobody_staffed() {
+    let mut analyze = Stage::new("analyze", "Analyze", StageType::Analyze);
+    analyze.role = Some("planner".into());
+    let mut graph = build_test();
+    graph.stages.insert(0, analyze);
+    let t = setup_with(&WorkflowGraph::sequential(graph.stages));
+    let mut conn = t.f.db.lock().unwrap();
+    let boss = AgentId::from_parts(now(), random_u128());
+    conn.execute(
+        "INSERT INTO agent (id, name, code_name, role, rank, cli_adapter_id, \
+         default_worktree_mode, max_concurrent_sessions) \
+         SELECT ?1, 'Boss', 'boss', 'custom', 9, cli_adapter_id, 'shared', 9 FROM agent \
+         WHERE id = ?2",
+        params![boss.to_string(), t.nova.to_string()],
+    )
+    .unwrap();
+    set(
+        &conn,
+        &format!("DELETE FROM task_workspace_agent; UPDATE project SET lead_agent_id = '{boss}';"),
+    );
+    let picks = pass(&mut conn);
+    assert_eq!(picks.len(), 4);
+    assert!(
+        picks
+            .iter()
+            .all(|p| p.stage == "analyze" && p.agent == boss)
+    );
+    pass_running(&mut conn);
+    let next = pass(&mut conn);
+    assert!(
+        next.iter().all(|p| p.stage == "build" && p.agent == t.nova),
+        "your own developer goes before the built-in one"
+    );
+    assert!(!next.is_empty());
+}
+
+/// An agent that sits idle with its stage open is reminded, then you are asked; finishing the
+/// stage takes the question away.
+#[test]
+fn an_idle_agent_is_reminded_and_then_you_are_asked() {
+    use crate::orchestrator::watch::{MAX_NUDGES, Watch};
+    use crate::reactor::Reactor as _;
+    use tako_core::UnixMs;
+
+    let t = setup();
+    let mut conn = t.f.db.lock().unwrap();
+    global(&conn, "automation.max_active_stages", "1");
+    pass(&mut conn);
+    let mut watch = Watch::default();
+    let count =
+        |conn: &Connection, sql: &str| -> u32 { conn.query_row(sql, [], |r| r.get(0)).unwrap() };
+    let far = UnixMs::from_millis(i64::MAX);
+    let session: String = conn
+        .query_row("SELECT id FROM agent_session", [], |r| r.get(0))
+        .unwrap();
+    // Its prompt arrived and it went idle.
+    set(
+        &conn,
+        "UPDATE delivery SET state = 'delivered'; UPDATE agent_session SET status = 'idle';",
+    );
+    for n in 1..=MAX_NUDGES {
+        let timer = watch.timers(&conn).unwrap().remove(0);
+        watch.on_timer(&conn, &timer, far).unwrap();
+        assert_eq!(
+            count(&conn, "SELECT count(*) FROM message WHERE kind = 'nudge'"),
+            n
+        );
+        set(&conn, "UPDATE delivery SET state = 'delivered'");
+    }
+    let timer = watch.timers(&conn).unwrap().remove(0);
+    watch.on_timer(&conn, &timer, far).unwrap();
+    let asked = "SELECT count(*) FROM approval WHERE type = 'blocker' AND status = 'pending'";
+    assert_eq!(count(&conn, asked), 1);
+    assert!(
+        watch.timers(&conn).unwrap().is_empty(),
+        "it waits for you now"
+    );
+
+    pass_stage(&mut conn, &session);
+    let event = serde_json::from_value(serde_json::json!({
+        "seq": 1, "id": "", "project_id": null, "entity_type": "task", "entity_id": "",
+        "action": "stage.passed", "actor_type": "daemon", "actor_id": null, "data_json": null,
+        "created_at": 0
+    }))
+    .unwrap();
+    watch.handle(&conn, &event).unwrap();
+    assert_eq!(count(&conn, asked), 0);
+}

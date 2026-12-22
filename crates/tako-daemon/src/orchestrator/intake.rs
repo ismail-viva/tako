@@ -1,11 +1,16 @@
-//! Intake: a goal you type becomes a task in Inbox ([`create`]); [`run`] starts a planner
-//! session for it with the structured intake prompt ([`super::triage`]), which the planner
-//! answers with `tako intake submit`.
+//! Writing tasks: what you type becomes a task in Inbox ([`create`]), and [`run`] starts the
+//! agent that writes it with the structured prompt ([`super::triage`]), which it answers with
+//! `tako intake submit`. The Writer does it (mode `rewrite`), or the Analyst asks you about the
+//! goal first (mode `goal`); [`rewrite`] opens either on a task that hasn't started yet.
 //!
-//! An intake session is a planner's session on the task with no assignment and no task
-//! workspace. A task needs one while it is in Inbox, has no live intake session, and was created
-//! after anything last happened to its intake sessions (so a planner that already submitted, or
-//! that is still waiting for your answer, isn't started twice). The rule reads the database alone, so a restart picks up where it left off.
+//! The writer is the project's own choice (`task.writer`, `task.analyst`), else Tako's built-in
+//! one, else the project's planner ([`writer`]).
+//!
+//! A writing session is one on the task with no assignment and no task workspace. A task needs
+//! one when it was created in Inbox, or you asked for a rewrite, after anything last happened to
+//! its writing sessions (so an agent that already submitted, or that is still waiting for your
+//! answer, isn't started twice). The rule reads the database alone, so a restart picks up where
+//! it left off.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -14,18 +19,22 @@ use anyhow::{Result, anyhow, bail};
 use rusqlite::{Connection, OptionalExtension as _, params};
 use serde_json::{Value, json};
 use tako_core::ids::{ProjectId, TaskDependencyId, TaskId, TaskWorkspaceId, WorkspaceId};
-use tako_core::status::{AgentRole, EntityType, TaskWorkspaceStatus, WorktreeMode};
+use tako_core::machine::lifecycle::LifecycleEvent;
+use tako_core::status::{
+    EntityType, MessageKind, TaskCreateMode, TaskWorkspaceStatus, TransitionActor, WorktreeMode,
+};
 use tako_db::repo::agent::Agent;
 use tako_db::repo::session::AgentSession;
 use tako_db::repo::task::{Task, TaskWorkspace};
 use tako_db::repo::{self, Record};
-use tako_proto::setup::TaskCreateParams;
+use tako_proto::setup::{TaskCreateParams, TaskRewriteParams};
 use tokio::sync::broadcast::error::RecvError;
 use tracing::{info, warn};
 
 use crate::bus::{Bus, Event};
 use crate::command::{self, Change};
 use crate::lifecycle::{now, random_u128};
+use crate::messaging::send;
 use crate::session::actor::Registry;
 use crate::session::lifecycle::{LIVE, NewSession};
 
@@ -117,9 +126,9 @@ fn workspaces(c: &Connection, project: ProjectId, names: &[String]) -> Result<Ve
     Ok(out)
 }
 
-/// `task.create`: a backlog task from your goal. The first line is its title until the planner
+/// `task.create`: a task in Inbox from your words. The first line is its title until the writer
 /// sets one. `heads` are the workspaces you named, with their heads (see [`command`]); each
-/// becomes a task workspace now, so the planner finds it there. Dependencies name tasks by key.
+/// becomes a task workspace now, so the writer finds it there. Dependencies name tasks by key.
 ///
 /// # Errors
 ///
@@ -154,6 +163,7 @@ pub(crate) fn create(
             after.push((id, key.to_uppercase()));
         }
     }
+    let mode = mode_of(p.mode.as_deref())?.unwrap_or(TaskCreateMode::Rewrite);
     let title: String = goal
         .lines()
         .next()
@@ -199,6 +209,10 @@ pub(crate) fn create(
                                       ORDER BY rowid LIMIT 1)
          WHERE id = ?1 AND source_id IS NULL",
         params![id.to_string(), project.to_string()],
+    )?;
+    c.execute(
+        "UPDATE task SET create_mode = ?2 WHERE id = ?1",
+        params![id.to_string(), mode.as_str()],
     )?;
     let mut changes = vec![Change {
         project_id: Some(project),
@@ -279,21 +293,16 @@ fn project(c: &Connection, name: Option<&str>) -> Result<ProjectId> {
     Ok(hit.0.parse()?)
 }
 
-/// Whether `session` is an intake session: a planner's, on a task, with no assignment or task
-/// workspace.
-pub(crate) fn is_intake(conn: &Connection, session: &Record<AgentSession>) -> Result<bool> {
+/// Whether `session` writes its task: it has one, with no assignment or task workspace.
+pub(crate) fn is_intake(session: &Record<AgentSession>) -> bool {
     let s = &session.data;
-    if s.task_id.is_none() || s.assignment_id.is_some() || s.task_workspace_id.is_some() {
-        return Ok(false);
-    }
-    Ok(repo::get::<Agent>(conn, s.agent_id)?.is_some_and(|a| a.data.role == AgentRole::Planner))
+    s.task_id.is_some() && s.assignment_id.is_none() && s.task_workspace_id.is_none()
 }
 
-/// The SQL test for an intake session `s` joined to its agent `a`.
-const INTAKE: &str =
-    "s.assignment_id IS NULL AND s.task_workspace_id IS NULL AND a.role = 'planner'";
+/// The SQL test for a writing session `s`.
+const INTAKE: &str = "s.assignment_id IS NULL AND s.task_workspace_id IS NULL";
 
-/// The intake sessions to start now, highest priority first.
+/// The writing sessions to start now, highest priority first.
 fn pending(conn: &Connection) -> Result<Vec<NewSession>> {
     let live = LIVE
         .iter()
@@ -301,28 +310,28 @@ fn pending(conn: &Connection) -> Result<Vec<NewSession>> {
         .collect::<Vec<_>>()
         .join(", ");
     let sql = format!(
-        "SELECT t.id, t.project_id, t.key FROM task t
-         WHERE t.lifecycle_state = 'inbox'
-           AND NOT EXISTS (SELECT 1 FROM agent_session s JOIN agent a ON a.id = s.agent_id
+        "SELECT t.id, t.project_id, t.key, t.create_mode FROM task t
+         WHERE t.lifecycle_state IN ('inbox', 'backlog')
+           AND NOT EXISTS (SELECT 1 FROM agent_session s
                            WHERE s.task_id = t.id AND {INTAKE} AND s.status IN ({live}))
            AND (SELECT max(l.seq) FROM activity_log l
                 WHERE l.entity_type = 'task' AND l.entity_id = t.id
-                  AND l.action = 'task.created')
+                  AND (l.action = 'task.rewrite_requested'
+                       OR (l.action = 'task.created' AND t.lifecycle_state = 'inbox')))
              > ifnull((SELECT max(l.seq) FROM activity_log l
                        JOIN agent_session s ON l.entity_type = 'session' AND l.entity_id = s.id
-                       JOIN agent a ON a.id = s.agent_id
                        WHERE s.task_id = t.id AND {INTAKE}), 0)
          ORDER BY t.priority, t.rowid"
     );
-    let tasks: Vec<(String, String, String)> = {
+    let tasks: Vec<(String, String, String, String)> = {
         let mut stmt = conn.prepare(&sql)?;
-        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
             .collect::<rusqlite::Result<_>>()?
     };
     let mut out = Vec::new();
-    for (task, project, key) in tasks {
-        let Some((agent, code)) = planner(conn, &project)? else {
-            warn!(task = %key, "intake waits: no active planner agent");
+    for (task, project, key, mode) in tasks {
+        let Some((agent, code)) = writer(conn, project.parse()?, mode.parse()?)? else {
+            warn!(task = %key, "nobody can write this task: no active Writer or planner");
             continue;
         };
         let (path, branch) = conn
@@ -352,19 +361,130 @@ fn pending(conn: &Connection) -> Result<Vec<NewSession>> {
     Ok(out)
 }
 
-/// The project's planner: its planner role default first, then any active planner by rank.
-fn planner(conn: &Connection, project: &str) -> Result<Option<(String, String)>> {
+/// The agent that writes tasks in `mode` for `project`, by id and code name: the one the
+/// project's setting names, else Tako's built-in one, else the project's planner (its default
+/// first, then by rank).
+///
+/// # Errors
+///
+/// A database error.
+pub(crate) fn writer(
+    conn: &Connection,
+    project: ProjectId,
+    mode: TaskCreateMode,
+) -> Result<Option<(String, String)>> {
+    let (key, builtin) = match mode {
+        TaskCreateMode::Rewrite => ("task.writer", "writer"),
+        TaskCreateMode::Goal => ("task.analyst", "analyst"),
+    };
+    let named = super::queue::setting(conn, project, key)?;
     Ok(conn
         .query_row(
             "SELECT a.id, a.code_name FROM agent a
              LEFT JOIN project_role_default d
                ON d.agent_id = a.id AND d.project_id = ?1 AND d.role = 'planner'
-             WHERE a.role = 'planner' AND a.status = 'active'
-             ORDER BY d.sort IS NULL, d.sort, a.rank, a.rowid LIMIT 1",
-            params![project],
+             WHERE a.status = 'active'
+               AND (a.code_name = ?2 OR a.builtin = ?3 OR a.role = 'planner')
+             ORDER BY a.code_name <> ?2, ifnull(a.builtin, '') <> ?3, d.sort IS NULL, d.sort,
+                      a.rank, a.rowid
+             LIMIT 1",
+            params![
+                project.to_string(),
+                named.as_str().unwrap_or_default(),
+                builtin
+            ],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?)
+}
+
+/// `task.rewrite`: hands a task that hasn't started to the Writer or the Analyst. A Ready one
+/// goes back to Backlog first, so it can't start half written. A writer still at its prompt gets
+/// the job there; otherwise [`run`] starts one.
+///
+/// # Errors
+///
+/// When the task doesn't exist or has started, the mode is unknown, or nobody can write tasks.
+pub(crate) fn rewrite(c: &Connection, p: &TaskRewriteParams) -> Result<(Value, Vec<Change>)> {
+    let (id, key, project, state, mode): (String, String, String, String, String) = c
+        .query_row(
+            "SELECT id, key, project_id, lifecycle_state, create_mode FROM task
+             WHERE id = ?1 OR key = ?1 COLLATE NOCASE",
+            [&p.id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .optional()?
+        .ok_or_else(|| anyhow!("no task {:?}", p.id))?;
+    let task: TaskId = id.parse()?;
+    let running: bool = c.query_row(
+        "SELECT EXISTS (SELECT 1 FROM execution_run WHERE task_id = ?1 AND status = 'running')",
+        [&id],
+        |r| r.get(0),
+    )?;
+    if running || !matches!(state.as_str(), "inbox" | "backlog" | "ready") {
+        bail!("{key} has started; it can only be rewritten before that");
+    }
+    let mode = mode_of(p.mode.as_deref())?.unwrap_or(mode.parse()?);
+    let Some((agent, name)) = writer(c, project.parse()?, mode)? else {
+        bail!("nobody can write tasks: turn on the Writer in Agents");
+    };
+    c.execute(
+        "UPDATE task SET create_mode = ?2 WHERE id = ?1",
+        params![id, mode.as_str()],
+    )?;
+    let mut changes = Vec::new();
+    if state == "ready" {
+        changes.extend(super::parent::move_task(
+            c,
+            task,
+            LifecycleEvent::Defer,
+            TransitionActor::Human,
+            "you asked for a rewrite",
+            now(),
+        )?);
+    }
+    let note = p.note.as_deref().map(str::trim).filter(|n| !n.is_empty());
+    changes.push(Change {
+        project_id: Some(project.parse()?),
+        entity_type: EntityType::Task,
+        entity_id: id.clone(),
+        action: "task.rewrite_requested",
+        data: Some(json!({ "key": key, "mode": mode.as_str(), "agent": name, "note": note })),
+    });
+    let open: Option<String> = c
+        .query_row(
+            &format!(
+                "SELECT s.id FROM agent_session s WHERE s.task_id = ?1 AND s.agent_id = ?2
+                   AND {INTAKE} AND s.status IN ('running', 'idle', 'waiting_approval')
+                 ORDER BY s.rowid DESC LIMIT 1"
+            ),
+            params![id, agent],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(session) = open {
+        let row = repo::get::<Task>(c, task)?.ok_or_else(|| anyhow!("no task {id}"))?;
+        let who = repo::get::<Agent>(c, agent.parse()?)?.ok_or_else(|| anyhow!("no {name}"))?;
+        let text = super::triage::prompt_with(c, &row, &who.data, note)?;
+        changes.extend(send::prompt(
+            c,
+            session.parse()?,
+            MessageKind::Prompt,
+            &text,
+        )?);
+    }
+    Ok((
+        json!({ "key": key, "agent": name, "mode": mode.as_str() }),
+        changes,
+    ))
+}
+
+fn mode_of(mode: Option<&str>) -> Result<Option<TaskCreateMode>> {
+    mode.map(|m| {
+        m.parse()
+            .map_err(|_| anyhow!("no way to write a task called {m:?}: use rewrite or goal"))
+    })
+    .transpose()
 }
 
 /// Starts every intake session that is due, one after another.
@@ -379,13 +499,14 @@ fn start_pending(registry: &Arc<Registry>) {
     for new in due {
         let handle = new.handle.clone();
         match registry.open(new) {
-            Ok(id) => info!(session = %id, %handle, "intake started"),
-            Err(e) => warn!(%handle, "intake: starting the planner failed: {e:#}"),
+            Ok(id) => info!(session = %id, %handle, "writing started"),
+            // Its session is failed; the scheduler's pass asks you about it.
+            Err(e) => warn!(%handle, "intake: starting the writer failed: {e:#}"),
         }
     }
 }
 
-/// Starts intake sessions now and whenever a task is created.
+/// Starts writing sessions now, whenever a task is created and when you ask for a rewrite.
 pub(crate) async fn run(registry: Arc<Registry>, events: Bus) {
     let mut rx = events.subscribe();
     let mut due = true;
@@ -397,7 +518,9 @@ pub(crate) async fn run(registry: Arc<Registry>, events: Bus) {
             }
         }
         due = match rx.recv().await {
-            Ok(Event::Activity(e)) => e.action == "task.created",
+            Ok(Event::Activity(e)) => {
+                matches!(e.action.as_str(), "task.created" | "task.rewrite_requested")
+            }
             Ok(_) => false,
             Err(RecvError::Lagged(_)) => true,
             Err(RecvError::Closed) => break,

@@ -3,7 +3,8 @@
 //! Each pass, in order:
 //! 1. [`open_runs`]: every Ready task whose task dependencies are done and that has no running
 //!    run gets the next run with one track per task workspace, on the workflow version the
-//!    resolver picks for that workspace (snapshotted on the track).
+//!    resolver picks for that workspace (snapshotted on the track), and with an agent for every
+//!    role that workflow needs ([`team::fill`]).
 //! 2. [`executor::expire`] times out attempts past their deadline, and [`parent::pass`] sums
 //!    task progress and sends tasks whose tracks are all done to delivery.
 //! 3. [`picks`] lists the stage each waiting track is on, highest priority then oldest task
@@ -13,10 +14,12 @@
 //!    workspace, `KEY/<ws>` on the task branch), and the track's workspace dependency (the
 //!    track it depends on is done). A manual stage waits for you ([`open_gates`]), and a parent
 //!    integration stage for every track of its run ([`parent::at_barrier`]).
+//!    Before that, sessions that ended mid-stage start again ([`watch::revive`]) and a track
+//!    whose next stage nobody can run blocks its task ([`staff`]).
 //! 4. Each pick's session is opened (or resumed) outside the database lock, then [`claim`]
 //!    starts the stage through [`executor::start`], whose insert is the claim: a start that
-//!    raced another (or a restart) is refused and skipped. The first stage moves the task
-//!    Ready → In Progress.
+//!    raced another (or a restart) is refused and skipped, and one whose session doesn't open
+//!    blocks the task with the reason. The first stage moves the task Ready → In Progress.
 //!
 //! A track on a parallel group starts its members one at a time (one active stage per track).
 
@@ -25,7 +28,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow};
-use rusqlite::{Connection, OptionalExtension as _, params};
+use rusqlite::{Connection, params};
 use serde_json::json;
 use tako_config::lookup::{self, Context};
 use tako_core::UnixMs;
@@ -42,10 +45,11 @@ use tako_core::workflow::{ExecutionMode, Stage, WorkflowGraph};
 use tako_db::repo;
 use tako_db::repo::execution::{ExecutionRun, WorkspaceExecution};
 use tako_db::repo::task_flow::{self, TaskTransition};
+use tako_db::repo::workflow::WorkflowVersion;
 use tako_git::worktree::{self, Layout, TaskRepo};
 use tracing::{info, warn};
 
-use super::{executor, gates, parent};
+use super::{executor, gates, parent, team, watch};
 use crate::command::{self, Actor, Change};
 use crate::lifecycle::{now, random_u128};
 use crate::session::actor::Registry;
@@ -196,6 +200,10 @@ pub(crate) fn open_run(
         let tw: TaskWorkspaceId = tw.parse()?;
         let resolved = tako_db::resolve::resolve(c, tw)?
             .ok_or_else(|| anyhow!("no workflow resolves for task workspace {tw}"))?;
+        if let Some(version) = repo::get::<WorkflowVersion>(c, resolved.version_id)? {
+            let graph = WorkflowGraph::from_json(&version.data.graph_json)?;
+            team::fill(c, tw, &graph, at)?;
+        }
         repo::insert(
             c,
             WorkspaceExecutionId::from_parts(at, random_u128()),
@@ -344,30 +352,6 @@ fn next_stage(c: &Connection, w: &Waiting) -> Result<Option<(WorkflowGraph, Stag
     Ok(None)
 }
 
-/// The open assignment of the track's task workspace that runs a stage for `role`: the one
-/// with that role, else the lead, else the first.
-fn agent_for(
-    c: &Connection,
-    tw: TaskWorkspaceId,
-    role: Option<&str>,
-) -> Result<Option<(AssignmentId, AgentId, String)>> {
-    let row: Option<(String, String, String)> = c
-        .query_row(
-            "SELECT twa.id, twa.agent_id, a.code_name FROM task_workspace_agent twa
-             JOIN agent a ON a.id = twa.agent_id
-             WHERE twa.task_workspace_id = ?1 AND twa.unassigned_at IS NULL
-               AND a.status = 'active'
-             ORDER BY (twa.role = ?2) DESC, twa.is_lead DESC, (twa.role = 'lead') DESC,
-                      twa.rowid
-             LIMIT 1",
-            params![tw.to_string(), role.unwrap_or("")],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .optional()?;
-    row.map(|(a, g, code)| Ok((a.parse()?, g.parse()?, code)))
-        .transpose()
-}
-
 fn live_sql() -> String {
     LIVE.iter()
         .map(|s| format!("'{}'", s.as_str()))
@@ -415,6 +399,39 @@ pub(crate) fn open_gates(c: &Connection, at: UnixMs) -> Result<(usize, Vec<Chang
     }
     changes.extend(gates::withdraw(c, at)?);
     Ok((opened, changes))
+}
+
+/// Blocks every waiting track whose next stage has nobody to run it, after filling in the
+/// project's default agents once more (one may have been added since the run opened).
+///
+/// # Errors
+///
+/// A database error, or a bad snapshotted graph.
+pub(crate) fn staff(c: &Connection, at: UnixMs) -> Result<(usize, Vec<Change>)> {
+    let (mut blocked, mut changes) = (0, Vec::new());
+    for w in waiting(c)? {
+        let Some((graph, stage)) = next_stage(c, &w)? else {
+            continue;
+        };
+        let role = stage.role.as_deref();
+        if stage.mode == ExecutionMode::Manual || team::agent_for(c, w.tw, role)?.is_some() {
+            continue;
+        }
+        team::fill(c, w.tw, &graph, at)?;
+        if team::agent_for(c, w.tw, role)?.is_some() {
+            continue;
+        }
+        changes.extend(started(c, w.project, w.task, &stage.key, at)?);
+        let why = format!(
+            "nobody can run {} in {}: there is no active {} agent",
+            stage.name,
+            w.short,
+            super::brief::role_name(role.unwrap_or("planner")),
+        );
+        changes.extend(executor::block_track(c, w.track, &stage.key, &why, at)?);
+        blocked += 1;
+    }
+    Ok((blocked, changes))
 }
 
 /// The stages to start now, within every limit (see the module docs), in priority order.
@@ -468,10 +485,14 @@ pub(crate) fn picks(c: &Connection) -> Result<Vec<Pick>> {
             continue;
         }
         // The parent integration stage waits for every track of the run.
-        if parent::is_integration(&graph, &stage) && !parent::at_barrier(c, &w.run)? {
+        if parent::is_integration(&graph, &stage) && !parent::at_barrier(c, w.track, &w.run)? {
             continue;
         }
-        let Some((assignment, agent, agent_code)) = agent_for(c, w.tw, stage.role.as_deref())?
+        let Some(team::Assigned {
+            assignment,
+            agent,
+            code: agent_code,
+        }) = team::agent_for(c, w.tw, stage.role.as_deref())?
         else {
             continue;
         };
@@ -641,6 +662,7 @@ fn launch(registry: &Arc<Registry>, layout: &Layout, p: &Pick) -> Result<bool> {
         agent_id: p.agent,
     };
     let live = scope::live(&command::lock(registry.db()), scope)?;
+    let mut opened = None;
     let new = match live {
         Some(s) => {
             if !crate::session::lifecycle::is_live(s.data.status) {
@@ -651,13 +673,35 @@ fn launch(registry: &Arc<Registry>, layout: &Layout, p: &Pick) -> Result<bool> {
         None => {
             let (path, branch) = checkout(layout, p)?;
             let new = session_for(p, path, branch);
-            registry.open(new.clone())?;
+            opened = Some(registry.open(new.clone())?);
             new
         }
     };
-    command::run(registry.db(), registry.events(), &DAEMON, |c| {
+    let claimed = command::run(registry.db(), registry.events(), &DAEMON, |c| {
         claim(c, p, &new, now())
-    })
+    });
+    // A session nobody has a job for must not sit there with an empty prompt.
+    if !matches!(claimed, Ok(true))
+        && let Some(id) = opened
+        && let Err(e) = registry.stop(id)
+    {
+        warn!(session = %id, "stopping an unused session failed: {e:#}");
+    }
+    claimed
+}
+
+/// Blocks the track of a pick whose session didn't open, and says why on the task.
+fn refuse(registry: &Arc<Registry>, p: &Pick, why: &str) {
+    let done = command::run(registry.db(), registry.events(), &DAEMON, |c| {
+        let at = now();
+        let mut changes = started(c, p.project, p.task, &p.stage, at)?;
+        let why = format!("couldn't start {} for {}: {why}", p.agent_code, p.stage);
+        changes.extend(executor::block_track(c, p.track, &p.stage, &why, at)?);
+        Ok(((), changes))
+    });
+    if let Err(e) = done {
+        warn!(task = %p.task_key, "blocking a task failed: {e:#}");
+    }
 }
 
 /// One scheduler pass (see the module docs).
@@ -688,6 +732,17 @@ pub(crate) fn pass(registry: &Arc<Registry>, layout: &Layout) {
         Ok(_) => {}
         Err(e) => warn!("scheduler: parent orchestration failed: {e:#}"),
     }
+    watch::revive(registry);
+    if let Err(e) = command::run(registry.db(), registry.events(), &DAEMON, watch::unwritten) {
+        warn!("scheduler: checking unwritten tasks failed: {e:#}");
+    }
+    match command::run(registry.db(), registry.events(), &DAEMON, |c| {
+        staff(c, now())
+    }) {
+        Ok(n) if n > 0 => warn!(tracks = n, "tracks blocked: no agent for their next stage"),
+        Ok(_) => {}
+        Err(e) => warn!("scheduler: staffing failed: {e:#}"),
+    }
     let picks = match picks(&command::lock(registry.db())) {
         Ok(p) => p,
         Err(e) => {
@@ -699,7 +754,10 @@ pub(crate) fn pass(registry: &Arc<Registry>, layout: &Layout) {
         match launch(registry, layout, &p) {
             Ok(true) => info!(task = %p.task_key, stage = %p.stage, "stage started"),
             Ok(false) => {}
-            Err(e) => warn!(task = %p.task_key, stage = %p.stage, "starting a stage failed: {e:#}"),
+            Err(e) => {
+                warn!(task = %p.task_key, stage = %p.stage, "starting a stage failed: {e:#}");
+                refuse(registry, &p, &format!("{e:#}"));
+            }
         }
     }
 }

@@ -361,6 +361,7 @@ async fn no_token_relaunches_and_pastes_the_recap() {
                 priority: MessagePriority::Normal,
                 body: "Use semicolons".into(),
                 reply_to_id: None,
+                kind: tako_core::status::MessageKind::Message,
             },
         )
         .unwrap();

@@ -1,5 +1,6 @@
 //! Builds a session's [`Launch`] from the database through its agent's CLI adapter: the argv
-//! (no shell), the `TAKO_*` environment and, for a fresh task session, the launch instructions.
+//! (no shell), the `TAKO_*` environment and, for a session that writes a task, its prompt. A
+//! stage's prompt is sent when the stage starts ([`crate::orchestrator::brief`]).
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -11,7 +12,6 @@ use rusqlite::{Connection, OptionalExtension as _, params};
 use tako_adapters::render::{AgentArgs, Env};
 use tako_adapters::{Adapter, Which};
 use tako_core::ids::SessionId;
-use tako_core::status::AgentRole;
 use tako_db::repo::agent::Agent;
 use tako_db::repo::cli_adapter::CliAdapter;
 use tako_db::repo::project::Project;
@@ -27,8 +27,8 @@ pub(crate) struct Prepared {
     pub(crate) launch: Launch,
     /// Which command it runs.
     pub(crate) which: Which,
-    /// Text to deliver once the agent is first idle (a fresh task session only).
-    pub(crate) instructions: Option<String>,
+    /// What a fresh session that writes a task is asked for ([`crate::orchestrator::triage`]).
+    pub(crate) prompt: Option<String>,
 }
 
 fn need<T: tako_db::repo::Row>(conn: &Connection, id: T::Id, what: &str) -> Result<Record<T>> {
@@ -83,27 +83,13 @@ pub(crate) fn prepare(
             .unwrap_or_default(),
         worktree_mode: session.worktree_mode.to_string(),
     };
-    // A planner's session on a task with no assignment or workspace is intake: it gets the
-    // structured intake prompt (step 10.8).
-    let project_level = session.assignment_id.is_none()
-        && session.task_workspace_id.is_none()
-        && agent.role == AgentRole::Planner;
+    // A session on a task with no workspace writes that task (the Writer or the Analyst).
+    let writes = session.assignment_id.is_none() && session.task_workspace_id.is_none();
     let fresh = !(resuming || command.which == Which::Resume);
-    let instructions = match (&task, fresh) {
-        (Some(task), true) if project_level => Some(crate::orchestrator::triage::prompt(
-            conn,
-            task,
-            &agent.name,
-        )?),
-        (Some(task), true) => Some(render_template(
-            conn,
-            "launch",
-            session,
-            &agent,
-            task,
-            workspace.as_ref(),
-            &[],
-        )?),
+    let prompt = match &task {
+        Some(task) if writes && fresh => {
+            Some(crate::orchestrator::triage::prompt(conn, task, &agent)?)
+        }
         _ => None,
     };
     Ok(Prepared {
@@ -119,12 +105,43 @@ pub(crate) fn prepare(
             adapter: Some(adapter),
         },
         which: command.which,
-        instructions,
+        prompt,
     })
 }
 
-/// The recap pasted into a session relaunched with no resume token (step 3.5): the recap
-/// template rendered for it, or `None` for a session with no task.
+/// The `launch` template rendered for a stage's session: who the agent is, where it works, its
+/// task and its rules.
+///
+/// # Errors
+///
+/// When a row or the template is missing, or the template doesn't render.
+pub(crate) fn intro(conn: &Connection, session: &AgentSession) -> Result<String> {
+    let task = session
+        .task_id
+        .ok_or_else(|| anyhow!("{} has no task", session.handle))?;
+    let agent = need::<Agent>(conn, session.agent_id, "agent")?.data;
+    let task = need::<Task>(conn, task, "task")?;
+    let workspace = match session.task_workspace_id {
+        Some(id) => {
+            let tw = need::<TaskWorkspace>(conn, id, "task workspace")?.data;
+            Some(need::<Workspace>(conn, tw.workspace_id, "workspace")?.data)
+        }
+        None => None,
+    };
+    render_template(
+        conn,
+        "launch",
+        session,
+        &agent,
+        &task,
+        workspace.as_ref(),
+        &[],
+    )
+}
+
+/// What a session relaunched without its conversation is told (step 3.5): the recap template,
+/// then its running stage's whole prompt, or for a session that writes a task that prompt.
+/// `None` for a session with no task.
 ///
 /// # Errors
 ///
@@ -143,7 +160,7 @@ pub(crate) fn recap(conn: &Connection, id: SessionId) -> Result<Option<String>> 
         }
         None => None,
     };
-    render_template(
+    let mut text = render_template(
         conn,
         "recap",
         session,
@@ -151,8 +168,11 @@ pub(crate) fn recap(conn: &Connection, id: SessionId) -> Result<Option<String>> 
         &task,
         workspace.as_ref(),
         &unread(conn, id)?,
-    )
-    .map(Some)
+    )?;
+    if let Some(job) = crate::orchestrator::brief::again(conn, id)? {
+        text = format!("{}\n\n{job}", text.trim_end());
+    }
+    Ok(Some(text))
 }
 
 /// Messages delivered to `session` and not yet read, one line each: who sent it, then the body.
@@ -161,7 +181,7 @@ fn unread(conn: &Connection, session: SessionId) -> Result<Vec<String>> {
         "SELECT COALESCE(s.handle, 'you'), m.body FROM delivery d
          JOIN message m ON m.id = d.message_id
          LEFT JOIN agent_session s ON s.id = m.from_session_id
-         WHERE d.recipient_session_id = ?1 AND d.read_at IS NULL
+         WHERE d.recipient_session_id = ?1 AND d.read_at IS NULL AND m.kind = 'message'
          ORDER BY m.rowid",
     )?;
     let rows = stmt.query_map([session.to_string()], |r| {
@@ -231,12 +251,21 @@ fn render_template(
     for (k, v) in [
         ("agent.instructions", opt(&agent.instructions)),
         ("agent.name", agent.name.clone()),
-        ("agent.role", agent.role.to_string()),
+        (
+            "agent.role",
+            crate::orchestrator::brief::role_name(agent.role.as_str()).to_owned(),
+        ),
         ("project.name", project.name),
         ("project.workspaces", workspaces.join("\n")),
         ("session.handle", session.handle.clone()),
         ("session.unread_messages", unread.join("\n")),
         ("task.acceptance_criteria", opt(&t.acceptance_criteria)),
+        (
+            "task.brief",
+            crate::orchestrator::brief::task_text(conn, task.id)?,
+        ),
+        ("task.definition_of_done", opt(&t.definition_of_done)),
+        ("task.description", opt(&t.description)),
         ("task.goal", opt(&t.goal)),
         ("task.key", t.key.to_string()),
         ("task.pinned_notes", pinned.join("\n")),

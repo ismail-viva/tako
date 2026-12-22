@@ -380,6 +380,8 @@ text_columns!(
     status::TranscriptKind,
     status::MessageTarget,
     status::MessagePriority,
+    status::MessageKind,
+    status::TaskCreateMode,
     status::DeliveryState,
     status::EntityType,
     status::ActivityActor,

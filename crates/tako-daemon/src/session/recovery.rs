@@ -29,13 +29,16 @@ use tako_config::lookup::{self, Context};
 use tako_core::UnixMs;
 use tako_core::ids::SessionId;
 use tako_core::machine::session::SessionEvent;
-use tako_core::status::{ApprovalStatus, ApprovalType, EntityType, SessionStatus, StopReason};
+use tako_core::status::{
+    ApprovalStatus, ApprovalType, EntityType, MessageKind, SessionStatus, StopReason,
+};
 use tako_db::repo::{self, approval::Approval, session::AgentSession};
 use tracing::{info, warn};
 
 use super::actor::Registry;
 use super::{launch, lifecycle};
 use crate::command::{self, Actor, Change};
+use crate::messaging::send;
 
 /// How long a batch of resumed sessions may take to settle before the next batch starts.
 const SETTLE_LIMIT: Duration = Duration::from_secs(20);
@@ -211,10 +214,13 @@ pub(crate) fn resume(registry: &Arc<Registry>, id: SessionId, recap: bool) -> Re
     }
     let which = registry.resume(id, event)?;
     if which == Which::Launch && recap {
-        let text = launch::recap(&command::lock(registry.db()), id)?;
-        if let Some(text) = text {
-            registry.enqueue(id, text)?;
-        }
+        command::run(registry.db(), registry.events(), &Actor::daemon(), |c| {
+            let changes = match launch::recap(c, id)? {
+                Some(text) => send::prompt(c, id, MessageKind::Prompt, &text)?,
+                None => Vec::new(),
+            };
+            Ok(((), changes))
+        })?;
     }
     Ok(Resumed::Started(which))
 }

@@ -2,6 +2,7 @@
 //! the queue's loop runs the scheduler (runs, stages, parent orchestration) and the delivery
 //! pipeline, and the sources bring tasks in.
 
+pub(crate) mod brief;
 pub(crate) mod delivery;
 // `reassign`, `skip` and parts of `Started` wait for the Runs tab (step 11.4).
 #[cfg_attr(not(test), allow(dead_code))]
@@ -13,4 +14,6 @@ pub(crate) mod pipeline;
 pub(crate) mod queue;
 pub(crate) mod scheduler;
 pub(crate) mod sources;
+pub(crate) mod team;
 pub(crate) mod triage;
+pub(crate) mod watch;

@@ -130,9 +130,59 @@ pub fn workspace_bin(name: &str, package: &str) -> Result<PathBuf> {
     })
 }
 
+/// Coding agents whose real programs no test may start.
+const AGENT_PROGRAMS: [&str; 6] = ["claude", "codex", "gemini", "opencode", "omp", "pi"];
+
+/// A `PATH` on which every coding agent is a stub in `dir` that ends at once, so a daemon under
+/// test never starts one that is installed on this machine. The rest of `PATH` is kept.
+///
+/// # Errors
+///
+/// When the stubs can't be written, or `PATH` can't be joined.
+pub fn path_without_agents(dir: &Path) -> Result<std::ffi::OsString> {
+    for name in AGENT_PROGRAMS {
+        if cfg!(windows) {
+            write_file(&dir.join(format!("{name}.cmd")), "@exit /b 1\r\n")?;
+            continue;
+        }
+        let path = dir.join(name);
+        write_file(&path, "#!/bin/sh\nexit 1\n")?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).map_err(
+                |source| TestkitError::Io {
+                    context: format!("making {} executable", path.display()),
+                    source,
+                },
+            )?;
+        }
+    }
+    let rest = std::env::var_os("PATH").unwrap_or_default();
+    std::env::join_paths(std::iter::once(dir.to_path_buf()).chain(std::env::split_paths(&rest)))
+        .map_err(|e| TestkitError::Io {
+            context: "joining PATH".to_owned(),
+            source: io::Error::other(e),
+        })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{TestkitError, temp_dir, write_file};
+    use super::{TestkitError, path_without_agents, temp_dir, write_file};
+
+    #[test]
+    fn agents_on_the_path_are_stubs() {
+        let dir = temp_dir().unwrap();
+        let path = path_without_agents(dir.path()).unwrap();
+        assert_eq!(std::env::split_paths(&path).next().unwrap(), dir.path());
+        #[cfg(unix)]
+        assert!(
+            !std::process::Command::new(dir.path().join("claude"))
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
 
     #[test]
     fn temp_dirs_are_unique_and_removed_on_drop() {

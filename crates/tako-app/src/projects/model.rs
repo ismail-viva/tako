@@ -29,6 +29,16 @@ pub(crate) const ROLES: [(&str, &str); 4] = [
     ("reviewer", "Reviewer"),
 ];
 
+/// The agents that write a project's tasks: the setting that names one, its label and the
+/// built-in agent used when it is empty.
+pub(crate) const WRITERS: [(&str, &str, &str); 2] = [
+    ("task.writer", "Writes tasks", "writer"),
+    ("task.analyst", "Asks about goals", "analyst"),
+];
+
+/// The agent rows after the lead's.
+pub(crate) const ROWS: usize = ROLES.len() + WRITERS.len();
+
 /// The workspace colours the cards offer (takod hands them out in this order too).
 pub(crate) const WS_COLOURS: [&str; 8] = [
     "#3fcad8", "#c892ff", "#34d158", "#ffa424", "#64aeff", "#ff6259", "#f4769f", "#8e8e96",
@@ -112,6 +122,8 @@ pub(crate) struct AgentPick {
     pub(crate) role: String,
     /// Its code name (`nova`), as in session handles.
     pub(crate) code: String,
+    /// Which built-in agent it is (`writer`), empty for your own.
+    pub(crate) builtin: String,
 }
 
 /// A workspace card.
@@ -188,7 +200,7 @@ pub(crate) struct Detail {
     pub(crate) name: String,
     /// Key prefix.
     pub(crate) key: String,
-    /// What the planner should know.
+    /// What agents should know.
     pub(crate) description: String,
     /// Status code.
     pub(crate) status: String,
@@ -245,7 +257,7 @@ pub(crate) fn detail(setup: &Setup, id: &str) -> Option<Detail> {
         .projects
         .iter()
         .find(|p| text(p, "id") == id && live(p))?;
-    let agents: Vec<AgentPick> = setup
+    let everyone: Vec<AgentPick> = setup
         .agents
         .iter()
         .filter(|a| text(a, "status") != "retired")
@@ -254,8 +266,15 @@ pub(crate) fn detail(setup: &Setup, id: &str) -> Option<Detail> {
             name: text(a, "name"),
             role: text(a, "role"),
             code: text(a, "code_name"),
+            builtin: text(a, "builtin"),
         })
         .collect();
+    // The Writer and the Analyst only write tasks.
+    let (writers, mut agents): (Vec<AgentPick>, Vec<AgentPick>) = everyone
+        .into_iter()
+        .partition(|a| matches!(a.builtin.as_str(), "writer" | "analyst"));
+    // The lead row offers planners first.
+    agents.sort_by_key(|a| a.role != "planner");
     let parallel = setting(setup, "automation.max_parallel_tasks", "project", Some(id))
         .or_else(|| setting(setup, "automation.max_parallel_tasks", "global", None))
         .and_then(|v| v.as_u64())
@@ -316,7 +335,7 @@ pub(crate) fn detail(setup: &Setup, id: &str) -> Option<Detail> {
             }
         })
         .collect();
-    let roles = ROLES
+    let mut roles: Vec<RoleRow> = ROLES
         .iter()
         .map(|&(role, label)| {
             let mut rows: Vec<&Value> = setup
@@ -343,6 +362,32 @@ pub(crate) fn detail(setup: &Setup, id: &str) -> Option<Detail> {
             }
         })
         .collect();
+    roles.extend(WRITERS.iter().map(|&(key, label, builtin)| {
+        let named = setting(setup, key, "project", Some(id))
+            .or_else(|| setting(setup, key, "global", None))
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_default();
+        let mut offered: Vec<AgentPick> = writers
+            .iter()
+            .chain(agents.iter())
+            .filter(|a| a.builtin == builtin || !matches!(a.builtin.as_str(), "writer" | "analyst"))
+            .cloned()
+            .collect();
+        offered.sort_by_key(|a| a.builtin != builtin);
+        let chosen = offered
+            .iter()
+            .find(|a| a.code == named)
+            .or_else(|| offered.iter().find(|a| a.builtin == builtin))
+            .map(|a| (key.to_owned(), a.id.clone()))
+            .into_iter()
+            .collect();
+        RoleRow {
+            role: key,
+            label,
+            chosen,
+            offered,
+        }
+    }));
     Some(Detail {
         id: id.to_owned(),
         name: text(p, "name"),
@@ -363,6 +408,21 @@ pub(crate) fn detail(setup: &Setup, id: &str) -> Option<Detail> {
 /// A role chip's click: adds the agent last in the order, or takes it out.
 pub(crate) fn toggle_role(detail: &Detail, role: usize, agent: &str) -> Option<SetupCall> {
     let row = detail.roles.get(role)?;
+    if let Some((key, _, builtin)) = WRITERS.iter().find(|(key, _, _)| *key == row.role) {
+        // One agent writes; picking the built-in one clears the setting.
+        let a = row.offered.iter().find(|a| a.id == agent)?;
+        let code = if a.builtin == *builtin {
+            ""
+        } else {
+            a.code.as_str()
+        };
+        return Some(SetupCall::SetSetting(SettingSetParams {
+            key: (*key).to_owned(),
+            scope: "project".into(),
+            scope_id: Some(detail.id.clone()),
+            value: json!(code),
+        }));
+    }
     if let Some((row_id, _)) = row.chosen.iter().find(|(_, a)| a == agent) {
         return Some(SetupCall::RemoveRole(IdParams { id: row_id.clone() }));
     }

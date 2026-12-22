@@ -2,7 +2,7 @@
 
 use tako_core::UnixMs;
 use tako_core::ids::{DeliveryId, MessageId, ProjectId, SessionId, TaskId};
-use tako_core::status::{DeliveryState, MessagePriority, MessageTarget};
+use tako_core::status::{DeliveryState, MessageKind, MessagePriority, MessageTarget};
 
 use super::table_row;
 
@@ -25,6 +25,8 @@ table_row! {
         body: String,
         /// The message this answers.
         reply_to_id: Option<MessageId>,
+        /// Someone's words, or a prompt or nudge from Tako.
+        kind: MessageKind,
     }
 }
 

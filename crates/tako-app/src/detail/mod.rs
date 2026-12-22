@@ -262,6 +262,13 @@ impl TakoApp {
             .icon(path::CHECK)
             .when_some(hint("approval.open@task"), Button::shortcut)
             .on_click(cx.listener(|app, _, _, cx| app.needs_open_from_detail(cx)));
+        let rewrite = crate::rewrite::can_rewrite(&m.status).then(|| {
+            Button::new(&t, "detail-rewrite", "Rewrite")
+                .kind(ButtonKind::Secondary)
+                .icon(path::SPARKLES)
+                .shortcut("⇧W")
+                .on_click(cx.listener(|app, _, _, cx| app.rewrite_open(cx)))
+        });
         let tab = state.tab;
         let tabs = self.detail_tabs(tab, cx);
         let body: Vec<AnyElement> = match tab {
@@ -274,6 +281,7 @@ impl TakoApp {
             .flex_row()
             .flex_none()
             .gap(px(8.0))
+            .children(rewrite)
             .child(watch)
             .child(shell)
             .child(attach)

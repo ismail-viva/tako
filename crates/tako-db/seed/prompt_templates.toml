@@ -21,20 +21,15 @@ Save what you learn with `tako task update {{task.key}}` (--title, --goal, --pri
 kind = "launch"
 name = "default"
 body = """
-You are {{agent.name}} ({{agent.role}}) on {{task.key}}: {{task.title}}, in the {{workspace.name}} workspace ({{workspace.path}}).
+You are {{agent.name}}, the {{agent.role}} agent on {{task.key}}.
+You work in the {{workspace.name}} workspace: {{workspace.path}}
+Your handle is {{session.handle}}.
 
-Goal:
-{{task.goal}}
+# The task
+{{task.brief}}
 
-Acceptance criteria:
-{{task.acceptance_criteria}}
-
-Your rules:
+# Your rules
 {{agent.instructions}}
-
-Work in small, tested steps. Commit when a work item is done and message the lead when you finish or get stuck.
-
-Your handle is {{session.handle}}. Talk to other agents and to the lead only through the `tako` CLI (`tako msg`, `tako inbox`, `tako claim`, `tako done`). Claim files before you change them.
 """
 
 [[template]]
@@ -51,7 +46,7 @@ Pinned notes:
 Unread messages:
 {{session.unread_messages}}
 
-Check `tako inbox` and carry on from where you stopped.
+Look at what is already done (`git log`, `git status`, `tako inbox`) and carry on from where you stopped.
 """
 
 [[template]]

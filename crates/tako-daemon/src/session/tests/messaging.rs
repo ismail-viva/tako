@@ -262,6 +262,7 @@ fn a_clear_hands_queued_copies_to_the_next_tab() {
             priority: MessagePriority::Normal,
             body: "hi".into(),
             reply_to_id: None,
+            kind: tako_core::status::MessageKind::Message,
         },
     )
     .unwrap()

@@ -32,7 +32,7 @@ pub(crate) fn pending(c: &Connection, session: SessionId) -> Result<Vec<Pending>
     let mut stmt = c.prepare_cached(
         "SELECT d.id, d.state, m.rowid,
                 ifnull(fs.handle, CASE m.to_kind WHEN 'workspace' THEN 'tako' ELSE 'user' END),
-                m.priority, m.created_at, m.body
+                m.priority, m.created_at, m.body, m.kind <> 'message'
          FROM delivery d JOIN message m ON m.id = d.message_id
          LEFT JOIN agent_session fs ON fs.id = m.from_session_id
          WHERE d.recipient_session_id = ?1 AND d.state IN ('queued', 'pasting')
@@ -47,11 +47,12 @@ pub(crate) fn pending(c: &Connection, session: SessionId) -> Result<Vec<Pending>
             r.get::<_, String>(4)?,
             r.get::<_, i64>(5)?,
             r.get::<_, String>(6)?,
+            r.get::<_, bool>(7)?,
         ))
     })?;
     let mut out = Vec::new();
     for row in rows {
-        let (id, state, number, from, priority, sent_at, body) = row?;
+        let (id, state, number, from, priority, sent_at, body, own) = row?;
         out.push(Pending {
             id: id.parse()?,
             state: state.parse()?,
@@ -61,6 +62,7 @@ pub(crate) fn pending(c: &Connection, session: SessionId) -> Result<Vec<Pending>
             urgent: priority == "urgent",
             sent_at: UnixMs::from_millis(sent_at),
             body,
+            own,
         });
     }
     Ok(out)

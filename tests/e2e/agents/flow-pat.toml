@@ -1,4 +1,4 @@
-# Pat, planner (step 13.1): runs intake for the workflow task (be and fe on the Generic
+# Pat, planner (step 13.1): writes the workflow task (be and fe on the Generic
 # workflow, with Pat as lead, Dev and Tess per workspace), then the Analyze stage of each track, holding both at the `analyze` gate so the
 # scenario sees the two tracks running at once.
 [agent]
@@ -21,7 +21,7 @@ action = "wait_input"
 [[step]]
 action = "goto"
 to = "intake"
-if_input_contains = "running intake for"
+if_input_contains = "Pipe one JSON object to"
 
 [[step]]
 action = "goto"

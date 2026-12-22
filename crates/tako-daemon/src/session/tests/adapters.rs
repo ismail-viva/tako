@@ -375,9 +375,9 @@ fn launch_renders_argv_environment_and_instructions() {
         !env.contains_key("TAKO_TOKEN"),
         "the registry adds the token"
     );
-    let text = p.instructions.unwrap();
+    let text = super::super::launch::intro(&conn, &session).unwrap();
     assert!(
-        text.contains("You are Nova (developer) on SHOP-1"),
+        text.contains("You are Nova, the developer agent on SHOP-1."),
         "{text}"
     );
     assert!(text.contains("Keep diffs small."));
@@ -385,7 +385,7 @@ fn launch_renders_argv_environment_and_instructions() {
 
     let p = super::super::launch::prepare(&conn, &session, true, 100).unwrap();
     assert_eq!(p.which, Which::Resume);
-    assert!(p.instructions.is_none());
+    assert!(p.prompt.is_none());
 
     session.resume_token = Some("--dangerously-skip-permissions".into());
     assert!(super::super::launch::prepare(&conn, &session, true, 100).is_err());

@@ -5,8 +5,8 @@
 //! `task.intake` (the card, re-read after every change), and moves tasks with `task.move`.
 //!
 //! Keys (fixed on this screen): j/k or ↓/↑ move, a approves to Ready, b sends to Backlog,
-//! x rejects and d archives as a duplicate (both ask first), e edits its setup, Enter opens the
-//! task.
+//! x rejects and d archives as a duplicate (both ask first), e edits its setup, ⇧W has it
+//! rewritten, Enter opens the task.
 
 pub(crate) mod edit;
 pub(crate) mod model;
@@ -187,6 +187,7 @@ impl TakoApp {
         match ks.key.as_str() {
             "j" | "down" => self.inbox_move(1, cx),
             "k" | "up" => self.inbox_move(-1, cx),
+            "w" if ks.modifiers.shift => self.rewrite_open(cx),
             "a" => self.inbox_decide("approve", cx),
             "b" => self.inbox_decide("backlog", cx),
             "x" => self.inbox_archive(false, cx),
@@ -244,9 +245,9 @@ impl TakoApp {
                 self.review_card(&t, &r, cx)
             }
             (Some((id, Err(e))), Some(item)) if *id == item.id => {
-                StateView::error(&t, "Can't read this task's intake", e.clone()).into_any_element()
+                StateView::error(&t, "Can't read this task", e.clone()).into_any_element()
             }
-            _ => StateView::loading(&t, "Reading intake…").into_any_element(),
+            _ => StateView::loading(&t, "Reading the task…").into_any_element(),
         };
         div()
             .size_full()
@@ -411,6 +412,7 @@ impl TakoApp {
                     ))
                 })
         });
+        let written = r.task_type.is_some() || !r.workspaces.is_empty();
         let head = div()
             .flex()
             .flex_row()
@@ -474,14 +476,31 @@ impl TakoApp {
                             .child(bullets(&r.questions, c.orange)),
                     )
             })
-            .child(ctitle(t, path::SPARKLES, "Intake proposal", "", ""))
-            .child(facts)
+            .when(!written, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .mt(px(6.0))
+                        .text_color(hsla(c.fg2))
+                        .child(Icon::new(path::SPARKLES, c.violet).size(13.0))
+                        .child("Being written. Its setup shows here when it's ready to review."),
+                )
+            })
+            .when(written, |d| {
+                d.child(ctitle(t, path::SPARKLES, "Setup", "", ""))
+                    .child(facts)
+            })
             .when(!r.criteria.is_empty(), |d| {
                 d.child(ctitle(t, path::CRITERIA, "Acceptance criteria", "", ""))
                     .child(bullets(&r.criteria, c.accent))
             })
-            .child(ctitle(t, path::PROJECTS, "Workspaces", "", ""))
-            .child(div().flex().flex_col().gap(px(8.0)).children(workspaces))
+            .when(!r.workspaces.is_empty(), |d| {
+                d.child(ctitle(t, path::PROJECTS, "Workspaces", "", ""))
+                    .child(div().flex().flex_col().gap(px(8.0)).children(workspaces))
+            })
             .when(!r.depends_on.is_empty(), |d| {
                 d.child(ctitle(t, path::LINK, "Waits for", "", ""))
                     .child(bullets(&r.depends_on, c.fg3))
@@ -498,14 +517,14 @@ impl TakoApp {
             .border_color(hsla(c.line))
             .bg(hsla(c.win))
             .child(
-                Button::new(t, "inbox-approve", "Approve to Ready")
+                Button::new(t, "inbox-approve", "Approve")
                     .kind(ButtonKind::Primary)
                     .icon(path::CHECK)
                     .shortcut("a")
                     .on_click(cx.listener(|app, _, _, cx| app.inbox_decide("approve", cx))),
             )
             .child(
-                Button::new(t, "inbox-backlog", "Send to Backlog")
+                Button::new(t, "inbox-backlog", "Backlog")
                     .kind(ButtonKind::Secondary)
                     .shortcut("b")
                     .on_click(cx.listener(|app, _, _, cx| app.inbox_decide("backlog", cx))),
@@ -516,6 +535,13 @@ impl TakoApp {
                     .icon(path::PENCIL)
                     .shortcut("e")
                     .on_click(cx.listener(|app, _, _, cx| app.edit_open(cx))),
+            )
+            .child(
+                Button::new(t, "inbox-rewrite", "Rewrite")
+                    .kind(ButtonKind::Plain)
+                    .icon(path::SPARKLES)
+                    .shortcut("⇧W")
+                    .on_click(cx.listener(|app, _, _, cx| app.rewrite_open(cx))),
             )
             .child(div().flex_1())
             .child(

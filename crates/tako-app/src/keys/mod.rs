@@ -178,6 +178,9 @@ impl TakoApp {
         if self.confirm.is_some() {
             return self.confirm_key(ks, cx);
         }
+        if self.rewrite.is_some() {
+            return self.rewrite_key(ks, cx);
+        }
         if self.inbox_edit.is_some() && self.on_inbox() {
             return self.edit_key(ks, cx);
         }
@@ -195,7 +198,7 @@ impl TakoApp {
         }
         // Only the form on show takes keys: one left open in another section stays hidden
         // and must not swallow this section's keys.
-        if self.on_settings() && self.pane_form().is_some() {
+        if (self.on_settings() || self.on_projects()) && self.pane_form().is_some() {
             return self.settings_form_key(ks, cx);
         }
         if self.settings_ui.recording.is_some() && self.on_settings() {

@@ -534,8 +534,8 @@ fn activity_entry(seq: i64) -> ActivityLog {
 fn all_42_tables_exist_strict_with_their_triggers() {
     let db = db();
     let c = &db.conn;
-    assert_eq!(migrate::latest_version(), 15);
-    assert_eq!(migrate::current_version(c).unwrap(), 15);
+    assert_eq!(migrate::latest_version(), 17);
+    assert_eq!(migrate::current_version(c).unwrap(), 17);
     let mut stmt = c
         .prepare(
             "SELECT name FROM pragma_table_list \
@@ -690,7 +690,7 @@ fn enum_checks_come_from_tako_core() {
             checked += 1;
         }
     }
-    assert_eq!(checked, 13);
+    assert_eq!(checked, 14);
 }
 
 // ---------- agent_session ----------
@@ -1091,6 +1091,7 @@ fn messages_have_one_delivery_per_recipient() {
         priority: MessagePriority::Normal,
         body: "Ready for review".to_owned(),
         reply_to_id: None,
+        kind: tako_core::status::MessageKind::Message,
     };
     let m = repo::insert(
         c,

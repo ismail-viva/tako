@@ -703,6 +703,7 @@ impl TakoApp {
             ("1", false) => self.detail_tab(Tab::Overview, cx),
             ("2", false) => self.detail_tab(Tab::Runs, cx),
             ("3", false) | ("d", false) => self.detail_tab(Tab::Delivery, cx),
+            ("w", true) => self.rewrite_open(cx),
             _ if state.tab != Tab::Runs => return false,
             ("j" | "down" | "l" | "right", false) => self.detail_focus(1, cx),
             ("k" | "up" | "h" | "left", false) => self.detail_focus(-1, cx),

@@ -1,11 +1,13 @@
-//! The Settings screen (⌘,): General, Automation, Task types, Workflows, Sources, Delivery,
-//! Prompt templates, Agent CLIs, Sessions and terminal, Watch and transcripts, Keybindings,
+//! The Settings screen (⌘,): General, Automation, Task types, Workflows, Prompt templates, Agent CLIs, Sessions and terminal, Watch and transcripts, Keybindings,
 //! Themes, and Data and daemon.
 //!
 //! Every change is one takod call (`setting.set`, `template.*`,
 //! `cli_adapter.*`, `keybinding.*`, `data.*`); takod reads
 //! settings when it uses them, so a change applies at once. The list refreshes from takod's
 //! `setting` events like the Projects and Agents screens.
+//!
+//! A project's Sources and Delivery are drawn and edited here too ([`TakoApp::pane`]), but show
+//! as tabs on Projects.
 
 mod flow;
 pub(crate) mod model;
@@ -36,9 +38,10 @@ use crate::components::toggle::Toggle;
 use crate::connection::Request;
 use crate::keys::plain_key;
 use crate::new_task::{chips, text_box};
-use crate::projects::section_title;
+use crate::projects::{Tab, section_title};
 use crate::shell::actions::key;
 use crate::shell::nav::Destination;
+use crate::store::ProjectInfo;
 use crate::theme::Theme;
 
 /// What the Settings screen remembers between frames.
@@ -67,7 +70,7 @@ pub(crate) struct SettingsState {
     /// takod's preview of [`Self::asked`].
     preview: Option<(String, Result<Preview, String>)>,
     /// The window's app, for click handlers.
-    weak: Option<gpui::WeakEntity<TakoApp>>,
+    pub(crate) weak: Option<gpui::WeakEntity<TakoApp>>,
     /// The font setting whose list is open.
     pub(crate) font_picker: Option<&'static str>,
     /// Fonts installed on this computer (and the bundled one), read once.
@@ -108,9 +111,30 @@ impl TakoApp {
         self.shell.destination == Destination::Settings && !self.on_detail() && !self.on_watch()
     }
 
-    /// Where Automation writes.
+    /// The section on show: a project's tab on Projects, else the one picked in Settings.
+    pub(super) fn pane(&self) -> usize {
+        match self.projects_ui.tab {
+            Tab::Sources if self.on_projects() => model::SOURCES,
+            Tab::Delivery if self.on_projects() => model::DELIVERY,
+            _ => self.settings_ui.section,
+        }
+    }
+
+    /// The project the section on show is about: the one picked on Projects there, else the
+    /// app's.
+    pub(super) fn pane_project(&self) -> Option<&ProjectInfo> {
+        if self.on_projects()
+            && let Some(id) = &self.projects_ui.selected
+        {
+            return self.store.projects.iter().find(|p| p.id == *id);
+        }
+        self.current_project()
+    }
+
+    /// Where a scoped setting is written: always the project on Projects.
     fn settings_scope(&self) -> Scope {
-        match self.current_project() {
+        match self.pane_project() {
+            Some(p) if self.on_projects() => Scope::Project(p.id.clone()),
             Some(p) if self.settings_ui.for_project => Scope::Project(p.id.clone()),
             _ => Scope::Global,
         }
@@ -216,13 +240,13 @@ impl TakoApp {
         cx.notify();
     }
 
-    fn settings_close(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn settings_close(&mut self, cx: &mut Context<Self>) {
         self.settings_ui.form = None;
         cx.notify();
     }
 
     fn settings_new(&mut self, cx: &mut Context<Self>) {
-        match self.settings_ui.section {
+        match self.pane() {
             model::CLIS => self.settings_open(Form::new_adapter(None), cx),
             model::TYPES => self.types_new(false, cx),
             model::SOURCES => self.sources_new(cx),
@@ -237,7 +261,7 @@ impl TakoApp {
     }
 
     fn settings_edit(&mut self, cx: &mut Context<Self>) {
-        match self.settings_ui.section {
+        match self.pane() {
             model::CLIS => {
                 if let Some(f) = self.adapter_form(false) {
                     self.settings_open(f, cx);
@@ -255,7 +279,7 @@ impl TakoApp {
     }
 
     fn settings_duplicate(&mut self, cx: &mut Context<Self>) {
-        match self.settings_ui.section {
+        match self.pane() {
             model::CLIS => {
                 if let Some(f) = self.adapter_form(true) {
                     self.settings_open(f, cx);
@@ -272,7 +296,7 @@ impl TakoApp {
     }
 
     fn settings_reset(&mut self, cx: &mut Context<Self>) {
-        let call = match self.settings_ui.section {
+        let call = match self.pane() {
             model::CLIS => self.reset_adapter(),
             model::KEYS => self.reset_key(),
             model::TEMPLATES => self
@@ -284,7 +308,7 @@ impl TakoApp {
             Some(call) => {
                 self.projects_send(call, cx);
             }
-            None if self.settings_ui.section == model::KEYS => {
+            None if self.pane() == model::KEYS => {
                 self.toast("Only a changed keybinding can be put back".into(), cx);
             }
             None => self.toast("Only built-ins can be reset".into(), cx),
@@ -373,7 +397,7 @@ impl TakoApp {
         if let Some(form) = &self.settings_ui.form {
             return form.body().map(str::to_owned);
         }
-        (self.settings_ui.section == model::TEMPLATES)
+        (self.pane() == model::TEMPLATES)
             .then(|| self.chosen_template().map(|t| t.body))
             .flatten()
     }
@@ -451,13 +475,13 @@ impl TakoApp {
 
     /// A key on Settings; true when it was used.
     pub(crate) fn settings_key(&mut self, ks: &Keystroke, cx: &mut Context<Self>) -> bool {
-        if self.settings_ui.section == model::WORKFLOWS && self.workflows_key(ks, cx) {
+        if self.pane() == model::WORKFLOWS && self.workflows_key(ks, cx) {
             return true;
         }
         let Some(key) = plain_key(ks) else {
             return false;
         };
-        let section = self.settings_ui.section;
+        let section = self.pane();
         match key.as_str() {
             n if n.len() == 1 && n.chars().all(|c| c.is_ascii_digit()) => {
                 let n = n.parse::<usize>().unwrap_or(1);
@@ -506,7 +530,7 @@ impl TakoApp {
                     "space" | " " | "enter" => self.settings_poke(k, false, cx),
                     "-" | "left" | "h" => self.settings_poke(k, true, cx),
                     "+" | "=" | "right" | "l" => self.settings_poke(k, false, cx),
-                    "g" if section == model::AUTOMATION || section == model::DELIVERY => {
+                    "g" if section == model::AUTOMATION => {
                         self.settings_ui.for_project = !self.settings_ui.for_project;
                     }
                     _ => return false,
@@ -535,7 +559,7 @@ impl TakoApp {
                 at.saturating_sub(1)
             }
         };
-        match self.settings_ui.section {
+        match self.pane() {
             model::TYPES => self.types_move(down),
             model::SOURCES => self.sources_move(down),
             model::TEMPLATES => {
@@ -632,7 +656,6 @@ impl TakoApp {
         let body = match (self.store.setup.as_deref(), at) {
             (None, _) => StateView::loading(&t, "Reading settings…").into_any_element(),
             (Some(_), model::TYPES) => self.types_view(&t),
-            (Some(_), model::SOURCES) => self.sources_view(&t),
             (Some(_), model::TEMPLATES) => self.settings_templates_view(&t),
             (Some(_), model::CLIS) => self.settings_clis_view(&t),
             (Some(_), model::KEYS) => self.settings_keymap_view(&t),
@@ -641,8 +664,7 @@ impl TakoApp {
             (Some(_), model::WORKFLOWS) => self.workflows_view(&t, cx),
             (Some(_), _) => self.settings_keys_view(&t, at),
         };
-        let scope = (at == model::AUTOMATION || at == model::DELIVERY)
-            .then(|| self.settings_scope_view(&t));
+        let scope = (at == model::AUTOMATION).then(|| self.settings_scope_view(&t));
         let header = div().flex().flex_row().items_end().gap(px(16.0)).child(
             div()
                 .flex()
@@ -833,7 +855,7 @@ impl TakoApp {
     }
 
     /// Titled cards of setting rows (General, Automation, Sessions and terminal, Watch).
-    fn settings_keys_view(&self, t: &Arc<Theme>, at: usize) -> AnyElement {
+    pub(crate) fn settings_keys_view(&self, t: &Arc<Theme>, at: usize) -> AnyElement {
         let groups = model::groups(at);
         let mut out = div().flex().flex_col().gap(px(10.0));
         let mut index = 0;
@@ -1270,7 +1292,7 @@ impl TakoApp {
             FormKind::NewSource { .. } | FormKind::EditSource { .. } => model::SOURCES,
             FormKind::SettingText { .. } => model::DELIVERY,
         };
-        (at == self.settings_ui.section).then_some(form)
+        (at == self.pane()).then_some(form)
     }
 
     /// Whether the open form makes a new item.
@@ -1725,17 +1747,14 @@ pub(crate) fn choice_pill(
 
 /// Each section's icon in the side list, after the design's `SET_SECTIONS`.
 fn section_icon(i: usize) -> Glyph {
-    const ICONS: [Glyph; 14] = [
+    const ICONS: [Glyph; 11] = [
         path::SETTINGS,
         path::ROCKET,
         path::TAG,
         path::MERGE,
-        path::INTAKE,
-        path::PULL,
         path::DOC,
-        path::REFRESH,
+        path::AGENTS,
         path::SESSIONS,
-        path::HISTORY,
         path::WATCH,
         path::KEYBOARD,
         path::THEME,

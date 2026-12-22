@@ -1,0 +1,184 @@
+# Every built-in agent (workflow_built_in_agents.toml): what it does follows from the prompt it
+# gets, and it acts only once the prompt's last line has arrived, so a cut or missing prompt
+# stops the scenario.
+[agent]
+idle_prompt = "\n> "
+transcript = "$DIRF/transcripts/{session_id}.jsonl"
+
+[[step]]
+action = "session_id"
+
+[[step]]
+action = "label"
+name = "read"
+
+[[step]]
+action = "idle"
+
+[[step]]
+action = "label"
+name = "line"
+
+[[step]]
+action = "wait_input"
+
+[[step]]
+action = "goto"
+to = "ask"
+if_input_contains = "# Clarify the goal first"
+
+[[step]]
+action = "goto"
+to = "write"
+if_input_contains = "Semicolons, with a header row"
+
+[[step]]
+action = "goto"
+to = "check"
+if_input_contains = "Stage: Analyze (Analyze)"
+
+[[step]]
+action = "goto"
+to = "check"
+if_input_contains = "Stage: Test (Test)"
+
+[[step]]
+action = "goto"
+to = "check"
+if_input_contains = "Stage: Review (Review)"
+
+[[step]]
+action = "goto"
+to = "check"
+if_input_contains = "Stage: Validate (Validate)"
+
+[[step]]
+action = "goto"
+to = "build"
+if_input_contains = "Stage: Build (Build)"
+
+[[step]]
+action = "goto"
+to = "line"
+
+# The Analyst: one question to the user, then the task.
+[[step]]
+action = "label"
+name = "ask"
+
+[[step]]
+action = "wait_input"
+
+[[step]]
+action = "goto"
+to = "question"
+if_input_contains = "Pipe one JSON object to"
+
+[[step]]
+action = "goto"
+to = "ask"
+
+[[step]]
+action = "label"
+name = "question"
+
+[[step]]
+action = "run"
+argv = ["$TAKO", "approval", "clarify", "Which separator? I suggest a comma."]
+expect_code = 0
+
+[[step]]
+action = "goto"
+to = "read"
+
+[[step]]
+action = "label"
+name = "write"
+
+[[step]]
+action = "run"
+argv = ["$TAKO", "intake", "submit", '{"title": "Export reports as CSV", "description": "Reports can only be read on screen.", "goals": ["Reports open in a spreadsheet"], "acceptance_criteria": ["The file has a header row"], "definition_of_done": ["Export is covered by a test"], "risks": ["Large reports"], "type": "feature", "type_reason": "New for users", "workspaces": [{"workspace": "be", "reason": "Makes the file"}, {"workspace": "fe", "reason": "The button", "depends_on": "be"}], "priority": 1, "depends_on": [], "open_questions": [], "confidence": 95}']
+expect_code = 0
+
+[[step]]
+action = "run"
+argv = ["$TAKO", "done", "Written."]
+expect_code = 0
+
+[[step]]
+action = "exit"
+code = 0
+
+# Every stage but Build: pass once the whole prompt is here.
+[[step]]
+action = "label"
+name = "check"
+
+[[step]]
+action = "wait_input"
+
+[[step]]
+action = "goto"
+to = "pass"
+if_input_contains = "Run `tako stage done"
+
+[[step]]
+action = "goto"
+to = "check"
+
+[[step]]
+action = "label"
+name = "pass"
+
+[[step]]
+action = "run"
+argv = ["$TAKO", "stage", "done", "Looked at every line of it"]
+expect_code = 0
+
+[[step]]
+action = "goto"
+to = "read"
+
+[[step]]
+action = "label"
+name = "build"
+
+[[step]]
+action = "wait_input"
+
+[[step]]
+action = "goto"
+to = "commit"
+if_input_contains = "Run `tako stage done"
+
+[[step]]
+action = "goto"
+to = "build"
+
+[[step]]
+action = "label"
+name = "commit"
+
+[[step]]
+action = "write_file"
+path = "export.txt"
+text = "csv\n"
+
+[[step]]
+action = "run"
+argv = ["git", "add", "-A"]
+expect_code = 0
+
+[[step]]
+action = "run"
+argv = ["git", "commit", "-q", "-m", "feat: export"]
+expect_code = 0
+
+[[step]]
+action = "run"
+argv = ["$TAKO", "stage", "done", "Wrote export.txt"]
+expect_code = 0
+
+[[step]]
+action = "goto"
+to = "read"

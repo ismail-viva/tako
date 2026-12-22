@@ -2,7 +2,7 @@
 # `tako` CLI and three scripted fake agents (tests/e2e/agents/flow-*.toml). No network: the
 # task comes from the project's manual source. Run it with `cargo xtask e2e workflow_two_repos`.
 #
-# Pat's intake picks be and fe on the Generic workflow (Analyze, Build, Test, Validate; a failed
+# Pat, the project's own writer (task.writer), picks be and fe on the Generic workflow (Analyze, Build, Test, Validate; a failed
 # Test goes back to Build). You approve it from the Inbox. Both tracks run in parallel; each
 # hands off between agents at every stage, fails its first Test and builds again, and reuses
 # one session per task + workspace + agent. Validate waits for both tracks, then delivery
@@ -24,6 +24,7 @@ files = { "README.md" = "fe\n" }
 version = 1
 
 [settings]
+"task.writer" = "pat"
 
 [[cli_adapter]]
 code = "fake-pat"
@@ -114,7 +115,7 @@ tako = ["config", "set", "verify.command", "git ls-files --error-unmatch feature
 [[step]]
 tako = ["task", "new", "--project", "SHOP", "Add a feature file to both repos"]
 
-# Intake: Pat proposes be and fe on Generic; the manual source doesn't auto-approve, so the
+# Pat proposes be and fe on Generic; the manual source doesn't auto-approve, so the
 # task waits in the Inbox with both workspaces and the type Pat picked.
 [[step]]
 wait = """SELECT t.lifecycle_state, ty.code, group_concat(w.short_code, ',')

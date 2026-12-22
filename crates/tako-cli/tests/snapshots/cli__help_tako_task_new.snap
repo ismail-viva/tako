@@ -2,7 +2,7 @@
 source: crates/tako-cli/tests/cli.rs
 expression: "String::from_utf8(out.stdout).unwrap()"
 ---
-You: a new task from a goal; intake takes it from there
+You: a new task from your words; the Writer turns it into a complete task
 
 Usage: tako task new [OPTIONS] <GOAL>
 
@@ -13,6 +13,7 @@ Options:
       --json                    Print results as JSON
       --project <PROJECT>       The project's key prefix; needed when there is more than one
       --priority <PRIORITY>     0 (highest) to 4
-      --workspace <WORKSPACES>  A workspace the task touches (repeat for more); the planner picks when left out
+      --ask                     Have the Analyst ask you about the goal before it writes the task
+      --workspace <WORKSPACES>  A workspace the task touches (repeat for more); the Writer picks when left out
       --after <DEPENDS_ON>      A task this one waits for (repeat for more)
   -h, --help                    Print help

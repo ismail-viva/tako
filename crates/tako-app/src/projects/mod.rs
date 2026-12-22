@@ -1,9 +1,12 @@
-//! Projects (step 7.10): the project list on the left, and the chosen project's settings, its
-//! workspaces (one git checkout each) and the agents it tries first for each role. Changes go to
-//! takod's `project.*`, `workspace.add`, `role_default.*` and `setting.set`, the calls the CLI
-//! makes.
+//! Projects (step 7.10): the project list on the left, and the chosen project in three tabs.
+//! Overview has its settings, its workspaces (one git checkout each) and the agents it tries first
+//! for each role; Sources is where its tasks come from and Delivery what happens when one is done.
+//! Changes go to takod's `project.*`, `workspace.add`, `role_default.*`, `source.*` and
+//! `setting.set`, the calls the CLI makes. Settings draws Sources and Delivery and takes their
+//! keys.
 //!
-//! Keys (fixed on this screen): j/k or ↓/↑ pick a project, a adds a project, w adds a
+//! Keys (fixed on this screen): t shows the next tab, and [ and ] pick a project on Sources and
+//! Delivery, where j/k move through their rows. On Overview j/k or ↓/↑ pick a project, a adds a project, w adds a
 //! workspace, e edits the name and description, s steps the status, + and - change tasks at
 //! once, [ and ] pick a workspace card and v edits its verify command, r picks the lead or a role
 //! row and 1 to 9 toggle that row's agents, x archives (after a confirmation popup).
@@ -33,6 +36,32 @@ use crate::shell::nav::Destination;
 use crate::store::Link;
 use crate::theme::Theme;
 
+/// A chosen project's tabs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Tab {
+    /// Its fields, workspaces and default agents.
+    #[default]
+    Overview,
+    /// Where its tasks come from.
+    Sources,
+    /// What happens once a task is done.
+    Delivery,
+}
+
+impl Tab {
+    /// Every tab, in order.
+    pub(crate) const ALL: [Self; 3] = [Self::Overview, Self::Sources, Self::Delivery];
+
+    /// Its label.
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Overview => "Overview",
+            Self::Sources => "Sources",
+            Self::Delivery => "Delivery",
+        }
+    }
+}
+
 /// What the Projects screen remembers between frames.
 #[derive(Debug, Default)]
 pub(crate) struct ProjectsState {
@@ -40,6 +69,8 @@ pub(crate) struct ProjectsState {
     pub(crate) selected: Option<String>,
     /// A new project's key: chosen once takod's list has it.
     pub(crate) select_key: Option<String>,
+    /// The tab on show.
+    pub(crate) tab: Tab,
     /// The chosen workspace card.
     pub(crate) workspace: usize,
     /// The focused agent row: 0 is the lead, then the roles.
@@ -137,8 +168,19 @@ impl TakoApp {
         }
     }
 
-    /// Opens `form` (closes any other).
+    /// Shows `tab`; a form left open on another one closes.
+    pub(crate) fn projects_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        if self.projects_ui.tab != tab {
+            self.settings_close(cx);
+            self.settings_ui.row = 0;
+            self.projects_ui.tab = tab;
+        }
+        cx.notify();
+    }
+
+    /// Opens `form` (closes any other), on the tab it belongs to.
     fn projects_open(&mut self, form: Form, cx: &mut Context<Self>) {
+        self.projects_ui.tab = Tab::Overview;
         self.projects_ui.form = Some(form);
         cx.notify();
     }
@@ -314,21 +356,35 @@ impl TakoApp {
         };
         let rows = self.project_rows();
         let detail = self.projects_detail();
+        let overview = self.projects_ui.tab == Tab::Overview;
         match key.as_str() {
-            "j" | "down" | "k" | "up" => {
+            "t" => {
+                let at = Tab::ALL.iter().position(|t| *t == self.projects_ui.tab);
+                let next = Tab::ALL[(at.unwrap_or(0) + 1) % Tab::ALL.len()];
+                if detail.is_some() {
+                    self.projects_tab(next, cx);
+                }
+            }
+            "j" | "down" | "k" | "up" | "[" | "]"
+                if overview != matches!(key.as_str(), "[" | "]") =>
+            {
                 let at = detail
                     .as_ref()
                     .and_then(|d| rows.iter().position(|r| r.id == d.id))
                     .unwrap_or(0);
-                let to = if matches!(key.as_str(), "j" | "down") {
+                let to = if matches!(key.as_str(), "j" | "down" | "]") {
                     (at + 1).min(rows.len().saturating_sub(1))
                 } else {
                     at.saturating_sub(1)
                 };
                 if let Some(r) = rows.get(to) {
-                    self.projects_ui.selected = Some(r.id.clone());
-                    self.projects_ui.workspace = 0;
+                    let id = r.id.clone();
+                    self.projects_pick(&id);
                 }
+            }
+            // The digits pick a section in Settings; here they do nothing.
+            n if !overview => {
+                return !n.chars().all(|c| c.is_ascii_digit()) && self.settings_key(ks, cx);
             }
             "a" => self.projects_open(Form::new_project(), cx),
             "w" => {
@@ -380,7 +436,7 @@ impl TakoApp {
                     self.projects_open(form, cx);
                 }
             }
-            "r" => self.projects_ui.role = (self.projects_ui.role + 1) % (model::ROLES.len() + 1),
+            "r" => self.projects_ui.role = (self.projects_ui.role + 1) % (model::ROWS + 1),
             "x" => {
                 if let Some(d) = &detail {
                     self.projects_archive(d, cx);
@@ -427,6 +483,7 @@ impl TakoApp {
     /// The Projects screen.
     pub(crate) fn projects_view(&mut self, cx: &mut Context<Self>) -> AnyElement {
         self.projects_ui.weak = Some(cx.entity().downgrade());
+        self.settings_ui.weak = Some(cx.entity().downgrade());
         let t = Arc::clone(&self.theme);
         let rows = self.project_rows();
         let detail = self.projects_detail();
@@ -455,7 +512,14 @@ impl TakoApp {
                     })),
             )
             .into_any_element(),
-            (Some(_), Some(d), None) => self.projects_main(&t, d),
+            (Some(_), Some(d), None) => match self.projects_ui.tab {
+                Tab::Overview => self.projects_main(&t, d),
+                Tab::Sources => self.projects_pane(&t, self.sources_view(&t)),
+                Tab::Delivery => {
+                    let rows = self.settings_keys_view(&t, crate::settings::model::DELIVERY);
+                    self.projects_pane(&t, rows)
+                }
+            },
         };
         div()
             .relative()
@@ -486,6 +550,10 @@ impl TakoApp {
     fn projects_pick(&mut self, id: &str) {
         self.projects_ui.selected = Some(id.to_owned());
         self.projects_ui.workspace = 0;
+        self.settings_ui.row = 0;
+        if self.pane_form().is_some_and(|f| !f.submitting) {
+            self.settings_ui.form = None;
+        }
         if self
             .projects_ui
             .form

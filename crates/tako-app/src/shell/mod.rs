@@ -449,6 +449,9 @@ impl TakoApp {
         {
             root = root.child(sheet);
         }
+        if let Some(rewrite) = self.rewrite_view(cx) {
+            root = root.child(rewrite);
+        }
         if let Some(confirm) = self.confirm_view(cx) {
             root = root.child(confirm);
         }

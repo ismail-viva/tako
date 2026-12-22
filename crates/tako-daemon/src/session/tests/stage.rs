@@ -185,7 +185,22 @@ fn build_then_test_with_one_agent_finishes_in_one_session() {
     assert_eq!(build.stage.data.attempt, 1);
     let session = build.session.session().id;
     assert_eq!(track(&conn, &r).current_stage_key.as_deref(), Some("build"));
-    assert!(build.prompt.starts_with("Stage: Build (Build)"));
+    for part in [
+        "You are Nova, the developer agent on SHOP-1.",
+        "# The task\nSHOP-1:",
+        "# The workflow",
+        "1. Build (lead, nova) <- you are here",
+        "2. Test (lead)",
+        "Stage: Build (Build)",
+        "tako stage done",
+        "Tako then starts Test",
+    ] {
+        assert!(
+            build.prompt.contains(part),
+            "{part:?} in:\n{}",
+            build.prompt
+        );
+    }
 
     let answer = finish(&mut conn, session, true, "Login API added");
     assert_eq!(answer["next"], "test");
@@ -201,7 +216,12 @@ fn build_then_test_with_one_agent_finishes_in_one_session() {
     assert_eq!(test.handoff, None, "no handoff to yourself");
     let inputs: Value = serde_json::from_str(&test.stage.data.inputs_json).unwrap();
     assert_eq!(inputs["build"]["summary"], "Login API added");
-    assert!(test.prompt.contains("From build: Login API added"));
+    assert!(
+        test.prompt
+            .contains("What earlier stages said:\n- Build: Login API added"),
+        "{}",
+        test.prompt
+    );
     assert!(test.prompt.contains("- the suite passes"));
 
     let answer = finish(&mut conn, session, true, "12 tests pass");
@@ -253,7 +273,10 @@ fn another_agent_gets_its_own_session_and_a_handoff() {
         )
         .unwrap();
     assert_eq!(summary, "Login API added");
-    assert!(test.prompt.contains("Handoff from build: Login API added"));
+    assert!(
+        test.prompt
+            .contains("Handoff from Nova (build):\nLogin API added")
+    );
 }
 
 #[test]

@@ -1,10 +1,11 @@
-//! Step 10.8, the intake service.
+//! What the agent that writes a task is asked and what it answers.
 //!
-//! The project's planner gets a structured intake prompt ([`prompt`]): the task text, the task
-//! type registry, the workspaces with their descriptions, the agents, the task's source and the
-//! JSON it must answer with. It answers with `tako intake submit` ([`submit`]): the proposal is
+//! It gets a structured prompt ([`prompt`]): what you wrote, the task as it stands, the task
+//! types, workspaces, agents and workflows to pick from and the JSON to answer with. In mode
+//! `goal` it clarifies the goal with you first ([`CLARIFY`]). It answers with `tako intake
+//! submit` ([`submit`]): the proposal is
 //! checked, each field is recorded as an `intake_decision` (decided by the agent, with its reason and
-//! confidence), the task gets its type, priority, criteria, workspaces (workflow and stage agents
+//! confidence), the task gets its text, type, priority, criteria, workspaces (workflow and stage agents
 //! per workspace, workspace order) and task dependencies, and it is routed: open questions or a
 //! confidence under [`CONFIDENT`] go to Backlog (Needs answer when there are questions); a source
 //! whose policies say `auto_approve` sends it to Ready; otherwise it stays in Inbox for you.
@@ -21,9 +22,10 @@ use tako_core::ids::{
 };
 use tako_core::machine::lifecycle::LifecycleEvent;
 use tako_core::status::{
-    AssignmentRole, DecisionMaker, EntityType, LifecycleState, TaskWorkspaceStatus,
+    AssignmentRole, DecisionMaker, EntityType, LifecycleState, TaskCreateMode, TaskWorkspaceStatus,
     TransitionActor, WorktreeMode,
 };
+use tako_db::repo::agent::Agent;
 use tako_db::repo::session::AgentSession;
 use tako_db::repo::task::{Task, TaskWorkspace};
 use tako_db::repo::task_flow::{self, IntakeDecision};
@@ -56,102 +58,258 @@ fn rows(c: &Connection, sql: &str, p: impl rusqlite::Params) -> Result<Vec<Vec<S
     Ok(out)
 }
 
-/// The structured intake prompt for a task.
+/// The prompt a session that writes `task` starts with ([`prompt_with`]), with the note of your
+/// last request for a rewrite.
 ///
 /// # Errors
 ///
 /// A database error.
-pub(crate) fn prompt(c: &Connection, task: &Record<Task>, agent: &str) -> Result<String> {
+pub(crate) fn prompt(c: &Connection, task: &Record<Task>, agent: &Agent) -> Result<String> {
+    let note: Option<String> = c
+        .query_row(
+            "SELECT data_json ->> '$.note' FROM activity_log WHERE entity_type = 'task'
+               AND entity_id = ?1 AND action = 'task.rewrite_requested'
+             ORDER BY seq DESC LIMIT 1",
+            [task.id.to_string()],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten();
+    prompt_with(c, task, agent, note.as_deref())
+}
+
+/// What the Analyst does before it writes: the method of the `grill-with-docs` skill, run as
+/// that skill where the agent's CLI has it.
+const CLARIFY: &str = "# Clarify the goal first
+Use the `grill-with-docs` skill on this goal before you write anything. If your CLI doesn't have \
+it, work the same way by hand:
+- Read the code, the docs, `GLOSSARY.md` or `CONTEXT.md` and the decisions in `docs/adr` first. \
+Answer from them whatever they can answer, and never ask the user about it.
+- Then question the user, round by round, until you both mean the same thing: scope, behaviour, \
+edge cases, what must not change. Start with what decides the most. Give your recommended answer \
+with every question.
+- Hold their words against the project's own terms and decisions. Say so when they clash, and \
+settle one word for one thing.
+Two things differ here, whichever way you work:
+- Nobody watches this terminal. Send each round with `tako approval clarify \"...\"` (add \
+`--options \"a,b\"` when the choices are few), then stop. The answer is typed here as a message.
+- Don't change files. Put new terms, and decisions worth an ADR, in the description under \
+\"Terms and decisions\", so the build records them with the change.
+When another answer wouldn't change the task, write it.
+";
+
+/// The structured prompt for writing `task`: what you wrote, where the task stands, what the
+/// project has to pick from and the JSON to answer with. In mode `goal` the agent clarifies the
+/// goal with you first. `note` is what you asked to change.
+///
+/// # Errors
+///
+/// A database error.
+pub(crate) fn prompt_with(
+    c: &Connection,
+    task: &Record<Task>,
+    agent: &Agent,
+    note: Option<&str>,
+) -> Result<String> {
     let t = &task.data;
     let project = t.project_id.to_string();
     let types = rows(
         c,
         "SELECT code, name, description FROM task_type
-         WHERE project_id = ?1 OR (project_id IS NULL AND code NOT IN
-               (SELECT code FROM task_type WHERE project_id = ?1))
+         WHERE archived_at IS NULL AND (project_id = ?1 OR (project_id IS NULL AND code NOT IN
+               (SELECT code FROM task_type WHERE project_id = ?1)))
          ORDER BY code",
         [&project],
     )?;
     let workspaces = rows(
         c,
-        "SELECT short_code, name, description FROM workspace
+        "SELECT short_code, name, path, description FROM workspace
          WHERE project_id = ?1 AND status = 'active' ORDER BY rowid",
         [&project],
     )?;
     let agents = rows(
         c,
-        "SELECT code_name, role, ifnull(title, '') FROM agent WHERE status = 'active'
+        "SELECT code_name, CASE role WHEN 'planner' THEN 'lead' ELSE role END, ifnull(title, '')
+         FROM agent WHERE status = 'active' AND ifnull(builtin, '') NOT IN ('writer', 'analyst')
          ORDER BY rank, rowid",
         [],
     )?;
     let workflows = rows(
         c,
-        "SELECT name FROM workflow_definition WHERE current_version_id IS NOT NULL
+        "SELECT name, description FROM workflow_definition WHERE current_version_id IS NOT NULL
+           AND archived_at IS NULL AND ifnull(template_code, '') <> 'legacy'
            AND (scope = 'global' OR (scope = 'project' AND scope_id = ?1)) ORDER BY name",
         [&project],
     )?;
-    let source = c
-        .query_row(
-            "SELECT s.kind, s.name FROM task_source s JOIN task t ON t.source_id = s.id
-             WHERE t.id = ?1",
-            [task.id.to_string()],
-            |r| {
-                Ok(format!(
-                    "{} ({})",
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(0)?
-                ))
-            },
-        )
-        .optional()?
-        .unwrap_or_else(|| "manual".to_owned());
+    let (source, mode): (Option<String>, String) = c.query_row(
+        "SELECT s.name || ' (' || s.kind || ')', t.create_mode FROM task t
+         LEFT JOIN task_source s ON s.id = t.source_id WHERE t.id = ?1",
+        [task.id.to_string()],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let (name, about): (String, Option<String>) = c.query_row(
+        "SELECT name, description FROM project WHERE id = ?1",
+        [&project],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
     let list = |rows: &[Vec<String>]| {
         rows.iter()
-            .map(|r| format!("- {}", r.join(": ")))
+            .map(|r| {
+                let parts: Vec<&str> = r
+                    .iter()
+                    .map(|p| p.trim())
+                    .filter(|p| !p.is_empty())
+                    .collect();
+                format!("- {}", parts.join(": "))
+            })
             .collect::<Vec<_>>()
             .join("\n")
     };
-    let text = [
-        Some(t.title.as_str()),
-        t.goal.as_deref(),
-        t.description.as_deref(),
-    ]
-    .into_iter()
-    .flatten()
-    .filter(|s| !s.trim().is_empty())
-    .collect::<Vec<_>>()
-    .join("\n\n");
-    Ok(format!(
-        "You are {agent}, running intake for {key} (source: {source}).\n\n\
-         The task:\n{text}\n\n\
-         Task types (code: name: description):\n{types}\n\n\
-         Workspaces (short code: name: what it holds):\n{workspaces}\n\n\
-         Agents (code name: role: title):\n{agents}\n\n\
-         Workflows you may name (otherwise each workspace inherits its default):\n{workflows}\n\n\
-         Decide the task type, the workspaces it really touches (only those) with a reason \
-         each, acceptance criteria, priority (0 urgent to 4 low), the tasks it waits for, any \
-         questions only a person can answer, and your confidence (0 to 100). For each \
-         workspace you may name a workflow, agents by role (developer, tester, reviewer, lead) \
-         and another picked workspace it waits for.\n\n\
-         Answer with one JSON object on stdin to `tako intake submit -`, then run `tako done`:\n\
-         {{\"type\": \"feature\", \"type_reason\": \"...\", \"workspaces\": [{{\"workspace\": \
-         \"be\", \"reason\": \"...\", \"workflow\": null, \"agents\": {{\"developer\": \
-         \"nova\"}}, \"depends_on\": null}}], \"acceptance_criteria\": [\"...\"], \"priority\": \
-         2, \"depends_on\": [], \"open_questions\": [], \"confidence\": 80}}\n",
-        key = t.key,
-        types = list(&types),
-        workspaces = list(&workspaces),
-        agents = list(&agents),
-        workflows = list(&workflows),
-    ))
+    let key = &t.key;
+    let mut out = format!(
+        "You are {}, writing {key} for {name}. Other agents will build it from what you write, \
+         without asking anyone, so it has to be complete.\n",
+        agent.name
+    );
+    let mut part = |heading: &str, text: &str| {
+        if !text.trim().is_empty() {
+            out.push_str(&format!("\n# {heading}\n{}\n", text.trim()));
+        }
+    };
+    part(
+        "Your rules",
+        agent.instructions.as_deref().unwrap_or_default(),
+    );
+    // Once written, the task's fields are the writer's; the words you typed are kept apart.
+    match request(c, task.id)? {
+        Some(words) => {
+            part("What the user first wrote", &words);
+            part(
+                "The task as it stands",
+                &super::brief::task_text(c, task.id)?,
+            );
+            part("How it is set up", &setup_text(c, task.id)?);
+            part(
+                "What the user wants now",
+                note.unwrap_or(
+                    "Go over the whole task again: make it clearer, fill what is missing and \
+                     correct what no longer matches the code. Keep what is right.",
+                ),
+            );
+        }
+        None => {
+            let words = t.goal.as_deref().unwrap_or(&t.title);
+            part("What the user wrote", words);
+            part("How it is set up", &setup_text(c, task.id)?);
+            part("What the user added", note.unwrap_or_default());
+        }
+    }
+    if let Some(source) = source {
+        part("Where it came from", &source);
+    }
+    part("About the project", about.as_deref().unwrap_or_default());
+    part("Task types (code: name: use)", &list(&types));
+    part(
+        "Workspaces (short code: name: folder: what it holds)",
+        &list(&workspaces),
+    );
+    part("Agents (code name: role: title)", &list(&agents));
+    part("Workflows (name: use)", &list(&workflows));
+    if mode == TaskCreateMode::Goal.as_str() {
+        out.push('\n');
+        out.push_str(CLARIFY);
+    }
+    out.push_str(
+        "\n# What to write\n\
+         - title: one line that says what will be different.\n\
+         - description: what it is about and why, with the files, screens or behaviour it \
+         touches. Someone new to the project should understand it.\n\
+         - goals: what it should achieve, in the user's terms.\n\
+         - acceptance_criteria: checks with a yes or no answer that prove each goal.\n\
+         - definition_of_done: what must also hold before it counts as done (tests, docs, no \
+         regressions).\n\
+         - type, priority (0 urgent to 4 low), and the tasks it waits for, if any.\n\
+         - workspaces: only those it changes, each with a reason. Leave workflow out to use the \
+         type's own, and an agent role out to use the project's default agent. Roles: lead, \
+         developer, tester, reviewer. Set depends_on when one workspace needs another's work \
+         first.\n\
+         - open_questions: only what the user alone can answer and the task can't go without. \
+         They hold the task back.\n\
+         - confidence: 0 to 100.\n\n\
+         Look at the code first. Don't change any files.\n\n\
+         # How to answer\n\
+         Pipe one JSON object to `tako intake submit -`, then run `tako done \"written\"`:\n\
+         {\"title\": \"...\", \"description\": \"...\", \"goals\": [\"...\"],\n \
+         \"acceptance_criteria\": [\"...\"], \"definition_of_done\": [\"...\"], \
+         \"risks\": [],\n \
+         \"type\": \"feature\", \"type_reason\": \"...\", \"priority\": 2, \
+         \"depends_on\": [],\n \
+         \"workspaces\": [{\"workspace\": \"be\", \"reason\": \"...\", \
+         \"workflow\": null,\n   \
+         \"agents\": {\"developer\": \"nova\"}, \"depends_on\": null}],\n \
+         \"open_questions\": [], \"confidence\": 80}\n",
+    );
+    Ok(out)
+}
+
+/// The words the task was made from, once a writer has replaced them.
+///
+/// # Errors
+///
+/// A database error.
+pub(crate) fn request(c: &Connection, task: TaskId) -> Result<Option<String>> {
+    let json: Option<String> = c
+        .query_row(
+            "SELECT value_json FROM intake_decision WHERE task_id = ?1 AND field = 'request'
+             ORDER BY created_at DESC, rowid DESC LIMIT 1",
+            [task.to_string()],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(json.and_then(|j| serde_json::from_str(&j).ok()))
+}
+
+/// The task's workspaces with their workflow, agents and order, one line each.
+fn setup_text(c: &Connection, task: TaskId) -> Result<String> {
+    let found = rows(
+        c,
+        "SELECT w.short_code, ifnull(d.name, ''),
+           ifnull((SELECT group_concat(twa.role || ' ' || a.code_name, ', ')
+                   FROM task_workspace_agent twa JOIN agent a ON a.id = twa.agent_id
+                   WHERE twa.task_workspace_id = tw.id AND twa.unassigned_at IS NULL), ''),
+           ifnull((SELECT w2.short_code FROM task_workspace o
+                   JOIN workspace w2 ON w2.id = o.workspace_id
+                   WHERE o.id = tw.depends_on_task_workspace_id), ''),
+           ifnull(tw.recommended_by, '')
+         FROM task_workspace tw JOIN workspace w ON w.id = tw.workspace_id
+         LEFT JOIN workflow_definition d ON d.id = tw.workflow_override_id
+         WHERE tw.task_id = ?1 ORDER BY tw.rowid",
+        [task.to_string()],
+    )?;
+    Ok(found
+        .iter()
+        .map(|r| {
+            let mut line = format!("- {}", r[0]);
+            for (label, value) in [("workflow", &r[1]), ("agents", &r[2]), ("waits for", &r[3])] {
+                if !value.is_empty() {
+                    line.push_str(&format!(", {label} {value}"));
+                }
+            }
+            if r[4] != "ai" {
+                line.push_str(" (the user picked this workspace; keep it)");
+            }
+            line
+        })
+        .collect::<Vec<_>>()
+        .join("\n"))
 }
 
 /// The task an intake session works on, checked to be still in intake.
 fn intake_task(c: &Connection, session: SessionId) -> Result<Record<Task>> {
     let s =
         repo::get::<AgentSession>(c, session)?.ok_or_else(|| anyhow!("no session {session}"))?;
-    if !is_intake(c, &s)? {
-        return Err(bad("only the task's intake session can submit intake"));
+    if !is_intake(&s) {
+        return Err(bad("only the session that writes the task can submit it"));
     }
     let id = s
         .data
@@ -164,7 +322,10 @@ fn intake_task(c: &Connection, session: SessionId) -> Result<Record<Task>> {
         |r| r.get(0),
     )?;
     if !matches!(state.as_str(), "inbox" | "backlog") {
-        return Err(bad(format!("{} is past intake ({state})", task.data.key)));
+        return Err(bad(format!(
+            "{} has started ({state}) and can't be rewritten",
+            task.data.key
+        )));
     }
     Ok(task)
 }
@@ -210,6 +371,14 @@ pub(crate) fn new_workspaces(
         }
     }
     Ok(out)
+}
+
+fn bullets(items: &[String]) -> String {
+    items
+        .iter()
+        .map(|i| format!("- {}", i.trim().trim_start_matches("- ")))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 struct Decide<'a> {
@@ -288,18 +457,55 @@ pub(crate) fn submit(
     };
     let mut changes = Vec::new();
 
-    // The task itself.
+    // The task itself. The words it was made from are kept before the first rewrite.
+    if request(c, task.id)?.is_none() {
+        let words = task
+            .data
+            .goal
+            .clone()
+            .unwrap_or_else(|| task.data.title.clone());
+        repo::insert(
+            c,
+            IntakeDecisionId::from_parts(at, random_u128()),
+            &IntakeDecision {
+                task_id: task.id,
+                task_workspace_id: None,
+                field: "request".to_owned(),
+                value_json: json!(words).to_string(),
+                reason: None,
+                confidence: None,
+                decided_by: DecisionMaker::Human,
+                overrides_id: None,
+            },
+        )?;
+    }
+    let clean = |t: &Option<String>| {
+        t.as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(str::to_owned)
+    };
+    if let Some(title) = clean(&p.title) {
+        task.data.title = title.lines().next().unwrap_or_default().to_owned();
+        d.record(None, "title", &json!(task.data.title), None, at)?;
+    }
+    if let Some(text) = clean(&p.description) {
+        task.data.description = Some(text);
+    }
+    if !p.goals.is_empty() {
+        task.data.goal = Some(bullets(&p.goals));
+    }
+    if !p.definition_of_done.is_empty() {
+        task.data.definition_of_done = Some(bullets(&p.definition_of_done));
+    }
+    if !p.risks.is_empty() {
+        task.data.risks = Some(bullets(&p.risks));
+    }
     if let Some(n) = p.priority {
         task.data.priority = u32::from(n);
     }
     if !p.acceptance_criteria.is_empty() {
-        task.data.acceptance_criteria = Some(
-            p.acceptance_criteria
-                .iter()
-                .map(|a| format!("- {a}"))
-                .collect::<Vec<_>>()
-                .join("\n"),
-        );
+        task.data.acceptance_criteria = Some(bullets(&p.acceptance_criteria));
     }
     repo::update(c, task.id, &task.data)?;
     let mut flow = task_flow::flow(c, task.id)?.ok_or_else(|| anyhow!("no task {}", task.id))?;
@@ -325,7 +531,29 @@ pub(crate) fn submit(
         )?;
     }
 
-    // Workspaces, their workflow and agents.
+    // Workspaces, their workflow and agents. An earlier proposal's workspaces that this one
+    // leaves out go (yours stay), unless a run already used them.
+    let earlier: Vec<(String, String)> = {
+        let mut stmt = c.prepare(
+            "SELECT tw.id, w.short_code FROM task_workspace tw
+             JOIN workspace w ON w.id = tw.workspace_id
+             WHERE tw.task_id = ?1 AND tw.recommended_by = 'ai'
+               AND NOT EXISTS (SELECT 1 FROM workspace_execution x WHERE x.task_workspace_id = tw.id)
+               AND NOT EXISTS (SELECT 1 FROM agent_session s WHERE s.task_workspace_id = tw.id)",
+        )?;
+        stmt.query_map([task.id.to_string()], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?
+    };
+    for (tw, short) in earlier {
+        c.execute(
+            "UPDATE task_workspace SET depends_on_task_workspace_id = NULL
+             WHERE depends_on_task_workspace_id = ?1",
+            [&tw],
+        )?;
+        if !picked.contains(&short.as_str()) {
+            c.execute("DELETE FROM task_workspace WHERE id = ?1", [&tw])?;
+        }
+    }
     let mut tws: HashMap<&str, TaskWorkspaceId> = HashMap::new();
     for w in &p.workspaces {
         let (ws_id, existing): (String, Option<String>) = c
@@ -361,6 +589,10 @@ pub(crate) fn submit(
                         merge_commit: None,
                     },
                 )?;
+                c.execute(
+                    "UPDATE task_workspace SET recommended_by = 'ai' WHERE id = ?1",
+                    [id.to_string()],
+                )?;
                 changes.push(Change {
                     project_id: Some(project),
                     entity_type: EntityType::Task,
@@ -371,10 +603,6 @@ pub(crate) fn submit(
                 id
             }
         };
-        c.execute(
-            "UPDATE task_workspace SET recommended_by = 'ai' WHERE id = ?1",
-            [tw.to_string()],
-        )?;
         d.record(
             Some(tw),
             "workspace",
@@ -400,8 +628,6 @@ pub(crate) fn submit(
             )?;
             d.record(Some(tw), "workflow", &json!(name), None, at)?;
         }
-        let has_lead = w.agents.contains_key("lead");
-        let mut lead_set = false;
         for (role, code) in &w.agents {
             let role: AssignmentRole = role
                 .parse()
@@ -414,9 +640,14 @@ pub(crate) fn submit(
                 )
                 .optional()?
                 .ok_or_else(|| bad(format!("no active agent {code:?}")))?;
-            let lead = role == AssignmentRole::Lead
-                || (!has_lead && !lead_set && role == AssignmentRole::Developer);
-            lead_set |= lead;
+            c.execute(
+                "UPDATE task_workspace_agent
+                 SET unassigned_at = ?3, unassigned_reason = 'reassigned'
+                 WHERE task_workspace_id = ?1 AND role = ?2 AND unassigned_at IS NULL
+                   AND agent_id <> ?4",
+                params![tw.to_string(), role.as_str(), at.as_millis(), agent],
+            )?;
+            // One agent has one role on a workspace: the first it is named for.
             c.execute(
                 "INSERT INTO task_workspace_agent (id, task_workspace_id, agent_id, role, is_lead)
                  VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (task_workspace_id, agent_id) DO NOTHING",
@@ -425,7 +656,7 @@ pub(crate) fn submit(
                     tw.to_string(),
                     agent,
                     role.as_str(),
-                    lead
+                    role == AssignmentRole::Lead
                 ],
             )?;
             d.record(

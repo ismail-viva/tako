@@ -383,6 +383,24 @@ pub struct TaskCreateParams {
     /// Keys of tasks this one waits for.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub depends_on: Vec<String>,
+    /// `rewrite` (the Writer completes it, the default) or `goal` (the Analyst asks you about
+    /// it first).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+}
+
+/// [`TaskRewrite`]'s parameters: hands a task that hasn't started to the Writer or the Analyst.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskRewriteParams {
+    /// The task, by id or key.
+    pub id: String,
+    /// What to change, in your words; empty asks for a general rewrite.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// `rewrite` or `goal`; the task's own mode when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
 }
 
 /// [`DashboardCounts`]'s answer: the live numbers the app's dashboard shows.
@@ -912,6 +930,9 @@ methods! {
     AgentUpdate = "agent.update" (UpdateParams) -> Value;
     /// Retires an agent: it is never assigned again.
     AgentRetire = "agent.retire" (IdParams) -> Value;
+    /// Puts a built-in agent's name, role and rules back as Tako ships them; its CLI, model and
+    /// limits stay.
+    AgentReset = "agent.reset" (IdParams) -> Value;
     /// Adds a role default (`project_id`, `workspace_id`, `role`, `agent_id`, `sort`), or moves
     /// the existing one to the new `sort`.
     RoleDefaultSet = "role_default.set" (CreateParams) -> Value;
@@ -959,8 +980,10 @@ methods! {
     ConfigExport = "config.export" (()) -> String;
     /// Checks a TOML config file and applies it in one transaction.
     ConfigImport = "config.import" (ConfigImportParams) -> ConfigImportResult;
-    /// Creates a backlog task from a goal; the intake reactor hands it to the planner.
+    /// Creates a task from your words; the Writer (or the Analyst) completes it.
     TaskCreate = "task.create" (TaskCreateParams) -> Value;
+    /// Opens the Writer (or the Analyst) on a task that hasn't started, to refine or rewrite it.
+    TaskRewrite = "task.rewrite" (TaskRewriteParams) -> Value;
     /// The dashboard's counts, read in one transaction.
     DashboardCounts = "dashboard.counts" (()) -> Counts;
     /// The dashboard's lists: tasks, approvals, sessions, recent activity and slots.

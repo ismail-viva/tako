@@ -7,8 +7,9 @@ You: make a new task from a goal
 Usage: tako task [OPTIONS] <COMMAND>
 
 Commands:
-  new   You: a new task from a goal; intake takes it from there
-  help  Print this message or the help of the given subcommand(s)
+  new      You: a new task from your words; the Writer turns it into a complete task
+  rewrite  You: have the Writer go over a task that hasn't started yet
+  help     Print this message or the help of the given subcommand(s)
 
 Options:
       --json  Print results as JSON

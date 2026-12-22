@@ -26,9 +26,11 @@ struct Two {
     delivery: DeliveryRunId,
 }
 
-fn global(conn: &Connection, key: &str, value: &str) {
+/// Sets a project setting on every project.
+fn set(conn: &Connection, key: &str, value: &str) {
     conn.execute(
-        "INSERT INTO setting (id, scope, scope_id, key, value_json) VALUES (?1, 'global', '', ?2, ?3)
+        "INSERT INTO setting (id, scope, scope_id, key, value_json)
+         SELECT ?1, 'project', id, ?2, ?3 FROM project WHERE true
          ON CONFLICT (scope, scope_id, key) DO UPDATE SET value_json = excluded.value_json",
         params![
             SettingId::from_parts(now(), random_u128()).to_string(),
@@ -61,8 +63,8 @@ fn setup() -> Two {
     let layout = Layout::new(home.path());
     let repos = [TempRepo::new().unwrap(), TempRepo::new().unwrap()];
     let conn = f.db.lock().unwrap();
-    global(&conn, "verify.command", r#""git --version""#);
-    global(&conn, "automation.auto_merge", "true");
+    set(&conn, "verify.command", r#""git --version""#);
+    set(&conn, "automation.auto_merge", "true");
     let branch = "tako/shop-1";
     let mut tws = Vec::new();
     let mut worktrees = Vec::new();
@@ -241,7 +243,7 @@ fn a_failing_second_merge_blocks_and_leaves_both_worktrees_intact() {
 #[test]
 fn a_clean_delivery_merges_in_order_tags_cleans_up_and_completes() {
     let t = setup();
-    global(
+    set(
         &t.f.db.lock().unwrap(),
         "delivery.release_tag",
         r#""release-{key}""#,
@@ -287,8 +289,8 @@ fn a_deploy_step_runs_after_the_merge_and_a_failed_one_blocks() {
     let t = setup();
     {
         let conn = t.f.db.lock().unwrap();
-        global(&conn, "delivery.deploy_command", r#""git tag deployed""#);
-        global(&conn, "delivery.deploy_env", r#""staging""#);
+        set(&conn, "delivery.deploy_command", r#""git tag deployed""#);
+        set(&conn, "delivery.deploy_env", r#""staging""#);
     }
     run(&t);
     assert_eq!(delivery_status(&t), "done");
@@ -308,7 +310,7 @@ fn a_deploy_step_runs_after_the_merge_and_a_failed_one_blocks() {
     }
 
     let t = setup();
-    global(
+    set(
         &t.f.db.lock().unwrap(),
         "delivery.deploy_command",
         r#""git rev-parse --verify no-such-ref""#,
@@ -322,7 +324,7 @@ fn a_deploy_step_runs_after_the_merge_and_a_failed_one_blocks() {
 #[test]
 fn the_merge_approval_gate_waits_for_you() {
     let t = setup();
-    global(&t.f.db.lock().unwrap(), "automation.auto_merge", "false");
+    set(&t.f.db.lock().unwrap(), "automation.auto_merge", "false");
     run(&t);
     assert_eq!(delivery_status(&t), "awaiting_approval");
     assert_eq!(lifecycle(&t).0, LifecycleState::AwaitingApproval);
@@ -346,7 +348,7 @@ fn the_merge_approval_gate_waits_for_you() {
 #[test]
 fn changes_requested_at_the_gate_opens_a_new_run() {
     let t = setup();
-    global(&t.f.db.lock().unwrap(), "automation.auto_merge", "false");
+    set(&t.f.db.lock().unwrap(), "automation.auto_merge", "false");
     {
         // The tracks need a workflow to resolve for the new run.
         let conn = t.f.db.lock().unwrap();

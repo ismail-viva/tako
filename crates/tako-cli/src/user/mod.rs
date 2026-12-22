@@ -50,7 +50,7 @@ pub(crate) fn run(command: Command, json: bool) -> Result<()> {
     })
 }
 
-/// `tako task new "goal"`: a backlog task the planner picks up.
+/// `tako task new "goal"`: a task in Inbox that the Writer picks up.
 pub(crate) fn task_new(a: &crate::agent::plan::NewArgs, json: bool) -> Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_io()
@@ -61,11 +61,31 @@ pub(crate) fn task_new(a: &crate::agent::plan::NewArgs, json: bool) -> Result<()
         let params = tako_proto::setup::TaskCreateParams {
             project: a.project.clone(),
             goal: a.goal.clone(),
+            mode: a.ask.then(|| "goal".to_owned()),
             priority: a.priority,
             workspaces: a.workspaces.clone(),
             depends_on: a.depends_on.clone(),
         };
         let out = c.call::<tako_proto::setup::TaskCreate>(&params).await?;
+        print("task", &out, json);
+        Ok(())
+    })
+}
+
+/// `tako task rewrite KEY`: hands a task that hasn't started to the Writer again.
+pub(crate) fn task_rewrite(a: &crate::agent::plan::RewriteArgs, json: bool) -> Result<()> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_io()
+        .enable_time()
+        .build()?;
+    runtime.block_on(async {
+        let mut c = connect().await?;
+        let params = tako_proto::setup::TaskRewriteParams {
+            id: a.key.clone(),
+            note: a.note.clone(),
+            mode: a.ask.then(|| "goal".to_owned()),
+        };
+        let out = c.call::<tako_proto::setup::TaskRewrite>(&params).await?;
         print("task", &out, json);
         Ok(())
     })

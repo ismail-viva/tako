@@ -11,6 +11,7 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
+use super::Tab;
 use super::model::{self, AgentPick, Detail, Field, Form, FormKind, ListRow, WorkspaceCard};
 use crate::app::TakoApp;
 use crate::components::badge::Kbd;
@@ -18,6 +19,7 @@ use crate::components::button::{Button, ButtonKind};
 use crate::components::hsla;
 use crate::components::icon::{Glyph, Icon, path};
 use crate::components::look::ws_color;
+use crate::components::segmented::Segmented;
 use crate::components::tooltip::Tooltip;
 use crate::components::wash;
 use crate::connection::SetupCall;
@@ -164,6 +166,54 @@ impl TakoApp {
             .into_any_element()
     }
 
+    /// The tabs above a chosen project.
+    fn projects_tabs(&self, t: &Arc<Theme>) -> AnyElement {
+        let at = Tab::ALL
+            .iter()
+            .position(|x| *x == self.projects_ui.tab)
+            .unwrap_or(0);
+        let weak = self.projects_ui.weak.clone();
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.0))
+            .child(
+                Segmented::new(t, "project-tabs", Tab::ALL.map(Tab::label), at).on_select(
+                    move |i, _, cx| {
+                        if let Some(this) = &weak {
+                            let _gone = this.update(cx, |app, cx| {
+                                app.projects_tab(Tab::ALL.get(i).copied().unwrap_or_default(), cx);
+                            });
+                        }
+                    },
+                ),
+            )
+            .child(Kbd::new(t, "t"))
+            .into_any_element()
+    }
+
+    /// A tab drawn by Settings (Sources or Delivery), under the tabs.
+    pub(super) fn projects_pane(&self, t: &Arc<Theme>, body: AnyElement) -> AnyElement {
+        div()
+            .id("project-pane")
+            .size_full()
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(14.0))
+                    .max_w(px(940.0))
+                    .px(px(28.0))
+                    .pt(px(16.0))
+                    .pb(px(30.0))
+                    .child(self.projects_tabs(t))
+                    .child(body),
+            )
+            .into_any_element()
+    }
+
     /// The chosen project: fields and settings, workspaces, default agents.
     pub(super) fn projects_main(&self, t: &Arc<Theme>, d: &Detail) -> AnyElement {
         let c = &t.c;
@@ -204,8 +254,9 @@ impl TakoApp {
                     .gap(px(10.0))
                     .max_w(px(940.0))
                     .px(px(28.0))
-                    .pt(px(22.0))
+                    .pt(px(16.0))
                     .pb(px(30.0))
+                    .children((!d.id.is_empty()).then(|| self.projects_tabs(t)))
                     .children(banner)
                     .child(top)
                     .child(section_title(
@@ -305,7 +356,7 @@ impl TakoApp {
             .child(input(
                 t,
                 &value(Field::Description, &d.description),
-                "What the planner should know about this project",
+                "What agents should know about this project",
                 focused(Field::Description),
                 false,
             ));
@@ -1341,6 +1392,7 @@ mod tests {
             name: name.into(),
             role: "developer".into(),
             code: name.to_lowercase(),
+            builtin: String::new(),
         }
     }
 

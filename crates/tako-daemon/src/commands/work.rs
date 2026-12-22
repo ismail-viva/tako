@@ -225,6 +225,21 @@ fn status(me: &Identity, text: &str) -> Result<(Value, Vec<Change>)> {
 
 fn done(c: &Connection, me: &Identity, summary: &str) -> Result<(Value, Vec<Change>)> {
     let session_id: SessionId = id(&me.session_id)?;
+    // Mid-stage, "done" means the stage: ending the session instead would leave it hanging.
+    if executor::running_for(c, session_id)?.is_some() {
+        let finish = executor::Finish {
+            passed: true,
+            text: summary.trim_end().to_owned(),
+            ..executor::Finish::default()
+        };
+        let (answer, changes) = executor::finish(c, session_id, &finish, now())?;
+        let next = answer["next"].as_str().unwrap_or_default().to_owned();
+        let stage = answer["stage"].as_str().unwrap_or_default();
+        return Ok((
+            changed(format!("{}: {stage} done, next: {next}", me.handle()))?,
+            changes,
+        ));
+    }
     let row = repo::get::<tako_db::repo::session::AgentSession>(c, session_id)?
         .ok_or_else(|| anyhow!("no session {session_id}"))?;
     if !matches!(

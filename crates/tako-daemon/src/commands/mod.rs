@@ -102,6 +102,10 @@ pub(crate) fn dispatch(
         m::AgentCreate::NAME => run(|c, p| agent::create(c, parse::<m::AgentCreate>(p)?)),
         m::AgentUpdate::NAME => run(|c, p| agent::update(c, parse::<m::AgentUpdate>(p)?)),
         m::AgentRetire::NAME => run(|c, p| agent::retire(c, parse::<m::AgentRetire>(p)?)),
+        m::AgentReset::NAME => run(|c, p| agent::reset(c, &parse::<m::AgentReset>(p)?)),
+        m::TaskRewrite::NAME => {
+            run(|c, p| crate::orchestrator::intake::rewrite(c, &parse::<m::TaskRewrite>(p)?))
+        }
         m::SettingGet::NAME => run(|c, p| setting::get(c, parse::<m::SettingGet>(p)?)),
         m::SettingSet::NAME => run(|c, p| setting::set(c, parse::<m::SettingSet>(p)?)),
         m::TemplateCreate::NAME => run(|c, p| template::create(c, parse::<m::TemplateCreate>(p)?)),
@@ -253,7 +257,6 @@ fn config_import(c: &Connection, p: m::ConfigImportParams) -> Result<(Value, Vec
 /// Every row of a setup table as JSON.
 fn list(conn: &Connection, table: &str) -> Result<Value> {
     use tako_db::repo::{
-        agent::Agent,
         cli_adapter::CliAdapter,
         keybinding::Keybinding,
         project::Project,
@@ -275,7 +278,7 @@ fn list(conn: &Connection, table: &str) -> Result<Value> {
     match table {
         "project" => all::<Project>(conn),
         "workspace" => all::<Workspace>(conn),
-        "agent" => all::<Agent>(conn),
+        "agent" => agents(conn),
         "project_role_default" => all::<ProjectRoleDefault>(conn),
         "prompt_template" => all::<PromptTemplate>(conn),
         "setting" => all::<Setting>(conn),
@@ -292,6 +295,22 @@ fn list(conn: &Connection, table: &str) -> Result<Value> {
         "session" => all::<AgentSession>(conn),
         other => bail!("no setup table {other:?}"),
     }
+}
+
+/// Every agent as JSON, each with its `builtin` code (null for your own).
+fn agents(conn: &Connection) -> Result<Value> {
+    let mut stmt = conn.prepare("SELECT id, builtin FROM agent WHERE builtin IS NOT NULL")?;
+    let builtins: HashMap<String, String> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let rows = repo::list::<repo::agent::Agent>(conn)?
+        .into_iter()
+        .map(|a| {
+            let mut row = row_json(&a);
+            row["builtin"] = json!(builtins.get(&a.id.to_string()));
+            row
+        });
+    Ok(Value::Array(rows.collect()))
 }
 
 /// Every task as JSON, each with its `lifecycle_state` (which the task row leaves to `task_flow`).

@@ -4,6 +4,9 @@
 //! interrupt keys, a bracketed paste, Enter). Everything else waits for the idle prompt plus
 //! [`QUEUED_QUIET`] of quiet output and goes in as one batch, oldest first; that includes urgent
 //! copies sent while the recipient was stopped, which wait for its first idle after resume.
+//!
+//! Tako's own prompts and nudges are typed whole and without a header; while a prompt waits,
+//! nothing interrupts, so an agent always reads its job first.
 
 use std::time::Duration;
 
@@ -30,6 +33,8 @@ pub(crate) struct Pending {
     pub(crate) urgent: bool,
     pub(crate) sent_at: UnixMs,
     pub(crate) body: String,
+    /// A prompt or nudge from Tako: typed whole, with no header.
+    pub(crate) own: bool,
 }
 
 /// What to type now.
@@ -53,7 +58,7 @@ pub(crate) fn pick(
         .iter()
         .filter(|p| p.urgent && p.sent_at >= started)
         .collect();
-    if !urgent.is_empty() {
+    if !urgent.is_empty() && !pending.iter().any(|p| p.own) {
         return Some(Batch {
             interrupt: !idle,
             items: urgent,
@@ -75,6 +80,9 @@ pub(crate) fn text(items: &[&Pending]) -> String {
 }
 
 fn one(p: &Pending) -> String {
+    if p.own {
+        return clean(&p.body).trim_end().to_owned();
+    }
     let lane = if p.urgent { " urgent" } else { "" };
     let header = format!("[tako m{}{lane} from {}]", p.number, clean(&p.from));
     let body = clean(&p.body);
@@ -111,6 +119,7 @@ mod tests {
             urgent,
             sent_at: UnixMs::from_millis(sent_at),
             body: format!("body {number}"),
+            own: false,
         }
     }
 
@@ -146,6 +155,25 @@ mod tests {
         assert_eq!(pick(&pending, false, Duration::ZERO, started), None);
         let batch = pick(&pending, true, QUEUED_QUIET, started).unwrap();
         assert_eq!(numbers(&batch), [1, 2]);
+    }
+
+    #[test]
+    fn a_prompt_is_typed_whole_and_before_anything_urgent() {
+        let started = UnixMs::from_millis(100);
+        let mut prompt = p(1, false, 150);
+        prompt.own = true;
+        prompt.body = "line\n".repeat(LONG_LINES * 3);
+        let pending = [prompt, p(2, true, 160)];
+        assert_eq!(
+            pick(&pending, false, Duration::from_secs(9), started),
+            None,
+            "nothing interrupts a session that hasn't read its prompt"
+        );
+        let batch = pick(&pending, true, QUEUED_QUIET, started).unwrap();
+        assert_eq!(numbers(&batch), [1, 2]);
+        let typed = text(&batch.items);
+        assert!(typed.starts_with("line\nline"), "no header: {typed}");
+        assert_eq!(typed.matches("line").count(), LONG_LINES * 3);
     }
 
     #[test]

@@ -1,5 +1,6 @@
-//! Step 11.7's Settings panes: Task types (with the workflow each type uses at every level of
-//! the resolution table), Sources (with an import preview) and the text rows of Delivery.
+//! Task types in Settings (with the workflow each type uses at every level of the resolution
+//! table), and a project's Sources (with an import preview) and Delivery text rows, which show as
+//! tabs on Projects.
 //!
 //! Every change is one takod call (`task_type.*`, `source.*`, `workflow_mapping.*`,
 //! `setting.set`); archiving a type or a source and removing a mapping ask first.
@@ -738,7 +739,7 @@ impl Form {
             .map(|t| (t.id.clone(), t.name.clone()))
             .collect();
         vec![
-            (Field::DefaultType, with_none(&types, "Intake picks")),
+            (Field::DefaultType, with_none(&types, "The Writer picks")),
             (Field::Workflow, with_none(workflows, "By type")),
         ]
     }
@@ -849,7 +850,7 @@ fn with_none(list: &[(String, String)], none: &str) -> Vec<(String, String)> {
 
 impl TakoApp {
     fn types_now(&self) -> Vec<TypeRow> {
-        let project = self.current_project().map(|p| p.id.clone());
+        let project = self.pane_project().map(|p| p.id.clone());
         self.store
             .setup
             .as_deref()
@@ -875,7 +876,7 @@ impl TakoApp {
     }
 
     fn sources_now(&self) -> Vec<SourceRow> {
-        let (Some(setup), Some(p)) = (self.store.setup.as_deref(), self.current_project()) else {
+        let (Some(setup), Some(p)) = (self.store.setup.as_deref(), self.pane_project()) else {
             return Vec::new();
         };
         source_rows(setup, &p.id)
@@ -927,7 +928,7 @@ impl TakoApp {
             let Some(ty) = self.chosen_type() else {
                 return;
             };
-            let project = self.current_project().map(|p| p.id.clone());
+            let project = self.pane_project().map(|p| p.id.clone());
             let mut f = Form::new_type(Some(&ty), project.clone(), &wfs);
             if project.is_none() || ty.project.is_some() {
                 f.set(Field::Code, format!("{}_copy", ty.code));
@@ -967,7 +968,7 @@ impl TakoApp {
         self.ask(
             Confirm {
                 title: format!("Archive the {} type?", ty.name).into(),
-                body: "Intake stops picking it and it leaves the type pickers. Tasks of this \
+                body: "The Writer stops picking it and it leaves the type pickers. Tasks of this \
                        type keep it."
                     .into(),
                 label: "Archive type".into(),
@@ -979,7 +980,7 @@ impl TakoApp {
     }
 
     pub(super) fn sources_new(&mut self, cx: &mut Context<Self>) {
-        let Some(project) = self.current_project().map(|p| p.id.clone()) else {
+        let Some(project) = self.pane_project().map(|p| p.id.clone()) else {
             self.toast("Open a project first: sources belong to one".into(), cx);
             return;
         };
@@ -1416,7 +1417,7 @@ impl TakoApp {
         let dup = self.settings_click(|app, cx| app.settings_duplicate(cx));
         let new = self.settings_click(|app, cx| app.settings_new(cx));
         let archive = self.settings_click(|app, cx| app.types_archive(cx));
-        let in_project = self.current_project().is_some();
+        let in_project = self.pane_project().is_some();
         let buttons = div()
             .flex()
             .flex_row()
@@ -1484,9 +1485,7 @@ impl TakoApp {
     /// The resolution table for one type: which workflow it runs at each level.
     fn levels_card(&self, t: &Arc<Theme>, setup: &Setup, ty: &TypeRow) -> AnyElement {
         let c = &t.c;
-        let project = self
-            .current_project()
-            .map(|p| (p.id.clone(), p.name.clone()));
+        let project = self.pane_project().map(|p| (p.id.clone(), p.name.clone()));
         let rows = levels(
             setup,
             ty,
@@ -1625,16 +1624,16 @@ impl TakoApp {
     }
 
     /// The Sources pane: this project's sources, the chosen one, and its import preview.
-    pub(super) fn sources_view(&self, t: &Arc<Theme>) -> AnyElement {
+    pub(crate) fn sources_view(&self, t: &Arc<Theme>) -> AnyElement {
         let c = &t.c;
         let Some(setup) = self.store.setup.as_deref() else {
             return div().into_any_element();
         };
-        let Some(project) = self.current_project() else {
+        let Some(project) = self.pane_project() else {
             return StateView::empty(
                 t,
                 "No project open",
-                "Sources belong to a project: pick one in the sidebar.",
+                "Sources belong to a project: add one first.",
             )
             .into_any_element();
         };
@@ -1704,7 +1703,7 @@ impl TakoApp {
         };
         let type_name = |id: &Option<String>| {
             id.as_deref().map_or_else(
-                || "Intake picks".to_owned(),
+                || "The Writer picks".to_owned(),
                 |id| {
                     setup
                         .task_types
@@ -1871,7 +1870,7 @@ impl TakoApp {
             .child(srow(
                 t,
                 "New items start in",
-                "Before intake decides",
+                "Before the Writer decides",
                 "",
                 cell(Field::Initial, plain(state(&s.initial).into())),
                 false,
@@ -1879,7 +1878,7 @@ impl TakoApp {
             .child(srow(
                 t,
                 "Default type",
-                "When intake isn't sure",
+                "When the Writer isn't sure",
                 "",
                 cell(Field::DefaultType, plain(type_name(&s.default_type))),
                 false,
@@ -1887,7 +1886,7 @@ impl TakoApp {
             .child(srow(
                 t,
                 "Workflow",
-                "A preference intake starts from",
+                "What the Writer starts from",
                 "",
                 cell(
                     Field::Workflow,
@@ -2044,7 +2043,12 @@ impl TakoApp {
                         d.child(section_title(t, "Connection and filters", "", ""))
                     })
                     .child(connection)
-                    .child(section_title(t, "Intake", "how new items are handled", ""))
+                    .child(section_title(
+                        t,
+                        "New items",
+                        "how new items are handled",
+                        "",
+                    ))
                     .child(intake)
                     .child(footer)
                     .children(self.preview_card(t, &s.id, fresh)),

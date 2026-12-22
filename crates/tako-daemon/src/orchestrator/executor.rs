@@ -4,8 +4,8 @@
 //! [`start`] claims the stage by inserting its `stage_execution` row (the next attempt; the
 //! unique key refuses a duplicate start), finds or creates the session ([`scope`]), gathers the
 //! outputs of the stages it takes input from, writes a handoff when the previous stage ran with
-//! another agent, and sends the stage prompt to the session as a message from Tako, which the
-//! delivery reactor pastes like any other. [`finish`] is `tako stage done|fail`: it closes the
+//! another agent, and sends the session its whole prompt ([`brief::stage`]) as a stored message
+//! from Tako, which the session's actor types at its next idle prompt. [`finish`] is `tako stage done|fail`: it closes the
 //! caller's running stage with its outputs, artifacts and result, and moves the track to the
 //! stage the graph names next (or ends it).
 //!
@@ -28,7 +28,7 @@ use tako_core::ids::{
 };
 use tako_core::machine::Guards;
 use tako_core::machine::lifecycle::{self, LifecycleEvent};
-use tako_core::status::{EntityType, MessageTarget, StageStatus, TrackStatus, TransitionActor};
+use tako_core::status::{EntityType, MessageKind, StageStatus, TrackStatus, TransitionActor};
 use tako_core::workflow::{Condition, END, FailureAction, Stage, WorkflowGraph};
 use tako_db::repo::execution::{AgentHandoff, StageExecution, WorkspaceExecution};
 use tako_db::repo::task_flow::{self, TaskTransition};
@@ -36,9 +36,10 @@ use tako_db::repo::workflow::WorkflowVersion;
 use tako_db::repo::{self, Record};
 use tako_proto::rpc::{ErrorCode, ErrorObject};
 
+use super::brief;
 use crate::command::Change;
 use crate::lifecycle::random_u128;
-use crate::messaging::send::{self, Target};
+use crate::messaging::send;
 use crate::session::lifecycle::NewSession;
 use crate::session::scope::{self, Scoped};
 
@@ -85,7 +86,7 @@ pub(crate) fn track_graph(
     Ok((row, graph))
 }
 
-fn stage_of<'g>(graph: &'g WorkflowGraph, key: &str) -> Result<&'g Stage> {
+pub(crate) fn stage_of<'g>(graph: &'g WorkflowGraph, key: &str) -> Result<&'g Stage> {
     graph
         .stages
         .iter()
@@ -119,46 +120,6 @@ fn summary_of(stage: &Record<StageExecution>) -> String {
         .ok()
         .and_then(|v| v.get("summary").and_then(Value::as_str).map(str::to_owned))
         .unwrap_or_default()
-}
-
-/// The text pasted into the session for a stage.
-pub(crate) fn prompt(
-    stage: &Stage,
-    attempt: u32,
-    inputs: &Map<String, Value>,
-    handoff: Option<(&str, &str)>,
-) -> String {
-    let mut out = format!("Stage: {} ({})", stage.name, stage.stage_type.title());
-    if attempt > 1 {
-        out.push_str(&format!(", attempt {attempt}"));
-    }
-    out.push('\n');
-    if !stage.instructions.trim().is_empty() {
-        out.push_str(stage.instructions.trim());
-        out.push('\n');
-    }
-    if !stage.success_criteria.is_empty() {
-        out.push_str("Done when:\n");
-        for c in &stage.success_criteria {
-            out.push_str(&format!("- {c}\n"));
-        }
-    }
-    if let Some((from, summary)) = handoff
-        && !summary.is_empty()
-    {
-        out.push_str(&format!("Handoff from {from}: {summary}\n"));
-    }
-    for (key, value) in inputs {
-        let summary = value.get("summary").and_then(Value::as_str).unwrap_or("");
-        if !summary.is_empty() {
-            out.push_str(&format!("From {key}: {summary}\n"));
-        }
-    }
-    out.push_str(
-        "When it is finished run `tako stage done \"what you did\"`; if it can't be done run \
-         `tako stage fail \"why\"`.",
-    );
-    out
 }
 
 /// Starts the next attempt of `stage_key` in `track` with `agent`, in the session `new`
@@ -231,11 +192,9 @@ pub(crate) fn start(
     // A different agent than the last finished stage's gets a handoff.
     let previous = history.iter().find(|s| s.data.finished_at.is_some());
     let mut handoff = None;
-    let mut handoff_text = None;
     if let Some(prev) = previous
         && prev.data.agent_id != Some(agent)
     {
-        let summary = summary_of(prev);
         let hid = AgentHandoffId::from_parts(at, random_u128());
         repo::insert(
             c,
@@ -245,12 +204,11 @@ pub(crate) fn start(
                 to_stage_execution_id: Some(id),
                 from_agent_id: prev.data.agent_id,
                 to_agent_id: Some(agent),
-                summary: summary.clone(),
+                summary: summary_of(prev),
                 artifacts_json: prev.data.artifacts_json.clone(),
             },
         )?;
         handoff = Some(hid);
-        handoff_text = Some((prev.data.stage_key.clone(), summary));
     }
 
     c.execute(
@@ -259,25 +217,10 @@ pub(crate) fn start(
         params![track.to_string(), stage_key, at.as_millis()],
     )?;
 
-    let text = prompt(
-        &stage,
-        attempt,
-        &inputs,
-        handoff_text.as_ref().map(|(k, s)| (k.as_str(), s.as_str())),
-    );
     let project = session.session().data.project_id;
-    let code_name: String = c.query_row(
-        "SELECT code_name FROM agent WHERE id = ?1",
-        [agent.to_string()],
-        |r| r.get(0),
-    )?;
-    let target = Target {
-        kind: MessageTarget::Agent,
-        to_ref: Some(code_name),
-        sessions: vec![(session_id, session.session().data.handle.clone())],
-    };
-    let (_, sent) = send::post(c, project, new.task_id, None, &target, &text, false, None)?;
-    changes.extend(sent);
+    // The whole job, stored as a message: it survives a restart and waits for the idle prompt.
+    let text = brief::stage(c, id)?;
+    changes.extend(send::prompt(c, session_id, MessageKind::Prompt, &text)?);
     changes.push(Change {
         project_id: Some(project),
         entity_type: EntityType::Task,
@@ -302,7 +245,10 @@ pub(crate) fn start(
 }
 
 /// The caller session's running stage, newest first.
-fn running_for(c: &Connection, session: SessionId) -> Result<Option<Record<StageExecution>>> {
+pub(crate) fn running_for(
+    c: &Connection,
+    session: SessionId,
+) -> Result<Option<Record<StageExecution>>> {
     let id: Option<String> = c
         .query_row(
             "SELECT id FROM stage_execution WHERE session_id = ?1 AND status = 'running' \
@@ -810,6 +756,46 @@ fn move_track(
         "next": next,
         "track": status.as_str(),
     }))
+}
+
+/// Ends an attempt whose session can't go on, as failed with `why`: the workflow retries it,
+/// follows its fail path or blocks the task.
+///
+/// # Errors
+///
+/// A database error, or a bad snapshotted graph.
+pub(crate) fn lose(
+    c: &Connection,
+    stage: Record<StageExecution>,
+    why: &str,
+    at: UnixMs,
+) -> Result<(Value, Vec<Change>)> {
+    let f = Finish {
+        text: why.to_owned(),
+        ..Finish::default()
+    };
+    close(c, stage, Ending::Failed, &f, at)
+}
+
+/// Blocks a track before `stage` could start, with its task: nobody can run the stage, or its
+/// session didn't open. Resuming the track tries again.
+///
+/// # Errors
+///
+/// A database error.
+pub(crate) fn block_track(
+    c: &Connection,
+    track: WorkspaceExecutionId,
+    stage: &str,
+    why: &str,
+    at: UnixMs,
+) -> Result<Vec<Change>> {
+    c.execute(
+        "UPDATE workspace_execution SET status = 'blocked',
+           current_stage_key = ifnull(current_stage_key, ?2) WHERE id = ?1",
+        params![track.to_string(), stage],
+    )?;
+    block_task(c, track, why, at)
 }
 
 /// Moves the track's task to Blocked, remembering the state it was in, with a transition row.

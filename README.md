@@ -13,7 +13,7 @@ control, gives each agent its own terminal and git worktree, and merges nothing 
 
 ## 💡 Why Tako
 
-- **A real team, not one chat.** Planner, developer, tester and reviewer agents, each in its own
+- **A real team, not one chat.** Lead, writer, developer, tester and reviewer agents, each in its own
   live terminal you can watch, type into or read as a transcript.
 - **Your agents, your workflows.** Drives Claude Code, Codex, Gemini CLI, OpenCode and others,
   through eight built-in workflows or ones you build and version yourself.
@@ -43,11 +43,13 @@ All in the app:
 
 1. **Projects:** add a project (Shop) and its repos as workspaces, for example **be** (verify:
    `cargo test`) and **fe** (verify: `npm test`).
-2. **Agents:** add your team: a planner, developers, a tester and a reviewer, each on an agent CLI.
+2. **Agents:** a team is built in (lead, writer, analyst, developer, tester, reviewer). Pick its agent
+   CLI, or add your own.
 3. **Ctrl+N:** describe a task, for example "Add CSV export to the reports page", on be and fe.
-4. **Inbox:** check the planner's proposal (type, repos, workflow, agents) and approve it.
-5. **Watch** the stages run on each repo, then **approve the merge** in Needs you. Tako merges,
-   verifies and marks the task Done.
+   The Writer turns it into a complete task, or pick **Goal** to be asked about it first.
+4. **Inbox:** check the written task (goals, criteria, repos, workflow, agents) and approve it.
+5. **Watch** the Lead start and each stage hand over to the next, then **approve the merge** in
+   Needs you. Tako merges, verifies and marks the task Done.
 
 The [getting started guide](docs/getting-started.md) walks through exactly this, screen by screen.
 
@@ -74,9 +76,9 @@ Everything is in the app and applies at once:
 
 - **Projects and Agents:** repos, verify commands, your team and who each project tries first.
 - **Settings › Workflows and Task types:** build workflows and pick which one each task type uses.
-- **Settings › Delivery:** health check, deploy command and release tag after a merge.
-- **Settings › Sources:** import tasks from GitHub, GitLab, Slack or Planio.
-- **Settings › Automation:** turn on workflows, or merge without your approval.
+- **Projects › Delivery:** health check, deploy command and release tag after a merge.
+- **Projects › Sources:** import tasks from GitHub, GitLab, Slack or Planio.
+- **Settings › Automation:** limits, or merge without your approval.
 
 Details are in [Configuring Tako](docs/configuration.md).
 

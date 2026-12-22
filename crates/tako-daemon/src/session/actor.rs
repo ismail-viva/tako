@@ -1,7 +1,7 @@
 //! Session actors: each live session is one tokio task that owns its [`Pty`] (and with it the
-//! terminal parser), a transcript reader stub (step 3.4) and a delivery queue. The task watches
-//! for the program's exit, saves the screen periodically and delivers queued lines once the
-//! session is idle. The [`Registry`] holds every actor and does what clients ask: start, input,
+//! terminal parser) and a transcript reader (step 3.4). The task watches for the program's exit,
+//! saves the screen periodically and types the messages that wait for the session: its prompt
+//! first, once the CLI is idle. The [`Registry`] holds every actor and does what clients ask: start, input,
 //! resize, stop, heartbeats in batches and the shutdown that marks sessions interrupted.
 //!
 //! Step 3.3: a session started through its agent's CLI adapter ([`Registry::open`],
@@ -13,11 +13,11 @@
 //! Locks: the actor map is never held while the database is locked, so the failure watch (which
 //! asks [`Registry::has_process`] under the database lock) can't deadlock with it.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, anyhow};
 use rusqlite::Connection;
@@ -26,12 +26,12 @@ use tako_adapters::detect::Seen;
 use tako_adapters::render::var;
 use tako_adapters::{Adapter, Detection, Which};
 use tako_core::UnixMs;
-use tako_core::ids::{ApprovalId, SessionId};
+use tako_core::ids::{ApprovalId, DeliveryId, SessionId};
 use tako_core::machine::delivery::DeliveryEvent;
 use tako_core::machine::session::SessionEvent;
 use tako_core::status::{
-    ApprovalStatus, ApprovalType, EntityType, ResumeStrategy, SessionStatus, StatusChangeActor,
-    StopReason,
+    ApprovalStatus, ApprovalType, EntityType, MessageKind, ResumeStrategy, SessionStatus,
+    StatusChangeActor, StopReason,
 };
 use tako_db::repo::{self, agent::Agent, approval::Approval, session::AgentSession};
 use tako_pty::{Pty, SpawnSpec};
@@ -44,11 +44,11 @@ use super::transcript::Tail;
 use crate::bus::Bus;
 use crate::command::{self, Actor, Change};
 use crate::lifecycle::{now, random_u128};
-use crate::messaging::{deliver, lanes};
+use crate::messaging::{deliver, lanes, send};
 
 /// How often a live session's screen is saved when it changed.
 pub(crate) const SNAPSHOT_EVERY: Duration = Duration::from_secs(30);
-/// How often an actor looks at its delivery queue.
+/// How often an actor looks at its screen and its messages.
 const DELIVERY_TICK: Duration = Duration::from_millis(200);
 
 /// How often a quiet session looks for messages to type (one with new output looks every
@@ -57,6 +57,13 @@ const QUIET_LOOK: Duration = Duration::from_secs(1);
 /// How long output must be quiet before the adapter's patterns read the screen: an agent at
 /// work keeps printing (a spinner, a timer), so a settled screen is one waiting for someone.
 const SETTLE: Duration = Duration::from_millis(800);
+/// How long after a paste Enter follows: a CLI that is still taking the paste in would read an
+/// Enter sent with it as one more line of text.
+const ENTER_AFTER: Duration = Duration::from_millis(150);
+/// How long the paste may still sit in the CLI's input box before Enter is pressed again.
+const ENTER_AGAIN: Duration = Duration::from_millis(1500);
+/// How often Enter is pressed for one paste, at most.
+const MAX_ENTERS: u32 = 4;
 /// Scrollback for sessions started through an adapter.
 const SCROLLBACK: usize = 10_000;
 /// Screen lines kept as a permission approval's body.
@@ -85,7 +92,6 @@ pub(crate) struct Launch {
 #[derive(Clone)]
 struct Handle {
     pty: Arc<Pty>,
-    queue: Arc<Mutex<VecDeque<String>>>,
     adapter: Option<Arc<Adapter>>,
 }
 
@@ -248,8 +254,8 @@ impl Registry {
     }
 
     /// Creates a session for its agent and launches the agent's CLI through its adapter. For the
-    /// `flag` strategy Tako picks the CLI's session id first. A task session's launch
-    /// instructions are delivered once the CLI is first idle.
+    /// `flag` strategy Tako picks the CLI's session id first. A session that writes a task gets
+    /// its prompt with it, stored like any message and typed once the CLI is first idle.
     ///
     /// # Errors
     ///
@@ -265,7 +271,7 @@ impl Registry {
             let agent = repo::get::<Agent>(c, new.agent_id)?
                 .ok_or_else(|| anyhow!("no agent {}", new.agent_id))?;
             let picks = launch::adapter(c, &agent.data)?.picks_token();
-            let (row, changes) = lifecycle::create(c, &new, now())?;
+            let (row, mut changes) = lifecycle::create(c, &new, now())?;
             let mut session = row.data;
             if picks {
                 let pick = tako_adapters::resume::flag_token(bytes);
@@ -273,12 +279,12 @@ impl Registry {
                 session.resume_token = Some(pick);
             }
             let prepared = launch::prepare(c, &session, false, SCROLLBACK)?;
+            if let Some(text) = &prepared.prompt {
+                changes.extend(send::prompt(c, row.id, MessageKind::Prompt, text)?);
+            }
             Ok(((row.id, prepared), changes))
         })?;
         self.launch(id, &prepared.launch, &token, cols, rows)?;
-        if let Some(text) = prepared.instructions {
-            self.enqueue(id, text)?;
-        }
         Ok(id)
     }
 
@@ -298,10 +304,19 @@ impl Registry {
                 .data;
             let agent = repo::get::<Agent>(&conn, session.agent_id)?
                 .ok_or_else(|| anyhow!("no agent {}", session.agent_id))?;
+            let adapter = launch::adapter(&conn, &agent.data)?;
+            // A CLI that never came up, or ended before it wrote a word of its transcript, has
+            // no conversation to resume: asking for one makes it exit at once, every time.
+            let never_began = session.stop_reason == Some(StopReason::Error)
+                || (session.stop_reason == Some(StopReason::Crash)
+                    && session.transcript_path.is_none()
+                    && adapter.transcript_locator.is_some());
+            if never_began {
+                session.resume_token = None;
+            }
             // A flag session with no id of its own (the conversation was cleared) can't
             // continue: it starts fresh under a new id.
-            let fresh = session.resume_token.is_none()
-                && launch::adapter(&conn, &agent.data)?.picks_token();
+            let fresh = session.resume_token.is_none() && adapter.picks_token();
             if fresh {
                 let pick = tako_adapters::resume::flag_token(bytes);
                 lifecycle::touch(&conn, id, |s| s.resume_token = Some(pick.clone()))?;
@@ -367,7 +382,6 @@ impl Registry {
         })?;
         let handle = Handle {
             pty: Arc::clone(&pty),
-            queue: Arc::default(),
             adapter: launch.adapter.clone(),
         };
         locked(&self.actors).insert(id, handle.clone());
@@ -379,7 +393,6 @@ impl Registry {
         let actor = SessionActor {
             id,
             pty,
-            queue: handle.queue,
             transcript,
             registry: Arc::clone(self),
             adapter: handle.adapter,
@@ -387,6 +400,7 @@ impl Registry {
             looked_at: 0,
             captured: None,
             started: now(),
+            typed: None,
         };
         let task = tokio::spawn(actor.run());
         let mut tasks = locked(&self.tasks);
@@ -552,6 +566,15 @@ impl Registry {
             let (row, created) = lifecycle::create(c, &new, now())?;
             changes.extend(created);
             deliver::follow_clear(c, id, row.id)?;
+            // Its stage goes on in the new tab, which hasn't read any of it.
+            c.execute(
+                "UPDATE stage_execution SET session_id = ?2
+                 WHERE session_id = ?1 AND status = 'running'",
+                rusqlite::params![id.to_string(), row.id.to_string()],
+            )?;
+            if let Some(text) = crate::orchestrator::brief::again(c, row.id)? {
+                changes.extend(send::prompt(c, row.id, MessageKind::Prompt, &text)?);
+            }
             lifecycle::touch(c, row.id, |n| n.pid = s.pid)?;
             let launched = Step::new(
                 SessionEvent::Launched,
@@ -583,16 +606,6 @@ impl Registry {
         if self.status(id)? == SessionStatus::Idle {
             self.apply(id, &Step::new(SessionEvent::Input, actor, reason))?;
         }
-        Ok(())
-    }
-
-    /// Queues a line for delivery once the session is idle.
-    ///
-    /// # Errors
-    ///
-    /// When the session has no process.
-    pub(crate) fn enqueue(&self, id: SessionId, text: String) -> Result<()> {
-        locked(&self.require(id)?.queue).push_back(text);
         Ok(())
     }
 
@@ -762,11 +775,22 @@ fn new_token() -> Result<String> {
     Ok(tako_proto::token::encode(&bytes))
 }
 
+/// Text pasted into the CLI and not yet known to be sent.
+struct Typed {
+    /// The copies it holds, until Enter is pressed.
+    ids: Vec<DeliveryId>,
+    /// Its last line, to find it in the input box.
+    tail: String,
+    /// When it was pasted, then when Enter was last pressed.
+    at: Instant,
+    /// How often Enter was pressed.
+    enters: u32,
+}
+
 /// One live session's task.
 struct SessionActor {
     id: SessionId,
     pty: Arc<Pty>,
-    queue: Arc<Mutex<VecDeque<String>>>,
     transcript: Tail,
     registry: Arc<Registry>,
     adapter: Option<Arc<Adapter>>,
@@ -777,6 +801,8 @@ struct SessionActor {
     captured: Option<String>,
     /// When this process started: urgent messages sent before it wait for its idle prompt.
     started: UnixMs,
+    /// The last paste, while it may still need Enter.
+    typed: Option<Typed>,
 }
 
 impl SessionActor {
@@ -787,7 +813,7 @@ impl SessionActor {
         let mut deliver = tokio::time::interval(DELIVERY_TICK);
         deliver.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut saved_at = 0;
-        let (mut mail_read, mut mail_at) = (u64::MAX, std::time::Instant::now());
+        let (mut mail_read, mut mail_at) = (u64::MAX, Instant::now());
         let exit = loop {
             tokio::select! {
                 exit = self.pty.wait_exit() => break exit,
@@ -805,12 +831,13 @@ impl SessionActor {
                     if let Err(e) = self.watch() {
                         warn!(session = %self.id, "reading the screen failed: {e:#}");
                     }
+                    if let Err(e) = self.press_enter() {
+                        warn!(session = %self.id, "submitting a message failed: {e:#}");
+                    }
                     let read = self.pty.bytes_read();
-                    let due = read != mail_read
-                        || mail_at.elapsed() >= QUIET_LOOK
-                        || !locked(&self.queue).is_empty();
-                    if due {
-                        (mail_read, mail_at) = (read, std::time::Instant::now());
+                    let due = read != mail_read || mail_at.elapsed() >= QUIET_LOOK;
+                    if due && !self.typed.as_ref().is_some_and(|t| t.enters == 0) {
+                        (mail_read, mail_at) = (read, Instant::now());
                         if let Err(e) = self.deliver() {
                             warn!(session = %self.id, "delivery failed: {e:#}");
                         }
@@ -907,24 +934,62 @@ impl SessionActor {
         Ok(())
     }
 
-    /// Delivers the next queued line once the session is idle, then its messages by lane.
-    fn deliver(&self) -> Result<()> {
-        if locked(&self.queue).is_empty() || self.registry.status(self.id)? != SessionStatus::Idle {
-            return self.deliver_messages();
-        }
-        let Some(line) = locked(&self.queue).pop_front() else {
+    /// Submits the last paste: Enter once the CLI has taken it in, and again while the text
+    /// still sits in its input box.
+    fn press_enter(&mut self) -> Result<()> {
+        let Some(typed) = &mut self.typed else {
             return Ok(());
         };
-        self.pty.paste(&line)?;
-        self.pty.write_input(b"\r")?;
-        self.registry
-            .wake(self.id, StatusChangeActor::Daemon, "queued message")
+        if typed.enters == 0 {
+            if typed.at.elapsed() < ENTER_AFTER {
+                return Ok(());
+            }
+            let sent = self.pty.write_input(b"\r").map_err(anyhow::Error::from);
+            let ids = std::mem::take(&mut typed.ids);
+            if sent.is_ok() {
+                typed.enters = 1;
+                typed.at = Instant::now();
+            } else {
+                self.typed = None;
+            }
+            self.pasted(&ids, sent.as_ref().err())?;
+            sent?;
+            return self
+                .registry
+                .wake(self.id, StatusChangeActor::Daemon, "message delivered");
+        }
+        if typed.at.elapsed() < ENTER_AGAIN || self.pty.quiet_for() < SETTLE {
+            return Ok(());
+        }
+        let unsent = self
+            .adapter
+            .as_ref()
+            .is_some_and(|a| a.detector.holds(&self.pty.visible_text(), &typed.tail));
+        if unsent && typed.enters < MAX_ENTERS {
+            typed.enters += 1;
+            typed.at = Instant::now();
+            self.pty.write_input(b"\r")?;
+        } else {
+            self.typed = None;
+        }
+        Ok(())
+    }
+
+    /// Records how typing the copies `ids` went.
+    fn pasted(&self, ids: &[DeliveryId], error: Option<&anyhow::Error>) -> Result<()> {
+        let (event, error) = match error {
+            None => (DeliveryEvent::Pasted, None),
+            Some(e) => (DeliveryEvent::Fail, Some(e.to_string())),
+        };
+        command::run(&self.registry.db, &self.registry.events, &DAEMON, |c| {
+            Ok(((), deliver::mark(c, ids, event, error.as_deref())?))
+        })
     }
 
     /// Types this session's pending messages that their lane allows now ([`lanes::pick`]):
     /// urgent ones at once (interrupting a busy agent), the rest in one batch at a quiet idle
     /// prompt. Each copy moves queued, pasting, delivered in the database.
-    fn deliver_messages(&self) -> Result<()> {
+    fn deliver(&mut self) -> Result<()> {
         // One cheap look first: this runs every tick for every live session.
         let (status, any): (String, bool) = command::lock(&self.registry.db)
             .prepare_cached(
@@ -947,10 +1012,10 @@ impl SessionActor {
             return Ok(());
         };
         let ids: Vec<_> = batch.items.iter().map(|p| p.id).collect();
-        let (db, events) = (&self.registry.db, &self.registry.events);
-        command::run(db, events, &DAEMON, |c| {
+        command::run(&self.registry.db, &self.registry.events, &DAEMON, |c| {
             Ok(((), deliver::mark(c, &ids, DeliveryEvent::Paste, None)?))
         })?;
+        let text = lanes::text(&batch.items);
         let typed = (|| {
             if batch.interrupt
                 && let Some(keys) = self.adapter.as_ref().map(|a| a.interrupt.as_slice())
@@ -958,19 +1023,20 @@ impl SessionActor {
             {
                 self.pty.write_input(keys)?;
             }
-            self.pty.paste(&lanes::text(&batch.items))?;
-            self.pty.write_input(b"\r")
-        })();
-        let (event, error) = match &typed {
-            Ok(()) => (DeliveryEvent::Pasted, None),
-            Err(e) => (DeliveryEvent::Fail, Some(e.to_string())),
-        };
-        command::run(db, events, &DAEMON, |c| {
-            Ok(((), deliver::mark(c, &ids, event, error.as_deref())?))
-        })?;
-        typed?;
-        self.registry
-            .wake(self.id, StatusChangeActor::Daemon, "message delivered")
+            self.pty.paste(&text)
+        })()
+        .map_err(anyhow::Error::from);
+        if let Err(e) = typed {
+            self.pasted(&ids, Some(&e))?;
+            return Err(e);
+        }
+        self.typed = Some(Typed {
+            ids,
+            tail: text.lines().last().unwrap_or_default().trim().to_owned(),
+            at: Instant::now(),
+            enters: 0,
+        });
+        Ok(())
     }
 
     /// The program ended on its own: saves its screen and, if the session was still live, moves

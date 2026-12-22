@@ -26,7 +26,8 @@ tako config set verify.command "npm test"   --workspace fe
 
 # 4. Ask for something
 tako task new --project SHOP "Add CSV export to the reports page"
-#   --workspace be --workspace fe   pick the repos yourself (else intake picks)
+#   --workspace be --workspace fe   pick the repos yourself (else the Writer picks)
+#   --ask                           have the Analyst ask you about the goal first
 #   --priority 1                    0 is urgent, 4 is low
 #   --after SHOP-7                  wait for another task first
 ```
@@ -52,6 +53,11 @@ as TOML, and `tako config import FILE` applies such a file (`--dry-run` shows th
 | `delivery.deploy_command` | empty | Deploy after the health check |
 | `delivery.deploy_env` | empty | Passed to the deploy as `TAKO_DEPLOY_ENV` |
 | `delivery.release_tag` | empty | Tag on each merge commit; `{key}` is the task key |
+| `delivery.target_branch` | empty | Branch a task merges into (empty: the workspace's default branch) |
+| `task.writer`, `task.analyst` | empty | Code name of the agent that writes tasks, and of the one that asks first (empty: the built-in ones) |
+
+The `delivery.*` settings above belong to a project: set them with `--project`, or `--workspace` to
+override one repo (not the release tag).
 
 ## Commands for you
 
@@ -60,7 +66,8 @@ as TOML, and `tako config import FILE` applies such a file (`--dry-run` shows th
 | `tako project create name=… key_prefix=…` | Create a project (`tako project list` lists them) |
 | `tako workspace add --project P --name N --short-code C PATH` | Add a repo to a project |
 | `tako agent list` | List agents (and create, update or retire them) |
-| `tako task new --project P "goal"` | Create a task |
+| `tako task new --project P "goal" [--ask]` | Create a task; the Writer completes it, or with `--ask` the Analyst asks you first |
+| `tako task rewrite KEY ["what to change"] [--ask]` | Have a task that hasn't started rewritten |
 | `tako stage approve\|reject KEY [--workspace W] [--note TEXT]` | Decide a Human Approval stage that waits for you |
 | `tako config get`, `set`, `export`, `import` | Settings and the config file |
 | `tako log KEY` | What a task's agents said and did |
@@ -73,7 +80,7 @@ Agents run these inside their Tako session, which gives them their own token.
 | Command | Does |
 | --- | --- |
 | `tako whoami`, `tako who` | This session, and the team on its task |
-| `tako intake submit JSON` | Submit the intake proposal: type, workspaces, workflow and agents, criteria, priority, questions |
+| `tako intake submit JSON` | Submit the written task: title, description, goals, criteria, type, workspaces, workflow and agents, priority, questions |
 | `tako stage done TEXT [--result NAME] [--artifact PATH]` | Finish the running workflow stage |
 | `tako stage fail TEXT` | Fail it; the workflow retries or follows its fail path |
 | `tako send`, `ask`, `inbox`, `ack`, `reply` | Messages between agents and you |
@@ -84,5 +91,7 @@ Agents run these inside their Tako session, which gives them their own token.
 
 ## More
 
+- `cargo xtask e2e workflow_built_in_agents` runs a task from one line to merged with only the
+  built-in agents
 - `cargo xtask e2e workflow_two_repos` runs a be and fe task through the workflow engine headless,
   from `tests/e2e/workflow_two_repos.toml`

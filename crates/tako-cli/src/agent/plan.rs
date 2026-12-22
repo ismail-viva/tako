@@ -1,4 +1,4 @@
-//! `tako task new` (you), and the agent's reports on its task: `note`, `status` and `done`.
+//! `tako task new` and `rewrite` (you), and the agent's reports on its task: `note`, `status` and `done`.
 
 use anyhow::Result;
 use clap::{Args, Subcommand};
@@ -10,8 +10,10 @@ use super::talk::body;
 /// `tako task ...`.
 #[derive(Debug, Subcommand)]
 pub(crate) enum TaskCmd {
-    /// You: a new task from a goal; intake takes it from there.
+    /// You: a new task from your words; the Writer turns it into a complete task.
     New(NewArgs),
+    /// You: have the Writer go over a task that hasn't started yet.
+    Rewrite(RewriteArgs),
 }
 
 /// `tako task new "goal" [--project SHOP] [--priority 2] [--workspace WS]... [--after KEY]...`.
@@ -25,12 +27,27 @@ pub(crate) struct NewArgs {
     /// 0 (highest) to 4.
     #[arg(long, value_parser = clap::value_parser!(u8).range(0..=4))]
     pub(crate) priority: Option<u8>,
-    /// A workspace the task touches (repeat for more); the planner picks when left out.
+    /// Have the Analyst ask you about the goal before it writes the task.
+    #[arg(long)]
+    pub(crate) ask: bool,
+    /// A workspace the task touches (repeat for more); the Writer picks when left out.
     #[arg(long = "workspace")]
     pub(crate) workspaces: Vec<String>,
     /// A task this one waits for (repeat for more).
     #[arg(long = "after")]
     pub(crate) depends_on: Vec<String>,
+}
+
+/// `tako task rewrite SHOP-12 ["what to change"] [--ask]`.
+#[derive(Debug, Args)]
+pub(crate) struct RewriteArgs {
+    /// The task's key.
+    pub(crate) key: String,
+    /// What to change, in your own words; the whole task when left out.
+    pub(crate) note: Option<String>,
+    /// Have the Analyst ask you about it first.
+    #[arg(long)]
+    pub(crate) ask: bool,
 }
 
 /// `tako note <text> [--decision | --feedback]`.

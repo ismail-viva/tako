@@ -9,17 +9,19 @@ terminal, see [the tako CLI](cli.md#settings).
 
 ## Scope
 
-Many settings can be set globally or for one project; on Automation and Delivery, `g` switches
-the scope between Global and the current project, and each row says where its value comes from.
+Where tasks come from and what happens when one is done belong to each project, in **Projects**.
+Automation can be set globally or for one project: `g` switches the scope between Global and the
+current project, and each row says where its value comes from.
 Per-repo values (branch, verify command, merge target, health check, deploy) live on the
 workspace cards in **Projects**.
 
 ## Projects and workspaces
 
 In **Projects** (Ctrl+7): `a` adds a project, `w` adds a workspace (a git repo: path, name, short
-code, branch, verify command, and an About text the planner reads), `+` and `-` set how many tasks
-run at once, and `r` then `1` to `9` choose the agents the project tries first for each role.
-Click any field on a workspace card to change it.
+code, branch, verify command, and an About text the Writer reads), `+` and `-` set how many tasks
+run at once, and `r` then `1` to `9` choose who leads, the agents the project tries first for each
+role, and who writes its tasks. Click any field on a workspace card to change it. `t` moves between
+the project's three tabs: Overview, Sources and Delivery.
 
 ## Agents and agent CLIs
 
@@ -30,6 +32,9 @@ Click any field on a workspace card to change it.
   (planner, developer, tester, reviewer, designer or custom) and CLI. Its tabs set the model,
   extra arguments, rules, permissions and how many sessions it may run at once. `d` disables an
   agent so it gets no new work.
+- **Built-in agents:** Lead, Writer, Analyst, Developer, Tester and Reviewer come with Tako, so a
+  new project can run a task right away. Change them like any other agent; `b` resets one to how
+  Tako ships it. Your own agents go first for the same role.
 
 ## Automation
 
@@ -51,7 +56,7 @@ Click any field on a workspace card to change it.
 
 ## Delivery
 
-**Settings › Delivery** sets what happens after you approve a merge. Leave a row empty to skip it.
+**Projects › Delivery** sets what happens after you approve a merge in that project. Leave a row empty to skip it.
 
 | Row | What it does |
 | --- | --- |
@@ -59,13 +64,17 @@ Click any field on a workspace card to change it.
 | Deploy command | Runs in each repo after the health check |
 | Deploy environment | Given to the deploy command as `TAKO_DEPLOY_ENV` |
 | Release tag | Tag on each merge commit; `{key}` is the task key |
+| Target branch | Branch a task merges into; empty uses each workspace's default branch |
+
+A value that was set for all projects before is now each project's own.
 
 Each workspace's **Verify** command runs in the merged checkout before any branch moves.
 
 ## Task sources
 
-Besides manual tasks, Tako can import work. Add sources in **Settings › Sources**; press `p` to
-preview what a source would import.
+Besides manual tasks, Tako can import work. Add sources in **Projects › Sources**; press `p` to
+preview what a source would import. **Auto-approve** on a source (the manual one too) sends sure,
+complete tasks straight to Ready.
 
 | Source | Imports | Sign-in |
 | --- | --- | --- |

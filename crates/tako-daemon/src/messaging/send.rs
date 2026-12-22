@@ -10,10 +10,11 @@ use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension as _, params};
 use serde_json::json;
 use tako_core::ids::{DeliveryId, MessageId, ProjectId, SessionId, TaskId};
-use tako_core::status::{DeliveryState, EntityType, MessagePriority, MessageTarget};
+use tako_core::status::{DeliveryState, EntityType, MessageKind, MessagePriority, MessageTarget};
 use tako_db::repo::{
     self,
     message::{Delivery, Message},
+    session::AgentSession,
 };
 use tako_proto::agent::Sent;
 use tako_proto::rpc::{ErrorCode, ErrorObject};
@@ -253,6 +254,71 @@ pub(crate) fn post(
     urgent: bool,
     reply_to: Option<MessageId>,
 ) -> Result<(Sent, Vec<Change>)> {
+    write(
+        c,
+        project,
+        task,
+        from,
+        target,
+        body,
+        urgent,
+        reply_to,
+        MessageKind::Message,
+    )
+}
+
+/// Sends `session` a prompt or a nudge from Tako. A new prompt replaces the ones the session
+/// hasn't been given yet, so it is only ever told its current job.
+///
+/// # Errors
+///
+/// A database error, or an unknown session.
+pub(crate) fn prompt(
+    c: &Connection,
+    session: SessionId,
+    kind: MessageKind,
+    body: &str,
+) -> Result<Vec<Change>> {
+    let s = repo::get::<AgentSession>(c, session)?
+        .ok_or_else(|| anyhow::anyhow!("no session {session}"))?
+        .data;
+    c.execute(
+        "UPDATE delivery SET state = 'failed', error = 'replaced by a newer prompt'
+         WHERE recipient_session_id = ?1 AND state = 'queued'
+           AND message_id IN (SELECT id FROM message WHERE kind <> 'message')",
+        [session.to_string()],
+    )?;
+    let target = Target {
+        kind: MessageTarget::Agent,
+        to_ref: code_of(c, Some(session))?,
+        sessions: vec![(session, s.handle)],
+    };
+    let (_, changes) = write(
+        c,
+        s.project_id,
+        s.task_id,
+        None,
+        &target,
+        body,
+        false,
+        None,
+        kind,
+    )?;
+    Ok(changes)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write(
+    c: &Connection,
+    project: ProjectId,
+    task: Option<TaskId>,
+    from: Option<SessionId>,
+    target: &Target,
+    body: &str,
+    urgent: bool,
+    reply_to: Option<MessageId>,
+    kind: MessageKind,
+) -> Result<(Sent, Vec<Change>)> {
     let at = now();
     let message = Message {
         project_id: project,
@@ -267,6 +333,7 @@ pub(crate) fn post(
         },
         body: body.to_owned(),
         reply_to_id: reply_to,
+        kind,
     };
     let id = repo::insert(c, MessageId::from_parts(at, random_u128()), &message)?.id;
     let mut to = Vec::new();

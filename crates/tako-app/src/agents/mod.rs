@@ -4,7 +4,8 @@
 //!
 //! Keys (fixed on this screen): j/k or ↓/↑ pick an agent, n adds one, 1 to 5 pick a tab, e edits
 //! (the rules on the Rules tab), r steps the role, c the colour, i the CLI, [ and ] change
-//! live sessions at once, - and + the rank, d disables or enables, and
+//! live sessions at once, - and + the rank, d disables or enables, b puts a built-in agent back as
+//! Tako ships it (asks first), and
 //! on Permissions f/F move between the switches and space flips one.
 
 pub(crate) mod model;
@@ -20,6 +21,7 @@ use gpui::{
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use serde_json::{Value, json};
+use tako_proto::setup::IdParams;
 
 use self::model::{Detail, Field, Form, FormKind, Row, WorkRow};
 use self::parts::{ctitle, section_card, seg_disabled, tab_seg};
@@ -31,6 +33,7 @@ use crate::components::feedback::StateView;
 use crate::components::icon::{Icon, path};
 use crate::components::toggle::Toggle;
 use crate::components::{hsla, wash};
+use crate::confirm::{Confirm, ConfirmAction};
 use crate::connection::SetupCall;
 use crate::keys::plain_key;
 use crate::new_task::{chips, text_box};
@@ -355,6 +358,11 @@ impl TakoApp {
                     self.agents_step(d, &key, cx);
                 }
             }
+            "b" => {
+                if let Some(d) = &detail {
+                    self.agents_put_back(d, cx);
+                }
+            }
             "f" | "F" if self.agents_ui.tab == 3 => {
                 self.agents_ui.perm = if key == "f" {
                     (self.agents_ui.perm + 1) % SWITCHES
@@ -372,6 +380,29 @@ impl TakoApp {
         }
         cx.notify();
         true
+    }
+
+    /// Asks before a built-in agent gets its shipped name, role and rules back.
+    fn agents_put_back(&mut self, d: &Detail, cx: &mut Context<Self>) {
+        if !d.builtin {
+            self.toast(
+                format!("{} is yours; only built-in agents reset", d.name),
+                cx,
+            );
+            return;
+        }
+        self.ask(
+            Confirm {
+                title: format!("Reset {}?", d.name).into(),
+                body: "Its name, role, title and rules go back to how Tako ships them. Its CLI, \
+                       model and permissions stay."
+                    .into(),
+                label: "Reset agent".into(),
+                danger: true,
+                action: ConfirmAction::Setup(SetupCall::ResetAgent(IdParams { id: d.id.clone() })),
+            },
+            cx,
+        );
     }
 
     /// The one-key changes to the chosen agent.
@@ -720,7 +751,11 @@ impl TakoApp {
                             )
                             .child(pill(t, model::role_label(&d.role), c.fg2))
                             .child(mono_pill(t, &d.cli))
-                            .child(pill(t, "Global", c.fg2))
+                            .child(if d.builtin {
+                                pill(t, "Built-in", c.blue)
+                            } else {
+                                pill(t, "Global", c.fg2)
+                            })
                             .when(off, |e| e.child(pill(t, "Disabled", c.orange))),
                     )
                     .child(
@@ -783,6 +818,17 @@ impl TakoApp {
                             .shortcut("e")
                             .on_click(self.agents_click(|app, cx| app.agents_edit(cx))),
                     )
+                    .when(d.builtin, |e| {
+                        let d = d.clone();
+                        e.child(
+                            Button::new(t, "agent-reset", "Reset")
+                                .kind(ButtonKind::Secondary)
+                                .shortcut("b")
+                                .on_click(
+                                    self.agents_click(move |app, cx| app.agents_put_back(&d, cx)),
+                                ),
+                        )
+                    })
                     .child(
                         Button::new(t, "agent-disable", if off { "Enable" } else { "Disable" })
                             .kind(ButtonKind::Secondary)

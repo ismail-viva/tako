@@ -82,6 +82,8 @@ struct Step {
     decide: Option<String>,
     decision: Option<String>,
     note: Option<String>,
+    /// The answer to a question (`decision = "answer"`).
+    answer: Option<String>,
     /// git in one of the scenario's repos.
     git: Option<GitStep>,
     /// Checks the Activity screen's feed against `activity_log`.
@@ -170,9 +172,12 @@ impl Daemon {
             .append(true)
             .open(log)
             .map_err(|e| format!("opening {}: {e}", log.display()))?;
+        let stubs = tako_testkit::path_without_agents(&home.with_extension("stubs"))
+            .map_err(|e| e.to_string())?;
         let mut child = Command::new(env!("CARGO_BIN_EXE_takod"))
             .arg("--exit-on-stdin-close")
             .env("TAKO_HOME", home)
+            .env("PATH", stubs)
             .env_remove("TAKO_TOKEN")
             .env_remove("TAKO_SOCKET")
             .env_remove("TAKO_SESSION_ID")
@@ -411,12 +416,12 @@ impl Run {
         }
     }
 
-    fn decide(&self, id: &str, decision: &str, note: Option<&str>) -> Result<(), String> {
+    fn decide(&self, id: &str, decision: &str, step: &Step) -> Result<(), String> {
         let params = DecideParams {
             approval: id.to_owned(),
             decision: decision.to_owned(),
-            answer: None,
-            note: note.map(str::to_owned),
+            answer: step.answer.clone(),
+            note: step.note.clone(),
         };
         self.rpc::<Decide>(&params).map(drop)
     }
@@ -598,7 +603,7 @@ impl Run {
                 return Err(format!("{sql} should find one approval, found {id:?}"));
             }
             let decision = step.decision.as_deref().ok_or("decide needs decision")?;
-            return self.decide(&id, decision, step.note.as_deref());
+            return self.decide(&id, decision, step);
         }
         if let Some(fields) = &step.create_agent {
             let sql = step

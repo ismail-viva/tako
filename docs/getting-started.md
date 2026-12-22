@@ -53,7 +53,7 @@ With Shop selected, press `w` (or click **Add workspace**) once for each repo.
 
 - **Verify** must pass in a merged checkout before Tako moves your branch. It runs as a plain
   command, never through a shell.
-- **About** is what the planner reads to decide which repos a task touches, so make it specific.
+- **About** is what the Writer reads to decide which repos a task touches, so make it specific.
 - A folder inside the repo, a `file://` link or a path in quotes all work; Tako finds the repo's
   top.
 
@@ -70,11 +70,13 @@ Tako shows its version, or says it isn't on your PATH.
 
 ![Settings: Agent CLIs](screenshots/settings-clis.png)
 
-**Add the team.** Open **Agents** (Ctrl+8) and press `n` for each agent:
+**Meet the team.** Tako comes with a Lead, a Writer, an Analyst, a Developer, a Tester and a
+Reviewer, which is enough to run a task. To add your own, open **Agents** (Ctrl+8) and press `n`
+for each one; yours go first:
 
 | Name | Role | CLI | Does |
 | --- | --- | --- | --- |
-| Atlas | Planner | Claude Code | Intake, analysis and plans |
+| Atlas | Planner | Claude Code | Leads: analysis and plans |
 | Nova | Developer | Claude Code | Builds on be |
 | Orion | Developer | Claude Code | Builds on fe |
 | Vega | Tester | Claude Code | Tests on both repos |
@@ -86,7 +88,7 @@ An agent's tabs set its model and extra arguments (Model and CLI), the rules it 
 ![Agents](screenshots/agents.png)
 
 **Pick who Shop tries first.** Back in **Projects**, press `r` to move through the lead and role
-rows, then `1` to `9` to add or remove an agent on the selected row: Atlas as planner, Nova and
+rows, then `1` to `9` to add or remove an agent on the selected row: Atlas as lead, Nova and
 Orion as developers, Vega as tester, Lyra as reviewer. Agents are tried in the order shown.
 
 ### 4. Pick a workflow
@@ -110,7 +112,7 @@ at the Shop level. You can also give be or fe a workflow of its own at the works
 
 ### 5. Set up delivery
 
-Open **Settings › Delivery** (press `g` for the Shop scope):
+In **Projects**, press `t` until **Delivery** shows:
 
 | Row | Example | Effect |
 | --- | --- | --- |
@@ -127,8 +129,9 @@ Press **Ctrl+N** (Cmd+N on a Mac) anywhere.
 
 | Field | Value |
 | --- | --- |
-| Goal | Add CSV export to the reports page: an endpoint that streams the report as CSV, and an Export button that downloads it |
-| Workspaces | be and fe (Space toggles a chip), or leave "Let the planner choose" |
+| Task | Add CSV export to the reports page: an endpoint that streams the report as CSV, and an Export button that downloads it |
+| Workspaces | be and fe (Space toggles a chip), or leave "Let the Writer choose" |
+| How to write it | Rewrite, or Goal to be asked about it first |
 | Priority | P1 |
 
 Press Ctrl+Enter to create **SHOP-1**. Manual tasks never approve themselves, so SHOP-1 waits for
@@ -138,19 +141,19 @@ your review.
 
 ### 7. Review it in the Inbox
 
-Atlas runs **intake** on SHOP-1 and proposes its setup: type **Feature**, workspaces be and fe
-with a reason for each, the workflow and agents per workspace, acceptance criteria, priority and
-any open questions. If Atlas has questions or low confidence, the task goes to **Backlog** marked
+The **Writer** turns SHOP-1 into a complete task: title, description, goals, acceptance criteria and
+definition of done, plus its type (**Feature**), priority, workspaces be and fe with a reason for
+each, and their workflow and agents. If it has open questions or low confidence, the task goes to **Backlog** marked
 *Needs info*; otherwise it lands in the **Inbox** (under Tasks in the sidebar) marked *Ready to
 review*.
 
-![Inbox: reviewing intake's proposal](screenshots/inbox.png)
+![Inbox: reviewing a written task](screenshots/inbox.png)
 
-Every value carries a chip: **AI** (hover for Atlas's reason), **Inherited** (and from which
+Every value carries a chip: **AI** (hover for the Writer's reason), **Inherited** (and from which
 level) or **Override** (your change). Press `e` to adjust the setup:
 
 - Check that **be** has Nova (developer), Vega (tester) and Lyra (reviewer), and **fe** has Orion,
-  Vega and Lyra. A workspace with no agents never starts.
+  Vega and Lyra. A role you leave empty gets the project's default agent.
 - Change the workflow for this task only, if you want. It never changes the shared workflow.
 
 Move with `j` `k`, change a value with `←` `→`, and press `Backspace` on an Override to reset it.
@@ -158,7 +161,8 @@ Then decide:
 
 | Key | Does |
 | --- | --- |
-| `a` | Approve: SHOP-1 moves to **Ready** (this also answers Atlas's open questions) |
+| `a` | Approve: SHOP-1 moves to **Ready** (this also answers its open questions) |
+| `Shift+W` | Rewrite: tell the Writer what to change |
 | `b` | Send it to Backlog |
 | `x` | Reject it (asks first) |
 | `d` | Archive it as a duplicate (asks first) |

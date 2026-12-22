@@ -106,7 +106,7 @@ fn settings_round_trip_from_the_keys(cx: &mut TestAppContext) {
     );
 
     // Templates: the chosen body is sent for a preview; takod's answer shows.
-    cx.simulate_keystrokes("7");
+    cx.simulate_keystrokes("5");
     cx.run_until_parked();
     let mut previewed = None;
     while let Ok(r) = asked.try_recv() {
@@ -219,7 +219,7 @@ fn settings_part_two_round_trips(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     // Agent CLIs: e opens the form, ⏎ sends cli_adapter.update with empty fields cleared.
-    cx.simulate_keystrokes("8 e");
+    cx.simulate_keystrokes("6 e");
     view.update(cx, |app, _| assert!(app.settings_ui.form.is_some()));
     cx.simulate_keystrokes("enter");
     let SetupCall::UpdateAdapter(p) = one(&mut asked) else {
@@ -242,12 +242,12 @@ fn settings_part_two_round_trips(cx: &mut TestAppContext) {
     );
 
     // Sessions and terminal, then Watch and transcripts: plain setting rows.
-    cx.simulate_keystrokes("9 space");
+    cx.simulate_keystrokes("7 space");
     let SetupCall::SetSetting(p) = one(&mut asked) else {
         panic!("not setting.set");
     };
     assert_eq!((p.key.as_str(), p.value), ("resume.on_start", json!(false)));
-    cx.simulate_keystrokes("9 ] space");
+    cx.simulate_keystrokes("7 ] space");
     let SetupCall::SetSetting(p) = one(&mut asked) else {
         panic!("not setting.set");
     };
@@ -257,7 +257,7 @@ fn settings_part_two_round_trips(cx: &mut TestAppContext) {
     );
 
     // Keybindings: ⏎ records the next keys; Esc cancels; x turns a row off; p flips presets.
-    cx.simulate_keystrokes("9 ] ] enter escape");
+    cx.simulate_keystrokes("7 ] ] enter escape");
     view.update(cx, |app, _| assert!(app.settings_ui.recording.is_none()));
     assert!(calls(&mut asked).0.is_empty());
     cx.simulate_keystrokes("enter alt-9");
@@ -285,7 +285,7 @@ fn settings_part_two_round_trips(cx: &mut TestAppContext) {
     view.update(cx, |app, _| assert_eq!(app.settings_key_rows().len(), 1));
 
     // Themes: ⏎ uses the focused theme.
-    cx.simulate_keystrokes("9 ] ] ] enter");
+    cx.simulate_keystrokes("7 ] ] ] enter");
     let SetupCall::SetSetting(p) = one(&mut asked) else {
         panic!("not setting.set");
     };
@@ -293,7 +293,7 @@ fn settings_part_two_round_trips(cx: &mut TestAppContext) {
     assert!(p.value.is_string());
 
     // Data and daemon: asks takod's status, backs up, restores on the second press, exports.
-    cx.simulate_keystrokes("9 ] ] ] ]");
+    cx.simulate_keystrokes("7 ] ] ] ]");
     cx.run_until_parked();
     assert_eq!(calls(&mut asked).1, 1, "daemon.status asked once");
     tx.unbounded_send(Update::Daemon(Ok(Box::new(
@@ -349,7 +349,7 @@ fn template_form_previews_as_you_type(cx: &mut TestAppContext) {
     tx.unbounded_send(Update::Setup(Box::new(setup()))).unwrap();
     cx.run_until_parked();
     view.update(cx, |app, cx| app.go(Destination::Settings, cx));
-    cx.simulate_keystrokes("7 e");
+    cx.simulate_keystrokes("5 e");
     cx.run_until_parked();
     cx.simulate_keystrokes("!");
     let mut bodies = Vec::new();
@@ -397,8 +397,8 @@ fn keys_match_takods_schema() {
     }
 }
 
-/// Step 11.7's panes: a type is edited, a source and a mapping go only after the popup,
-/// and a Delivery text row is edited inline.
+/// A type is edited in Settings; on Projects a source goes only after the popup, and a Delivery
+/// text row is edited inline.
 #[gpui::test]
 fn the_flow_panes_edit_types_sources_and_delivery(cx: &mut TestAppContext) {
     let (tx, rx) = unbounded();
@@ -420,6 +420,8 @@ fn the_flow_panes_edit_types_sources_and_delivery(cx: &mut TestAppContext) {
     }]))
     .unwrap();
     let mut rows = setup();
+    rows.projects = vec![json!({"id": "p1", "name": "Shop", "key_prefix": "SHOP",
+                                "status": "backlog", "description": ""})];
     rows.task_types = vec![
         json!({"id": "ty1", "project_id": null, "code": "feature", "name": "Feature",
                "icon": "sparkles", "color": "#3fcad8", "is_builtin": 1}),
@@ -463,8 +465,10 @@ fn the_flow_panes_edit_types_sources_and_delivery(cx: &mut TestAppContext) {
         SetupCall::ArchiveType(tako_proto::setup::IdParams { id: "ty2".into() })
     );
 
-    // Sources: the manual source stays; the GitHub one is archived after the popup.
-    cx.simulate_keystrokes("5 x");
+    // The project's Sources tab: the manual source stays; the GitHub one is archived after the
+    // popup.
+    view.update(cx, |app, cx| app.go(Destination::Projects, cx));
+    cx.simulate_keystrokes("t x");
     view.update(cx, |app, _| assert!(app.confirm.is_none()));
     cx.simulate_keystrokes("j x enter");
     assert_eq!(
@@ -475,8 +479,8 @@ fn the_flow_panes_edit_types_sources_and_delivery(cx: &mut TestAppContext) {
     let req = asked.try_recv().unwrap();
     assert!(matches!(req, Request::SourcePreview(p) if p.config["repo"] == "acme/shop"));
 
-    // Delivery: the health check row opens inline and saves for the project after g.
-    cx.simulate_keystrokes("6 g j enter");
+    // The Delivery tab: the health check row opens inline and saves for the project.
+    cx.simulate_keystrokes("t j enter");
     cx.simulate_keystrokes("m a k e enter");
     let SetupCall::SetSetting(p) = next_call(&mut asked) else {
         panic!("not setting.set");

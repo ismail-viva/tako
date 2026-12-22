@@ -105,6 +105,7 @@ fn main() -> ExitCode {
         Command::Ack(c) => agent::run(agent::AgentCommand::Ack(c), cli.json),
         Command::Reply(c) => agent::run(agent::AgentCommand::Reply(c), cli.json),
         Command::Task(agent::plan::TaskCmd::New(a)) => user::task_new(&a, cli.json),
+        Command::Task(agent::plan::TaskCmd::Rewrite(a)) => user::task_rewrite(&a, cli.json),
         Command::Stage(
             agent::stage::StageCmd::Approve(ref a) | agent::stage::StageCmd::Reject(ref a),
         ) => user::stage_decide(

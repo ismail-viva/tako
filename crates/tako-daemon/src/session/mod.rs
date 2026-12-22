@@ -34,7 +34,8 @@ pub(crate) mod tests {
     use tako_core::ids::{AgentId, SessionId};
     use tako_core::machine::session::SessionEvent;
     use tako_core::status::{
-        AgentRole, AgentStatus, SessionStatus, StatusChangeActor, StopReason, WorktreeMode,
+        AgentRole, AgentStatus, MessageKind, SessionStatus, StatusChangeActor, StopReason,
+        WorktreeMode,
     };
     use tako_db::repo::{
         self,
@@ -337,7 +338,12 @@ action = "wait_input"
             SessionStatus::Running
         );
         // A queued line waits for idle, then goes in and wakes the session.
-        l.registry.enqueue(id, "queued hello".into()).unwrap();
+        {
+            let mut conn = command::lock(&l.db);
+            let tx = conn.transaction().unwrap();
+            crate::messaging::send::prompt(&tx, id, MessageKind::Prompt, "queued hello").unwrap();
+            tx.commit().unwrap();
+        }
         tokio::time::sleep(Duration::from_millis(500)).await;
         assert_eq!(l.row(id).status, SessionStatus::Running);
         l.step(id, SessionEvent::IdleMatched);

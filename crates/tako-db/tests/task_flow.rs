@@ -220,12 +220,22 @@ fn a_version_14_database_drops_the_status_and_work_modes() {
         launch(&conn, "default")
     };
     // The body an earlier release shipped, before work modes left the launch prompt.
-    let old = shipped
-        .replace(
-            "Your rules:",
-            "Work mode: {{work_mode.name}}\n{{work_mode.instructions}}\n\nYour rules:",
-        )
-        .replace(&format!("\n\n{STEPS}"), "");
+    let old = "You are {{agent.name}} ({{agent.role}}) on {{task.key}}: {{task.title}}, in the {{workspace.name}} workspace ({{workspace.path}}).
+
+Goal:
+{{task.goal}}
+
+Acceptance criteria:
+{{task.acceptance_criteria}}
+
+Work mode: {{work_mode.name}}
+{{work_mode.instructions}}
+
+Your rules:
+{{agent.instructions}}
+
+Your handle is {{session.handle}}. Talk to other agents and to the lead only through the `tako` CLI (`tako msg`, `tako inbox`, `tako claim`, `tako done`). Claim files before you change them.
+";
     assert_ne!(old, shipped);
 
     let dir = tempfile::tempdir().unwrap();
@@ -249,7 +259,7 @@ fn a_version_14_database_drops_the_status_and_work_modes() {
             .unwrap();
         }
         for (name, builtin, body) in [
-            ("default", true, old.as_str()),
+            ("default", true, old),
             (
                 "mine",
                 false,

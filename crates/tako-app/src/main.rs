@@ -25,6 +25,7 @@ mod new_task;
 mod perf;
 mod platform;
 mod projects;
+mod rewrite;
 mod settings;
 mod shell;
 mod store;

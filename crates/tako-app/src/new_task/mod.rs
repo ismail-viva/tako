@@ -17,6 +17,7 @@ use gpui::{
 };
 
 use self::model::{Field, NewTaskForm};
+pub(crate) use self::model::{MODES, mode_note};
 use crate::app::TakoApp;
 use crate::components::badge::StatusBadge;
 use crate::components::button::{Button, ButtonKind};
@@ -109,7 +110,7 @@ impl TakoApp {
             Ok(key) => {
                 self.new_task = None;
                 self.toast(
-                    format!("{key} created · the planner writes its title, scope and criteria"),
+                    format!("{key} created · it waits in your Inbox once it is written"),
                     cx,
                 );
             }
@@ -210,7 +211,7 @@ impl TakoApp {
                             f.toggle_workspace();
                         }));
                         (
-                            SharedString::from("Let the planner choose"),
+                            SharedString::from("Let the Writer choose"),
                             form.workspaces.is_empty(),
                             form.focus == field && form.ws_cursor == 0,
                             pick,
@@ -229,6 +230,38 @@ impl TakoApp {
                         )
                     });
                     chips(t, auto.chain(picks))
+                }
+                Field::Mode => {
+                    let this = cx.entity().downgrade();
+                    div()
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(10.0))
+                        .child(
+                            Segmented::new(
+                                t,
+                                "new-task-mode",
+                                MODES.map(|(_, label)| label),
+                                usize::from(form.ask),
+                            )
+                            .on_select(move |i, _, cx| {
+                                let _gone = this.update(cx, |app, cx| {
+                                    if let Some(f) = app.new_task.as_mut() {
+                                        f.ask = i == 1;
+                                        cx.notify();
+                                    }
+                                });
+                            }),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.0))
+                                .text_color(hsla(t.c.fg2))
+                                .child(mode_note(form.ask)),
+                        )
+                        .into_any_element()
                 }
                 Field::Priority => {
                     let this = cx.entity().downgrade();
@@ -337,7 +370,7 @@ impl TakoApp {
                     .text_color(hsla(t.c.fg2))
                     .child(format!("{pkey}-new")),
             )
-            .child(StatusBadge::new(t, "backlog"))
+            .child(StatusBadge::new(t, "inbox"))
             .child(pill(format!("P{}", form.priority).into(), t.c.gray));
         let header = div()
             .flex()
@@ -361,39 +394,20 @@ impl TakoApp {
                             .text_color(hsla(t.c.fg3))
                             .child("New task"),
                     )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(6.0))
-                            .text_size(px(12.0))
-                            .text_color(hsla(t.c.fg2))
-                            .child(Icon::new(path::ROBOT, t.c.fg3).size(13.0))
-                            .child("The planner writes the title, scope and criteria"),
-                    )
                     .child(div().mt(px(4.0)).child(take(Field::Project))),
             )
             .child(buttons);
-        let quiet = |glyph, title: &'static str, note: &'static str| {
-            card(t).child(sect(t, glyph, title, false)).child(
-                div()
-                    .text_size(px(12.0))
-                    .text_color(hsla(t.c.fg3))
-                    .child(note),
-            )
-        };
         let goal = card(t)
-            .child(sect(t, path::GOAL, "Goal", on(Field::Goal)))
+            .child(sect(t, path::GOAL, "Task", on(Field::Goal)))
             .child(text_box(
                 t,
                 &form.goal,
-                "Describe the goal. For example: Add CSV export to the reports page",
+                "Say it in your own words. For example: Add CSV export to the reports page",
                 on(Field::Goal),
                 true,
-            ));
-        let half =
-            |c: crate::components::card::Card| div().flex_1().min_w_0().flex().flex_col().child(c);
+            ))
+            .child(sect(t, path::SPARKLES, "How to write it", on(Field::Mode)))
+            .child(take(Field::Mode));
         let main = div()
             .flex()
             .flex_col()
@@ -403,30 +417,12 @@ impl TakoApp {
             .pb(px(30.0))
             .child(header)
             .children(error)
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .gap(px(12.0))
-                    .child(half(goal))
-                    .child(half(quiet(path::SCOPE, "Scope", "The planner writes it."))),
-            )
-            .child(quiet(
-                path::CRITERIA,
-                "Acceptance criteria",
-                "No acceptance criteria yet: they appear after it's created.",
-            ))
-            .child(quiet(path::SHIELD, "Check runs", "No check runs yet."))
-            .child(quiet(
-                path::HISTORY,
-                "Timeline",
-                "Nothing has happened yet.",
-            ))
+            .child(goal)
             .child(
                 div()
                     .text_size(px(12.0))
                     .text_color(hsla(t.c.fg2))
-                    .child("Next: intake → you set it up → its workflow runs → delivery"),
+                    .child("Next: you approve it in the Inbox, its workflow runs, then delivery"),
             );
         let field = |f: Field, glyph, title: &'static str, body: AnyElement| {
             div()
@@ -694,7 +690,7 @@ mod tests {
         });
         // Goal, then the backend workspace, P1 and a dependency.
         cx.simulate_keystrokes("E x p o r t space C S V");
-        cx.simulate_keystrokes("tab right space tab 1 tab s h o p - 4 2");
+        cx.simulate_keystrokes("tab right tab right space tab 1 tab s h o p - 4 2");
         cx.simulate_keystrokes(&platform_keys("cmd-enter"));
         let sent = asked.try_recv().unwrap();
         assert_eq!(
@@ -702,6 +698,7 @@ mod tests {
             Request::CreateTask(TaskCreateParams {
                 project: Some("SHOP".into()),
                 goal: "Export CSV".into(),
+                mode: Some("goal".into()),
                 priority: Some(1),
                 workspaces: vec!["be".into()],
                 depends_on: vec!["SHOP-42".into()],

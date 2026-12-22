@@ -47,6 +47,10 @@ impl Env {
         cmd.args(args)
             .env("TAKO_HOME", self.home.path())
             .env("TAKO_DAEMON", takod())
+            .env(
+                "PATH",
+                tako_testkit::path_without_agents(&self.home.path().join("stubs")).unwrap(),
+            )
             .env_remove("TAKO_TOKEN")
             .env_remove("EDITOR")
             .env_remove("VISUAL")
@@ -117,6 +121,7 @@ fn help_for_every_command() {
         &["agent", "create"],
         &["agent", "update"],
         &["agent", "retire"],
+        &["task", "rewrite"],
         &["config"],
         &["config", "get"],
         &["config", "set"],
@@ -200,7 +205,11 @@ fn setting_up_a_project_end_to_end() {
             "default_worktree_mode=shared",
         ]);
     }
-    assert_eq!(env.json(&["agent", "list"]).as_array().unwrap().len(), 5);
+    assert_eq!(
+        env.json(&["agent", "list"]).as_array().unwrap().len(),
+        11,
+        "with the six built-in ones"
+    );
     let ws = env.json(&["workspace", "list", "--project", "SHOP"]);
     let codes: Vec<&str> = ws
         .as_array()

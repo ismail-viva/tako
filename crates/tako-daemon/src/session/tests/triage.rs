@@ -7,14 +7,15 @@
 use std::collections::HashMap;
 
 use rusqlite::{Connection, params};
-use tako_core::ids::{AgentId, SessionId, WorkspaceId};
+use tako_core::ids::{AgentId, SessionId, TaskWorkspaceId, WorkspaceId};
 use tako_core::status::LifecycleState;
-use tako_db::repo::{self, task::Task, task_flow};
+use tako_db::repo::{self, agent::Agent, task::Task, task_flow};
+use tako_proto::setup::TaskRewriteParams;
 use tako_proto::work::IntakeProposal;
 
 use super::{fx, new_session};
 use crate::lifecycle::{now, random_u128};
-use crate::orchestrator::{scheduler, triage};
+use crate::orchestrator::{intake, scheduler, triage};
 
 /// What the scripted intake agent answers for the auth sample.
 const AUTH: &str = r#"{
@@ -117,11 +118,21 @@ fn intake_picks_backend_and_frontend_for_the_auth_sample() {
     {
         let conn = a.f.db.lock().unwrap();
         let task = repo::get::<Task>(&conn, a.f.task).unwrap().unwrap();
-        let prompt = triage::prompt(&conn, &task, "Pia").unwrap();
+        let pia: String = conn
+            .query_row(
+                "SELECT agent_id FROM agent_session WHERE id = ?1",
+                [a.intake.to_string()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let pia = repo::get::<tako_db::repo::agent::Agent>(&conn, pia.parse().unwrap())
+            .unwrap()
+            .unwrap();
+        let prompt = triage::prompt(&conn, &task, &pia.data).unwrap();
         for needle in [
             "Add login with email and password",
-            "- be: Backend: API, accounts and tokens",
-            "- fe: Frontend: web app screens",
+            "- be: Backend: /r/be: API, accounts and tokens",
+            "- fe: Frontend: /r/fe: web app screens",
             "- feature:",
             "tako intake submit -",
             "\"confidence\"",
@@ -154,7 +165,7 @@ fn intake_picks_backend_and_frontend_for_the_auth_sample() {
     );
     assert_eq!(
         staff,
-        "be:nova:developer:1 be:rex:tester:0 fe:nova:developer:1"
+        "be:nova:developer:0 be:rex:tester:0 fe:nova:developer:0"
     );
     let fields = one(
         &conn,
@@ -239,9 +250,17 @@ fn only_a_good_proposal_from_the_intake_session_is_taken() {
     assert!(submit(&a, &loop_).is_err());
     // A developer's session can't submit intake.
     let mut new = new_session(&a.f);
-    new.handle = "nova@SHOP-1".into();
+    new.handle = "nova@SHOP-1.be".into();
     let dev = {
         let conn = a.f.db.lock().unwrap();
+        let tw = TaskWorkspaceId::from_parts(now(), random_u128());
+        conn.execute(
+            "INSERT INTO task_workspace (id, task_id, workspace_id, branch, base_commit, worktree_mode)
+             SELECT ?1, ?2, id, 'b', 'abc', 'shared' FROM workspace WHERE short_code = 'be'",
+            params![tw.to_string(), a.f.task.to_string()],
+        )
+        .unwrap();
+        new.task_workspace_id = Some(tw);
         crate::session::lifecycle::create(&conn, &new, now())
             .unwrap()
             .0
@@ -251,5 +270,118 @@ fn only_a_good_proposal_from_the_intake_session_is_taken() {
         f: a.f,
         intake: dev,
     };
-    assert!(submit(&b, AUTH).is_err());
+    let err = submit(&b, AUTH).unwrap_err().to_string();
+    assert!(
+        err.contains("only the session that writes the task"),
+        "{err}"
+    );
+}
+
+/// The Writer's words replace yours on the task, yours are kept, and a rewrite works from both:
+/// it can drop a workspace, and a goal-mode one asks you first.
+#[test]
+fn a_written_task_can_be_rewritten() {
+    let a = setup();
+    let written = AUTH.replacen(
+        '{',
+        r#"{"title": "Sign in with email and password", "description": "The app has no accounts.",
+            "goals": ["People have their own account"], "definition_of_done": ["Tests pass"],
+            "risks": ["Password storage"],"#,
+        1,
+    );
+    submit(&a, &written).unwrap();
+    let rewrite = |mode: Option<&str>, note: &str| {
+        let mut conn = a.f.db.lock().unwrap();
+        let tx = conn.transaction().unwrap();
+        let out = intake::rewrite(
+            &tx,
+            &TaskRewriteParams {
+                id: "shop-1".into(),
+                note: Some(note.into()),
+                mode: mode.map(str::to_owned),
+            },
+        )?;
+        tx.commit().unwrap();
+        anyhow::Ok(out)
+    };
+    let task = || {
+        let conn = a.f.db.lock().unwrap();
+        repo::get::<Task>(&conn, a.f.task).unwrap().unwrap().data
+    };
+    let t = task();
+    assert_eq!(t.title, "Sign in with email and password");
+    assert_eq!(t.description.as_deref(), Some("The app has no accounts."));
+    assert_eq!(t.goal.as_deref(), Some("- People have their own account"));
+    assert_eq!(t.definition_of_done.as_deref(), Some("- Tests pass"));
+
+    // Ready goes back to Backlog, so it can't start half written.
+    a.f.db
+        .lock()
+        .unwrap()
+        .execute("UPDATE task SET lifecycle_state = 'ready'", [])
+        .unwrap();
+    let (out, _) = rewrite(None, "Backend only").unwrap();
+    assert_eq!(
+        (&out["agent"], &out["mode"]),
+        (&"writer".into(), &"rewrite".into())
+    );
+    let prompt = |note| {
+        let conn = a.f.db.lock().unwrap();
+        let pia: String = one(&conn, "SELECT id FROM agent WHERE code_name = 'pia'");
+        let pia = repo::get::<Agent>(&conn, pia.parse().unwrap())
+            .unwrap()
+            .unwrap();
+        let task = repo::get::<Task>(&conn, a.f.task).unwrap().unwrap();
+        triage::prompt_with(&conn, &task, &pia.data, note).unwrap()
+    };
+    let text = prompt(Some("Backend only"));
+    for part in [
+        "# What the user first wrote\nAdd login with email and password",
+        "# The task as it stands\nSHOP-1: Sign in with email and password",
+        "- fe, workflow",
+        "# What the user wants now\nBackend only",
+    ] {
+        assert!(
+            text.contains(part) || part == "- fe, workflow" && text.contains("- fe, agents"),
+            "{part:?} in:\n{text}"
+        );
+    }
+    assert!(!text.contains("grill-with-docs"));
+    {
+        let conn = a.f.db.lock().unwrap();
+        assert_eq!(one(&conn, "SELECT lifecycle_state FROM task"), "backlog");
+    }
+
+    let only_be = r#"{"type": "feature", "type_reason": "x", "priority": 1, "confidence": 90,
+        "workspaces": [{"workspace": "be", "reason": "API only", "agents": {"tester": "nova"}}]}"#;
+    submit(&a, only_be).unwrap();
+    {
+        let conn = a.f.db.lock().unwrap();
+        assert_eq!(
+            one(
+                &conn,
+                "SELECT group_concat(w.short_code) FROM task_workspace tw
+                 JOIN workspace w ON w.id = tw.workspace_id"
+            ),
+            "be"
+        );
+        assert_eq!(
+            triage::request(&conn, a.f.task).unwrap().as_deref(),
+            Some("Add login with email and password")
+        );
+    }
+    assert_eq!(task().title, "Sign in with email and password", "kept");
+
+    rewrite(Some("goal"), "").unwrap();
+    assert!(prompt(None).contains("tako approval clarify"));
+    assert!(rewrite(Some("party"), "").is_err());
+
+    // Once it runs it can't be rewritten.
+    a.f.db
+        .lock()
+        .unwrap()
+        .execute("UPDATE task SET lifecycle_state = 'in_progress'", [])
+        .unwrap();
+    let err = rewrite(None, "").unwrap_err().to_string();
+    assert!(err.contains("has started"), "{err}");
 }

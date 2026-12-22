@@ -28,17 +28,18 @@ use tako_proto::session::{
     SessionInput, SessionLaunch, SessionParams, SessionResize, SessionScreen, SessionStop,
 };
 use tako_proto::setup::{
-    ActivityFeed, AdapterCodeParams, AgentCreate, AgentUpdate, CliAdapterCreate, CliAdapterReset,
-    CliAdapterTest, CliAdapterUpdate, ConfigExport, Counts, CreateParams, DaemonStatus, DaemonStop,
-    DashboardCounts, DashboardSummary, DataBackup, DataRestore, DisableParams, FeedParams,
-    IdParams, KeybindingDisable, KeybindingPreset, KeybindingRebind, KeybindingReset, ListParams,
-    PresetParams, ProjectArchive, ProjectCreate, ProjectUpdate, RebindParams, RestoreParams,
-    RoleDefaultRemove, RoleDefaultSet, SettingGet, SettingGetParams, SettingSet, SettingSetParams,
-    SetupList, TaskBoard, TaskConfigure, TaskConfigureParams, TaskCreate, TaskCreateParams,
-    TaskDetail, TaskIntake, TaskMove, TaskMoveParams, TaskPriorityParams, TaskQueueMove,
-    TaskQueueMoveParams, TaskSetPriority, TemplateCreate, TemplateDuplicate,
-    TemplateDuplicateParams, TemplatePreview, TemplatePreviewParams, TemplateReset,
-    TemplateResetParams, TemplateUpdate, UpdateParams, WorkspaceAdd, WorkspaceAddParams,
+    ActivityFeed, AdapterCodeParams, AgentCreate, AgentReset, AgentUpdate, CliAdapterCreate,
+    CliAdapterReset, CliAdapterTest, CliAdapterUpdate, ConfigExport, Counts, CreateParams,
+    DaemonStatus, DaemonStop, DashboardCounts, DashboardSummary, DataBackup, DataRestore,
+    DisableParams, FeedParams, IdParams, KeybindingDisable, KeybindingPreset, KeybindingRebind,
+    KeybindingReset, ListParams, PresetParams, ProjectArchive, ProjectCreate, ProjectUpdate,
+    RebindParams, RestoreParams, RoleDefaultRemove, RoleDefaultSet, SettingGet, SettingGetParams,
+    SettingSet, SettingSetParams, SetupList, TaskBoard, TaskConfigure, TaskConfigureParams,
+    TaskCreate, TaskCreateParams, TaskDetail, TaskIntake, TaskMove, TaskMoveParams,
+    TaskPriorityParams, TaskQueueMove, TaskQueueMoveParams, TaskRewrite, TaskRewriteParams,
+    TaskSetPriority, TemplateCreate, TemplateDuplicate, TemplateDuplicateParams, TemplatePreview,
+    TemplatePreviewParams, TemplateReset, TemplateResetParams, TemplateUpdate, UpdateParams,
+    WorkspaceAdd, WorkspaceAddParams,
 };
 use tako_proto::transcript::{QueryParams as TranscriptParams, Stored, TranscriptQuery};
 use tako_proto::usage::{ReportParams, UsageReport};
@@ -80,6 +81,8 @@ pub(crate) enum Request {
     Configure(TaskConfigureParams),
     /// `task.move` (approve, backlog, reject); answered with [`Update::TaskChanged`].
     MoveTask(TaskMoveParams),
+    /// `task.rewrite`; answered with [`Update::TaskChanged`].
+    Rewrite(TaskRewriteParams),
     /// `workflow.get`; answered with [`Update::Workflow`].
     WorkflowGet(String),
     /// A workflow builder change; answered with [`Update::WorkflowDone`].
@@ -137,6 +140,8 @@ pub(crate) enum SetupCall {
     CreateAgent(CreateParams),
     /// `agent.update`.
     UpdateAgent(UpdateParams),
+    /// `agent.reset`: a built-in agent as Tako ships it.
+    ResetAgent(IdParams),
     /// `template.create`.
     CreateTemplate(CreateParams),
     /// `template.update`.
@@ -676,6 +681,18 @@ async fn answer(client: &mut Client, request: Request, tx: &UnboundedSender<Upda
                 format!("{key} moved to {}", crate::inbox::model::state_title(to))
             }))
         }
+        Request::Rewrite(params) => {
+            let asks = params.mode.as_deref() == Some("goal");
+            let out = client.call::<TaskRewrite>(&params).await;
+            Update::TaskChanged(out.map_err(|e| e.to_string()).map(|row| {
+                let key = row.get("key").and_then(Value::as_str).unwrap_or_default();
+                if asks {
+                    format!("{key}: questions will come to Needs you")
+                } else {
+                    format!("{key} is being rewritten")
+                }
+            }))
+        }
         Request::Launch(task) => {
             let out = client.call::<SessionLaunch>(&TaskRef { task }).await;
             Update::Launched(out.map_err(|e| e.to_string()).map(|r| launched_text(&r)))
@@ -779,6 +796,10 @@ async fn one_call(client: &mut Client, call: SetupCall) -> Result<String, String
             .call::<AgentUpdate>(&p)
             .await
             .map(|r| format!("{} saved", text(&r, "name"))),
+        SetupCall::ResetAgent(p) => client
+            .call::<AgentReset>(&p)
+            .await
+            .map(|r| format!("{} is back as built in", text(&r, "name"))),
         SetupCall::CreateTemplate(p) => client
             .call::<TemplateCreate>(&p)
             .await

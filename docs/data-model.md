@@ -22,6 +22,8 @@ The tables the workflow engine adds (migrations 0006 to 0009 in `crates/tako-db/
 | `task.task_type_id`, `task.source_id` | The task's type and source. |
 | `task_transition` | Every lifecycle move: from, to, event, who (you, an agent, a rule, the scheduler, a source or a migration) and why. |
 | `intake_decision` | Each field intake decided (type, workspaces, workflow, agents, priority...), by the agent or by you, with reason and confidence. Your newest decision wins. |
+| `intake_decision` field `request` | The words a task was made from, kept when the Writer rewrites it. |
+| `task.create_mode` (0017) | How the task gets written: `rewrite` (the Writer) or `goal` (the Analyst asks first). |
 | `task_workspace.workflow_override_id`, `depends_on_task_workspace_id`, `target_branch`, `recommended_by` | Per-workspace override, the workspace it waits for, where it merges, and who picked it. |
 
 ## Execution and delivery (0008)
@@ -38,7 +40,13 @@ The tables the workflow engine adds (migrations 0006 to 0009 in `crates/tako-db/
 | `approval.stage_execution_id` (0013) | The waiting attempt of a manual stage (Human Approval) that a `work` approval asks you about; deciding the approval ends the attempt. |
 | `agent_session` | Now unique per live task + workspace + agent, so stages reuse one session. Every session works in the task's worktree for its workspace (`worktree_mode` is `shared`; migration 0014 retired `own`, per-agent branches). |
 
+| `message.kind` (0016) | `message` between agents and you, `prompt` for a job Tako types whole into a session (kept until it is delivered, so a restart never loses it), `nudge` for a reminder. |
+
 The legacy pipeline is seeded as the `legacy` workflow, and tasks that were running when the flow changed got run 1 on it, so the Runs tab shows them too.
+
+## Built-in agents and delivery per project (0017)
+
+`agent.builtin` names the agents Tako ships (`lead`, `writer`, `analyst`, `developer`, `tester`, `reviewer`); they are added once and never overwritten unless you reset one. The `delivery.*` settings lost their global scope: a value set for all projects was copied to every project that had none of its own.
 
 ## The old pipeline retired (0012)
 

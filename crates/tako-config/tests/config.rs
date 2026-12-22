@@ -33,7 +33,12 @@ const NOW: UnixMs = UnixMs::from_millis(1_800_000_000_000);
 fn every_default_fits_its_own_schema_and_matches_the_seed() {
     for def in SETTINGS {
         let value: Value = serde_json::from_str(def.default).expect(def.key);
-        def.validate(SettingScope::Global, &value).expect(def.key);
+        let scope = if def.scopes.allows(SettingScope::Global) {
+            SettingScope::Global
+        } else {
+            SettingScope::Project
+        };
+        def.validate(scope, &value).expect(def.key);
     }
     let db = seeded();
     let seeded = repo::list::<Setting>(&db.conn).unwrap();
@@ -42,7 +47,10 @@ fn every_default_fits_its_own_schema_and_matches_the_seed() {
         let stored: Value = serde_json::from_str(&r.data.value_json).unwrap();
         assert_eq!(stored, def.default_value(), "{}", def.key);
     }
-    for def in SETTINGS.iter().filter(|d| !d.key.starts_with("template.")) {
+    for def in SETTINGS
+        .iter()
+        .filter(|d| d.scopes.allows(SettingScope::Global) && !d.key.starts_with("template."))
+    {
         assert!(
             seeded.iter().any(|r| r.data.key == def.key),
             "{} not seeded",
@@ -355,8 +363,8 @@ fn import_adds_updates_and_shows_a_dry_run() {
         capabilities = ["rust"]
         permissions = {}
         [[agent]]
-        code_name = "lead"
-        name = "Lead"
+        code_name = "chief"
+        name = "Chief"
         role = "planner"
         status = "active"
         rank = 0
@@ -367,14 +375,14 @@ fn import_adds_updates_and_shows_a_dry_run() {
         permissions = {}
     "#
     .to_owned();
-    agent_toml = agent_toml.replacen("rank = 1", "rank = 1\nreports_to = \"lead\"", 1);
+    agent_toml = agent_toml.replacen("rank = 1", "rank = 1\nreports_to = \"chief\"", 1);
     let agents: toml_io::ConfigFile = toml::from_str(&agent_toml).unwrap();
     file.agents = agents.agents;
 
     let plan = toml_io::plan_file(&db.conn, &file, NOW).unwrap();
     assert_eq!(
         plan.diff(),
-        "~ setting automation.max_parallel_tasks\n+ theme mine\n+ agent nova\n+ agent lead\n"
+        "~ setting automation.max_parallel_tasks\n+ theme mine\n+ agent nova\n+ agent chief\n"
     );
     // The dry run wrote nothing.
     assert!(

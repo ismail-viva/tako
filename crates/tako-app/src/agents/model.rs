@@ -273,6 +273,8 @@ pub(crate) struct Detail {
     pub(crate) extra_args: String,
     /// Live sessions at once.
     pub(crate) max_sessions: i64,
+    /// Tako ships it (it can be put back as it came).
+    pub(crate) builtin: bool,
 }
 
 /// The agent `id`, unless it's gone or retired.
@@ -319,6 +321,7 @@ pub(crate) fn detail(setup: &Setup, id: &str) -> Option<Detail> {
         model: text(a, "model"),
         extra_args: text(a, "extra_args"),
         max_sessions: int(a, "max_concurrent_sessions").max(1),
+        builtin: !text(a, "builtin").is_empty(),
         code_name: code,
     })
 }
@@ -348,6 +351,7 @@ impl Detail {
             model: String::new(),
             extra_args: String::new(),
             max_sessions: 2,
+            builtin: false,
         }
     }
 

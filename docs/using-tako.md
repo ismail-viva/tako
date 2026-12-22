@@ -1,9 +1,9 @@
 # Using Tako
 
 Tako runs a team of coding agents (Claude Code, Codex, Gemini and others) on your tasks. You
-describe what you want, a planner agent turns it into a plan, builder agents do the work in
-their own git worktrees, tester and reviewer agents check it, and you approve before anything
-is merged.
+describe what you want, the Writer turns it into a complete task, the Lead plans it, developers
+build it in its own git worktrees, tester and reviewer agents check it, and you approve before
+anything is merged.
 
 Three parts work together:
 
@@ -59,22 +59,25 @@ or Space n) opens the New task form in place of the current screen; Ctrl+Enter c
 
 ## Inbox
 
-![Inbox: reviewing intake's proposal for a task](screenshots/inbox.png)
+![Inbox: reviewing a written task](screenshots/inbox.png)
 
 New workflow tasks (from a source or quick capture) wait in the Inbox, under Tasks in the
-sidebar, until you review them. The list shows each task's type, source and where intake
-stands: Analysing, Ready to review, or Needs info when the intake agent asked something only you
-can answer. The review card on the right shows intake's proposal: type, priority, acceptance
+sidebar, until you review them. The list shows each task's type, source and where it stands:
+Analysing while it is being written, Ready to review, or Needs info when it has a question only you
+can answer. The review card on the right shows what was written: description, type, priority, acceptance
 criteria, open questions and, per workspace, why it was picked, the workflow it resolves to and
 the stage agents. Each value carries a chip saying where it came from: AI (hover for the
 reason), Inherited (and from which level) or Override (your change). Press a to approve the task
 to Ready, b to send it to Backlog, x to reject it or d to archive it as a duplicate (both ask
-first: Enter confirms, Esc cancels), and Enter to open it.
+first: Enter confirms, Esc cancels), Shift+W to have it rewritten, and Enter to open it. In the
+Rewrite popup, say what to change (or nothing, to go over the whole task), press Tab to switch
+between Rewrite and Goal, and Enter to send it. The same key works on a task's own screen until it
+starts.
 
 Press e (or Edit) to change the task's setup in a sheet: its type, priority and, per workspace,
 the workflow, the workspace it waits for and its agents by role. Move with j and k, change a
-value with ← and → (it saves at once and counts as your decision over intake's), and press
-Backspace on an Override to reset it: the type and priority go back to intake's and the workflow
+value with ← and → (it saves at once and counts as your decision over the Writer's), and press
+Backspace on an Override to reset it: the type and priority go back to the Writer's and the workflow
 back to the one it inherits. Your pick of workflow is a task-level choice and never changes the
 shared workflow.
 
@@ -94,7 +97,7 @@ handoff note it got. r retries the stage, Shift+R gives it to another agent, x s
 stage and u resumes a blocked track; Tako asks first when that would stop an attempt that is
 still running. Delivery lists each workspace's branch, checks, merge, deploy, release and cleanup,
 then the steps the whole task shares (changes ready, merge approval, release, cleanup, complete).
-The Overview timeline also shows the task's lifecycle moves and who decided what: intake or you.
+The Overview timeline also shows the task's lifecycle moves and who decided what: the Writer or you.
 
 ## Needs you
 
@@ -240,22 +243,27 @@ Tako doesn't have yet, so Usage shows tokens only.
 Projects is where a project and its git repos are set up. The list on the left shows each
 project with its key, workspace count and status; the right side shows the chosen project: its
 status and how many of its tasks run at once, its workspaces (one git checkout each) and the
-agents it tries first for each role. A project needs at least one workspace before its first
+agents it tries first for each role, with who leads and who writes its tasks. Its Sources tab holds
+where its tasks come from, and its Delivery tab what happens after a merge. A project needs at least one workspace before its first
 task, and a banner says so until it has one.
 
 ![Projects](screenshots/projects.png)
 
 | Key | Does |
 | --- | --- |
-| j, k | Pick a project |
+| j, k | Pick a project (on Sources and Delivery: a row; there [ and ] pick the project) |
+| t | Next tab: Overview, Sources, Delivery |
 | a | Add a project (name, key prefix like SHOP, description) |
-| w | Add a workspace (see below): the repo's path, its name and short code, the branch tasks start from, the verify command and what the planner should know about it |
+| w | Add a workspace (see below): the repo's path, its name and short code, the branch tasks start from, the verify command and what agents should know about it |
 | e | Edit the name and description (the key prefix never changes) |
 | s | Next status: backlog, planned, in progress, completed, cancelled |
 | +, - | More or fewer tasks at once |
 | [, ] then v | Pick a workspace card, then edit its verify command |
-| r then 1 to 9 | Pick the lead or a role row, then set the lead or add or remove that agent (agents are tried in the order shown) |
+| r then 1 to 9 | Pick the lead, a role or a writer row, then set the lead or add or remove that agent (agents are tried in the order shown) |
 | x | Archive the project (asks first: Enter confirms, Esc cancels) |
+
+On Sources, n adds a source, e edits the chosen one, p previews what it would import and x archives
+it (asks first). On Delivery, Enter edits a row or flips a switch.
 
 In a form, Tab moves between fields, Enter saves and Esc closes. Ctrl+V pastes into a field,
 Ctrl+C copies it and Ctrl+X cuts it (Cmd on a Mac); this works in every form in Tako, and
@@ -273,8 +281,9 @@ CLI, how many sessions it has live, and Off when it is disabled. The right side 
 agent in five tabs: Profile (name, title, role and colour), Model and CLI (the CLI, model, default
 worktree, live sessions at once, extra arguments and the launch command Tako runs), Rules (the
 Markdown it gets at launch, its capabilities and rank), Permissions (what it may do and which
-tools it may use) and Work (its live sessions and finished ones, newest first). The assignment
-reactor picks from these rows: a new reviewer made here is the one Tako sends reviews to.
+tools it may use) and Work (its live sessions and finished ones, newest first). Six agents are built
+in: Lead, Writer, Analyst, Developer, Tester and Reviewer. Your own go first for the same role, so
+a new reviewer made here is the one Tako sends reviews to.
 
 ![Agents](screenshots/agents.png)
 
@@ -290,6 +299,7 @@ reactor picks from these rows: a new reviewer made here is the one Tako sends re
 | [, ] | Fewer or more live sessions at once |
 | -, + | Lower or raise the rank (lower is more senior) |
 | d | Disable or enable: a disabled agent gets no new work |
+| b | Reset a built-in agent to how Tako ships it (asks first) |
 | f, F then space | On Permissions, move between the switches and flip one |
 
 In a form, Tab moves between fields, ← and → pick a role or CLI, Enter saves and Esc closes. The
@@ -298,9 +308,9 @@ a chip, a switch or a button does the same as its key.
 
 ## Settings
 
-Settings (Ctrl+, or Cmd+, on a Mac) has thirteen sections on the left: General, Automation, Task
-types, Workflows, Sources, Delivery, Prompt templates, Agent CLIs, Sessions and terminal, Watch
-and transcripts, Keybindings, Themes, and Data and daemon. Every change goes to `takod` straight
+Settings (Ctrl+, or Cmd+, on a Mac) has eleven sections on the left: General, Automation, Task
+types, Workflows, Prompt templates, Agent CLIs, Sessions and terminal, Watch and transcripts,
+Keybindings, Themes, and Data and daemon. A project's sources and delivery are in Projects. Every change goes to `takod` straight
 away and applies at once: takod reads a setting each time it uses it, so there is nothing to save or restart.
 
 ![Settings: Automation](screenshots/settings.png)

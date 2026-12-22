@@ -494,6 +494,25 @@ string_enums! {
         Normal => "normal",
     }
 
+    /// How a new task gets written.
+    TaskCreateMode ("task create mode") ["task.create_mode"] {
+        /// The Writer turns your words into a complete task.
+        Rewrite => "rewrite",
+        /// The Analyst asks you about the goal first, then writes the task.
+        Goal => "goal",
+    }
+
+    /// What a message is for. Prompts and nudges come from Tako itself: they are typed whole,
+    /// as they are, while a long `message` is typed as a pointer to `tako inbox`.
+    MessageKind ("message kind") ["message.kind"] {
+        /// Someone wrote it: you, an agent, or a note about commits.
+        Message => "message",
+        /// What a session was started for: its stage or the task to write.
+        Prompt => "prompt",
+        /// A reminder to an agent that stopped before finishing its stage.
+        Nudge => "nudge",
+    }
+
     /// Where one delivery of a message stands.
     DeliveryState ("delivery state") ["delivery.state"] {
         Queued => "queued",
@@ -715,6 +734,8 @@ mod tests {
         ),
         ("message.to_kind", "agent, task, workspace, user"),
         ("message.priority", "urgent, normal"),
+        ("message.kind", "message, prompt, nudge"),
+        ("task.create_mode", "rewrite, goal"),
         ("delivery.state", "queued, pasting, delivered, read, failed"),
         (
             "check_run.kind",

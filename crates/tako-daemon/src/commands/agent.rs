@@ -73,6 +73,14 @@ pub(super) fn retire(c: &Connection, p: IdParams) -> Result<(Value, Vec<Change>)
     done(&r, change(None, EntityType::Agent, "agent.retired", &r))
 }
 
+pub(super) fn reset(c: &Connection, p: &IdParams) -> Result<(Value, Vec<Change>)> {
+    if !tako_db::seed::agents::reset(c, p.id.parse()?)? {
+        bail!("only a built-in agent can be reset");
+    }
+    let r = read_back::<Agent>(c, p.id.parse()?)?;
+    done(&r, change(None, EntityType::Agent, "agent.updated", &r))
+}
+
 /// The shared agent rules (tako-config), against the database.
 fn checked(
     c: &Connection,

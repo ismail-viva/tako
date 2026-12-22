@@ -68,10 +68,7 @@ fn template_and_setting_changes_reach_the_next_launch() {
     };
     let text = || {
         let conn = l.db.lock().unwrap();
-        super::super::launch::prepare(&conn, &session, false, 100)
-            .unwrap()
-            .instructions
-            .unwrap()
+        super::super::launch::intro(&conn, &session).unwrap()
     };
     let shipped = text();
     assert!(shipped.contains("SHOP-1"), "{shipped}");

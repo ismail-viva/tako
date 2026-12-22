@@ -23,8 +23,11 @@ pub fn help(name: &str) -> Option<&'static str> {
         "session.handle" => "The session's handle, e.g. nova@TAK-12/api",
         "session.unread_messages" => "Messages waiting for the session",
         "task.acceptance_criteria" => "The task's acceptance criteria",
+        "task.brief" => "The whole task: description, goals, criteria and definition of done",
         "task.changes" => "What the task changed so far",
         "task.checks" => "The task's checks and their results",
+        "task.definition_of_done" => "The task's definition of done",
+        "task.description" => "The task's description",
         "task.goal" => "The task's goal",
         "task.key" => "The task key, e.g. TAK-12",
         "task.pinned_notes" => "Notes pinned on the task",
@@ -53,8 +56,14 @@ pub fn sample(name: &str) -> &'static str {
         "session.handle" => "nova@SHOP-42.be",
         "session.unread_messages" => "orion: the export test is green",
         "task.acceptance_criteria" => "- CSV has one row per order\n- Totals match the report",
+        "task.brief" => {
+            "SHOP-42: Add CSV export\nType: Feature. Priority: normal.\n\nGoals:\nAdd CSV export \
+             to the reports page"
+        }
         "task.changes" => "Added the export endpoint and its tests",
         "task.checks" => "test: passed\nreview: pending",
+        "task.definition_of_done" => "- Tests added and passing",
+        "task.description" => "Accountants copy the report by hand today.",
         "task.goal" => "Add CSV export to the reports page",
         "task.key" => "SHOP-42",
         "task.pinned_notes" => "Use the existing money formatter",

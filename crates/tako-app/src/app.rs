@@ -329,6 +329,8 @@ pub(crate) struct TakoApp {
     pub(crate) palette: Option<PaletteState>,
     /// The confirmation popup, while open.
     pub(crate) confirm: Option<crate::confirm::Confirm>,
+    /// The Rewrite popup, while open.
+    pub(crate) rewrite: Option<crate::rewrite::Rewrite>,
     /// The keys pressed since the leader, while the which-key panel is open.
     pub(crate) leader: Option<Vec<String>>,
     /// The New task overlay, while open.
@@ -548,6 +550,7 @@ impl TakoApp {
             keymap,
             palette: None,
             confirm: None,
+            rewrite: None,
             leader: None,
             new_task: None,
             dash_sel: 0,

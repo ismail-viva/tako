@@ -12,7 +12,7 @@ stateDiagram-v2
     direction LR
     [*] --> Inbox: created (manual or a source)
     Inbox --> Ready: you approve
-    Inbox --> Backlog: you defer it, or intake has questions
+    Inbox --> Backlog: you defer it, or it has open questions
     Backlog --> Ready: you approve
     Ready --> InProgress: the first stage starts
     InProgress --> AwaitingApproval: every track done
@@ -27,14 +27,48 @@ stateDiagram-v2
 
 | Column | What it means | Who moves it on |
 | --- | --- | --- |
-| Inbox | New, waiting for your review of intake's proposal | You |
-| Backlog | Parked, or intake needs an answer only you have | You |
+| Inbox | Being written, or written and waiting for your review | You |
+| Backlog | Parked, or it has a question only you can answer | You |
 | Ready | Approved and queued; starts when there is room | Tako |
 | In Progress | Stages are running on one or more tracks | Agents and Tako |
 | Awaiting Approval | Every track is done; the merge waits for you | You |
 | Blocked | A stage or delivery failed and needs a decision | You |
 | Done | Merged, verified and delivered | Tako |
 | Archived | Rejected, cancelled, a duplicate, or old done work (kept for a week) | |
+
+## Writing a task
+
+You type a line or a page; an agent turns it into a complete task: title, description, goals,
+acceptance criteria, definition of done, type, priority, and the workspaces, workflow and agents
+it needs. There are two ways:
+
+- **Rewrite** (the default): the **Writer** reads the code and writes the task.
+- **Goal:** the **Analyst** first asks you about the goal, round by round, and your answers come
+  through Needs you. It uses the
+  [grill-with-docs](https://skills.sh/mattpocock/skills/grill-with-docs) skill when its CLI has
+  it, and works by the same method when it doesn't.
+
+Until a task starts, **Rewrite** (`Shift+W` in the Inbox or on the task) hands it back to either
+of them, with a note on what to change if you like. Your first words are kept, workspaces you
+picked stay, and a Ready task goes back to Backlog until you approve it again. A source that syncs
+later never overwrites a written task.
+
+## How stages start and hand over
+
+Approve a task and nothing else needs a click, except the approvals the workflow itself has:
+
+1. The **Lead** goes first in every built-in workflow (PR Review starts with the Reviewer). In
+   your own workflows, the first stage goes to the role you gave it.
+2. Each stage's agent gets its whole job typed into its session: the task with every field, its
+   own rules, the workflow with who does what, the stage's instructions and success criteria, what
+   earlier stages said (or why the last check failed), and how to talk to the team and finish.
+3. `tako stage done` passes its summary on, and Tako starts the next stage's agent.
+
+A role nobody picked is filled by the project's default agent for it, then by your active agents
+with that role, then by the built-in one. If an agent goes quiet before it finished, Tako reminds
+it twice, then asks you in Needs you. A session that ends mid-stage starts again with its whole
+job, up to three times, and then the stage fails and follows the workflow. If a CLI waits at a
+sign-in or trust screen, Tako asks you to look.
 
 ## Worktrees
 
@@ -46,13 +80,14 @@ previous one's commits. Delivery merges the task branch; there are no per-agent 
 
 | Gate | Where you decide | Manual or automated | Where to set it |
 | --- | --- | --- | --- |
-| Intake review | Inbox: approve, backlog, reject, duplicate | Manual for manual tasks; automated for a source set to auto approve | The source, in Settings › Sources |
-| Intake questions | Inbox or Backlog: edit the setup, then approve | Manual | Intake's confidence and questions |
+| Task review | Inbox: approve, backlog, reject, duplicate, or have it rewritten | Manual; automated for a source set to auto approve, the manual one included | Projects › Sources |
+| Questions about a goal | Needs you: answer the Analyst | Manual, in Goal mode only | New task, or Rewrite |
+| Open questions | Inbox or Backlog: edit the setup, then approve | Manual | The Writer's confidence and questions |
 | Agent permission prompts | Needs you: allow or deny | Manual | The agent's Permissions tab |
 | Human Approval stage (or any stage set to manual) | Needs you: approve, request changes, reject; the Runs tab: `a` approves, `Shift+X` rejects; `tako stage approve\|reject KEY` | Manual | The workflow |
-| Merge approval | Needs you: approve, request changes, reject | Manual by default; automated with **Merge without my approval** | Settings › Automation |
+| Merge approval | Needs you: approve, request changes, reject | Manual by default; automated with **Merge without my approval** | Settings › Automation, or Projects › Delivery |
 | Verification | none | Automated, blocks on failure | The workspace's Verify field |
-| Health check, deploy, release tag | none | Automated when set, blocks on failure | Settings › Delivery, or the workspace card |
+| Health check, deploy, release tag | none | Automated when set, blocks on failure | Projects › Delivery, or the workspace card |
 
 A Human Approval stage asks you in Needs you as soon as its track reaches it; no agent runs it.
 Approving passes the stage with your note as its summary and the track goes on. Requesting
@@ -113,10 +148,10 @@ Each workspace of a task picks its workflow on its own; the first match wins:
 
 Tako is pre-release. These are the gaps you are most likely to meet:
 
-- **A workspace with no agents never starts its track,** and nothing says so. Check the agents in
-  the Inbox setup sheet (`e`) before you approve.
 - Merges are always merge commits and task branches follow Tako's own naming; there is no
   setting for the merge strategy, branch names or required CI checks yet.
-- The New task form is still the older one, and labels and workspaces can't be changed after
-  intake.
+- Labels and workspaces can't be edited by hand after a task is written; Rewrite can change its
+  workspaces.
+- Tako reads each agent CLI's prompt from its terminal. A CLI update that changes its input box can
+  hold a job back; Needs you says so, and **Settings › Agent CLIs** has the patterns.
 - Signed macOS bundles, the system tray and VoiceOver support are still to come.

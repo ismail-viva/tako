@@ -42,7 +42,7 @@ pub struct SettingDef {
     pub default: &'static str,
     /// One line of help for forms and `tako config`.
     pub help: &'static str,
-    /// Where it may be set; global is always allowed.
+    /// Where it may be set.
     pub scopes: Scopes,
 }
 
@@ -57,9 +57,10 @@ pub enum Scopes {
     Workspace,
     /// Global, per project and per agent.
     Agent,
-    /// Global, per project, per workspace, per source and per task: settings of the workflow
-    /// flow that a source's or a task's own row may override.
-    Flow,
+    /// Per project, and for one workspace, source or task of it; never for all projects.
+    Delivery,
+    /// Per project only.
+    OneProject,
 }
 
 impl Scopes {
@@ -67,11 +68,11 @@ impl Scopes {
     #[must_use]
     pub const fn allows(self, scope: SettingScope) -> bool {
         match scope {
-            SettingScope::Global => true,
+            SettingScope::Global => !matches!(self, Self::Delivery | Self::OneProject),
             SettingScope::Project => !matches!(self, Self::Global),
-            SettingScope::Workspace => matches!(self, Self::Workspace | Self::Flow),
+            SettingScope::Workspace => matches!(self, Self::Workspace | Self::Delivery),
             SettingScope::Agent => matches!(self, Self::Agent),
-            SettingScope::Source | SettingScope::Task => matches!(self, Self::Flow),
+            SettingScope::Source | SettingScope::Task => matches!(self, Self::Delivery),
         }
     }
 }
@@ -94,6 +95,9 @@ impl SettingDef {
     /// [`ConfigError::Invalid`] with a sentence that names the key, what it takes and what it
     /// got.
     pub fn validate(&self, scope: SettingScope, value: &Value) -> Result<(), ConfigError> {
+        if scope == SettingScope::Global && !self.scopes.allows(scope) {
+            return Err(self.invalid("is set per project, not for all of them".to_owned()));
+        }
         if !self.scopes.allows(scope) {
             return Err(self.invalid(format!("can't be set per {scope}")));
         }
@@ -197,12 +201,14 @@ defs! {
     "automation.max_active_stages", Int { min: 1, max: 100 }, "8", Global, "Workflow stages running at once across all projects";
     "automation.notify_on", List(NOTIFY), r#"["approval","blocker","clarification","failure"]"#, Project, "What reaches you";
     "verify.command", Text { multiline: false }, r#""make test""#, Workspace, "Final verification per workspace, e.g. cargo test";
-    "delivery.health_command", Text { multiline: false }, r#""""#, Flow, "Health check after a workflow task merges (empty: none)";
-    "delivery.release_tag", Text { multiline: false }, r#""""#, Project, "Release tag for a delivered workflow task, {key} is the task key (empty: none)";
-    "delivery.deploy_command", Text { multiline: false }, r#""""#, Flow, "Deploy command after the health check, run in the repo (empty: no deploy)";
-    "delivery.deploy_env", Text { multiline: false }, r#""""#, Flow, "Environment the deploy goes to, given to the command as TAKO_DEPLOY_ENV";
-    "delivery.target_branch", Text { multiline: false }, r#""""#, Workspace, "Branch a task merges into (empty: the workspace's default branch)";
+    "delivery.health_command", Text { multiline: false }, r#""""#, Delivery, "Health check after a workflow task merges (empty: none)";
+    "delivery.release_tag", Text { multiline: false }, r#""""#, OneProject, "Release tag for a delivered workflow task, {key} is the task key (empty: none)";
+    "delivery.deploy_command", Text { multiline: false }, r#""""#, Delivery, "Deploy command after the health check, run in the repo (empty: no deploy)";
+    "delivery.deploy_env", Text { multiline: false }, r#""""#, Delivery, "Environment the deploy goes to, given to the command as TAKO_DEPLOY_ENV";
+    "delivery.target_branch", Text { multiline: false }, r#""""#, Delivery, "Branch a task merges into (empty: the workspace's default branch)";
     "task.definition_of_done", Text { multiline: true }, "\"- [ ] Tests added and passing\\n- [ ] Reviewed by a reviewer agent\\n- [ ] Docs updated\"", Project, "Checklist for new tasks";
+    "task.writer", Text { multiline: false }, r#""""#, Project, "Code name of the agent that writes tasks (empty: the built-in Writer)";
+    "task.analyst", Text { multiline: false }, r#""""#, Project, "Code name of the agent that clarifies goals first (empty: the built-in Analyst)";
     "task.default_priority", Int { min: 0, max: 4 }, "2", Project, "0 is urgent, 4 is low";
     "resume.on_start", Bool, "true", Global, "Resume interrupted sessions at start";
     "resume.max_parallel", Int { min: 1, max: 10 }, "3", Global, "Interrupted sessions resume in batches of this size";

@@ -1053,7 +1053,7 @@ fn migration_11_drops_unread_settings_and_message_header_templates() {
             "INSERT INTO setting (id, scope, scope_id, key, value_json) VALUES
                  ('01HZZZZZZZZZZZZZZZZZZZZZ01', 'global', '', 'delivery.merge_strategy', '\"squash\"'),
                  ('01HZZZZZZZZZZZZZZZZZZZZZ02', 'global', '', 'template.message_header', '\"default\"'),
-                 ('01HZZZZZZZZZZZZZZZZZZZZZ03', 'global', '', 'delivery.release_tag', '\"v{key}\"');
+                 ('01HZZZZZZZZZZZZZZZZZZZZZ03', 'global', '', 'verify.command', '\"just check\"');
              -- Today's schema no longer lists message_header; older databases' CHECK did.
              PRAGMA ignore_check_constraints = ON;
              INSERT INTO prompt_template (id, kind, name, body, is_builtin) VALUES
@@ -1073,7 +1073,7 @@ fn migration_11_drops_unread_settings_and_message_header_templates() {
     );
     assert_eq!(
         count(
-            "SELECT count(*) FROM setting WHERE key = 'delivery.release_tag' AND scope = 'global' AND value_json = '\"v{key}\"'"
+            "SELECT count(*) FROM setting WHERE key = 'verify.command' AND scope = 'global' AND value_json = '\"just check\"'"
         ),
         1,
         "other settings stay"
@@ -1082,4 +1082,55 @@ fn migration_11_drops_unread_settings_and_message_header_templates() {
         count("SELECT count(*) FROM prompt_template WHERE kind = 'message_header'"),
         0
     );
+}
+
+/// 0017: a delivery setting made for all projects becomes each project's own, a project's own
+/// value wins, and nothing global is left.
+#[test]
+fn migration_17_gives_every_project_its_own_delivery_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tako.db");
+    {
+        let mut conn = Connection::open(&path).unwrap();
+        tako_db::conn::configure(&conn).unwrap();
+        for m in &migrate::MIGRATIONS[..16] {
+            let tx = conn.transaction().unwrap();
+            tx.execute_batch(&migrate::expand(m).unwrap()).unwrap();
+            tx.pragma_update(None, "user_version", m.version).unwrap();
+            tx.commit().unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO project (id, name, key_prefix) VALUES
+                 ('01HZZZZZZZZZZZZZZZZZZZZZP1', 'Shop', 'SHOP'),
+                 ('01HZZZZZZZZZZZZZZZZZZZZZP2', 'Blog', 'BLOG');
+             INSERT INTO setting (id, scope, scope_id, key, value_json) VALUES
+                 ('01HZZZZZZZZZZZZZZZZZZZZZ01', 'global', '', 'delivery.release_tag', '\"v{key}\"'),
+                 ('01HZZZZZZZZZZZZZZZZZZZZZ02', 'global', '', 'delivery.deploy_env', '\"\"'),
+                 ('01HZZZZZZZZZZZZZZZZZZZZZ03', 'global', '', 'delivery.max_attempts', '3'),
+                 ('01HZZZZZZZZZZZZZZZZZZZZZ04', 'project', '01HZZZZZZZZZZZZZZZZZZZZZP2',
+                  'delivery.release_tag', '\"blog-{key}\"');",
+        )
+        .unwrap();
+    }
+    let c = tako_db::open(&path).unwrap();
+    let left: Vec<String> = c
+        .prepare(
+            "SELECT s.scope || ' ' || ifnull(p.key_prefix, '-') || ' ' || s.key || ' ' || s.value_json
+             FROM setting s LEFT JOIN project p ON p.id = s.scope_id ORDER BY 1",
+        )
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(
+        left,
+        [
+            "global - delivery.max_attempts 3",
+            "project BLOG delivery.release_tag \"blog-{key}\"",
+            "project SHOP delivery.release_tag \"v{key}\"",
+        ]
+    );
+    // The new rows' ids are real ids.
+    repo::list::<Setting>(&c).unwrap();
 }

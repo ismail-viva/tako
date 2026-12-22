@@ -57,6 +57,7 @@ pub(crate) fn hints(app: &TakoApp) -> &'static [(&'static str, &'static str)] {
             ("j k", "work item"),
             ("⏎", "watch"),
             ("tab", "sessions"),
+            ("⇧W", "rewrite"),
             ("r", "review"),
             ("␣", "leader"),
         ];
@@ -99,6 +100,7 @@ pub(crate) fn hints(app: &TakoApp) -> &'static [(&'static str, &'static str)] {
             ("b", "backlog"),
             ("x", "reject"),
             ("d", "duplicate"),
+            ("⇧W", "rewrite"),
             ("⏎", "open"),
         ],
         Destination::Sessions => &[
@@ -110,18 +112,41 @@ pub(crate) fn hints(app: &TakoApp) -> &'static [(&'static str, &'static str)] {
         ],
         Destination::Activity => &[("j k", "event"), ("f", "kind"), ("⌘K", "commands")],
         Destination::Usage => &[("⌘K", "commands")],
-        Destination::Projects => &[
-            ("j k", "project"),
-            ("a", "add project"),
-            ("w", "add workspace"),
-            ("⌘K", "commands"),
-        ],
+        Destination::Projects => match app.projects_ui.tab {
+            crate::projects::Tab::Overview => &[
+                ("j k", "project"),
+                ("t", "next tab"),
+                ("a", "add project"),
+                ("w", "add workspace"),
+                ("e", "edit"),
+                ("r", "agent row"),
+                ("⌘K", "commands"),
+            ],
+            crate::projects::Tab::Sources => &[
+                ("j k", "source"),
+                ("[ ]", "project"),
+                ("t", "next tab"),
+                ("n", "new source"),
+                ("e", "edit"),
+                ("p", "preview import"),
+                ("x", "archive"),
+            ],
+            crate::projects::Tab::Delivery => &[
+                ("j k", "row"),
+                ("⏎", "change"),
+                ("[ ]", "project"),
+                ("t", "next tab"),
+            ],
+        },
         Destination::Agents => &[
             ("j k", "agent"),
             ("1–5", "tab"),
             ("h l", "character"),
             ("c", "colour"),
             ("n", "new agent"),
+            ("e", "edit"),
+            ("d", "disable"),
+            ("b", "reset a built-in one"),
         ],
         Destination::Settings => &[("j k", "section"), ("␣", "leader"), ("⌘K", "commands")],
     }

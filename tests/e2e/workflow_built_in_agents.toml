@@ -1,0 +1,240 @@
+# A task from one line to merged with only Tako's built-in agents and nobody starting a stage:
+# the Analyst asks one question before it writes the task (goal mode), you approve it, the Lead
+# starts first, and every stage hands over to the next by itself. A Human Approval stage still
+# waits for you, and fe waits for be before it starts. Every agent acts only when the last line of
+# its prompt has arrived, and each prompt is checked for the whole task, the workflow and the
+# rules. Headless and offline: a real takod, the real `tako` CLI and one scripted fake agent
+# (tests/e2e/agents/built-in.toml). Run it with `cargo xtask e2e workflow_built_in_agents`.
+description = "Built-in agents end to end: goal mode, Lead first, automatic handoffs with full prompts, a human approval, two workspaces in order"
+kind = "daemon"
+time_limit_secs = 240
+
+[[repo]]
+name = "be"
+files = { "README.md" = "be\n" }
+
+[[repo]]
+name = "fe"
+files = { "README.md" = "fe\n" }
+
+[files]
+"config.toml" = """
+version = 1
+
+[settings]
+
+[[cli_adapter]]
+code = "fake"
+name = "Fake"
+launch_cmd = "'$FAKE' --script '$AGENTS/built-in.toml' --session-id {resume_token}"
+resume_cmd = "'$FAKE' --script '$AGENTS/built-in.toml' --resume {resume_token}"
+resume_strategy = "flag"
+idle_pattern = '(?m)^>$'
+transcript_format = "claude_jsonl"
+transcript_locator = "$DIRF/transcripts/{resume_token}.jsonl"
+
+[[agent]]
+code_name = "lead"
+name = "Lead"
+role = "planner"
+status = "active"
+rank = 101
+cli_adapter = "fake"
+default_worktree_mode = "shared"
+max_concurrent_sessions = 3
+capabilities = []
+permissions = {}
+instructions = "Own rule of the lead."
+
+[[agent]]
+code_name = "writer"
+name = "Writer"
+role = "custom"
+status = "active"
+rank = 101
+cli_adapter = "fake"
+default_worktree_mode = "shared"
+max_concurrent_sessions = 3
+capabilities = []
+permissions = {}
+instructions = "Own rule of the writer."
+
+[[agent]]
+code_name = "analyst"
+name = "Analyst"
+role = "custom"
+status = "active"
+rank = 101
+cli_adapter = "fake"
+default_worktree_mode = "shared"
+max_concurrent_sessions = 3
+capabilities = []
+permissions = {}
+instructions = "Own rule of the analyst."
+
+[[agent]]
+code_name = "developer"
+name = "Developer"
+role = "developer"
+status = "active"
+rank = 101
+cli_adapter = "fake"
+default_worktree_mode = "shared"
+max_concurrent_sessions = 3
+capabilities = []
+permissions = {}
+instructions = "Own rule of the developer."
+
+[[agent]]
+code_name = "tester"
+name = "Tester"
+role = "tester"
+status = "active"
+rank = 101
+cli_adapter = "fake"
+default_worktree_mode = "shared"
+max_concurrent_sessions = 3
+capabilities = []
+permissions = {}
+instructions = "Own rule of the tester."
+
+[[agent]]
+code_name = "reviewer"
+name = "Reviewer"
+role = "reviewer"
+status = "active"
+rank = 101
+cli_adapter = "fake"
+default_worktree_mode = "shared"
+max_concurrent_sessions = 3
+capabilities = []
+permissions = {}
+instructions = "Own rule of the reviewer."
+"""
+
+[[step]]
+tako = ["project", "create", "name=Shop", "key_prefix=SHOP", "description=Sells shoes"]
+
+[[step]]
+tako = ["workspace", "add", "--project", "SHOP", "--name", "Backend", "--short-code", "be", "--description", "The API", "$REPO_be"]
+
+[[step]]
+tako = ["workspace", "add", "--project", "SHOP", "--name", "Frontend", "--short-code", "fe", "--description", "The web page", "$REPO_fe"]
+
+[[step]]
+tako = ["config", "import", "$DIR/config.toml"]
+
+[[step]]
+tako = ["config", "set", "verify.command", "git ls-files --error-unmatch export.txt", "--project", "SHOP"]
+
+[[step]]
+rpc = "workflow.duplicate"
+params = { id = "SELECT id FROM workflow_definition WHERE name = 'Quick Task'", name = "Team", scope = "global" }
+
+[[step]]
+rpc = "workflow.save"
+params = { id = "SELECT id FROM workflow_definition WHERE name = 'Team'", graph = { format = 1, stages = [ { key = "analyze", name = "Analyze", type = "analyze", role = "planner" }, { key = "approval", name = "Go ahead", type = "human_approval", mode = "manual" }, { key = "build", name = "Build", type = "build", role = "developer", instructions = "Keep the old export working" }, { key = "test", name = "Test", type = "test", role = "tester" }, { key = "review", name = "Review", type = "review", role = "reviewer" }, { key = "validate", name = "Validate", type = "validate", role = "tester" } ] } }
+
+[[step]]
+rpc = "workflow.publish"
+params = { id = "SELECT id FROM workflow_definition WHERE name = 'Team'" }
+
+[[step]]
+rpc = "workflow_mapping.set"
+params = { level = "project", scope_id = "SELECT id FROM project WHERE key_prefix = 'SHOP'", task_type_id = "SELECT id FROM task_type WHERE code = 'feature'", workflow_definition_id = "SELECT id FROM workflow_definition WHERE name = 'Team'" }
+
+# Goal mode: the Analyst asks before it writes.
+[[step]]
+tako = ["task", "new", "--project", "SHOP", "--ask", "let people download reports"]
+
+[[step]]
+wait = "SELECT a.type, a.status, s.handle FROM approval a JOIN agent_session s ON s.id = a.session_id"
+equals = "clarification pending analyst@SHOP-1"
+
+[[step]]
+decide = "SELECT id FROM approval WHERE type = 'clarification' AND status = 'pending'"
+decision = "answer"
+answer = "Semicolons, with a header row"
+
+[[step]]
+wait = """SELECT t.lifecycle_state, t.title, t.priority, t.description, t.goal, t.acceptance_criteria,
+          t.definition_of_done, (SELECT value_json FROM intake_decision WHERE field = 'request')
+          FROM task t WHERE t.title <> 'let people download reports'"""
+equals = "inbox Export reports as CSV 1 Reports can only be read on screen. - Reports open in a spreadsheet - The file has a header row - Export is covered by a test \"let people download reports\""
+
+# Your last word before the build; from here on only the workflow's own approvals wait for you.
+[[step]]
+rpc = "task.move"
+params = { id = "SHOP-1", action = "approve" }
+
+# The Lead is the first to work, and the approval holds be while fe waits for be.
+[[step]]
+wait = """SELECT w.short_code, x.status, ifnull(x.current_stage_key, '-') FROM workspace_execution x
+          JOIN task_workspace tw ON tw.id = x.task_workspace_id JOIN workspace w ON w.id = tw.workspace_id
+          ORDER BY w.short_code"""
+equals = "be waiting approval\nfe pending -"
+
+[[step]]
+wait = """SELECT a.code_name, s.stage_key, s.status FROM stage_execution s
+          LEFT JOIN agent a ON a.id = s.agent_id ORDER BY s.rowid"""
+equals = "lead analyze passed\nnull approval waiting"
+
+[[step]]
+tako = ["stage", "approve", "SHOP-1"]
+
+# be runs up to its last check by itself; fe starts, and its Lead goes first there too.
+[[step]]
+wait = """SELECT count(*) FROM approval WHERE type = 'work' AND status = 'pending'"""
+equals = "1"
+timeout_secs = 120
+
+[[step]]
+tako = ["stage", "approve", "SHOP-1"]
+
+[[step]]
+wait = "SELECT type, status FROM approval WHERE type = 'merge'"
+equals = "merge pending"
+timeout_secs = 120
+
+# Nobody but the two approvals touched a stage, and each agent did its own.
+[[step]]
+wait = """SELECT w.short_code, group_concat(s.stage_key || ':' || ifnull(s.code_name, 'you') || ':' || s.status, ' ')
+          FROM (SELECT s.*, a.code_name FROM stage_execution s LEFT JOIN agent a ON a.id = s.agent_id
+                ORDER BY s.created_at, s.rowid) s
+          JOIN workspace_execution x ON x.id = s.workspace_execution_id
+          JOIN task_workspace tw ON tw.id = x.task_workspace_id JOIN workspace w ON w.id = tw.workspace_id
+          GROUP BY w.short_code ORDER BY w.short_code"""
+equals = "be analyze:lead:passed approval:you:passed build:developer:passed test:tester:passed review:reviewer:passed validate:tester:passed\nfe analyze:lead:passed approval:you:passed build:developer:passed test:tester:passed review:reviewer:passed validate:tester:passed"
+
+# Ten agent stages, ten prompts, all delivered, each with the task, its fields, the workflow, the
+# agent's own rules and how to finish.
+[[step]]
+wait = """SELECT count(*), sum(d.state IN ('delivered', 'read')),
+            sum(m.body LIKE '%SHOP-1: Export reports as CSV%' AND m.body LIKE '%Reports can only be read on screen.%'
+                AND m.body LIKE '%Reports open in a spreadsheet%' AND m.body LIKE '%The file has a header row%'
+                AND m.body LIKE '%Export is covered by a test%' AND m.body LIKE '%# The workflow%'
+                AND m.body LIKE '%<- you are here%' AND m.body LIKE '%Own rule of the%'
+                AND m.body LIKE '%# Working with the team%' AND m.body LIKE '%tako stage done%'),
+            sum(m.body LIKE '%Keep the old export working%')
+          FROM message m JOIN delivery d ON d.message_id = m.id
+          JOIN agent_session s ON s.id = d.recipient_session_id
+          WHERE m.kind = 'prompt' AND s.task_workspace_id IS NOT NULL"""
+equals = "10 10 10 2"
+
+# No one was asked for help and no nudge was needed.
+[[step]]
+wait = "SELECT (SELECT count(*) FROM approval WHERE type = 'blocker'), (SELECT count(*) FROM message WHERE kind = 'nudge')"
+equals = "0 0"
+
+[[step]]
+decide = "SELECT id FROM approval WHERE type = 'merge' AND status = 'pending'"
+decision = "approve"
+
+[[step]]
+wait = "SELECT lifecycle_state FROM task WHERE key = 'SHOP-1'"
+equals = "done"
+timeout_secs = 120
+
+[[step]]
+git = { repo = "fe", args = ["show", "main:export.txt"] }
+expect_stdout = "csv"

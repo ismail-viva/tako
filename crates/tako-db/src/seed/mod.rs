@@ -11,6 +11,7 @@
 //!
 //! Built-ins get fixed ids derived from their natural key, so every install has the same ids.
 
+pub mod agents;
 mod data;
 pub mod flow;
 
@@ -49,8 +50,11 @@ pub const TEMPLATE_VARIABLES: &[&str] = &[
     "session.handle",
     "session.unread_messages",
     "task.acceptance_criteria",
+    "task.brief",
     "task.changes",
     "task.checks",
+    "task.definition_of_done",
+    "task.description",
     "task.goal",
     "task.key",
     "task.pinned_notes",
@@ -119,6 +123,14 @@ const SUPERSEDED: &[Shipped] = &[
     // Work modes left the launch prompt; task types and workflows cover them. This is the shipped
     // body after migration 0015 replaced its work mode lines.
     ("prompt_template", "launch/default", 6311682600730588242),
+    // Agents get their whole job typed for them: the launch and recap prompts lost what the
+    // stage part of the prompt now says, and the idle patterns match the CLIs' newer input boxes
+    // and first-start questions.
+    ("prompt_template", "launch/default", 7683351229730962470),
+    ("prompt_template", "recap/default", 7495025469339881579),
+    ("cli_adapter", "claude", 9948504719771329083),
+    ("cli_adapter", "codex", 5831082322099122304),
+    ("cli_adapter", "gemini", 6638669106119831127),
 ];
 
 /// A stable hash of a row's column values (FNV-1a over a tagged encoding).
@@ -159,6 +171,7 @@ fn seed_with(conn: &Connection, superseded: &[Shipped]) -> Result<usize, DbError
             added += usize::from(ensure(conn, &row, false, superseded)?);
         }
         added += flow::seed(conn, superseded)?;
+        added += agents::seed(conn)?;
         Ok(added)
     })
 }
