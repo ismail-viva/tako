@@ -23,6 +23,10 @@ Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
 
+### Session Attach and Watch, reworked - 2026-12-22 - see the step report for the commits - no tag
+Verified: fmt, clippy with warnings as errors, the whole test suite with the end-to-end scenarios, doc tests and cargo deny on Linux; used by hand under Xvfb with four stand-in programs side by side (two prompts, vim, htop), dark and light, from 1600x1000 down to 480x900. The new `quiet` input was reviewed by hand: it types into a live session exactly as `session.input` does, needs the same user token and only leaves the status and approvals alone. No real agent CLI was run.
+Notes: Insert mode gives the program every key but Ctrl+Space, in the encoding it asked for (kitty, application cursor keys, mouse reports, alternate scroll). Trackpad moves add up instead of rounding to nothing, the wheel scrolls the pane under the pointer without taking the focus, full-screen programs are scrolled themselves, and the scrollback stays put while output goes on. `a` and Attach open the terminals; with several agents running, one picker (picker.rs) asks which for Attach and for Watch. Terminals have their own connection, so a re-read of the board can't delay typing. Attach no longer calls `session.launch`; takod still answers it, but the app has no use for it. New keys are in keybindings.toml (terminal.scroll).
+
 ### Which-key panel in any window - 2026-12-22 - see the step report for the commit - no tag
 Verified: fmt, clippy with warnings as errors and the tako-app tests on Linux; checked by eye on Sessions in Tako Dark and Tako Light at 1280x820, 760x480, 480x1100 and 1600x640. New test: keys the_which_key_panel_stays_in_the_window.
 Notes: on top of Ismail's clickable panel (e07707d), which already keeps it inside the window. It now has one column in a narrow window and more than two in a wide, short one; when it still doesn't fit, Up, Down, Page Up, Page Down, Home and End scroll it and the header says so.

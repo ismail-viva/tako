@@ -41,8 +41,8 @@ Main story, keys only (vim preset; the Mac preset differs only where docs/using-
    for changes and x denies. Covered by GPUI tests in `needs/` and `dashboard/`.
 3. Watch (w on a session or task): j/k through entries, / searches, Ctrl+C copies an entry.
    Covered by `watch/tests.rs`.
-4. Sessions (Ctrl+4): j/k, Enter opens a pane, i types into the agent, Ctrl+Space stops
-   typing. Checked under Xvfb.
+4. Sessions (Ctrl+4): j/k, Enter opens a pane, i starts Insert mode, Ctrl+Space
+   goes back to Normal. Checked under Xvfb.
 5. Final approval and merge from Needs you, as in 2. Covered by tests.
 
 Fixed in this step:

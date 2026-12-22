@@ -115,7 +115,8 @@ shared workflow.
 ![Task detail](screenshots/task-detail.png)
 
 Enter opens a task: its goal, scope, acceptance criteria, definition of done and dependencies,
-with who is doing what (tasks from before workflows also list their work items). a launches the task's agents, s opens a shell in one of
+with who is doing what (tasks from before workflows also list their work items). a attaches to its running agents
+(see Sessions), s opens a shell in one of
 its worktrees, o shows that worktree in Finder (File Explorer, or your file manager), e opens it
 in your editor and Esc goes back. The editor is `$TAKO_EDITOR` if you set it (for example
 `code --wait`), else the first of zed, cursor, code, subl or idea on your PATH.
@@ -160,12 +161,30 @@ marked SHOP-1 done.
 
 ## Sessions
 
-![Four sessions side by side](screenshots/sessions-split.png)
+![Three agents side by side, one in Insert mode](screenshots/sessions-split.png)
 
 Every agent runs in its own terminal. The Sessions screen (Ctrl+4) lists the sessions by task
 and agent, with their status, at the top. Open several and they share the screen side by side;
-Tako keeps the panes and their layout when you quit and opens them again next time. You watch
-each one live, and nothing you press reaches an agent until you start typing in its pane.
+Tako keeps the panes and their layout when you quit and opens them again next time.
+
+An attached pane is a real terminal with two modes, shown at its bottom left:
+
+- **Normal**: keys are Tako's (the table below). Nothing you press reaches the agent.
+- **Insert** (i): every key goes to the agent's CLI, Esc, Tab, Ctrl+C and Ctrl+K included, and
+  Tako's shortcuts are off. Ctrl+Space goes back to Normal. Copy and paste stay the terminal's:
+  Ctrl+Shift+C and Ctrl+Shift+V (Cmd+C and Cmd+V on a Mac).
+
+### Attach to a task's agents
+
+Press a on a task (Tasks or Task detail), or click Attach in its detail. One running agent opens
+at once. With more, Tako asks which: all are selected, Space or a click changes one, a all or
+none, and Enter opens them side by side. Panes of other tasks detach (their agents go on). With
+no agent running, Tako says so and offers the stopped ones to start again. w asks the same way
+for Watch mode.
+
+![The agent picker](screenshots/attach-picker.png)
+
+### Keys
 
 | Key | Does |
 | --- | --- |
@@ -178,19 +197,27 @@ each one live, and nothing you press reaches an agent until you start typing in 
 | Space w h, j, k, l | Move focus to the pane left, below, above or right (Alt+Cmd+arrows on the Mac preset) |
 | <, > | Move the focused pane earlier or later |
 | s, r, R | Stop, resume or restart the focused session |
-| i | Type into the focused session (every key goes to the agent) |
-| Ctrl+Space | Stop typing |
+| i | Insert mode: every key goes to the agent |
+| Ctrl+Space | Back to Normal mode |
+| Up, Down | Scroll a line (the mouse on the Mac preset) |
+| Ctrl+U, Ctrl+D | Scroll half a screen (vim preset) |
+| Page Up, Page Down | Scroll a screen |
+| g g, G | Scroll to the oldest or the newest line (Home, End on the Mac preset) |
 | w | Watch mode: the session's transcript (below) |
 | W | Switch the terminal between read-only and attached |
 | / | Search the terminal, scrollback included (Enter next, Shift+Enter previous) |
 | x | Detach the focused pane |
-| Ctrl+C, Ctrl+V | Copy the selection, paste into the session (Cmd on a Mac; while typing, Ctrl+C goes to the agent) |
+| Ctrl+C, Ctrl+V | Copy the selection, paste into the session (Cmd on a Mac; in Insert mode add Shift) |
 
 Click a pane to focus it. Drag to select and the text is copied when you let go; double-click
 picks a word and triple-click a line, and both copy too. Right-click a pane for Copy, Paste
-(while typing), Select All and Clear Selection; Ctrl+Shift+A (Cmd+A on a Mac) selects
-everything, scrollback included. The mouse wheel scrolls back through the output, and
-Ctrl+click (Cmd+click on a Mac) opens a link.
+(in Insert mode), Select All and Clear Selection; Ctrl+Shift+A (Cmd+A on a Mac) selects
+everything, scrollback included, in Normal mode. Ctrl+click (Cmd+click on a Mac) opens a link.
+
+The wheel or trackpad scrolls the pane under the pointer, and what you read stays put while the
+agent goes on; "↓ lines" in the pane's footer goes back to the newest. A full-screen program
+(vim, htop, a CLI's full-screen view) is scrolled itself. In Insert mode a program that takes
+the mouse also gets your clicks and drags; hold Shift to select text instead.
 
 ![The terminal's right-click menu](screenshots/terminal-menu.png) You
 can also open a session from the palette (Ctrl+K, then its name, like atlas@SHOP-1).
@@ -204,7 +231,8 @@ Here one session runs vim, with "header" found twice.
 Watch mode shows what an agent did as a list of entries instead of a terminal: prompts,
 replies, tool calls, file edits, commands and their results, each with the time since the
 session started. Press w on a task (Dashboard, Tasks or Task detail) to watch its agents, or on
-a session in Sessions. A task's sessions are tabs, newest first. It reads Tako's own copy of the
+a session in Sessions. When several agents run, Tako asks which to watch, as Attach does. Each
+session is a tab. It reads Tako's own copy of the
 transcript, so finished sessions stay readable after their worktrees are gone.
 
 | Key | Does |
@@ -218,7 +246,7 @@ transcript, so finished sessions stay readable after their worktrees are gone.
 | F | Follow new entries live, or pause |
 | o | Open the entry's file (or filter by it when the path is relative) |
 | y | Copy the entry |
-| g t | Next session tab |
+| g t | Next session tab (or click one) |
 | w | Attach to the session's terminal |
 | Esc | Back to where you were |
 

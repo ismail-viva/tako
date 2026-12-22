@@ -195,8 +195,9 @@ outputs plus a handoff note when the work changes hands.
 - **Task detail › Runs** (Enter on SHOP-1, then `2`): one lane per workspace with each stage's
   agent, times, inputs, outputs, attempts and handoff. Here you see be's failed Test and its
   second Build.
-- **Sessions** (Ctrl+4): every agent's live terminal, side by side. Press `i` to type into one
-  (Ctrl+Space stops), `w` to read it as a transcript.
+- **Sessions** (Ctrl+4): every agent's live terminal, side by side. Press `i` for Insert mode, where
+  every key goes to the agent (Ctrl+Space goes back), `w` to read it as a transcript. `a` on the
+  task opens its running agents here.
 - **Needs you** (Ctrl+2): questions and permission prompts from the agents as they come. Answer
   with `a`, `x`, `1` or `2`, or write a reply with `n`.
 
