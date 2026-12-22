@@ -181,6 +181,7 @@ equals = "work pending Approve Sign-off on a of SHOP-4 waiting in_progress"
 tako = ["stage", "approve", "SHOP-4", "--note", "Looks good"]
 
 # The stage passed with your note, the track is done and delivery asks for the merge.
+# The stub writer that exits at once may leave a blocker first; it closed with your approval.
 
 [[step]]
 wait = """SELECT s.status, json_extract(s.outputs_json, '$.summary'), we.status FROM stage_execution s
@@ -191,5 +192,5 @@ equals = "passed Looks good done"
 
 [[step]]
 wait = """SELECT a.type, a.status FROM approval a JOIN task t ON t.id = a.task_id
-          WHERE t.key = 'SHOP-4' ORDER BY a.rowid"""
+          WHERE t.key = 'SHOP-4' AND a.type != 'blocker' ORDER BY a.rowid"""
 equals = "work approved\nmerge pending"
