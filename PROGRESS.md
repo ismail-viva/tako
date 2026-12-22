@@ -23,6 +23,10 @@ Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
 
+### Twenty more avatars and an avatar picker - 2026-12-22 - see the step report for the commit - no tag
+Verified: cargo xtask ci on Linux; used by hand under Xvfb. New tests: the picker offers every character once, h/l and a click set the icon; the mascot tests cover all 26.
+Notes: additive: no agent's avatar changes until you pick one on Profile. The twenty are 256 px heads in tako-app/assets/builtin, recoloured like the first six. The picker shows them in their drawn colours; an agent without a colour of its own takes its character's.
+
 ### Built-in agent avatars in any colour - 2026-12-22 - see the step report for the commit - no tag
 Verified: cargo xtask ci on Linux; used by hand under Xvfb, dark and light: picked from the chart, typed a hex, saved, and saw the list and the sidebar follow. New tests: components/mascot.rs (the shipped colour gives the artwork as drawn, other colours leave the fixed parts alone), the custom colour form, migration 22.
 Notes: the six characters are PNGs with a tint mask (tako-app/assets/builtin), recoloured in OKLab. The Analyst wears the planner's. Small avatars show the face, 41 px and up the whole figure. Built-in agents ship in their artwork's colours; migration 22 moves those still in the old shipped colour. `image` is a direct dependency of tako-app now (it was in the graph through gpui).

@@ -3,7 +3,7 @@
 //! calls `tako config` makes; the assignment reactor picks agents from the same rows.
 //!
 //! Keys (fixed on this screen): j/k or ↓/↑ pick an agent, n adds one, 1 to 5 pick a tab, e edits
-//! (the rules on the Rules tab), r steps the role, c the colour, C picks any
+//! (the rules on the Rules tab), r steps the role, h and l the avatar, c the colour, C picks any
 //! colour, i the CLI, [ and ] change
 //! live sessions at once, - and + the rank, d disables or enables, x archives (asks first) or
 //! un-archives, b puts a built-in agent back as
@@ -369,7 +369,7 @@ impl TakoApp {
             _ if detail.is_none() => return false,
             "e" => self.agents_edit(cx),
             "C" => self.agents_color(cx),
-            "r" | "R" | "c" | "i" | "[" | "]" | "-" | "+" | "=" | "d" => {
+            "r" | "R" | "h" | "l" | "c" | "i" | "[" | "]" | "-" | "+" | "=" | "d" => {
                 if let Some(d) = &detail {
                     self.agents_step(d, &key, cx);
                 }
@@ -404,7 +404,7 @@ impl TakoApp {
         self.ask(
             Confirm {
                 title: format!("Reset {}?", d.name).into(),
-                body: "Its name, role, title and rules go back to how Tako ships them. Its CLI, \
+                body: "Its name, role, title, avatar, colour and rules go back to how Tako ships them. Its CLI, \
                        model and permissions stay."
                     .into(),
                 label: "Reset agent".into(),
@@ -420,6 +420,10 @@ impl TakoApp {
         let roles: Vec<&str> = model::ROLES.iter().map(|r| r.0).collect();
         let (col, value) = match key {
             "r" | "R" => ("role", json!(model::cycle(&roles, &d.role, key == "R"))),
+            "h" | "l" => (
+                "icon",
+                json!(model::cycle(&model::characters(), &d.character, key == "h")),
+            ),
             "c" => {
                 let names: Vec<&str> = avatar::COLORS.iter().map(|c| c.0).collect();
                 ("color", json!(model::cycle(&names, &d.color, false)))
@@ -988,7 +992,7 @@ impl TakoApp {
                         .into_any_element(),
                 })
         };
-        // A built-in agent looks the same in every role, so its roles are names alone.
+        // A drawn character looks the same in every role, so its roles are names alone.
         let dresses = !mascot::is(&d.character);
         let mut roles = div().flex().flex_row().flex_wrap().gap(px(6.0));
         for (i, (code, label)) in model::ROLES.iter().enumerate() {
@@ -1073,6 +1077,14 @@ impl TakoApp {
             .when(!new, |e| {
                 e.child(ctitle(
                     t,
+                    path::PERSON,
+                    "Avatar",
+                    "it takes the agent's colour",
+                    "h l",
+                ))
+                .child(self.agents_characters(t, d))
+                .child(ctitle(
+                    t,
                     path::GOAL,
                     "Colour",
                     if dresses {
@@ -1096,6 +1108,55 @@ impl TakoApp {
                 )
             })
             .into_any_element()
+    }
+
+    /// Every character to pick from, each as drawn; the agent's own in its colour.
+    fn agents_characters(&self, t: &Arc<Theme>, d: &Detail) -> AnyElement {
+        let c = &t.c;
+        let mut grid = div().flex().flex_row().flex_wrap().gap(px(4.0));
+        for (i, name) in model::characters().into_iter().enumerate() {
+            let on = d.character == name;
+            let color = if on {
+                d.color.as_str()
+            } else {
+                mascot::drawn_in(name).unwrap_or(&d.color)
+            };
+            grid = grid.child(
+                div()
+                    .id(("character", i))
+                    .debug_selector(|| format!("character-{name}"))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(4.0))
+                    .w(px(76.0))
+                    .py(px(6.0))
+                    .rounded(px(10.0))
+                    .border_1()
+                    .border_color(if on {
+                        hsla(c.accent_ring)
+                    } else {
+                        gpui::transparent_black()
+                    })
+                    .when(on, |e| e.bg(hsla(c.accent_soft)))
+                    .when(!on, |e| e.hover(|s| s.bg(hsla(c.hover))))
+                    .cursor_pointer()
+                    .on_click(self.agents_set_click("icon", json!(name)))
+                    .child(
+                        Avatar::new(name, model::outfit(&d.role), color)
+                            // The ring adds 4 px, so every tile is the same height.
+                            .size(if on { 48.0 } else { 52.0 })
+                            .ring(on),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(hsla(if on { c.fg } else { c.fg2 }))
+                            .child(model::character_label(name)),
+                    ),
+            );
+        }
+        grid.into_any_element()
     }
 
     /// The named colours and Custom; Custom opens a chart of colours and a field for any other.

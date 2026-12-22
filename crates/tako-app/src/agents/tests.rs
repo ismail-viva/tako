@@ -65,6 +65,21 @@ fn agents_are_made_and_changed_from_the_keys(cx: &mut TestAppContext) {
     };
     assert_eq!(p.fields["cli_adapter_id"], "c2");
 
+    // l steps to the next avatar.
+    cx.simulate_keystrokes("l");
+    let Request::Setup(SetupCall::UpdateAgent(p)) = asked.try_recv().unwrap() else {
+        panic!("not an agent update");
+    };
+    assert!(super::model::characters().contains(&p.fields["icon"].as_str().unwrap()));
+    // Clicking one picks it.
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let at = cx.debug_bounds("character-tako-fox").expect("fox").center();
+    cx.simulate_click(at, gpui::Modifiers::none());
+    let Request::Setup(SetupCall::UpdateAgent(p)) = asked.try_recv().unwrap() else {
+        panic!("not an agent update");
+    };
+    assert_eq!(p.fields["icon"], "tako-fox");
+
     // The permission editor: space flips the switch on.
     cx.simulate_keystrokes("4 space");
     let Request::Setup(SetupCall::UpdateAgent(p)) = asked.try_recv().unwrap() else {

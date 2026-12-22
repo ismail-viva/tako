@@ -97,6 +97,27 @@ fn built_in_agents_have_their_own_characters() {
 }
 
 #[test]
+fn the_picker_offers_every_character_once() {
+    let all = characters();
+    let mut once = all.clone();
+    once.sort_unstable();
+    once.dedup();
+    assert_eq!(
+        (all.len(), once.len()),
+        (38, 38),
+        "6 + 20 drawn, 12 dressed"
+    );
+    for c in &all {
+        assert_eq!(character(c, "lead", "lead"), *c, "a picked one is used");
+    }
+    assert_eq!(character_label("tako-fox"), "Fox");
+    assert_eq!(character_label("tako"), "Tako");
+    // A drawn character keeps its own colour until the agent has one.
+    assert_eq!(color("", "tako-fox", "nova"), "#FA8A1E");
+    assert_eq!(color("teal", "tako-fox", "nova"), "teal");
+}
+
+#[test]
 fn a_custom_colour_is_any_hex() {
     let d = detail(&setup(), "a1").unwrap();
     let mut f = Form::color(&d);
