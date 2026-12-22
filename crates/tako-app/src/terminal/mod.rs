@@ -19,9 +19,9 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Bounds, ClipboardItem, Context, ElementInputHandler, EntityInputHandler, Font,
     Hsla, InteractiveElement as _, IntoElement, Keystroke, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, ScrollEvent, SharedString,
-    StrikethroughStyle, Styled as _, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window,
-    anchored, canvas, deferred, div, fill, point, px, size,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, SharedString, StrikethroughStyle,
+    Styled as _, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, anchored, canvas,
+    deferred, div, fill, point, px, size,
 };
 use tako_pty::{Line, Screen, Update as GridUpdate};
 
@@ -31,6 +31,7 @@ use crate::components::badge::Kbd;
 use crate::components::hsla;
 use crate::components::menu::{Menu, MenuItem};
 use crate::connection::Request;
+use crate::selection::SelectText as _;
 use crate::shell::nav::Destination;
 use crate::theme::Terminal as Palette;
 

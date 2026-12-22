@@ -14,8 +14,8 @@ use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, Keystroke,
-    ParentElement as _, Rgba, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, Keystroke, Rgba,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use serde_json::Value;
 use tako_proto::detail::{
@@ -32,6 +32,7 @@ use crate::components::{hsla, wash};
 use crate::confirm::{Confirm, ConfirmAction};
 use crate::connection::Request;
 use crate::dashboard::model::age;
+use crate::selection::SelectText as _;
 use crate::theme::Theme;
 
 /// The detail's tabs.

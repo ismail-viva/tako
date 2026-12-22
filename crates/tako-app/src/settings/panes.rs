@@ -7,7 +7,7 @@ use std::sync::Arc;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement as _, Keystroke,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use serde_json::json;
 use tako_proto::setup::{
@@ -27,6 +27,7 @@ use crate::connection::{Request, SetupCall};
 use crate::keys::plain_key;
 use crate::new_task::chips;
 use crate::projects::section_title;
+use crate::selection::SelectText as _;
 use crate::theme::{Appearance, Theme};
 
 /// The agent CLIs Tako ships (their rows can be reset).

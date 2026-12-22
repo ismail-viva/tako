@@ -27,6 +27,7 @@ mod perf;
 mod platform;
 mod projects;
 mod rewrite;
+mod selection;
 mod settings;
 mod shell;
 mod store;

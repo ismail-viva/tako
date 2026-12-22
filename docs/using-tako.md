@@ -42,6 +42,14 @@ progress, what is queued and what finished lately. The right panel lists live ag
 and recent activity. Use j and k (or the arrows) to move, Enter to open a task, and A to show
 only active tasks. With a task selected, a approves its waiting approval.
 
+## Selecting and copying text
+
+Drag the mouse over any text, on any screen, to select it; it is copied as soon as you let go
+("Copied" shows). A selection can run across several fields, and a shortened text copies in full
+when you select to its end. A drag never counts as a click on what is under it. The labels of
+buttons, menus and the sidebar can't be selected, and dragging a card in Ready still moves it: open
+the task to copy its text.
+
 ## Tasks
 
 ![Tasks board](screenshots/tasks.png)

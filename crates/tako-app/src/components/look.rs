@@ -1,11 +1,12 @@
 //! Small pieces every screen shares: workspace colours and chips, session handles in their
 //! workspace's colour, and an agent's avatar found by name, code name or handle.
 
-use gpui::{AnyElement, IntoElement, ParentElement as _, Rgba, Styled as _, div, px};
+use gpui::{AnyElement, IntoElement, Rgba, Styled as _, div, px};
 
 use super::avatar::{Avatar, color_hex};
 use super::hsla;
 use crate::app::TakoApp;
+use crate::selection::SelectText as _;
 use crate::theme::{Appearance, Theme, parse_color};
 
 /// A workspace colour as the theme shows it: the design's bright hues on dark, deeper ones on

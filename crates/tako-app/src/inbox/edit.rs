@@ -10,7 +10,7 @@ use std::sync::Arc;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, Keystroke, MouseButton,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use serde_json::{Value, json};
 use tako_proto::setup::TaskConfigureParams;
@@ -22,6 +22,7 @@ use crate::components::icon::{Icon, path};
 use crate::components::origin::{Origin, OriginChip};
 use crate::components::{hsla, pop_shadow};
 use crate::connection::Request;
+use crate::selection::SelectText as _;
 use crate::theme::Theme;
 
 /// The roles a workspace's agents can take, in the order the sheet lists them.

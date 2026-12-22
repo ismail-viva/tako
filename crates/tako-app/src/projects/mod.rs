@@ -17,11 +17,12 @@ mod tests;
 mod view;
 
 use crate::confirm::{Confirm, ConfirmAction};
+use crate::selection::SelectText as _;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, ClickEvent, Context, FontWeight, IntoElement, Keystroke, ParentElement as _,
-    PathPromptOptions, Styled as _, div, px,
+    AnyElement, ClickEvent, Context, FontWeight, IntoElement, Keystroke, PathPromptOptions,
+    Styled as _, div, px,
 };
 use serde_json::{Value, json};
 

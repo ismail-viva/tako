@@ -20,7 +20,7 @@ use std::sync::Arc;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement as _, Keystroke,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use serde_json::{Value, json};
 use tako_proto::setup::Preview;
@@ -39,6 +39,7 @@ use crate::connection::Request;
 use crate::keys::plain_key;
 use crate::new_task::{chips, text_box};
 use crate::projects::{Tab, section_title};
+use crate::selection::SelectText as _;
 use crate::shell::actions::key;
 use crate::shell::nav::Destination;
 use crate::store::ProjectInfo;

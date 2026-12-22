@@ -12,8 +12,8 @@ pub(crate) mod registry;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, ClipboardItem, Context, FontWeight, InteractiveElement as _, IntoElement,
-    KeyContext, Keystroke, OperatingSystem, ParentElement as _, StatefulInteractiveElement as _,
-    Styled as _, Window, div, px,
+    KeyContext, Keystroke, OperatingSystem, StatefulInteractiveElement as _, Styled as _, Window,
+    div, px,
 };
 
 use self::bindings::Keymap;
@@ -23,6 +23,7 @@ use crate::app::TakoApp;
 use crate::components::badge::Kbd;
 use crate::components::hsla;
 use crate::components::icon::{Glyph, Icon, path};
+use crate::selection::SelectText as _;
 use crate::shell::actions::base_bindings;
 
 /// The context the leader reads until screens add their own.

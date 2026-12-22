@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    AnyElement, Div, FontWeight, InteractiveElement as _, IntoElement, SharedString,
+    StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use serde_json::{Value, json};
 
@@ -23,6 +23,7 @@ use crate::components::segmented::Segmented;
 use crate::components::tooltip::Tooltip;
 use crate::components::wash;
 use crate::connection::SetupCall;
+use crate::selection::SelectText as _;
 use crate::shell::actions::key;
 use crate::theme::Theme;
 

@@ -15,7 +15,7 @@ use std::sync::Arc;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement as _, Keystroke,
-    ParentElement as _, StatefulInteractiveElement as _, Styled as _, div, px,
+    StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use tako_core::workflow::{
     Condition, END, ExecutionMode, MAX_LOOP_ATTEMPTS, ParallelGroup, Stage, StageType, Transition,
@@ -27,6 +27,7 @@ use crate::components::badge::status_label;
 use crate::components::icon::{Icon, path};
 use crate::components::{hsla, wash};
 use crate::confirm::{Confirm, ConfirmAction};
+use crate::selection::SelectText as _;
 use crate::theme::Theme;
 
 /// A node as the canvas draws it.

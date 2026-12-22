@@ -18,9 +18,9 @@ use std::sync::Arc;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, FontWeight, InteractiveElement as _,
-    IntoElement, Keystroke, ParentElement as _, Pixels, Point, Render, ScrollStrategy,
-    SharedString, StatefulInteractiveElement as _, Styled as _, UniformListScrollHandle, Window,
-    anchored, deferred, div, px, uniform_list,
+    IntoElement, Keystroke, Pixels, Point, Render, ScrollStrategy, SharedString,
+    StatefulInteractiveElement as _, Styled as _, UniformListScrollHandle, Window, anchored,
+    deferred, div, px, uniform_list,
 };
 use tako_proto::setup::{TaskPriorityParams, TaskQueueMoveParams};
 
@@ -33,6 +33,7 @@ use crate::components::icon::{Glyph, Icon, path};
 use crate::components::menu::{Menu, MenuItem};
 use crate::components::{hsla, wash};
 use crate::connection::Request;
+use crate::selection::SelectText as _;
 use crate::theme::Theme;
 
 /// A board card's height, gap included (the board's lists are uniform).

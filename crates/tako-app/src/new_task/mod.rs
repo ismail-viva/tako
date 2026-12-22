@@ -12,8 +12,8 @@ use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, Div, FontWeight, InteractiveElement as _, IntoElement, Keystroke,
-    ParentElement as _, Rgba, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    AnyElement, Context, Div, FontWeight, InteractiveElement as _, IntoElement, Keystroke, Rgba,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 
 use self::model::{Field, NewTaskForm};
@@ -25,6 +25,7 @@ use crate::components::icon::{Icon, path};
 use crate::components::segmented::Segmented;
 use crate::components::{hsla, wash};
 use crate::connection::Request;
+use crate::selection::SelectText as _;
 use crate::shell::actions::key;
 use crate::store::Link;
 use crate::theme::Theme;

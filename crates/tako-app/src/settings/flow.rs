@@ -9,8 +9,8 @@ use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use serde_json::{Map, Value, json};
 use tako_proto::setup::{
@@ -29,6 +29,7 @@ use crate::confirm::{Confirm, ConfirmAction};
 use crate::connection::{Request, SetupCall};
 use crate::new_task::text_box;
 use crate::projects::section_title;
+use crate::selection::SelectText as _;
 use crate::store::Setup;
 use crate::theme::Theme;
 

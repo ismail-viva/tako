@@ -11,9 +11,9 @@ use futures::channel::mpsc::UnboundedReceiver;
 use std::sync::Arc;
 
 use gpui::{
-    App, AppContext as _, Bounds, Context, IntoElement, ParentElement as _, Pixels, Render,
-    SharedString, Styled as _, SystemNotification, SystemNotificationAction, Task, TitlebarOptions,
-    Window, WindowBounds, WindowOptions, div, point, prelude::*, px, size,
+    App, AppContext as _, Bounds, Context, IntoElement, Pixels, Render, SharedString, Styled as _,
+    SystemNotification, SystemNotificationAction, Task, TitlebarOptions, Window, WindowBounds,
+    WindowOptions, div, point, px, size,
 };
 use serde::{Deserialize, Serialize};
 use tako_client::launch::Launcher;
@@ -27,6 +27,7 @@ use crate::keys::bindings::Keymap;
 use crate::keys::palette::PaletteState;
 use crate::platform::deeplink::{self, DeepLink};
 use crate::platform::{Claim, Native, Prefs};
+use crate::selection::SelectText as _;
 use crate::shell::nav::Destination;
 use crate::shell::state::ShellState;
 use crate::store::{Link, Screen, Store, Update};

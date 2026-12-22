@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, FontWeight, InteractiveElement as _, IntoElement, ParentElement, Rgba,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    AnyElement, FontWeight, InteractiveElement as _, IntoElement, Rgba, SharedString,
+    StatefulInteractiveElement as _, Styled as _, div, px,
 };
 
 use super::model::{Checklist, Dep, Event, Item, Iteration, Line, Model, Note, Person, Workspace};
@@ -18,6 +18,7 @@ use crate::components::card::Card;
 use crate::components::icon::{Glyph, Icon, path};
 use crate::components::look::handle;
 use crate::components::{hsla, wash};
+use crate::selection::SelectText as _;
 use crate::theme::Theme;
 
 /// The right column's width (the design's aside).

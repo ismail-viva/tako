@@ -15,9 +15,8 @@ use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, Keystroke,
-    ParentElement as _, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
-    div, px,
+    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, Keystroke, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use tako_proto::setup::{Feed, FeedParams};
 
@@ -29,6 +28,7 @@ use crate::components::segmented::Segmented;
 use crate::components::{hsla, wash};
 use crate::connection::Request;
 use crate::keys::plain_key;
+use crate::selection::SelectText as _;
 use crate::shell::nav::Destination;
 use crate::theme::Theme;
 

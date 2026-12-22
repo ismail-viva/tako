@@ -2,12 +2,10 @@
 
 use std::sync::Arc;
 
-use gpui::{
-    App, FontWeight, IntoElement, ParentElement as _, RenderOnce, SharedString, Styled as _,
-    Window, div, px,
-};
+use gpui::{App, FontWeight, IntoElement, RenderOnce, SharedString, Styled as _, Window, div, px};
 
 use super::{hsla, wash};
+use crate::selection::SelectText as _;
 use crate::theme::Theme;
 
 /// A status's label as the design writes it (`in_progress` → "In progress", `todo` →

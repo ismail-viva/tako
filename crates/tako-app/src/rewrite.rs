@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement as _, Keystroke,
-    MouseButton, ParentElement as _, Styled as _, div, px,
+    MouseButton, Styled as _, div, px,
 };
 use tako_proto::setup::TaskRewriteParams;
 
@@ -19,6 +19,7 @@ use crate::components::segmented::Segmented;
 use crate::components::{hsla, pop_shadow};
 use crate::connection::Request;
 use crate::new_task::{MODES, mode_note, text_box};
+use crate::selection::SelectText as _;
 
 /// The open popup.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

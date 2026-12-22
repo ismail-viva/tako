@@ -5,13 +5,14 @@ use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, ClickEvent, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    AnyElement, ClickEvent, FontWeight, InteractiveElement as _, IntoElement, SharedString,
+    StatefulInteractiveElement as _, Styled as _, div, px,
 };
 
 use crate::components::badge::Kbd;
 use crate::components::hsla;
 use crate::components::icon::{Glyph, Icon};
+use crate::selection::SelectText as _;
 use crate::theme::Theme;
 
 type OnPick = std::rc::Rc<dyn Fn(usize, &mut gpui::Window, &mut gpui::App) + 'static>;

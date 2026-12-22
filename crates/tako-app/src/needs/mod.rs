@@ -14,8 +14,8 @@ use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, Keystroke,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, Keystroke, SharedString,
+    StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use tako_proto::approval::ApprovalRow;
 
@@ -29,6 +29,7 @@ use crate::components::icon::{Glyph, Icon, path};
 use crate::components::{hsla, wash};
 use crate::connection::Request;
 use crate::dashboard::model::{age, approval_status};
+use crate::selection::SelectText as _;
 use crate::shell::nav::Destination;
 use crate::theme::Theme;
 

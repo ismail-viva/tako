@@ -16,9 +16,9 @@ use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, Keystroke,
-    ParentElement as _, Rgba, ScrollHandle, SharedString, StatefulInteractiveElement as _,
-    Styled as _, WeakEntity, div, px, relative,
+    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, Keystroke, Rgba,
+    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, WeakEntity, div, px,
+    relative,
 };
 use jiff::tz::TimeZone;
 use tako_proto::usage::{Report, ReportParams, Totals};
@@ -33,6 +33,7 @@ use crate::components::segmented::Segmented;
 use crate::components::{hsla, wash};
 use crate::connection::Request;
 use crate::keys::plain_key;
+use crate::selection::SelectText as _;
 use crate::shell::nav::Destination;
 use crate::theme::Theme;
 

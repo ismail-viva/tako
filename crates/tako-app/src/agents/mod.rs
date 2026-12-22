@@ -19,7 +19,7 @@ use std::sync::Arc;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement, Keystroke,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use serde_json::{Value, json};
 use tako_proto::setup::IdParams;
@@ -38,6 +38,7 @@ use crate::confirm::{Confirm, ConfirmAction};
 use crate::connection::SetupCall;
 use crate::keys::plain_key;
 use crate::new_task::{chips, text_box};
+use crate::selection::SelectText as _;
 use crate::shell::nav::Destination;
 use crate::theme::{Theme, parse_color};
 

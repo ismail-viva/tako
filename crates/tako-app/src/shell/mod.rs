@@ -17,8 +17,8 @@ use std::time::Duration;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    Styled as _, Window, div, px,
+    AnyElement, Context, InteractiveElement as _, IntoElement, SharedString, Styled as _, Window,
+    div, px,
 };
 use tako_client::paths::Paths;
 
@@ -47,6 +47,7 @@ use crate::components::menu::{Menu, MenuItem};
 use crate::components::toast::{Toast, ToastKind};
 use crate::connection::Request;
 use crate::needs::model::Act;
+use crate::selection::SelectText as _;
 use crate::store::ProjectInfo;
 
 /// How long a toast stays.
@@ -152,6 +153,12 @@ impl TakoApp {
         cx.notify();
     }
 
+    /// Puts `text` on the clipboard and says so.
+    pub(crate) fn copy_text(&mut self, text: String, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        self.toast("Copied".into(), cx);
+    }
+
     /// Shows `text` briefly at the bottom of the window.
     pub(crate) fn toast(&mut self, text: String, cx: &mut Context<Self>) {
         self.toast = Some(text.into());
@@ -224,6 +231,7 @@ impl TakoApp {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let t = std::sync::Arc::clone(&self.theme);
+        crate::selection::begin_frame(hsla(t.c.accent).opacity(0.35), cx);
         let to = self.shell.destination;
         // New task shows in place of the screen it was opened on.
         let main = self.new_task_view(cx).unwrap_or(main);
@@ -487,7 +495,7 @@ impl TakoApp {
         if let Some(text) = self.toast.clone() {
             root = root.child(Toast::new(&t, ToastKind::Info, text).floating());
         }
-        root
+        root.child(crate::selection::tracker(cx.entity()))
     }
 
     fn side_panel(&self, to: Destination) -> impl IntoElement {

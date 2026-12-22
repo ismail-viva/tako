@@ -4,11 +4,12 @@
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, SharedString, Styled as _, Window, div, px,
+    AnyElement, App, FontWeight, InteractiveElement as _, IntoElement, RenderOnce, SharedString,
+    Styled as _, Window, div, px,
 };
 
 use super::{hsla, wash};
+use crate::selection::SelectText as _;
 use crate::theme::Theme;
 
 /// Which state.

@@ -6,8 +6,7 @@ use std::path::PathBuf;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    Styled as _, div, px,
+    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, Styled as _, div, px,
 };
 
 use super::layout::{self, Direction, Layout, Rect, Saved, SavedPane};
@@ -15,6 +14,7 @@ use super::{TermPane, TermRequest};
 use crate::app::TakoApp;
 use crate::components::badge::{Kbd, StatusBadge};
 use crate::components::hsla;
+use crate::selection::SelectText as _;
 use crate::shell::actions::{
     LayoutCycle, PaneDown, PaneEarlier, PaneLater, PaneLeft, PaneRight, PaneUp, PaneZoom,
     RestartSession, ResumeSession, SessionFilter, SessionOnly, SessionToggle, StopSession,

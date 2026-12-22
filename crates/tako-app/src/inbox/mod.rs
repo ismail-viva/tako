@@ -15,8 +15,8 @@ use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, Keystroke,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, Keystroke, SharedString,
+    StatefulInteractiveElement as _, Styled as _, div, px,
 };
 #[cfg(test)]
 use tako_proto::setup::TaskConfigureParams;
@@ -32,6 +32,7 @@ use crate::components::origin::OriginChip;
 use crate::components::{hsla, wash};
 use crate::confirm::{Confirm, ConfirmAction};
 use crate::connection::Request;
+use crate::selection::SelectText as _;
 use crate::shell::nav::Destination;
 use crate::tasks::card::hex_color;
 use crate::theme::Theme;

@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement, ScrollHandle,
+    AnyElement, Context, InteractiveElement as _, IntoElement, ScrollHandle,
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
 
@@ -23,6 +23,7 @@ use crate::components::button::{Button, ButtonKind};
 use crate::components::feedback::StateView;
 use crate::components::icon::path;
 use crate::connection::Request;
+use crate::selection::SelectText as _;
 use crate::shell::nav::Destination;
 
 /// The open detail screen.

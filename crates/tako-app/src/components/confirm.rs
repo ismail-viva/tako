@@ -7,14 +7,15 @@ use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    App, ClickEvent, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, RenderOnce, SharedString, Styled as _, Window, div, px,
+    App, ClickEvent, FontWeight, InteractiveElement as _, IntoElement, MouseButton, RenderOnce,
+    SharedString, Styled as _, Window, div, px,
 };
 
 use super::badge::Kbd;
 use super::button::{Button, ButtonKind};
 use super::icon::{Icon, path};
 use super::{hsla, pop_shadow, wash};
+use crate::selection::SelectText as _;
 use crate::theme::Theme;
 
 type Callback = Rc<dyn Fn(&mut Window, &mut App)>;

@@ -13,7 +13,7 @@ use std::sync::Arc;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 
 use self::model::{GroupKind, Model, TaskRow, Tone};
@@ -24,6 +24,7 @@ use crate::components::feedback::StateView;
 use crate::components::hsla;
 use crate::components::icon::{Glyph, Icon, path};
 use crate::components::tooltip::Tooltip;
+use crate::selection::SelectText as _;
 use crate::shell::nav::Destination;
 use crate::theme::Theme;
 

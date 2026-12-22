@@ -17,8 +17,7 @@ use std::sync::Arc;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClipboardItem, Context, FontWeight, InteractiveElement as _, IntoElement,
-    Keystroke, ParentElement, ScrollHandle, SharedString, StatefulInteractiveElement as _,
-    Styled as _, div, px,
+    Keystroke, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use tako_proto::transcript::{Item, QueryParams, QueryResult, SessionInfo};
 
@@ -28,6 +27,7 @@ use crate::components::badge::{Kbd, StatusBadge};
 use crate::components::feedback::StateView;
 use crate::components::hsla;
 use crate::connection::{Request, WatchQuery};
+use crate::selection::SelectText as _;
 use crate::shell::nav::Destination;
 use crate::theme::Theme;
 

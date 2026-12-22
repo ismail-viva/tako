@@ -7,14 +7,14 @@ use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    App, ClickEvent, ElementId, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div, px,
+    App, ClickEvent, ElementId, FontWeight, InteractiveElement as _, IntoElement, RenderOnce,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
 use super::icon::{Icon, path};
 use super::tooltip::Tooltip;
 use super::{hsla, wash};
+use crate::selection::SelectText as _;
 use crate::theme::Theme;
 
 /// Where a value came from.

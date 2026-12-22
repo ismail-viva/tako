@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Rgba,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, px, rgb,
+    AnyElement, FontWeight, InteractiveElement as _, IntoElement, Rgba, SharedString,
+    StatefulInteractiveElement as _, Styled as _, div, px, rgb,
 };
 
 use super::model::{Card, Track};
@@ -16,6 +16,7 @@ use crate::components::badge::PriorityBadge;
 use crate::components::icon::{Icon, path, type_glyph};
 use crate::components::tooltip::Tooltip;
 use crate::components::{hsla, wash};
+use crate::selection::SelectText as _;
 use crate::theme::Theme;
 
 /// How many track chips a card shows before `+N`.

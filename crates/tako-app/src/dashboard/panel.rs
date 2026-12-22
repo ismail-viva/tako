@@ -7,8 +7,8 @@ use std::sync::Arc;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, ClickEvent, Context, FontWeight, HighlightStyle, InteractiveElement as _,
-    IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
-    StyledText, Window, div, px,
+    IntoElement, SharedString, StatefulInteractiveElement as _, Styled as _, StyledText, Window,
+    div, px,
 };
 
 use super::model::{ActivityRow, NeedRow, SessionRow};
@@ -20,6 +20,7 @@ use crate::components::icon::{Glyph, Icon, path};
 use crate::components::look::handle;
 use crate::components::tooltip::Tooltip;
 use crate::needs::model::{Act, buttons};
+use crate::selection::SelectText as _;
 use crate::shell::nav::Destination;
 use crate::theme::Theme;
 
