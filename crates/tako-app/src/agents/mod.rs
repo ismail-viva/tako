@@ -40,6 +40,7 @@ use crate::confirm::{Confirm, ConfirmAction};
 use crate::connection::SetupCall;
 use crate::keys::plain_key;
 use crate::new_task::{chips, text_box};
+use crate::refs::{Ref, with_app};
 use crate::selection::SelectText as _;
 use crate::shell::nav::Destination;
 use crate::theme::{Theme, parse_color};
@@ -574,9 +575,12 @@ impl TakoApp {
             let on = detail.is_some_and(|d| d.id == r.id);
             let off = r.status != "active";
             let id = r.id.clone();
-            let pick = self.agents_click(move |app, cx| {
+            let pick = with_app(move |app, e: &ClickEvent, cx| {
                 app.agents_pick(&id);
                 cx.notify();
+                if e.click_count() > 1 {
+                    app.open_agent(&id, None, cx);
+                }
             });
             let right = if off {
                 Some(if r.status == "retired" {
@@ -1480,8 +1484,22 @@ impl TakoApp {
                     "stopped" => c.orange,
                     _ => c.fg3,
                 };
+                let to = Ref::Session {
+                    id: w.session.clone(),
+                    handle: w.handle.clone(),
+                };
+                let task = if w.task.is_empty() {
+                    div().id("no-task").child("—")
+                } else {
+                    self.link(
+                        format!("work-task-{}", w.session),
+                        Ref::Task(w.task.clone()),
+                    )
+                    .child(w.task.clone())
+                };
                 out = out.child(
-                    div()
+                    self.link(format!("work-{}", w.session), to)
+                        .rounded_none()
                         .flex()
                         .flex_row()
                         .items_center()
@@ -1500,17 +1518,11 @@ impl TakoApp {
                                 .child(w.handle.clone()),
                         )
                         .child(
-                            div()
-                                .w(px(70.0))
+                            task.w(px(70.0))
                                 .flex_none()
                                 .font(t.fonts.mono.clone())
                                 .text_size(px(12.0))
-                                .text_color(hsla(c.fg2))
-                                .child(if w.task.is_empty() {
-                                    "—".to_owned()
-                                } else {
-                                    w.task.clone()
-                                }),
+                                .text_color(hsla(c.fg2)),
                         )
                         .child(
                             div()

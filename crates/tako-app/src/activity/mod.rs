@@ -171,13 +171,7 @@ impl TakoApp {
         };
         match row.target {
             Target::Task(key) => self.open_detail(key, cx),
-            Target::Session { id, handle } => {
-                if self.store.finder.rows.iter().any(|r| r.id == id) {
-                    self.open_terminal(id, handle, cx);
-                } else {
-                    self.toast(format!("{handle}'s session is closed"), cx);
-                }
-            }
+            Target::Session { id, handle } => self.open_session(id, handle, cx),
             Target::Approval(id) => {
                 self.go(Destination::NeedsYou, cx);
                 self.needs.selected = Some(id);
@@ -391,7 +385,16 @@ impl TakoApp {
                 let on = Some(row.seq) == selected;
                 let seq = row.seq;
                 let avatar = if row.actor == Actor::Agent {
-                    self.agent_avatar(&row.who, 20.0).into_any_element()
+                    let task = match &row.target {
+                        Target::Task(key) => Some(key.as_str()),
+                        _ => None,
+                    };
+                    self.agent_link(
+                        format!("activity-agent-{seq}"),
+                        &row.who,
+                        task,
+                        self.agent_avatar(&row.who, 20.0),
+                    )
                 } else {
                     badge_avatar(t, row.actor)
                 };

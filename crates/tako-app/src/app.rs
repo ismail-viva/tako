@@ -367,6 +367,8 @@ pub(crate) struct TakoApp {
     pub(crate) sessions: crate::terminal::sessions::Sessions,
     /// Watch mode, while open.
     pub(crate) watch: Option<crate::watch::WatchState>,
+    /// The selected reference to a task, agent or session.
+    pub(crate) picked: Option<crate::refs::Picked>,
     /// The OS integration (absent in tests, so they never touch the system).
     pub(crate) native: Option<&'static dyn Native>,
     /// The OS's accent and reduced-motion setting, once read.
@@ -463,9 +465,13 @@ impl TakoApp {
                     let approvals = matches!(update, Update::Approvals(_));
                     let board = matches!(update, Update::Board(_));
                     let sessions = matches!(update, Update::Finder(_));
+                    let work = matches!(update, Update::Work(_));
                     if app.store.apply(update) {
                         if sessions {
                             app.sessions_sync(cx);
+                        }
+                        if work {
+                            app.watch_sync(cx);
                         }
                         if keys && let Some((rows, leader)) = app.store.keys.clone() {
                             app.set_keymap(Keymap::load(rows, &leader), cx);
@@ -580,6 +586,7 @@ impl TakoApp {
             menu_count: None,
             sessions: crate::terminal::sessions::Sessions::default(),
             watch: None,
+            picked: None,
             native: None,
             prefs: Prefs::default(),
             announced: None,

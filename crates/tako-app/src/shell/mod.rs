@@ -73,6 +73,7 @@ impl TakoApp {
     /// Goes to `to`.
     pub(crate) fn go(&mut self, to: Destination, cx: &mut Context<Self>) {
         self.switcher_open = false;
+        self.picked = None;
         // A half-typed workflow field never follows you to another screen: it would take
         // every key there, with nothing on show to say so.
         self.workflows.typing = None;
@@ -457,6 +458,12 @@ impl TakoApp {
             .on_action(|_: &Minimize, window, _| window.minimize_window())
             .on_action(|_: &Zoom, window, _| window.zoom_window())
             .on_action(|_: &CloseWindow, window, _| window.remove_window());
+        // Before the click reaches what is under it, which may select another.
+        root = root.capture_any_mouse_down(cx.listener(|app, _, _, cx| {
+            if app.picked.take().is_some() {
+                cx.notify();
+            }
+        }));
         root = self.session_actions(root, cx);
         root = self.watch_actions(root, cx);
         let body = div()

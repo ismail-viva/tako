@@ -8,7 +8,7 @@
 //! that writes a file), a command (a shell tool call) and a result (tool results, errors and
 //! permission prompts).
 
-use tako_proto::transcript::{Item, QueryParams, SessionInfo};
+use tako_proto::transcript::{Item, QueryParams};
 
 /// Entries asked for per query: takod's most.
 pub(crate) const LIMIT: u32 = 1000;
@@ -313,12 +313,6 @@ pub(crate) fn next_option(options: &[String], current: Option<&str>) -> Option<S
     }
 }
 
-/// A session tab's label (`#2 completed`).
-#[must_use]
-pub(crate) fn tab_label(s: &SessionInfo) -> String {
-    format!("#{} {}", s.seq, s.status)
-}
-
 /// The count line (`42 entries`, `3 of 42 entries match`).
 #[must_use]
 pub(crate) fn count_line(shown: usize, loaded: usize, filtered: bool) -> String {
@@ -487,20 +481,13 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn counts_and_tabs() {
+    fn counts_and_times() {
         assert_eq!(count_line(8, 8, false), "8 entries");
         assert_eq!(count_line(3, 8, true), "3 matching entries");
         assert_eq!(
             count_line(1000, 1000, false),
             "1000 entries (the newest 1,000)"
         );
-        let s = SessionInfo {
-            id: "s1".into(),
-            handle: "nova@SHOP-1.be".into(),
-            seq: 2,
-            status: "completed".into(),
-        };
-        assert_eq!(tab_label(&s), "#2 completed");
         assert_eq!(elapsed(0, 3_723_000), "+1:02:03");
     }
 

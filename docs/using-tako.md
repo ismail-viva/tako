@@ -49,6 +49,13 @@ screen's own keys come first and do what the panel says, so in Projects Space a 
 app-wide key that the screen also uses moves to its capital there (in Projects e edits and E opens
 Activity), and the Panes keys show only on Sessions.
 
+## Opening what you see
+
+Every task, agent and session named on a screen can be opened from there: a card, a row, an avatar,
+a dependency, a line of recent activity. The first click selects it and shows a ring around it; a
+second click, or Enter, opens it. A task opens in its detail view and an agent opens its session. A
+session that has ended opens as its saved transcript.
+
 ## Selecting and copying text
 
 Drag the mouse over any text, on any screen, to select it; it is copied as soon as you let go
@@ -167,6 +174,15 @@ Every agent runs in its own terminal. The Sessions screen (Ctrl+4) lists the ses
 and agent, with their status, at the top. Open several and they share the screen side by side;
 Tako keeps the panes and their layout when you quit and opens them again next time.
 
+Click a session's card to select it, tick its checkbox to add or remove its pane, and double-click
+it to open it alone.
+
+When an agent has had more than one session, because the last one ended or its conversation was
+cleared, its earlier sessions are tabs above its terminal. The current one is open and carries a dot
+in its status color. An earlier tab shows that session's transcript; click the current tab to come
+back to the terminal. Tako notices a cleared conversation by the agent CLI's Clear setting
+(Settings, Agent CLIs), which only Claude Code has set by default.
+
 An attached pane is a real terminal with two modes, shown at its bottom left:
 
 - **Normal**: keys are Tako's (the table below). Nothing you press reaches the agent.
@@ -247,7 +263,8 @@ Watch mode shows what an agent did as a list of entries instead of a terminal: p
 replies, tool calls, file edits, commands and their results, each with the time since the
 session started. Press w on a task (Dashboard, Tasks or Task detail) to watch its agents, or on
 a session in Sessions. When several agents run, Tako asks which to watch, as Attach does. Each
-session is a tab. It reads Tako's own copy of the
+agent is a tab, and an agent with several sessions has a tab for each, with a dot on the current
+one. It reads Tako's own copy of the
 transcript, so finished sessions stay readable after their worktrees are gone.
 
 | Key | Does |

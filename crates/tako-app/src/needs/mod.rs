@@ -29,6 +29,7 @@ use crate::components::icon::{Glyph, Icon, path};
 use crate::components::{hsla, wash};
 use crate::connection::Request;
 use crate::dashboard::model::{age, approval_status};
+use crate::refs::Ref;
 use crate::selection::SelectText as _;
 use crate::shell::nav::Destination;
 use crate::theme::Theme;
@@ -219,7 +220,7 @@ impl TakoApp {
             .map(|r| (r.id.clone(), r.handle.clone()));
         match found {
             Some((id, handle)) => self.open_terminal(id, handle, cx),
-            None => self.toast(format!("{s}'s session is closed"), cx),
+            None => self.open_agent(&s, None, cx),
         }
     }
 
@@ -317,8 +318,11 @@ impl TakoApp {
                     String::new()
                 };
                 list.child(need_row(&t, i, r, i == at, &meta).on_click(cx.listener(
-                    move |app, _, _, cx| {
+                    move |app, e: &gpui::ClickEvent, _, cx| {
                         app.needs_select(Some(id.clone()), cx);
+                        if e.click_count() > 1 {
+                            app.needs_open_task(cx);
+                        }
                     },
                 )))
             },
@@ -353,13 +357,24 @@ impl TakoApp {
                 StatusBadge::new(t, approval_status(&r.approval_type))
                     .label(model::label(&r.approval_type)),
             )
-            .children(
-                r.task
-                    .clone()
-                    .map(|k| div().font(t.fonts.mono.clone()).child(k)),
-            )
+            .children(r.task.clone().map(|k| {
+                self.link("need-detail-task", Ref::Task(k.clone()))
+                    .font(t.fonts.mono.clone())
+                    .child(k)
+            }))
             .children(task_title.map(|x| div().child(format!("· {x}"))));
-        let from = div()
+        let from = match &r.session {
+            Some(s) => self.link(
+                "need-detail-session",
+                Ref::Agent {
+                    who: s.clone(),
+                    task: None,
+                },
+            ),
+            None => div().id("need-detail-session"),
+        };
+        let from = from
+            .self_start()
             .flex()
             .flex_row()
             .items_center()

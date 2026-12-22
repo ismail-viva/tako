@@ -1,7 +1,7 @@
 //! Watch mode (step 7.8): a session's saved transcript, read-only, from `transcript_entry`
 //! through takod's `transcript.query`. It opens over the Sessions screen: `w` on the Dashboard,
-//! Tasks or a task's detail watches that task's sessions (one tab each; with several agents
-//! running, `crate::picker` asks which), and `w` on Sessions watches the focused or selected session. It reads takod, never
+//! Tasks or a task's detail watches that task's sessions (a tab for each agent, and under it one for
+//! each of its sessions; with several agents running, `crate::picker` asks which), and `w` on Sessions watches the focused or selected session. It reads takod, never
 //! the worktree, so a finished session reads the same after its worktree is gone.
 //!
 //! Keys (watch context): j/k move, enter or `z a` show or fold the entry, m minimal or
@@ -27,7 +27,9 @@ use crate::components::badge::{Kbd, StatusBadge};
 use crate::components::feedback::StateView;
 use crate::components::hsla;
 use crate::connection::{Request, WatchQuery};
+use crate::refs::with_app;
 use crate::selection::SelectText as _;
+use crate::session_tabs;
 use crate::shell::nav::Destination;
 use crate::theme::Theme;
 
@@ -55,7 +57,9 @@ pub(crate) struct WatchState {
     pub(crate) picked: Vec<String>,
     /// The screen it opened from; Escape goes back there.
     pub(crate) from: Destination,
-    /// The sessions, one tab each, oldest first.
+    /// It shows an earlier session of a terminal pane: the current session's tab goes back.
+    pub(crate) pane: bool,
+    /// The sessions, one tab each: by handle, each handle's oldest first.
     pub(crate) sessions: Vec<SessionInfo>,
     /// The tab on show.
     pub(crate) tab: usize,
@@ -85,8 +89,15 @@ pub(crate) struct WatchState {
 }
 
 impl WatchState {
-    fn new(target: Target, picked: Vec<String>, from: Destination) -> Self {
+    /// `known` are the sessions the app knows of the target's handle.
+    fn new(
+        target: Target,
+        picked: Vec<String>,
+        from: Destination,
+        known: Vec<SessionInfo>,
+    ) -> Self {
         let sessions = match &target {
+            Target::Session { id, .. } if known.iter().any(|s| s.id == *id) => known,
             Target::Session { id, handle } => vec![SessionInfo {
                 id: id.clone(),
                 handle: handle.clone(),
@@ -95,12 +106,17 @@ impl WatchState {
             }],
             Target::Task(_) => Vec::new(),
         };
+        let tab = match &target {
+            Target::Session { id, .. } => sessions.iter().position(|s| s.id == *id),
+            Target::Task(_) => None,
+        };
         Self {
             target,
             picked,
             from,
+            pane: false,
             sessions,
-            tab: 0,
+            tab: tab.unwrap_or(0),
             filters: Filters::default(),
             follow: true,
             typing: false,
@@ -170,7 +186,13 @@ impl TakoApp {
             Some(w) if self.on_watch() => w.from,
             _ => self.shell.destination,
         };
-        self.watch = Some(WatchState::new(target, picked, from));
+        let known = match &target {
+            Target::Session { handle, .. } => {
+                session_tabs::lineage(self.store.work.as_deref(), handle)
+            }
+            Target::Task(_) => Vec::new(),
+        };
+        self.watch = Some(WatchState::new(target, picked, from, known));
         self.go(Destination::Sessions, cx);
         self.watch_send(cx);
     }
@@ -225,10 +247,29 @@ impl TakoApp {
     }
 
     /// w in Watch mode: the tab's session as a terminal pane.
-    pub(crate) fn watch_attach(&mut self, cx: &mut Context<Self>) {
-        let Some(s) = self.watch.as_ref().and_then(WatchState::session).cloned() else {
+    pub(crate) fn watch_attach_key(&mut self, cx: &mut Context<Self>) {
+        let Some(w) = self.watch.as_ref() else {
             return;
         };
+        let Some(on) = w.session() else {
+            return;
+        };
+        // A closed session has no terminal: its agent's current one opens instead.
+        let live = w
+            .sessions
+            .iter()
+            .find(|s| s.handle == on.handle && session_tabs::current(s))
+            .cloned();
+        match live {
+            Some(s) => self.watch_attach(s, cx),
+            None => {
+                let text = format!("{}'s sessions are all closed", on.handle);
+                self.toast(text, cx);
+            }
+        }
+    }
+
+    fn watch_attach(&mut self, s: SessionInfo, cx: &mut Context<Self>) {
         self.open_terminal(s.id, s.handle, cx);
     }
 
@@ -284,20 +325,36 @@ impl TakoApp {
             }
         }
         if params.session.is_none() {
-            // The task's sessions: one tab each, the newest on show. With agents picked, only
-            // their tabs, the first on show; one agent opens on its tab among the rest.
+            // The task's sessions: one tab each, the newest current one on show. With agents
+            // picked, only theirs, the first on show; one agent opens on its tab among the rest.
+            let show = w
+                .picked
+                .iter()
+                .find(|id| r.sessions.iter().any(|s| s.id == **id))
+                .cloned()
+                .or_else(|| {
+                    r.sessions
+                        .get(session_tabs::newest(&r.sessions))
+                        .map(|s| s.id.clone())
+                });
+            let handles: Vec<String> = r
+                .sessions
+                .iter()
+                .filter(|s| w.picked.len() < 2 || w.picked.contains(&s.id))
+                .map(|s| s.handle.clone())
+                .collect();
             w.sessions = r.sessions;
-            w.tab = w.sessions.len().saturating_sub(1);
-            if let [one] = w.picked.as_slice() {
-                w.tab = w
-                    .sessions
-                    .iter()
-                    .position(|s| s.id == *one)
-                    .unwrap_or(w.tab);
-            } else if w.sessions.iter().any(|s| w.picked.contains(&s.id)) {
-                w.sessions.retain(|s| w.picked.contains(&s.id));
-                w.tab = 0;
+            if !handles.is_empty() {
+                w.sessions.retain(|s| handles.contains(&s.handle));
+                // An agent's sessions sit together, agents in the order they started.
+                w.sessions
+                    .sort_by_key(|s| handles.iter().position(|h| *h == s.handle));
             }
+            w.tab = w
+                .sessions
+                .iter()
+                .position(|s| Some(&s.id) == show.as_ref())
+                .unwrap_or(0);
             if w.sessions.is_empty() {
                 w.loaded = true;
                 cx.notify();
@@ -352,6 +409,163 @@ impl TakoApp {
                 w.filters.path = None;
             }
         });
+    }
+
+    /// A click on `s`'s tab: its transcript, or its terminal when Watch opened from there and
+    /// `s` is the current session.
+    fn watch_pick(&mut self, s: &SessionInfo, cx: &mut Context<Self>) {
+        let Some(w) = self.watch.as_ref() else {
+            return;
+        };
+        if w.pane && session_tabs::current(s) {
+            self.watch_attach(s.clone(), cx);
+        } else if let Some(i) = w.sessions.iter().position(|x| x.id == s.id) {
+            self.watch_tab(i, cx);
+        }
+    }
+
+    /// A click on `s`'s tab in a terminal pane. An earlier session has no program and its screen
+    /// was cleared, so its transcript shows, with the same tabs.
+    pub(crate) fn pane_tab(&mut self, s: &SessionInfo, cx: &mut Context<Self>) {
+        if session_tabs::current(s) {
+            return;
+        }
+        let target = Target::Session {
+            id: s.id.clone(),
+            handle: s.handle.clone(),
+        };
+        self.open_watch(target, Vec::new(), cx);
+        if let Some(w) = self.watch.as_mut() {
+            w.pane = true;
+        }
+    }
+
+    /// Follows the sessions takod lists: new tabs show, and when the one on show closes for a
+    /// newer one (its conversation was cleared) Watch goes on there while it follows.
+    pub(crate) fn watch_sync(&mut self, cx: &mut Context<Self>) {
+        let work = self.store.work.as_deref();
+        let Some(w) = self.watch.as_mut() else {
+            return;
+        };
+        let Some(on) = w.session().cloned() else {
+            return;
+        };
+        let mut handles: Vec<&str> = w.sessions.iter().map(|s| s.handle.as_str()).collect();
+        handles.dedup();
+        let mut next: Vec<SessionInfo> = Vec::new();
+        for h in handles {
+            let known = session_tabs::lineage(work, h);
+            if known.is_empty() {
+                next.extend(w.sessions.iter().filter(|s| s.handle == h).cloned());
+            } else {
+                next.extend(known);
+            }
+        }
+        if next == w.sessions {
+            return;
+        }
+        let Some(at) = next.iter().position(|s| s.id == on.id) else {
+            return;
+        };
+        let moved = w.follow && session_tabs::current(&on) && !session_tabs::current(&next[at]);
+        let newer = next
+            .iter()
+            .position(|s| moved && s.handle == on.handle && session_tabs::current(s));
+        w.sessions = next;
+        w.tab = at;
+        if let Some(i) = newer {
+            self.watch_tab(i, cx);
+        }
+        cx.notify();
+    }
+
+    /// The tabs above the transcript: one per agent when there are several, then the sessions
+    /// of the agent on show when it had more than one.
+    fn watch_tabs(&self, w: &WatchState) -> Option<AnyElement> {
+        let on = w.session()?;
+        if w.sessions.len() < 2 {
+            return None;
+        }
+        let t = &self.theme;
+        let mut handles: Vec<&str> = w.sessions.iter().map(|s| s.handle.as_str()).collect();
+        handles.dedup();
+        let agents = handles.iter().map(|h| {
+            let shown = *h == on.handle;
+            let own: Vec<SessionInfo> = w
+                .sessions
+                .iter()
+                .filter(|s| s.handle == *h)
+                .cloned()
+                .collect();
+            let first = own.get(session_tabs::newest(&own)).cloned();
+            div()
+                .id(SharedString::from(format!("watch-agent-{h}")))
+                .flex()
+                .items_center()
+                .gap(px(7.0))
+                .px(px(10.0))
+                .py(px(6.0))
+                .cursor_pointer()
+                .border_b_2()
+                .border_color(if shown {
+                    hsla(t.c.accent)
+                } else {
+                    gpui::transparent_black()
+                })
+                .when(!shown, |d| d.opacity(0.7).hover(|s| s.bg(hsla(t.c.hover))))
+                .on_click(with_app(move |app, _: &gpui::ClickEvent, cx| {
+                    if let Some(s) = &first {
+                        app.watch_pick(s, cx);
+                    }
+                }))
+                .child(self.agent_avatar(h, 18.0))
+                .child(crate::components::look::handle(self, h))
+        });
+        let agents = (handles.len() > 1).then(|| {
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .gap(px(4.0))
+                .border_b_1()
+                .border_color(hsla(t.c.line))
+                .children(agents)
+        });
+        let own: Vec<SessionInfo> = w
+            .sessions
+            .iter()
+            .filter(|s| s.handle == on.handle)
+            .cloned()
+            .collect();
+        let sessions = self.session_tabs("watch", &own, &on.id, |app, s, cx| {
+            app.watch_pick(s, cx);
+        });
+        let hint = self
+            .key_hint("watch.next_tab@watch")
+            .unwrap_or_else(|| "g t".into());
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .children(agents)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.0))
+                        .children(sessions.map(|s| s.flex_shrink(1.0).min_w_0().rounded(px(8.0))))
+                        .child(div().flex_1())
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_size(px(t.sizes.small))
+                                .text_color(hsla(t.c.fg3))
+                                .child(format!("{hint} next tab")),
+                        ),
+                )
+                .into_any_element(),
+        )
     }
 
     /// j and k.
@@ -527,7 +741,7 @@ impl TakoApp {
         }));
         let root = act!(root, WatchOpenFile, |a, cx| a.watch_open_file(cx));
         let root = act!(root, WatchCopy, |a, cx| a.watch_copy(cx));
-        act!(root, WatchAttach, |a, cx| a.watch_attach(cx))
+        act!(root, WatchAttach, |a, cx| a.watch_attach_key(cx))
     }
 
     /// The screen.
@@ -592,34 +806,7 @@ impl TakoApp {
                 &hint("watch.toggle_view@watch", "m"),
                 w.filters.view == View::Minimal,
             ));
-        let tabs = div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .gap(px(4.0))
-            .border_b_1()
-            .border_color(hsla(t.c.line))
-            .children(w.sessions.iter().enumerate().map(|(i, s)| {
-                let on = i == w.tab;
-                div()
-                    .id(("watch-tab", i))
-                    .px(px(12.0))
-                    .py(px(6.0))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |app, _, _, cx| app.watch_tab(i, cx)))
-                    .text_size(px(t.sizes.small))
-                    .font(t.fonts.mono.clone())
-                    .text_color(hsla(if on { t.c.fg } else { t.c.fg3 }))
-                    .when(on, |d| d.border_b_2().border_color(hsla(t.c.accent)))
-                    .child(format!("{} {}", model::tab_label(s), s.handle))
-            }))
-            .child(div().flex_1())
-            .child(
-                div()
-                    .text_size(px(t.sizes.small))
-                    .text_color(hsla(t.c.fg3))
-                    .child(format!("{} next tab", hint("watch.next_tab@watch", "g t"))),
-            );
+        let tabs = self.watch_tabs(w);
         let search_label: SharedString = if w.typing {
             format!("Search: {}▏", w.filters.search).into()
         } else if w.filters.search.is_empty() {
@@ -716,7 +903,7 @@ impl TakoApp {
             .gap(px(8.0))
             .p(px(16.0))
             .child(header)
-            .child(tabs)
+            .children(tabs)
             .child(filters)
             .child(list)
             .child(footer)

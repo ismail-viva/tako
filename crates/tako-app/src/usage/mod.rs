@@ -33,6 +33,7 @@ use crate::components::segmented::Segmented;
 use crate::components::{hsla, wash};
 use crate::connection::Request;
 use crate::keys::plain_key;
+use crate::refs::Ref;
 use crate::selection::SelectText as _;
 use crate::shell::nav::Destination;
 use crate::theme::Theme;
@@ -416,16 +417,27 @@ impl TakoApp {
                 .flex_col()
                 .track_scroll(&u.scroll),
             |d, (i, row)| {
+                let name = div().child(row.key.clone());
+                let name = match u.group {
+                    Group::Task if row.key != model::PROJECT_WORK => self
+                        .link(format!("usage-task-{i}"), Ref::Task(row.key.clone()))
+                        .child(name)
+                        .into_any_element(),
+                    Group::Agent => {
+                        self.agent_link(format!("usage-agent-{i}"), &row.key, None, name)
+                    }
+                    _ => name.into_any_element(),
+                };
                 d.child(
-                    breakdown_row(t, u.tab, i, row, whole, i == selected).on_click(cx.listener(
-                        move |app, e: &gpui::ClickEvent, _, cx| {
+                    breakdown_row(t, u.tab, i, row, name, whole, i == selected).on_click(
+                        cx.listener(move |app, e: &gpui::ClickEvent, _, cx| {
                             app.usage.selected = i;
                             cx.notify();
                             if e.click_count() > 1 {
                                 app.usage_drill(cx);
                             }
-                        },
-                    )),
+                        }),
+                    ),
                 )
             },
         );
@@ -1033,6 +1045,7 @@ fn breakdown_row(
     tab: Tab,
     i: usize,
     row: &Row,
+    name: AnyElement,
     whole: i64,
     on: bool,
 ) -> gpui::Stateful<gpui::Div> {
@@ -1072,7 +1085,7 @@ fn breakdown_row(
                     .font(mono.clone())
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(hsla(t.c.fg))
-                    .child(row.key.clone()),
+                    .child(name),
             )
             .when(!row.sub.is_empty(), |d| {
                 d.child(

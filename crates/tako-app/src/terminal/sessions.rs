@@ -17,6 +17,7 @@ use crate::app::TakoApp;
 use crate::components::badge::{Kbd, StatusBadge};
 use crate::components::hsla;
 use crate::components::icon::{Icon, path};
+use crate::refs::Ref;
 use crate::selection::SelectText as _;
 use crate::shell::actions::{
     LayoutCycle, PaneDown, PaneEarlier, PaneLater, PaneLeft, PaneRight, PaneUp, PaneZoom,
@@ -342,6 +343,14 @@ impl TakoApp {
             .collect()
     }
 
+    /// Selects `id`'s card in the strip, when the filter shows it.
+    pub(crate) fn session_select(&mut self, id: &str) {
+        if let Some(i) = self.session_rows().iter().position(|r| r.id == id) {
+            self.sessions.cursor = i;
+            self.sessions.strip.scroll_to_item(i);
+        }
+    }
+
     pub(crate) fn selected_row(&self) -> Option<(String, String)> {
         let rows = self.session_rows();
         let r = rows.get(self.sessions.cursor.min(rows.len().saturating_sub(1)))?;
@@ -366,7 +375,14 @@ impl TakoApp {
         {
             return self.shell_panel(p);
         }
-        let row = id.and_then(|id| self.store.finder.rows.iter().find(|r| r.id == id));
+        let rows = &self.store.finder.rows;
+        // An earlier session shows its agent's current one.
+        let row = id
+            .and_then(|id| rows.iter().find(|r| r.id == id))
+            .or_else(|| {
+                let on = watched.and_then(crate::watch::WatchState::session)?;
+                rows.iter().find(|r| r.handle == on.handle)
+            });
         let Some(row) = row else {
             return div()
                 .text_size(px(t.sizes.small))
@@ -374,7 +390,7 @@ impl TakoApp {
                 .child("Open a session with Enter to see it here.")
                 .into_any_element();
         };
-        let field = |label: &'static str, value: String, mono: bool| {
+        let field = |label: &'static str, value: String, mono: bool, to: Option<Ref>| {
             div()
                 .flex()
                 .flex_row()
@@ -392,13 +408,16 @@ impl TakoApp {
                         .child(label),
                 )
                 .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(12.0))
-                        .when(mono, |d| d.font(t.fonts.mono.clone()))
-                        .child(value),
+                    match to {
+                        Some(to) => self.link(format!("session-{label}"), to),
+                        None => div().id(label),
+                    }
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(12.0))
+                    .when(mono, |d| d.font(t.fonts.mono.clone()))
+                    .child(value),
                 )
         };
         let task = if row.task.is_empty() {
@@ -406,6 +425,7 @@ impl TakoApp {
         } else {
             format!("{} · {}", row.task_key, row.task)
         };
+        let to = (!row.task_key.is_empty()).then(|| Ref::Task(row.task_key.clone()));
         let keys = [
             ("i", "Insert mode: type to the agent"),
             ("s", "Stop"),
@@ -437,9 +457,9 @@ impl TakoApp {
                 div()
                     .flex()
                     .flex_col()
-                    .child(field("Task", task, false))
-                    .child(field("Agent", row.agent.clone(), false))
-                    .child(field("Session", row.id.clone(), true)),
+                    .child(field("Task", task, false, to))
+                    .child(field("Agent", row.agent.clone(), false, None))
+                    .child(field("Session", row.id.clone(), true, None)),
             )
             .when(watched.is_none(), |d| {
                 d.child(
