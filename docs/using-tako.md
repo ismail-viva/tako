@@ -116,8 +116,8 @@ shared workflow.
 
 Enter opens a task: its goal, scope, acceptance criteria, definition of done and dependencies,
 with who is doing what (tasks from before workflows also list their work items). a attaches to its running agents
-(see Sessions), s opens a shell in one of
-its worktrees, o shows that worktree in Finder (File Explorer, or your file manager), e opens it
+(see Sessions), s opens terminals
+in its workspaces, o shows that worktree in Finder (File Explorer, or your file manager), e opens it
 in your editor and Esc goes back. The editor is `$TAKO_EDITOR` if you set it (for example
 `code --wait`), else the first of zed, cursor, code, subl or idea on your PATH.
 
@@ -178,16 +178,35 @@ An attached pane is a real terminal with two modes, shown at its bottom left:
 
 Press a on a task (Tasks or Task detail), or click Attach in its detail. One running agent opens
 at once. With more, Tako asks which: all are selected, Space or a click changes one, a all or
-none, and Enter opens them side by side. Panes of other tasks detach (their agents go on). With
-no agent running, Tako says so and offers the stopped ones to start again. w asks the same way
-for Watch mode.
+none, and Enter opens them side by side. Panes of other tasks detach (their agents go on). w asks
+the same way for Watch mode.
+
+Attach only opens agents' own CLI sessions. A running agent shows as it is; a stopped one, which
+the list also offers but doesn't select, starts its CLI again with its earlier conversation
+(`claude --resume` and the like), so the transcript is there. With no agent running, Tako says so
+and offers the stopped ones.
 
 ![The agent picker](screenshots/attach-picker.png)
+
+### Terminals
+
+A terminal is your own shell in a workspace of the task: no agent uses it. Press s on a task (t on
+Sessions), or click Terminal. With one workspace it opens at once; with more, Tako lists them all
+selected, and the ones you keep open side by side, like sessions.
+
+![Picking workspaces](screenshots/terminals-picker.png)
+
+![A terminal in each of two workspaces](screenshots/terminals.png)
+
+Each opens in the task's worktree, or in the repo while the task has none yet. x closes the pane
+and leaves the shell running for the next time; `exit` or s ends it. The shells also end when
+takod stops, and when a finished task's worktrees are removed. a goes back to the task's agents.
 
 ### Keys
 
 | Key | Does |
 | --- | --- |
+| a, t | The task's agents, or its terminals |
 | j, k | Move through the session list (Up and Down on the Mac preset) |
 | Enter | Open the selected session's pane, or close it (Cmd+O on the Mac preset) |
 | o | Show only the selected session |
@@ -196,7 +215,7 @@ for Watch mode.
 | Z | Zoom the focused pane, or go back to the split |
 | Space w h, j, k, l | Move focus to the pane left, below, above or right (Alt+Cmd+arrows on the Mac preset) |
 | <, > | Move the focused pane earlier or later |
-| s, r, R | Stop, resume or restart the focused session |
+| s, r, R | Stop, resume or restart the focused session (s ends a terminal) |
 | i | Insert mode: every key goes to the agent |
 | Ctrl+Space | Back to Normal mode |
 | Up, Down | Scroll a line (the mouse on the Mac preset) |
@@ -221,10 +240,6 @@ the mouse also gets your clicks and drags; hold Shift to select text instead.
 
 ![The terminal's right-click menu](screenshots/terminal-menu.png) You
 can also open a session from the palette (Ctrl+K, then its name, like atlas@SHOP-1).
-
-![A session's terminal](screenshots/sessions-terminal.png)
-
-Here one session runs vim, with "header" found twice.
 
 ## Watch mode
 
