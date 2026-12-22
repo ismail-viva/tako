@@ -114,7 +114,7 @@ pub(crate) fn hints(app: &TakoApp) -> &'static [(&'static str, &'static str)] {
             ("⏎", "open"),
         ],
         Destination::Sessions if app.on_watch() => &[
-            ("j k", "entry"),
+            ("j k", "scroll"),
             ("g t", "next tab"),
             ("/", "search"),
             ("w", "terminals"),

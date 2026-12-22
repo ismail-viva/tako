@@ -104,6 +104,12 @@ const COMMAND_TOOLS: &[&str] = &[
     "terminal",
 ];
 
+/// Whether `tool` runs shell commands.
+#[must_use]
+pub(crate) fn is_command(tool: &str) -> bool {
+    COMMAND_TOOLS.contains(&tool.to_ascii_lowercase().as_str())
+}
+
 /// The group of one entry.
 #[must_use]
 pub(crate) fn group(kind: &str, tool: Option<&str>) -> Group {
@@ -112,7 +118,7 @@ pub(crate) fn group(kind: &str, tool: Option<&str>) -> Group {
             let tool = tool.unwrap_or_default().to_ascii_lowercase();
             if EDIT_TOOLS.contains(&tool.as_str()) {
                 Group::Edit
-            } else if COMMAND_TOOLS.contains(&tool.as_str()) {
+            } else if is_command(&tool) {
                 Group::Command
             } else {
                 Group::ToolCall
@@ -219,6 +225,62 @@ pub(crate) fn fts(text: &str) -> Option<String> {
     (!words.is_empty()).then(|| words.join(" "))
 }
 
+/// How an entry is drawn: each has its own style in the flow (`super::flow`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Look {
+    /// What the agent was asked.
+    Prompt,
+    /// The agent's words.
+    Reply,
+    /// A stored summary, or the reply that closes a turn.
+    Summary,
+    /// The agent's reasoning.
+    Thinking,
+    /// A read, a search or another tool.
+    Tool,
+    /// A tool call that writes a file.
+    Edit,
+    /// A shell command.
+    Command,
+    /// What a tool gave back.
+    Output,
+    /// A failed tool, or an error of the CLI.
+    Error,
+    /// Between agents.
+    Message,
+    /// A permission prompt.
+    Permission,
+    /// The CLI's own lines.
+    System,
+}
+
+impl Look {
+    fn of(kind: &str, tool: Option<&str>, summary: &str) -> Self {
+        match kind {
+            "user_input" => Self::Prompt,
+            "assistant_text" => Self::Reply,
+            "summary" => Self::Summary,
+            "thinking" => Self::Thinking,
+            "tool_call" => match group(kind, tool) {
+                Group::Edit => Self::Edit,
+                Group::Command => Self::Command,
+                _ => Self::Tool,
+            },
+            // The parsers start a failed result's summary with "error".
+            "tool_result" if starts_with_error(summary) => Self::Error,
+            "tool_result" => Self::Output,
+            "error" => Self::Error,
+            "message_in" | "message_out" => Self::Message,
+            "permission" => Self::Permission,
+            _ => Self::System,
+        }
+    }
+}
+
+fn starts_with_error(s: &str) -> bool {
+    s.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("error"))
+}
+
 /// One entry on screen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Row {
@@ -228,32 +290,53 @@ pub(crate) struct Row {
     pub(crate) time: String,
     /// Its kind's label.
     pub(crate) kind: &'static str,
-    /// Its group.
-    pub(crate) group: Group,
+    /// How it is drawn.
+    pub(crate) look: Look,
     /// One line.
     pub(crate) summary: String,
-    /// The file it touched, else the tool.
-    pub(crate) meta: String,
+    /// The tool it called or came from.
+    pub(crate) tool: String,
     /// The file it touched (o opens it).
     pub(crate) file: Option<String>,
     /// The full content, when it says more than the summary.
     pub(crate) body: Option<String>,
-    /// Thinking is dimmed.
-    pub(crate) dim: bool,
-    /// Prompts are bold.
-    pub(crate) strong: bool,
+    /// The agent's first entry after a prompt: its name goes above.
+    pub(crate) lead: bool,
+    /// The output of the call right above it, drawn as one piece with it.
+    pub(crate) joined: bool,
+    /// The last reply after some work, so a summary once the agent has stopped.
+    pub(crate) last_word: bool,
+}
+
+impl Row {
+    /// All it says.
+    #[must_use]
+    pub(crate) fn text(&self) -> &str {
+        self.body.as_deref().unwrap_or(&self.summary)
+    }
+
+    /// What a tool call works on: its summary without the tool's name.
+    #[must_use]
+    pub(crate) fn detail(&self) -> &str {
+        self.summary
+            .strip_prefix(self.tool.as_str())
+            .map_or(self.summary.as_str(), |s| s.trim_start_matches(':').trim())
+    }
 }
 
 /// The rows for `entries` (oldest first) under `filters`.
 #[must_use]
 pub(crate) fn rows(entries: &[Item], filters: &Filters) -> Vec<Row> {
     let start = entries.iter().map(|e| e.ts).find(|ts| *ts > 0).unwrap_or(0);
-    entries
+    let mut rows: Vec<Row> = entries
         .iter()
         .filter(|e| filters.view == View::Everything || MINIMAL.contains(&e.kind.as_str()))
         .filter_map(|e| {
-            let g = group(&e.kind, e.tool_name.as_deref());
-            if filters.group.is_some_and(|want| want != g) {
+            let tool = e.tool_name.as_deref();
+            if filters
+                .group
+                .is_some_and(|want| want != group(&e.kind, tool))
+            {
                 return None;
             }
             let body = e
@@ -264,21 +347,103 @@ pub(crate) fn rows(entries: &[Item], filters: &Filters) -> Vec<Row> {
             Some(Row {
                 id: e.id.clone(),
                 time: elapsed(start, e.ts),
-                kind: kind_label(&e.kind, e.tool_name.as_deref()),
-                group: g,
+                kind: kind_label(&e.kind, tool),
+                look: Look::of(&e.kind, tool, &e.summary),
                 summary: e.summary.clone(),
-                meta: e
-                    .file_path
-                    .clone()
-                    .or_else(|| e.tool_name.clone())
-                    .unwrap_or_default(),
+                tool: e.tool_name.clone().unwrap_or_default(),
                 file: e.file_path.clone(),
                 body,
-                dim: e.kind == "thinking",
-                strong: e.kind == "user_input",
+                lead: false,
+                joined: false,
+                last_word: false,
             })
         })
-        .collect()
+        .collect();
+    // A search or a tool or file filter leaves gaps, so what ends a turn isn't known.
+    let whole = filters.tool.is_none() && filters.path.is_none() && filters.search.is_empty();
+    link(&mut rows, whole);
+    rows
+}
+
+/// Marks what a row is to its neighbours: the agent's first after a prompt, a call's output,
+/// and (when every entry is there) the reply that closes a turn.
+fn link(rows: &mut [Row], whole: bool) {
+    let mut named = false;
+    // The turn's latest reply, while nothing but the CLI's lines came after it.
+    let mut reply: Option<usize> = None;
+    let mut worked = false;
+    for i in 0..rows.len() {
+        let look = rows[i].look;
+        match look {
+            Look::Prompt => named = false,
+            Look::System | Look::Message => {}
+            _ => {
+                rows[i].lead = !named;
+                named = true;
+            }
+        }
+        rows[i].joined = i > 0
+            && matches!(look, Look::Output | Look::Error)
+            && matches!(rows[i - 1].look, Look::Tool | Look::Edit | Look::Command)
+            && !rows[i].tool.is_empty()
+            && rows[i].tool == rows[i - 1].tool;
+        match look {
+            Look::Prompt => {
+                if let Some(r) = reply.take() {
+                    rows[r].last_word = whole;
+                }
+                worked = false;
+            }
+            Look::Reply => {
+                reply = worked.then_some(i);
+                worked = true;
+            }
+            Look::System => {}
+            _ => {
+                reply = None;
+                worked = true;
+            }
+        }
+    }
+    if let Some(r) = reply {
+        rows[r].last_word = whole;
+    }
+}
+
+/// How the list's rows change from `old` to `new`: how many leave the front (the newest 1,000
+/// move on), and how many then stay as they are. Everything after those is new.
+#[must_use]
+pub(crate) fn kept(old: &[Row], new: &[Row]) -> (usize, usize) {
+    let gone = new
+        .first()
+        .and_then(|f| old.iter().position(|o| o.id == f.id))
+        .unwrap_or(old.len());
+    let same = old[gone..]
+        .iter()
+        .zip(new)
+        .take_while(|(a, b)| a.id == b.id)
+        .count();
+    (gone, same)
+}
+
+/// The row j or k selects. The page scrolls under a reading line; the selection closes in on
+/// the row at that line (`at`), keeps to the rows in view (`seen`), and walks on by itself
+/// once the page can't scroll further.
+#[must_use]
+pub(crate) fn step(
+    sel: usize,
+    down: bool,
+    scrolls: bool,
+    at: usize,
+    seen: (usize, usize),
+) -> usize {
+    let next = match (scrolls, down) {
+        (false, true) => sel + 1,
+        (false, false) => sel.saturating_sub(1),
+        (true, true) => sel + at.saturating_sub(sel).div_ceil(2),
+        (true, false) => sel - sel.saturating_sub(at).div_ceil(2),
+    };
+    next.clamp(seen.0, seen.1.max(seen.0))
 }
 
 /// `+m:ss` (or `+h:mm:ss`) from `start` to `at`.
@@ -361,7 +526,7 @@ pub(crate) mod tests {
             item(1, "thinking", "Where does the export go?"),
             tool(2, "Read", Some("src/export.rs")),
             Item {
-                body: Some("fn export() {}\nfn csv() {}".into()),
+                body: Some("fn export() {}\n".repeat(20)),
                 ..tool(3, "Edit", Some("src/export.rs"))
             },
             tool(4, "Bash", None),
@@ -388,9 +553,23 @@ pub(crate) mod tests {
                 "Summary"
             ]
         );
-        assert!(r[0].strong && r[1].dim);
-        assert_eq!(r[2].meta, "src/export.rs");
-        assert_eq!(r[4].meta, "Bash");
+        let looks: Vec<_> = r.iter().map(|r| r.look).collect();
+        assert_eq!(
+            looks,
+            [
+                Look::Prompt,
+                Look::Thinking,
+                Look::Tool,
+                Look::Edit,
+                Look::Command,
+                Look::Output,
+                Look::Reply,
+                Look::Summary
+            ],
+            "every kind has its own style"
+        );
+        assert_eq!(r[2].file.as_deref(), Some("src/export.rs"));
+        assert_eq!(r[4].tool, "Bash");
         assert_eq!(r[0].time, "+0:00");
         assert_eq!(r[7].time, "+7:07");
         // A body only when it says more than the summary.
@@ -399,6 +578,77 @@ pub(crate) mod tests {
         assert_eq!(group("tool_call", Some("exec_command")), Group::Command);
         assert_eq!(group("error", None), Group::Result);
         assert_eq!(group("message_in", None), Group::Message);
+    }
+
+    fn looks_of(entries: &[Item]) -> Vec<Row> {
+        rows(entries, &Filters::default())
+    }
+
+    #[test]
+    fn a_turns_last_reply_after_work_is_its_summary() {
+        let entries = [
+            item(0, "user_input", "Add it"),
+            item(1, "assistant_text", "Looking."),
+            tool(2, "Bash", None),
+            item(3, "assistant_text", "Added."),
+            item(4, "system", "turn took 9s"),
+            item(5, "user_input", "Thanks"),
+            item(6, "assistant_text", "You're welcome."),
+        ];
+        let last: Vec<_> = looks_of(&entries).iter().map(|r| r.last_word).collect();
+        assert_eq!(last, [false, false, false, true, false, false, false]);
+        let lead: Vec<_> = looks_of(&entries).iter().map(|r| r.lead).collect();
+        assert_eq!(lead, [false, true, false, false, false, false, true]);
+        // A search shows only some entries, so nothing is known to close a turn.
+        let f = Filters {
+            search: "added".into(),
+            ..Filters::default()
+        };
+        assert!(rows(&entries, &f).iter().all(|r| !r.last_word));
+    }
+
+    #[test]
+    fn an_output_joins_the_call_right_above_it() {
+        let out = |seq, name: &str, text: &str| Item {
+            tool_name: Some(name.into()),
+            ..item(seq, "tool_result", text)
+        };
+        let r = looks_of(&[
+            tool(0, "Bash", None),
+            out(1, "Bash", "ok"),
+            tool(2, "Read", None),
+            out(3, "Bash", "error: exit 1"),
+        ]);
+        let joined: Vec<_> = r.iter().map(|r| r.joined).collect();
+        assert_eq!(joined, [false, true, false, false]);
+        assert_eq!(r[3].look, Look::Error);
+    }
+
+    #[test]
+    fn new_entries_keep_the_rows_already_listed() {
+        let e: Vec<Item> = (0..6).map(|i| item(i, "assistant_text", "x")).collect();
+        let r = |range: std::ops::Range<usize>| looks_of(&e[range]);
+        assert_eq!(kept(&r(0..4), &r(0..6)), (0, 4));
+        assert_eq!(kept(&r(0..4), &r(2..6)), (2, 2), "the oldest left");
+        assert_eq!(kept(&r(0..2), &r(3..6)), (2, 0));
+        assert_eq!(kept(&[], &r(0..2)), (0, 0));
+        assert_eq!(kept(&r(0..2), &[]), (2, 0));
+    }
+
+    #[test]
+    fn the_selection_follows_the_page() {
+        // The page scrolls: it closes in on the row at the reading line.
+        assert_eq!(step(2, true, true, 6, (1, 9)), 4);
+        assert_eq!(step(5, true, true, 6, (1, 9)), 6);
+        assert_eq!(step(6, true, true, 6, (1, 9)), 6);
+        assert_eq!(step(8, true, true, 6, (1, 9)), 8, "never backwards");
+        assert_eq!(step(9, false, true, 6, (1, 9)), 7);
+        // Scrolled out of view by the wheel: back to what shows.
+        assert_eq!(step(0, true, true, 40, (38, 45)), 38);
+        // The end of the page: on to the last row, and no further.
+        assert_eq!(step(8, true, false, 6, (1, 9)), 9);
+        assert_eq!(step(9, true, false, 6, (1, 9)), 9);
+        assert_eq!(step(0, false, false, 0, (0, 9)), 0);
     }
 
     #[test]

@@ -635,10 +635,8 @@ pub(crate) const COMMANDS: &[Command] = &[
     on("watch", "session.attach", "Back to the terminals", || {
         Box::new(WatchAttach)
     }),
-    on("watch", "list.next", "Next entry", || Box::new(ListNext)),
-    on("watch", "list.prev", "Previous entry", || {
-        Box::new(ListPrev)
-    }),
+    on("watch", "list.next", "Scroll down", || Box::new(ListNext)),
+    on("watch", "list.prev", "Scroll up", || Box::new(ListPrev)),
 ];
 
 /// The registry entry a keybinding row names, if the app has that command yet.

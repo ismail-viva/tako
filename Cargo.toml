@@ -48,6 +48,8 @@ tokio = { version = "1", default-features = false, features = ["rt", "macros", "
 tracing = { version = "0.1", default-features = false, features = ["std", "attributes"] }
 tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std", "registry"] }
+# Markdown in agents' transcripts, for Watch mode (tako-app). Parser only: no HTML renderer, no CLI.
+pulldown-cmark = { version = "0.13", default-features = false }
 # macOS only: the Dock tile's badge (tako-app). Already in the graph through gpui_platform_macos.
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSDockTile", "NSResponder"] }

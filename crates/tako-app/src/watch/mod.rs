@@ -4,24 +4,32 @@
 //! each of its sessions; with several agents running, `crate::picker` asks which), and `w` on Sessions watches the focused or selected session. It reads takod, never
 //! the worktree, so a finished session reads the same after its worktree is gone.
 //!
-//! Keys (watch context): j/k move, enter or `z a` show or fold the entry, m minimal or
+//! The transcript reads as one page (`flow`): j/k scroll it and the selection follows.
+//!
+//! Keys (watch context): j/k scroll, enter or `z a` show or fold the entry, m minimal or
 //! everything, f kind, t tool and p file filters, / search (FTS5 in takod), F follow live
 //! entries, `g t` next session tab, o open the edited file, y copy, w back to the terminals,
 //! Escape back to where it opened from.
 
+mod flow;
 pub(crate) mod model;
+mod text;
 
-use std::collections::HashSet;
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Instant;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, ClipboardItem, Context, FontWeight, InteractiveElement as _, IntoElement,
-    Keystroke, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    AnyElement, ClipboardItem, Context, FollowMode, FontWeight, InteractiveElement as _,
+    IntoElement, Keystroke, ListAlignment, ListOffset, ListState, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, list, px,
 };
 use tako_proto::transcript::{Item, QueryParams, QueryResult, SessionInfo};
 
 use self::model::{Filters, Row, View};
+use self::text::Content;
 use crate::app::TakoApp;
 use crate::components::badge::{Kbd, StatusBadge};
 use crate::components::feedback::StateView;
@@ -32,6 +40,15 @@ use crate::selection::SelectText as _;
 use crate::session_tabs;
 use crate::shell::nav::Destination;
 use crate::theme::Theme;
+
+/// How far j and k scroll: three lines.
+const STEP: f32 = 3.0 * flow::LINE;
+/// How soon a scroll has mostly settled, in seconds.
+const SETTLE: f32 = 0.045;
+/// Drawn above and below what shows, so a scroll never reaches a row that isn't measured yet.
+const OVERDRAW: f32 = 900.0;
+/// Rows whose text is kept laid out as blocks; past it they are read again.
+const PARSED: usize = 2000;
 
 /// What Watch mode was opened on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,8 +86,10 @@ pub(crate) struct WatchState {
     pub(crate) follow: bool,
     /// Keys go to the search box.
     pub(crate) typing: bool,
-    /// The tab's entries that match takod's filters, oldest first.
-    pub(crate) entries: Vec<Item>,
+    /// The rows on show, oldest first.
+    rows: Vec<Row>,
+    /// Entries takod answered with.
+    answered: usize,
     /// Whether the first answer came.
     pub(crate) loaded: bool,
     /// Why takod refused the query.
@@ -85,7 +104,14 @@ pub(crate) struct WatchState {
     pub(crate) open: HashSet<String>,
     /// The query the screen waits on; other answers are stale.
     pub(crate) pending: Option<QueryParams>,
-    scroll: ScrollHandle,
+    /// The page, which measures and draws only the rows near what shows.
+    list: ListState,
+    /// The next answer is to another question, so the page starts at its top.
+    fresh: bool,
+    /// What is left to scroll of j's and k's moves, in pixels, and when it last moved.
+    glide: Cell<(f32, Option<Instant>)>,
+    /// The rows' blocks, by id and whether open, once drawn.
+    parsed: RefCell<HashMap<(String, bool), Arc<Content>>>,
 }
 
 impl WatchState {
@@ -120,7 +146,8 @@ impl WatchState {
             filters: Filters::default(),
             follow: true,
             typing: false,
-            entries: Vec::new(),
+            rows: Vec::new(),
+            answered: 0,
             loaded: false,
             error: None,
             tools: Vec::new(),
@@ -128,7 +155,10 @@ impl WatchState {
             sel: 0,
             open: HashSet::new(),
             pending: None,
-            scroll: ScrollHandle::new(),
+            list: ListState::new(0, ListAlignment::Top, px(OVERDRAW)),
+            fresh: true,
+            glide: Cell::new((0.0, None)),
+            parsed: RefCell::new(HashMap::new()),
         }
     }
 
@@ -138,10 +168,137 @@ impl WatchState {
         self.sessions.get(self.tab)
     }
 
-    /// The rows on show.
-    #[must_use]
-    pub(crate) fn rows(&self) -> Vec<Row> {
-        model::rows(&self.entries, &self.filters)
+    /// Shows `entries`, keeping the page where it is, or at its end while following.
+    fn show(&mut self, entries: &[Item]) {
+        let rows = model::rows(entries, &self.filters);
+        let (gone, same) = model::kept(&self.rows, &rows);
+        self.list
+            .splice(gone + same..self.rows.len(), rows.len() - same);
+        self.list.splice(0..gone, 0);
+        let last = rows.len().saturating_sub(1);
+        let sel = self.rows.get(self.sel).map(|r| r.id.as_str());
+        self.sel = if self.follow {
+            last
+        } else if self.fresh {
+            0
+        } else {
+            rows.iter()
+                .position(|r| Some(r.id.as_str()) == sel)
+                .unwrap_or(0)
+        };
+        if self.follow {
+            self.list.set_follow_mode(FollowMode::Tail);
+        } else if self.fresh {
+            self.list.scroll_to(ListOffset::default());
+        }
+        self.fresh = false;
+        self.rows = rows;
+        self.answered = entries.len();
+    }
+
+    /// Follows the end of the page, or stays put.
+    fn set_follow(&mut self, on: bool) {
+        self.follow = on;
+        self.glide.take();
+        self.list.set_follow_mode(if on {
+            self.sel = self.rows.len().saturating_sub(1);
+            FollowMode::Tail
+        } else {
+            FollowMode::Normal
+        });
+    }
+
+    /// What to draw for `r`.
+    fn content(&self, r: &Row, open: bool) -> Arc<Content> {
+        let key = (r.id.clone(), open);
+        let mut parsed = self.parsed.borrow_mut();
+        if let Some(c) = parsed.get(&key) {
+            return Arc::clone(c);
+        }
+        if parsed.len() >= PARSED {
+            parsed.clear();
+        }
+        let c = Arc::new(text::content(r, open));
+        parsed.insert(key, Arc::clone(&c));
+        c
+    }
+
+    /// Scrolls three lines (`by` 1 or -1) and moves the selection along.
+    fn scroll(&mut self, by: isize, at_once: bool) {
+        let view = self.list.viewport_bounds();
+        let (left, last_frame) = self.glide.get();
+        // Where a row will be once the scroll under way is done.
+        let place = |ix: usize| {
+            self.list.bounds_for_item(ix).map(|b| {
+                (
+                    f32::from(b.top() - view.top()) - left,
+                    f32::from(b.bottom() - view.top()) - left,
+                )
+            })
+        };
+        let height = f32::from(view.size.height);
+        let down = by > 0;
+        let room = if down {
+            place(self.rows.len().saturating_sub(1)).is_none_or(|(_, end)| end > height + 1.0)
+        } else {
+            place(0).is_none_or(|(top, _)| top < -1.0)
+        };
+        let go = if room {
+            STEP.copysign(if down { 1.0 } else { -1.0 })
+        } else {
+            0.0
+        };
+        let (mut at, mut first, mut last) = (self.sel, None, self.sel);
+        for ix in self.list.logical_scroll_top().item_ix.saturating_sub(40)..self.rows.len() {
+            let Some((top, end)) = place(ix) else {
+                if first.is_some() {
+                    break;
+                }
+                continue;
+            };
+            let (top, end) = (top - go, end - go);
+            if end <= 0.0 {
+                continue;
+            }
+            if top >= height {
+                break;
+            }
+            first.get_or_insert(ix);
+            last = ix;
+            if top <= height * 0.4 {
+                at = ix;
+            }
+        }
+        let seen = first.map_or((0, self.rows.len().saturating_sub(1)), |f| (f, last));
+        self.sel = model::step(self.sel, down, room, at, seen);
+        if at_once {
+            self.list.scroll_by(px(go));
+        } else {
+            self.glide.set((
+                (left + go).clamp(-height.max(STEP), height.max(STEP)),
+                last_frame,
+            ));
+        }
+    }
+
+    /// Moves the page one frame closer to where j and k sent it.
+    fn animate(&self, window: &Window) {
+        let (left, last) = self.glide.get();
+        if left == 0.0 {
+            return;
+        }
+        let now = Instant::now();
+        // The first frame moves as one frame at 60 Hz, so a key shows at once.
+        let dt = last.map_or(1.0 / 60.0, |l| (now - l).as_secs_f32());
+        let step = left * (1.0 - (-dt / SETTLE).exp());
+        if (left - step).abs() < 0.5 {
+            self.list.scroll_by(px(left));
+            self.glide.take();
+        } else {
+            self.list.scroll_by(px(step));
+            self.glide.set((left - step, Some(now)));
+            window.request_animation_frame();
+        }
     }
 
     /// The query for what the screen wants now: the task's sessions first, then the tab's
@@ -192,7 +349,24 @@ impl TakoApp {
             }
             Target::Task(_) => Vec::new(),
         };
-        self.watch = Some(WatchState::new(target, picked, from, known));
+        let state = WatchState::new(target, picked, from, known);
+        // Scrolling back with the wheel pauses following, as k does.
+        let (app, page) = (cx.entity().downgrade(), state.list.clone());
+        state.list.set_scroll_handler(move |e, _, cx| {
+            let following = e.is_following_tail;
+            let _ = app.update(cx, |app, _| {
+                if let Some(w) = app.watch.as_mut() {
+                    w.glide.take();
+                    w.follow &= following;
+                }
+            });
+            if !following {
+                // The page is in use until this returns.
+                let page = page.clone();
+                cx.defer(move |_| page.set_follow_mode(FollowMode::Normal));
+            }
+        });
+        self.watch = Some(state);
         self.go(Destination::Sessions, cx);
         self.watch_send(cx);
     }
@@ -364,26 +538,19 @@ impl TakoApp {
             return;
         }
         w.loaded = true;
-        w.entries = r.entries;
-        for t in model::options(w.entries.iter().map(|e| &e.tool_name)) {
+        for t in model::options(r.entries.iter().map(|e| &e.tool_name)) {
             if !w.tools.contains(&t) {
                 w.tools.push(t);
             }
         }
-        for p in model::options(w.entries.iter().map(|e| &e.file_path)) {
+        for p in model::options(r.entries.iter().map(|e| &e.file_path)) {
             if !w.paths.contains(&p) {
                 w.paths.push(p);
             }
         }
         w.tools.sort_unstable();
         w.paths.sort_unstable();
-        let n = w.rows().len();
-        w.sel = if w.follow {
-            n.saturating_sub(1)
-        } else {
-            w.sel.min(n.saturating_sub(1))
-        };
-        w.scroll.scroll_to_item(w.sel);
+        w.show(&r.entries);
         cx.notify();
     }
 
@@ -394,6 +561,8 @@ impl TakoApp {
         };
         f(w);
         w.sel = 0;
+        w.fresh = true;
+        w.glide.take();
         self.watch_send(cx);
     }
 
@@ -402,7 +571,10 @@ impl TakoApp {
         self.watch_change(cx, |w| {
             if !w.sessions.is_empty() {
                 w.tab = i % w.sessions.len();
-                w.entries.clear();
+                w.rows.clear();
+                w.answered = 0;
+                w.list.reset(0);
+                w.parsed.take();
                 w.tools.clear();
                 w.paths.clear();
                 w.filters.tool = None;
@@ -568,27 +740,34 @@ impl TakoApp {
         )
     }
 
-    /// j and k.
+    /// j and k: scroll the page, and take the selection along.
     pub(crate) fn watch_move(&mut self, by: isize, cx: &mut Context<Self>) {
+        let still = self.prefs.reduce_motion;
         let Some(w) = self.watch.as_mut() else {
             return;
         };
-        let n = w.rows().len();
-        if n == 0 {
+        if w.rows.is_empty() {
             return;
         }
-        w.sel = w.sel.min(n - 1).saturating_add_signed(by).min(n - 1);
         // Moving up reads back, so it pauses following.
-        if by < 0 {
-            w.follow = false;
+        if by < 0 && w.follow {
+            w.set_follow(false);
         }
-        w.scroll.scroll_to_item(w.sel);
+        w.scroll(by, still);
         cx.notify();
+    }
+
+    /// Selects row `ix` (a click on it).
+    fn watch_select(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if let Some(w) = self.watch.as_mut() {
+            w.sel = ix.min(w.rows.len().saturating_sub(1));
+            cx.notify();
+        }
     }
 
     fn watch_selected(&self) -> Option<Row> {
         let w = self.watch.as_ref()?;
-        w.rows().into_iter().nth(w.sel)
+        w.rows.get(w.sel).cloned()
     }
 
     /// enter or z a: show or fold the selected entry's body.
@@ -596,14 +775,17 @@ impl TakoApp {
         let Some(row) = self.watch_selected() else {
             return;
         };
-        if row.body.is_none() {
+        let Some(w) = self.watch.as_mut() else {
             return;
-        }
-        if let Some(w) = self.watch.as_mut()
-            && !w.open.remove(&row.id)
-        {
+        };
+        if !w.open.remove(&row.id) {
+            if w.content(&row, false).hidden == 0 {
+                // It already shows all it has.
+                return;
+            }
             w.open.insert(row.id);
         }
+        w.list.remeasure_items(w.sel..w.sel + 1);
         cx.notify();
     }
 
@@ -714,7 +896,7 @@ impl TakoApp {
         let root = act!(root, WatchFold, |a, cx| a.watch_fold(cx));
         let root = act!(root, WatchFollow, |a, cx| {
             let follow = a.watch.as_mut().map(|w| {
-                w.follow = !w.follow;
+                w.set_follow(!w.follow);
                 w.follow
             });
             a.watch_send(cx);
@@ -745,7 +927,7 @@ impl TakoApp {
     }
 
     /// The screen.
-    pub(crate) fn watch_view(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn watch_view(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let t = Arc::clone(&self.theme);
         let Some(w) = &self.watch else {
             return div().into_any_element();
@@ -773,7 +955,7 @@ impl TakoApp {
             )
             .into_any_element();
         };
-        let rows = w.rows();
+        w.animate(window);
         let hint = |id: &str, fallback: &str| self.key_hint(id).unwrap_or_else(|| fallback.into());
         let header = div()
             .flex()
@@ -852,13 +1034,9 @@ impl TakoApp {
                 div()
                     .text_size(px(t.sizes.small))
                     .text_color(hsla(t.c.fg3))
-                    .child(model::count_line(
-                        rows.len(),
-                        w.entries.len(),
-                        w.filters.any(),
-                    )),
+                    .child(model::count_line(w.rows.len(), w.answered, w.filters.any())),
             );
-        let list = if rows.is_empty() {
+        let list = if w.rows.is_empty() {
             div()
                 .p(px(40.0))
                 .text_color(hsla(t.c.fg3))
@@ -869,18 +1047,41 @@ impl TakoApp {
                 })
                 .into_any_element()
         } else {
-            div()
-                .id("watch-entries")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .track_scroll(&w.scroll)
-                .children(
-                    rows.iter()
-                        .enumerate()
-                        .map(|(i, r)| entry(&t, r, i == w.sel, w.open.contains(&r.id))),
-                )
-                .into_any_element()
+            let handle = s.handle.clone();
+            // The status that came with the entries is as old as they are; the Sessions
+            // screen's is live.
+            let status = self.store.finder.rows.iter().find(|r| r.id == s.id);
+            let working = matches!(
+                status.map_or(s.status.as_str(), |r| r.status.as_str()),
+                "starting" | "running" | "waiting_approval"
+            );
+            list(
+                w.list.clone(),
+                cx.processor(move |app: &mut Self, ix: usize, _, cx| {
+                    let Some((w, r)) = app.watch.as_ref().and_then(|w| Some((w, w.rows.get(ix)?)))
+                    else {
+                        return div().into_any_element();
+                    };
+                    let open = w.open.contains(&r.id);
+                    let place = flow::Place {
+                        ix,
+                        above: ix
+                            .checked_sub(1)
+                            .and_then(|i| w.rows.get(i))
+                            .map(|r| r.look),
+                        joined_below: w.rows.get(ix + 1).is_some_and(|r| r.joined),
+                        last: ix + 1 == w.rows.len(),
+                        selected: ix == w.sel,
+                        open,
+                        working,
+                    };
+                    flow::row(app, r, &w.content(r, open), &place, &handle, cx)
+                }),
+            )
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .into_any_element()
         };
         let footer = div()
             .flex()
@@ -939,95 +1140,6 @@ fn chip(t: &Arc<Theme>, label: &str, key: &str, on: bool) -> impl IntoElement {
         .text_color(hsla(if on { t.c.accent_fg } else { t.c.fg2 }))
         .child(label.to_owned())
         .child(Kbd::new(t, key.to_owned()))
-}
-
-fn kind_color(t: &Theme, g: model::Group) -> gpui::Rgba {
-    match g {
-        model::Group::Message => t.c.blue,
-        model::Group::ToolCall => t.c.violet,
-        model::Group::Edit => t.c.orange,
-        model::Group::Command => t.c.green,
-        model::Group::Result => t.c.gray,
-    }
-}
-
-fn entry(t: &Arc<Theme>, r: &Row, selected: bool, open: bool) -> impl IntoElement {
-    let line = div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(12.0))
-        .min_h(px(30.0))
-        .px(px(8.0))
-        .rounded(px(6.0))
-        .when(selected, |d| {
-            d.bg(hsla(t.c.accent_soft))
-                .border_1()
-                .border_color(hsla(t.c.accent_ring))
-        })
-        .child(
-            div()
-                .w(px(58.0))
-                .flex_none()
-                .font(t.fonts.mono.clone())
-                .text_size(px(t.sizes.small))
-                .text_color(hsla(t.c.fg3))
-                .child(r.time.clone()),
-        )
-        .child(
-            div()
-                .w(px(92.0))
-                .flex_none()
-                .text_size(px(t.sizes.small))
-                .text_color(hsla(kind_color(t, r.group)))
-                .child(r.kind),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis()
-                .when(r.dim, |d| d.italic().text_color(hsla(t.c.fg2)))
-                .when(r.strong, |d| d.font_weight(FontWeight::SEMIBOLD))
-                .child(r.summary.clone()),
-        )
-        .child(
-            div()
-                .flex_none()
-                .font(t.fonts.mono.clone())
-                .text_size(px(t.sizes.small))
-                .text_color(hsla(t.c.fg3))
-                .child(r.meta.clone()),
-        )
-        .when(r.body.is_some(), |d| {
-            d.child(
-                div()
-                    .w(px(14.0))
-                    .flex_none()
-                    .text_color(hsla(t.c.fg3))
-                    .child(if open { "▾" } else { "▸" }),
-            )
-        });
-    div()
-        .flex()
-        .flex_col()
-        .child(line)
-        .when_some(r.body.as_ref().filter(|_| open), |d, body| {
-            d.child(
-                div()
-                    .ml(px(174.0))
-                    .mr(px(12.0))
-                    .mb(px(8.0))
-                    .p(px(10.0))
-                    .rounded(px(8.0))
-                    .bg(hsla(t.c.term))
-                    .font(t.fonts.mono.clone())
-                    .text_size(px(t.sizes.small))
-                    .children(body.lines().take(400).map(|l| div().child(l.to_owned()))),
-            )
-        })
 }
 
 #[cfg(test)]

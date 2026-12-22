@@ -812,7 +812,7 @@ impl Render for TakoApp {
             )
             .action(self.start_button(cx))
             .into_any_element(),
-            Screen::Counts(_) | Screen::Empty if self.on_watch() => self.watch_view(cx),
+            Screen::Counts(_) | Screen::Empty if self.on_watch() => self.watch_view(window, cx),
             Screen::Counts(_) | Screen::Empty if self.on_detail() => self.detail_view(cx),
             Screen::Counts(_) | Screen::Empty if to == Destination::Tasks => self.tasks_view(cx),
             Screen::Counts(_) | Screen::Empty if to == Destination::Inbox => self.inbox_view(cx),

@@ -259,17 +259,23 @@ can also open a session from the palette (Ctrl+K, then its name, like atlas@SHOP
 
 ## Watch mode
 
-Watch mode shows what an agent did as a list of entries instead of a terminal: prompts,
-replies, tool calls, file edits, commands and their results, each with the time since the
-session started. Press w on a task (Dashboard, Tasks or Task detail) to watch its agents, or on
+Watch mode shows what an agent did as one page to read instead of a terminal. Each kind of entry
+has its own look: a prompt is a tinted card, the agent's words are plain text, a summary is a
+green card, an edit is a diff, a command is a small terminal with its output below, a failure is
+red, and reads and searches take one quiet line. The agent's last reply before you prompt it
+again, or before it stops, shows as its summary. A line separates each prompt from what came
+before. Long entries are folded; Enter or "Show more" opens them. Times count from the first
+entry shown. Press w on a task (Dashboard, Tasks or Task detail) to watch its agents, or on
 a session in Sessions. When several agents run, Tako asks which to watch, as Attach does. Each
 agent is a tab, and an agent with several sessions has a tab for each, with a dot on the current
 one. It reads Tako's own copy of the
 transcript, so finished sessions stay readable after their worktrees are gone.
 
+![Watch mode](screenshots/watch.png)
+
 | Key | Does |
 | --- | --- |
-| j, k | Move through the entries (k pauses following) |
+| j, k | Scroll the page; the mark on the left follows and shows which entry the other keys act on (k and the mouse wheel pause following) |
 | Enter, z a | Show or hide the entry's full text |
 | m | Minimal (prompts, replies, summaries) or every entry |
 | f | Next kind: messages, tool calls, edits, commands, results, then all |

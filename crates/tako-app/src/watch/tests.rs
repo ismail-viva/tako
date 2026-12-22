@@ -43,9 +43,9 @@ fn entries(view: &Entity<TakoApp>, cx: &mut VisualTestContext) -> Vec<String> {
         app.watch
             .as_ref()
             .unwrap()
-            .rows()
-            .into_iter()
-            .map(|r| r.id)
+            .rows
+            .iter()
+            .map(|r| r.id.clone())
             .collect()
     })
 }
@@ -186,7 +186,7 @@ fn a_finished_sessions_transcript_is_browsable(cx: &mut TestAppContext) {
     answer(&view, cx, &q, Ok(result(&gone_file(), &q.params)));
     view.update(cx, |app, _| {
         let w = app.watch.as_mut().unwrap();
-        w.sel = w.rows().iter().position(|r| r.file.is_some()).unwrap();
+        w.sel = w.rows.iter().position(|r| r.file.is_some()).unwrap();
     });
     cx.simulate_keystrokes("o");
     let toast = view.read_with(cx, |app, _| app.toast.clone().unwrap());
@@ -204,6 +204,98 @@ fn a_finished_sessions_transcript_is_browsable(cx: &mut TestAppContext) {
         assert!(app.watch.is_none());
         assert_eq!(app.shell.destination, crate::shell::nav::Destination::Tasks);
     });
+}
+
+/// A long transcript scrolls under j and k, with the selection on what shows; new entries leave
+/// a paused page where it is and move a followed one to its end; the wheel pauses following.
+#[gpui::test]
+fn j_and_k_scroll_the_page(cx: &mut TestAppContext) {
+    let (view, cx, mut asked) = crate::tasks::tests::open(60, cx);
+    // Scrolls land at once: tests have no frames to spread them over.
+    view.update(cx, |app, cx| {
+        app.prefs.reduce_motion = true;
+        let (id, handle) = ("s1".into(), "nova@SHOP-1.be".into());
+        app.open_watch(Target::Session { id, handle }, Vec::new(), cx);
+    });
+    let q = sent(&mut asked);
+    let mut all: Vec<Item> = (0..60)
+        .map(|i| {
+            let kind = ["user_input", "assistant_text", "thinking", "error"][i as usize % 4];
+            Item {
+                body: Some("One line of it.\n\n".repeat(5)),
+                ..model::tests::item(i, kind, "x")
+            }
+        })
+        .collect();
+    let reply = |entries: &[Item]| {
+        Ok(QueryResult {
+            entries: entries.to_vec(),
+            sessions: Vec::new(),
+        })
+    };
+    let at = |view: &Entity<TakoApp>, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        view.read_with(cx, |app, _| {
+            let w = app.watch.as_ref().unwrap();
+            let top = w.list.logical_scroll_top();
+            // The selected row is one that shows.
+            let b = w.list.bounds_for_item(w.sel).expect("in view");
+            assert!(b.intersects(&w.list.viewport_bounds()), "row {}", w.sel);
+            (w.sel, (top.item_ix, f32::from(top.offset_in_item)))
+        })
+    };
+    answer(&view, cx, &q, reply(&all));
+    let end = at(&view, cx);
+    assert_eq!(end.0, 59);
+    assert!(end.1.0 > 50, "it opens at the end: {end:?}");
+
+    // k scrolls up a little each time, whatever the entries' heights.
+    let mut before = end.1;
+    for _ in 0..30 {
+        cx.simulate_keystrokes("k");
+        let (_, top) = at(&view, cx);
+        assert!(top < before, "{top:?} is above {before:?}");
+        before = top;
+    }
+    // Paused: new entries leave the page and the selection alone.
+    let paused = at(&view, cx);
+    all.push(model::tests::item(60, "assistant_text", "new"));
+    answer(&view, cx, &q, reply(&all));
+    assert_eq!(at(&view, cx), paused);
+    // The oldest leaving the 1,000 moves every row up by one, not what shows.
+    all.remove(0);
+    answer(&view, cx, &q, reply(&all));
+    let (sel, top) = at(&view, cx);
+    assert_eq!(
+        (sel + 1, top.0 + 1, top.1),
+        (paused.0, paused.1.0, paused.1.1)
+    );
+    // j comes back down, to the last entry and no further.
+    for _ in 0..80 {
+        cx.simulate_keystrokes("j");
+        at(&view, cx);
+    }
+    let last = at(&view, cx);
+    assert_eq!(last.0, 59);
+    cx.simulate_keystrokes("j");
+    assert_eq!(at(&view, cx), last);
+
+    // F follows again: the next entry shows. The wheel then pauses it, as k does.
+    cx.simulate_keystrokes("shift-f");
+    cx.run_until_parked();
+    all.push(model::tests::item(61, "assistant_text", "newer"));
+    let q = sent(&mut asked);
+    answer(&view, cx, &q, reply(&all));
+    assert_eq!(at(&view, cx).0, 60);
+    let middle = view.read_with(cx, |app, _| {
+        app.watch.as_ref().unwrap().list.viewport_bounds().center()
+    });
+    cx.simulate_event(gpui::ScrollEvent {
+        position: middle,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(300.0))),
+        ..Default::default()
+    });
+    view.read_with(cx, |app, _| assert!(!app.watch.as_ref().unwrap().follow));
 }
 
 /// takod's refusal shows, and a task with no sessions says so.
