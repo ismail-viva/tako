@@ -322,6 +322,36 @@ async fn a_reboot_is_seen_as_a_crash_at_the_next_start() {
     next.shutdown().await.unwrap();
 }
 
+/// A conversation is resumed for as long as its transcript is there, however the last start went.
+#[tokio::test]
+async fn a_kept_transcript_is_always_resumed() {
+    let l = live();
+    l.fake_adapter(FLAG, FIRST, AGAIN);
+    let id = l.open_idle("nova@SHOP-1", &l.worktree("a")).await;
+    let token = l.row(id).resume_token.unwrap();
+    let transcript = l.dir.path().join("transcript.jsonl");
+    write_file(&transcript, "{}").unwrap();
+    l.registry.stop(id).unwrap();
+    command::lock(&l.db)
+        .execute(
+            "UPDATE agent_session SET transcript_path = ?1, stop_reason = 'error' WHERE id = ?2",
+            [transcript.display().to_string(), id.to_string()],
+        )
+        .unwrap();
+    let started = recovery::resume(&l.registry, id, true).unwrap();
+    assert_eq!(started, Resumed::Started(Which::Resume));
+    assert_eq!(l.row(id).resume_token.as_deref(), Some(token.as_str()));
+    l.wait_status(id, SessionStatus::Idle).await;
+
+    // The CLI deleted it: there is nothing to resume, so it starts fresh.
+    l.registry.stop(id).unwrap();
+    std::fs::remove_file(&transcript).unwrap();
+    let started = recovery::resume(&l.registry, id, false).unwrap();
+    assert_eq!(started, Resumed::Started(Which::Launch));
+    assert_ne!(l.row(id).resume_token.as_deref(), Some(token.as_str()));
+    l.registry.shutdown().await.unwrap();
+}
+
 #[tokio::test]
 async fn no_token_relaunches_and_pastes_the_recap() {
     let l = live();

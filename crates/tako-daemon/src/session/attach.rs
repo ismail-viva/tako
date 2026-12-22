@@ -9,22 +9,25 @@ use anyhow::{Context as _, Result};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tako_core::ids::SessionId;
+use tako_core::status::SessionStatus;
 use tako_proto::detail::{LaunchResult, Launched};
 use tako_proto::methods::{EVENT, EventParams, Method as _, SubscriptionId};
 use tako_proto::rpc::{Request, Version};
 use tako_proto::session::{
     self as m, AttachResult, DetachParams, InputParams, ResizeParams, SessionParams, topics,
 };
-use tako_pty::Update;
+use tako_pty::{Pty, Update};
 use tokio::sync::{broadcast, mpsc};
 
 use super::actor::{Attached, Registry};
-use super::recovery;
+use super::{recovery, shell};
 
 /// What a session method answers; an attach to a live session also hands back its stream.
 pub(crate) struct Answer {
     pub(crate) value: Value,
     pub(crate) updates: Option<broadcast::Receiver<Arc<Update>>>,
+    /// The shell the stream is of, for its end; none for an agent's session, whose row says.
+    pub(crate) shell: Option<Arc<Pty>>,
 }
 
 impl Answer {
@@ -32,12 +35,19 @@ impl Answer {
         Self {
             value,
             updates: None,
+            shell: None,
         }
     }
 }
 
 fn parse<T: DeserializeOwned>(params: Option<Value>) -> Result<T> {
     serde_json::from_value(params.unwrap_or(Value::Null)).context("bad params")
+}
+
+/// The shell a method's params name, when they do.
+fn shell_id(params: Option<&Value>) -> Option<String> {
+    let id = params?.get("session")?.as_str()?;
+    shell::is_shell(id).then(|| id.to_owned())
 }
 
 fn session(id: &str) -> Result<SessionId> {
@@ -56,6 +66,9 @@ pub(crate) fn call(
     params: Option<Value>,
     subscription: SubscriptionId,
 ) -> Result<Answer> {
+    if let Some(id) = shell_id(params.as_ref()) {
+        return shell_call(registry, &id, method, params, subscription);
+    }
     match method {
         m::SessionAttach::NAME => {
             let p: SessionParams = parse(params)?;
@@ -96,7 +109,67 @@ pub(crate) fn call(
                 registry, &p.task,
             )?)?))
         }
+        m::ShellList::NAME => {
+            let p: tako_proto::detail::TaskRef = parse(params)?;
+            let shells = registry.shells().list(registry.db(), &p.task)?;
+            Ok(Answer::plain(serde_json::to_value(shells)?))
+        }
         other => anyhow::bail!("no session method {other}"),
+    }
+}
+
+/// A session method on one of your shells: the same answers as a live session's.
+fn shell_call(
+    registry: &Arc<Registry>,
+    id: &str,
+    method: &str,
+    params: Option<Value>,
+    subscription: SubscriptionId,
+) -> Result<Answer> {
+    let shells = registry.shells();
+    match method {
+        m::SessionAttach::NAME => {
+            let _: SessionParams = parse(params)?;
+            let pty = shells.open(registry.db(), registry.socket(), id)?;
+            let (screen, updates) = pty.attach();
+            Ok(Answer {
+                value: serde_json::to_value(AttachResult {
+                    status: SessionStatus::Running.to_string(),
+                    screen: Some(serde_json::to_value(screen)?),
+                    subscription: Some(subscription),
+                    watch_only: false,
+                })?,
+                updates: Some(updates),
+                shell: Some(pty),
+            })
+        }
+        m::SessionScreen::NAME => {
+            let _: SessionParams = parse(params)?;
+            let screen = shells.require(id)?.screen();
+            Ok(Answer::plain(serde_json::to_value(screen)?))
+        }
+        m::SessionInput::NAME => {
+            let p: InputParams = parse(params)?;
+            let pty = shells.require(id)?;
+            if p.paste {
+                pty.paste(&p.text)?;
+            } else {
+                pty.write_input(p.text.as_bytes())?;
+            }
+            Ok(Answer::plain(json!(true)))
+        }
+        m::SessionResize::NAME => {
+            let p: ResizeParams = parse(params)?;
+            anyhow::ensure!(p.cols > 0 && p.rows > 0, "the size must not be zero");
+            shells.require(id)?.resize(p.cols, p.rows)?;
+            Ok(Answer::plain(json!(true)))
+        }
+        m::SessionStop::NAME => {
+            let _: SessionParams = parse(params)?;
+            shells.stop(id);
+            Ok(Answer::plain(json!(SessionStatus::Stopped.to_string())))
+        }
+        other => anyhow::bail!("no terminal method {other}"),
     }
 }
 
@@ -193,6 +266,7 @@ fn attach(registry: &Arc<Registry>, id: SessionId, subscription: SubscriptionId)
                 watch_only: false,
             })?,
             updates: Some(updates),
+            shell: None,
         },
         Attached::Stored { status, screen } => Answer::plain(serde_json::to_value(AttachResult {
             status: status.to_string(),
@@ -208,31 +282,48 @@ fn attach(registry: &Arc<Registry>, id: SessionId, subscription: SubscriptionId)
 /// # Errors
 ///
 /// Bad params.
-pub(crate) fn detach_params(params: Option<Value>) -> Result<(SessionId, SubscriptionId)> {
+pub(crate) fn detach_params(params: Option<Value>) -> Result<(String, SubscriptionId)> {
     let p: DetachParams = parse(params)?;
-    Ok((session(&p.session)?, p.subscription))
+    Ok((p.session, p.subscription))
 }
 
-/// After a detach: saves the screen.
+/// After a detach: saves the screen (a shell just goes on).
 ///
 /// # Errors
 ///
-/// When the snapshot can't be written.
-pub(crate) fn detached(registry: &Registry, id: SessionId) -> Result<()> {
-    registry.snapshot(id)?;
+/// A bad id, or when the snapshot can't be written.
+pub(crate) fn detached(registry: &Registry, id: &str) -> Result<()> {
+    if !shell::is_shell(id) {
+        registry.snapshot(session(id)?)?;
+    }
     Ok(())
 }
 
 /// Sends a live session's damage updates to `out` as [`EVENT`] notifications on
 /// [`topics::GRID`] until the session ends or the connection closes. A lag is reported as
-/// `{"lagged": n}`; the client attaches again for a fresh screen.
+/// `{"lagged": n}`; the client attaches again for a fresh screen. A `shell` that ends says so
+/// last, as `{"ended": true}`.
 pub(crate) async fn forward(
     mut updates: broadcast::Receiver<Arc<Update>>,
     id: SubscriptionId,
     out: mpsc::Sender<Vec<u8>>,
+    shell: Option<Arc<Pty>>,
 ) {
-    loop {
-        let data = match updates.recv().await {
+    let over = async {
+        match &shell {
+            Some(pty) => shell::gone(pty).await,
+            None => std::future::pending().await,
+        }
+    };
+    tokio::pin!(over);
+    let mut ended = false;
+    while !ended {
+        let next = tokio::select! {
+            biased;
+            next = updates.recv() => Some(next),
+            () = &mut over => None,
+        };
+        let data = match next.unwrap_or(Err(broadcast::error::RecvError::Closed)) {
             Ok(first) => {
                 // Coalesce what is already queued, so a burst of output reaches the client as
                 // one update (the latest version of each line) instead of one per read.
@@ -259,6 +350,10 @@ pub(crate) async fn forward(
                 }
             }
             Err(broadcast::error::RecvError::Lagged(n)) => json!({ "lagged": n }),
+            Err(broadcast::error::RecvError::Closed) if shell.is_some() => {
+                ended = true;
+                json!({ "ended": true })
+            }
             Err(broadcast::error::RecvError::Closed) => break,
         };
         let note = Request {

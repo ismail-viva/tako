@@ -1,8 +1,10 @@
-//! Attach and Watch from a task (Dashboard, Tasks, task detail): which of its agents to open.
-//! One running agent opens at once. With more, a picker lists them, all selected, for the
-//! keyboard (j/k move, Space picks, `a` all or none, 1 to 9, Enter opens, Escape cancels) and
-//! the mouse. With none running it says so: Attach then offers the stopped agents to resume,
-//! and Watch shows the saved transcripts.
+//! Attach, Watch and Terminal from a task (Dashboard, Tasks, task detail, Sessions): which of
+//! its agents, or workspaces, to open. One running agent opens at once. With more, a picker
+//! lists them, all selected, for the keyboard (j/k move, Space picks, `a` all or none, 1 to 9,
+//! Enter opens, Escape cancels) and the mouse. Attach also lists the task's stopped agents, not
+//! selected: picking one resumes its conversation. With none running it says so: Attach then
+//! offers the stopped ones alone, and Watch shows the saved transcripts. Terminal asks the same
+//! way for the task's workspaces and opens your shell in each.
 
 use std::sync::Arc;
 
@@ -11,18 +13,21 @@ use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, Keystroke, MouseButton,
     ScrollHandle, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
+use tako_proto::session::ShellInfo;
 
 use crate::app::TakoApp;
 use crate::components::badge::{Kbd, StatusBadge};
 use crate::components::button::{Button, ButtonKind};
+use crate::components::icon::{Icon, path};
 use crate::components::{hsla, look, pop_shadow};
+use crate::connection::Request;
 use crate::selection::SelectText as _;
 use crate::shell::nav::Destination;
 use crate::store::SessionRow;
 use crate::terminal::sessions::live;
 use crate::watch::Target;
 
-/// What the picked agents are opened for.
+/// What the picked agents (or workspaces) are opened for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Purpose {
     /// Terminals of running agents.
@@ -31,19 +36,36 @@ pub(crate) enum Purpose {
     Resume,
     /// Transcripts of running agents.
     Watch,
+    /// Your shell in the task's workspaces.
+    Terminal,
 }
 
-/// One agent in the picker.
+/// A workspace's shell in the picker.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Place {
+    /// The workspace's name.
+    name: String,
+    /// The folder.
+    path: String,
+    /// It is the task's worktree, not the repo.
+    worktree: bool,
+    /// The shell runs already.
+    running: bool,
+}
+
+/// One agent or workspace in the picker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Pick {
     /// Its session.
     pub(crate) session: String,
     /// The session's handle.
     pub(crate) handle: String,
-    /// The agent's name.
-    pub(crate) agent: String,
     /// Selected.
     pub(crate) on: bool,
+    /// The agent has no program: picking it resumes it.
+    pub(crate) stopped: bool,
+    /// The workspace, for a shell.
+    pub(crate) place: Option<Place>,
 }
 
 /// The open picker.
@@ -62,21 +84,40 @@ pub(crate) struct AgentPicker {
 
 impl AgentPicker {
     fn new(purpose: Purpose, task: &str, rows: &[SessionRow]) -> Self {
+        let picks = rows
+            .iter()
+            .map(|r| {
+                let stopped = !live(&r.status);
+                Pick {
+                    session: r.id.clone(),
+                    handle: r.handle.clone(),
+                    on: !stopped || purpose == Purpose::Resume,
+                    stopped,
+                    place: None,
+                }
+            })
+            .collect();
+        Self::of(purpose, task, picks)
+    }
+
+    fn of(purpose: Purpose, task: &str, picks: Vec<Pick>) -> Self {
         Self {
             purpose,
             task: task.to_owned(),
-            picks: rows
-                .iter()
-                .map(|r| Pick {
-                    session: r.id.clone(),
-                    handle: r.handle.clone(),
-                    agent: r.agent.clone(),
-                    on: true,
-                })
-                .collect(),
+            picks,
             cursor: 0,
             scroll: ScrollHandle::new(),
         }
+    }
+
+    /// Whether `a` turns `p` on: a stopped agent beside running ones is picked by itself.
+    fn main(&self, p: &Pick) -> bool {
+        self.purpose == Purpose::Resume || !p.stopped
+    }
+
+    /// Whether every agent `a` turns on is on.
+    fn all(&self) -> bool {
+        self.picks.iter().all(|p| p.on || !self.main(p))
     }
 
     fn count(&self) -> usize {
@@ -90,11 +131,14 @@ impl AgentPicker {
         }
     }
 
-    /// Every agent, or none when all are selected.
+    /// Every running agent, or none when all are selected.
     fn toggle_all(&mut self) {
-        let on = self.count() < self.picks.len();
+        let on = !self.all();
+        let resume = self.purpose == Purpose::Resume;
         for p in &mut self.picks {
-            p.on = on;
+            if !on || resume || !p.stopped {
+                p.on = on;
+            }
         }
     }
 
@@ -110,6 +154,7 @@ impl AgentPicker {
             Purpose::Attach => "Attach",
             Purpose::Resume => "Resume",
             Purpose::Watch => "Watch",
+            Purpose::Terminal => "Open",
         };
         match self.count() {
             0 => what.to_owned(),
@@ -121,8 +166,20 @@ impl AgentPicker {
         let n = self.picks.len();
         let task = &self.task;
         let agents = if n == 1 { "agent" } else { "agents" };
+        let stopped = self.picks.iter().filter(|p| p.stopped).count();
         match self.purpose {
+            Purpose::Attach if stopped > 0 => (
+                "Attach to agents",
+                format!(
+                    "{} agents run on {task}. Picking a stopped one resumes it",
+                    n - stopped
+                ),
+            ),
             Purpose::Attach => ("Attach to agents", format!("{n} agents run on {task}")),
+            Purpose::Terminal => (
+                "Open terminals",
+                format!("{task} has {n} workspaces: a shell opens in each"),
+            ),
             Purpose::Watch => ("Watch agents", format!("{n} agents run on {task}")),
             Purpose::Resume => (
                 "No agent is running",
@@ -157,6 +214,8 @@ impl TakoApp {
                 .map(|c| c.key)
         } else if self.shell.destination == Destination::Dashboard {
             self.dashboard_selected_key()
+        } else if self.on_terminal() {
+            self.pane_task()
         } else {
             None
         }
@@ -188,7 +247,71 @@ impl TakoApp {
                 let one = vec![(one.id.clone(), one.handle.clone())];
                 self.attach_sessions(&one, false, cx);
             }
-            many => self.picker = Some(AgentPicker::new(Purpose::Attach, task, many)),
+            many => {
+                let all = [many, rest.as_slice()].concat();
+                self.picker = Some(AgentPicker::new(Purpose::Attach, task, &all));
+            }
+        }
+        cx.notify();
+    }
+
+    /// Terminal on a task: your shell in its workspaces.
+    pub(crate) fn terminal_key_task(&mut self, cx: &mut Context<Self>) {
+        let Some(task) = self.current_task() else {
+            self.toast("Pick a task to open its terminals".into(), cx);
+            return;
+        };
+        let sent = self
+            .control
+            .as_ref()
+            .is_some_and(|c| c.send(Request::Shells(task)));
+        if !sent {
+            self.toast("Can't reach takod".into(), cx);
+        }
+    }
+
+    /// takod named `task`'s workspaces: one opens its shell at once, more ask which.
+    pub(crate) fn shells_listed(
+        &mut self,
+        task: &str,
+        shells: Result<Vec<ShellInfo>, String>,
+        cx: &mut Context<Self>,
+    ) {
+        let shells = match shells {
+            Ok(s) => s,
+            Err(e) => {
+                self.toast(format!("Can't open a terminal: {e}"), cx);
+                return;
+            }
+        };
+        // Answered after you went on to something else.
+        if self.current_task().as_deref() != Some(task) || self.picker.is_some() {
+            return;
+        }
+        match shells.as_slice() {
+            [] => self.toast(format!("{task} has no workspace yet"), cx),
+            [one] => {
+                let one = vec![(one.session.clone(), one.handle.clone())];
+                self.attach_sessions(&one, false, cx);
+            }
+            _ => {
+                let picks = shells
+                    .into_iter()
+                    .map(|s| Pick {
+                        session: s.session,
+                        handle: s.handle,
+                        on: true,
+                        stopped: false,
+                        place: Some(Place {
+                            name: s.workspace,
+                            path: s.path,
+                            worktree: s.worktree,
+                            running: s.running,
+                        }),
+                    })
+                    .collect();
+                self.picker = Some(AgentPicker::of(Purpose::Terminal, task, picks));
+            }
         }
         cx.notify();
     }
@@ -258,16 +381,17 @@ impl TakoApp {
         let picked: Vec<(String, String)> = p
             .picks
             .iter()
-            .filter(|s| s.on && (p.purpose == Purpose::Resume || running(&s.session)))
+            .filter(|s| s.on && (s.stopped || s.place.is_some() || running(&s.session)))
             .map(|s| (s.session.clone(), s.handle.clone()))
             .collect();
+        let start = p.picks.iter().any(|s| s.on && s.stopped);
         if picked.is_empty() {
             self.toast(format!("No agent runs on {} any more", p.task), cx);
             return;
         }
         match p.purpose {
-            Purpose::Attach | Purpose::Resume => {
-                self.attach_sessions(&picked, p.purpose == Purpose::Resume, cx);
+            Purpose::Attach | Purpose::Resume | Purpose::Terminal => {
+                self.attach_sessions(&picked, start, cx);
             }
             Purpose::Watch => {
                 let ids = picked.into_iter().map(|(id, _)| id).collect();
@@ -294,7 +418,7 @@ impl TakoApp {
             .enumerate()
             .map(|(i, pick)| self.picker_row(i, pick, i == p.cursor, cx))
             .collect();
-        let all = p.count() == p.picks.len();
+        let all = p.all();
         let narrow = f32::from(room.width) < 420.0;
         let key = |k: &'static str, what: &'static str| {
             div()
@@ -483,16 +607,49 @@ impl TakoApp {
                 cx.notify();
             }))
             .child(look::check(&t, pick.on))
-            .child(self.agent_avatar(&pick.handle, 24.0))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(look::handle(self, &pick.handle)),
-            )
-            .child(StatusBadge::new(&t, status))
+            .map(|d| match &pick.place {
+                None => d
+                    .child(self.agent_avatar(&pick.handle, 24.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(look::handle(self, &pick.handle)),
+                    )
+                    .child(StatusBadge::new(&t, status)),
+                Some(place) => d
+                    .child(Icon::new(path::SESSIONS, self.handle_color(&pick.handle)).size(17.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(hsla(c.fg))
+                                    .child(place.name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(11.0))
+                                    .font(t.fonts.mono.clone())
+                                    .text_color(hsla(c.fg3))
+                                    .child(place.path.clone()),
+                            ),
+                    )
+                    .when(!place.worktree, |d| {
+                        d.child(StatusBadge::new(&t, "closed").label("No worktree yet"))
+                    })
+                    .when(place.running, |d| {
+                        d.child(StatusBadge::new(&t, "running").label("Open"))
+                    }),
+            })
             .when(i < 9, |d| d.child(Kbd::new(&t, (i + 1).to_string())))
             .into_any_element()
     }
@@ -598,8 +755,9 @@ mod tests {
         view.read_with(cx, |app, _| {
             let p = app.picker.as_ref().unwrap();
             let ids: Vec<_> = p.picks.iter().map(|p| p.session.as_str()).collect();
-            assert_eq!(ids, ["s0", "s1", "s3"], "running ones only");
-            assert!(p.picks.iter().all(|p| p.on));
+            assert_eq!(ids, ["s0", "s1", "s3", "s2"], "the stopped one last");
+            let on: Vec<_> = p.picks.iter().map(|p| p.on).collect();
+            assert_eq!(on, [true, true, true, false]);
             assert_eq!(p.action(), "Attach 3");
         });
         // Other keys don't reach the screen under it; none selected opens nothing.
@@ -654,6 +812,85 @@ mod tests {
         });
         cx.simulate_keystrokes("enter");
         assert_eq!(attached(&mut asked), ["s1"]);
+    }
+
+    #[gpui::test]
+    fn a_stopped_agent_picked_beside_running_ones_resumes(cx: &mut TestAppContext) {
+        let (view, cx, mut asked, _) = open(&["running", "stopped", "idle"], cx);
+        cx.simulate_keystrokes("a 3 enter");
+        assert_eq!(attached(&mut asked), ["s0", "s2", "s1"]);
+        assert_eq!(panes(&view, cx), ["s0", "s2", "s1"]);
+    }
+
+    fn shells(task: &str, codes: &[&str]) -> Vec<ShellInfo> {
+        codes
+            .iter()
+            .map(|c| ShellInfo {
+                session: format!("shell:{task}:{c}"),
+                handle: format!("terminal@{task}.{c}"),
+                workspace: format!("Workspace {c}"),
+                path: format!("/wt/{task}/{c}"),
+                worktree: *c != "docs",
+                running: false,
+            })
+            .collect()
+    }
+
+    /// Terminal lists the task's workspaces, all selected, and opens a shell in each; Attach
+    /// goes back to the agents alone.
+    #[gpui::test]
+    fn terminals_open_per_workspace(cx: &mut TestAppContext) {
+        use crate::terminal::{Attached, TermEvent};
+
+        let (view, cx, mut asked, task) = open(&["running"], cx);
+        while asked.try_recv().is_ok() {}
+        cx.simulate_keystrokes("s");
+        assert_eq!(asked.try_recv().ok(), Some(Request::Shells(task.clone())));
+        let three = shells(&task, &["be", "fe", "docs"]);
+        view.update(cx, |app, cx| app.shells_listed(&task, Ok(three), cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        view.read_with(cx, |app, _| {
+            let p = app.picker.as_ref().unwrap();
+            assert_eq!(
+                (p.purpose, p.action()),
+                (Purpose::Terminal, "Open 3".into())
+            );
+        });
+        cx.simulate_keystrokes("2 enter");
+        let id = |code: &str| format!("shell:{task}:{code}");
+        assert_eq!(attached(&mut asked), [id("be"), id("docs")]);
+        assert_eq!(panes(&view, cx), [id("be"), id("docs")]);
+        // They have no row among the sessions, and stay open when those are read again.
+        view.update(cx, |app, cx| {
+            for (n, code) in [(1, "be"), (2, "docs")] {
+                let event = TermEvent::Attached {
+                    session: id(code),
+                    result: Ok(Attached {
+                        status: "running".into(),
+                        screen: None,
+                        subscription: Some(n),
+                        watch_only: false,
+                    }),
+                };
+                app.term_event(event, cx);
+            }
+            app.sessions_sync(cx);
+            assert!(app.sessions.panes.iter().all(|p| p.attached() && p.shell()));
+            assert_eq!(app.current_task().as_deref(), Some(task.as_str()));
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        // `exit` closes the pane.
+        view.update(cx, |app, cx| {
+            app.term_event(TermEvent::Ended { subscription: 1 }, cx);
+        });
+        assert_eq!(panes(&view, cx), [id("docs")]);
+        cx.simulate_keystrokes("a");
+        assert_eq!(panes(&view, cx), ["s0"], "agents only");
+        // One workspace opens at once.
+        cx.simulate_keystrokes("t");
+        let one = shells(&task, &["be"]);
+        view.update(cx, |app, cx| app.shells_listed(&task, Ok(one), cx));
+        assert_eq!(panes(&view, cx), [id("be")]);
     }
 
     #[gpui::test]

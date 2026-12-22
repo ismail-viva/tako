@@ -115,7 +115,7 @@ actions!(
         PriorityDown,
         /// Task detail: resume the task's agents (a).
         AttachAgents,
-        /// Task detail: a shell in the task's worktrees (s).
+        /// Your shell in a task's workspaces (s; t on Sessions).
         OpenShell,
         /// Task detail: show the task's worktree in Finder or the file manager (o).
         RevealWorktree,

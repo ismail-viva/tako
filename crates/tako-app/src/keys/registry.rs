@@ -315,9 +315,30 @@ pub(crate) const COMMANDS: &[Command] = &[
     on("task", "session.attach", "Attach to its agents", || {
         Box::new(AttachAgents)
     }),
-    on("task", "session.shell", "Open a shell", || {
-        Box::new(OpenShell)
-    }),
+    on(
+        "task",
+        "session.shell",
+        "Open terminals in its workspaces",
+        || Box::new(OpenShell),
+    ),
+    on(
+        "task_list",
+        "session.shell",
+        "Open terminals in its workspaces",
+        || Box::new(OpenShell),
+    ),
+    on(
+        "terminal",
+        "session.attach",
+        "Attach to the task's agents",
+        || Box::new(AttachAgents),
+    ),
+    on(
+        "terminal",
+        "session.shell",
+        "Open the task's terminals",
+        || Box::new(OpenShell),
+    ),
     on("task", "worktree.reveal", "Reveal the worktree", || {
         Box::new(RevealWorktree)
     }),

@@ -9,11 +9,14 @@ use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, Styled as _, div, px,
 };
 
+use tako_proto::session::SHELL_PREFIX;
+
 use super::layout::{self, Direction, Layout, Rect, Saved, SavedPane};
 use super::{Scroll, TermPane, TermRequest};
 use crate::app::TakoApp;
 use crate::components::badge::{Kbd, StatusBadge};
 use crate::components::hsla;
+use crate::components::icon::{Icon, path};
 use crate::selection::SelectText as _;
 use crate::shell::actions::{
     LayoutCycle, PaneDown, PaneEarlier, PaneLater, PaneLeft, PaneRight, PaneUp, PaneZoom,
@@ -213,7 +216,7 @@ impl TakoApp {
         let typed_to = self
             .sessions
             .cur()
-            .filter(|p| p.typing())
+            .filter(|p| p.typing() && !p.shell())
             .map(|p| p.handle.clone());
         let rows = &self.store.finder.rows;
         let open: Vec<String> = self
@@ -223,7 +226,7 @@ impl TakoApp {
             .map(|p| p.session.clone())
             .collect();
         let mut calls = Vec::new();
-        for p in &mut self.sessions.panes {
+        for p in self.sessions.panes.iter_mut().filter(|p| !p.shell()) {
             match rows.iter().find(|r| r.id == p.session) {
                 Some(r) if live(&r.status) => {
                     p.status.clone_from(&r.status);
@@ -313,6 +316,21 @@ impl TakoApp {
         self.go(crate::shell::nav::Destination::Sessions, cx);
     }
 
+    /// The task of the focused pane, else of the strip's selection, by key.
+    pub(crate) fn pane_task(&self) -> Option<String> {
+        let row = |id: &str| self.store.finder.rows.iter().find(|r| r.id == id);
+        if let Some(p) = self.sessions.cur() {
+            if let Some(rest) = p.session.strip_prefix(SHELL_PREFIX) {
+                return rest.rsplit_once(':').map(|(key, _)| key.to_owned());
+            }
+            if let Some(r) = row(&p.session) {
+                return Some(r.task_key.clone());
+            }
+        }
+        let (id, _) = self.selected_row()?;
+        row(&id).map(|r| r.task_key.clone())
+    }
+
     /// The strip's rows that pass the filter.
     fn session_rows(&self) -> Vec<&SessionRow> {
         let f = self.sessions.filter;
@@ -341,6 +359,13 @@ impl TakoApp {
             .map(|s| s.id.clone())
             .or_else(|| self.sessions.cur().map(|p| p.session.clone()))
             .or_else(|| self.selected_row().map(|(id, _)| id));
+        if let Some(p) = self
+            .sessions
+            .cur()
+            .filter(|p| watched.is_none() && p.shell())
+        {
+            return self.shell_panel(p);
+        }
         let row = id.and_then(|id| self.store.finder.rows.iter().find(|r| r.id == id));
         let Some(row) = row else {
             return div()
@@ -435,6 +460,64 @@ impl TakoApp {
                         })),
                 )
             })
+            .into_any_element()
+    }
+
+    /// The side panel for one of your shells.
+    fn shell_panel(&self, p: &TermPane) -> AnyElement {
+        let t = std::sync::Arc::clone(&self.theme);
+        let c = &t.c;
+        let hint = |id: &str, or: &str| self.hint_or(id, or);
+        let keys = [
+            (hint("terminal.insert@terminal", "i"), "Insert mode: type"),
+            (hint("session.attach@terminal", "a"), "The task's agents"),
+            (
+                hint("pane.detach@terminal", "x"),
+                "Close the pane, keep it running",
+            ),
+            (hint("session.stop@terminal", "s"), "End it"),
+        ];
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+            .w_full()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(9.0))
+                    .child(Icon::new(path::SESSIONS, self.handle_color(&p.handle)).size(20.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(crate::components::look::handle(self, &p.handle)),
+                    ),
+            )
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .text_color(hsla(c.fg2))
+                    .child("Your own shell in this workspace of the task. Agents don't use it."),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .children(keys.into_iter().map(|(k, what)| {
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .text_size(px(12.0))
+                            .text_color(hsla(c.fg2))
+                            .child(Kbd::new(&t, k))
+                            .child(what)
+                    })),
+            )
             .into_any_element()
     }
 
@@ -551,8 +634,13 @@ impl TakoApp {
             return;
         };
         let session = p.session.clone();
+        let text = if p.shell() {
+            "Ending the terminal"
+        } else {
+            "Stopping the session"
+        };
         self.term_send(TermRequest::Stop(session));
-        self.toast("Stopping the session".into(), cx);
+        self.toast(text.into(), cx);
     }
 
     /// r: resumes the focused pane's session (attaching starts a session with no program).
@@ -582,9 +670,10 @@ impl TakoApp {
         p.subscription = None;
         p.live = true;
         let session = p.session.clone();
+        let what = if p.shell() { "terminal" } else { "session" };
         self.term_send(TermRequest::Restart(session));
         self.sessions.save();
-        self.toast("Restarting the session".into(), cx);
+        self.toast(format!("Restarting the {what}"), cx);
     }
 
     /// The Sessions screen's actions.

@@ -200,6 +200,17 @@ impl TakoApp {
 
     /// Leader g w: Watch mode for the focused or selected session.
     pub(crate) fn go_watch(&mut self, cx: &mut Context<Self>) {
+        // A shell has no transcript: its task's agents do.
+        if self
+            .sessions
+            .cur()
+            .is_some_and(crate::terminal::TermPane::shell)
+        {
+            if let Some(task) = self.pane_task() {
+                self.watch_task(&task, cx);
+            }
+            return;
+        }
         let target = self
             .sessions
             .cur()

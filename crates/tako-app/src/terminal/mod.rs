@@ -27,6 +27,7 @@ use gpui::{
     Styled as _, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, anchored, canvas,
     deferred, div, fill, point, px, size,
 };
+use tako_proto::session::SHELL_PREFIX;
 use tako_pty::{Line, Modes, Mouse, Screen, Update as GridUpdate};
 
 use self::input::MouseAct;
@@ -130,6 +131,11 @@ pub(crate) enum TermEvent {
     },
     /// The stream fell behind; attaching again catches up.
     Lagged {
+        /// The stream.
+        subscription: u64,
+    },
+    /// The shell on the stream ended.
+    Ended {
         /// The stream.
         subscription: u64,
     },
@@ -247,6 +253,12 @@ impl TermPane {
             geom: Rc::new(Cell::new(Geom::default())),
             sent: Rc::new(Cell::new((0, 0))),
         }
+    }
+
+    /// Whether the pane is one of your own shells, not an agent's session.
+    #[must_use]
+    pub(crate) fn shell(&self) -> bool {
+        self.session.starts_with(SHELL_PREFIX)
     }
 
     /// The call that fills the pane: attach when live, else the saved screen.
@@ -639,7 +651,9 @@ impl TakoApp {
     /// Takes a pane event from the connection: to the pane it is about.
     pub(crate) fn term_event(&mut self, event: TermEvent, cx: &mut Context<Self>) {
         let target = match &event {
-            TermEvent::Grid { subscription, .. } | TermEvent::Lagged { subscription } => self
+            TermEvent::Grid { subscription, .. }
+            | TermEvent::Lagged { subscription }
+            | TermEvent::Ended { subscription } => self
                 .sessions
                 .panes
                 .iter()
@@ -653,6 +667,19 @@ impl TakoApp {
         let Some(p) = target.and_then(|i| self.sessions.panes.get_mut(i)) else {
             return;
         };
+        let over = matches!(
+            event,
+            TermEvent::Ended { .. } | TermEvent::Stopped { result: Ok(_), .. }
+        );
+        if over && p.shell() {
+            // A shell that ended leaves nothing to resume: its pane goes, as a terminal's does.
+            p.subscription = None;
+            if let Some(i) = target {
+                self.close_pane(i);
+            }
+            cx.notify();
+            return;
+        }
         let mut next = Next::Nothing;
         let changed = p.apply(event, &mut next);
         let session = p.session.clone();
@@ -754,7 +781,7 @@ impl TakoApp {
         // Attaching takes the pane's size again.
         p.sent.set((0, 0));
         let text = if p.watch {
-            "Read-only: keys, mouse and size stay with the agent"
+            "Read-only: keys, mouse and size stay with the program"
         } else {
             "Attached"
         };
@@ -1418,7 +1445,7 @@ impl TakoApp {
             ))
         } else if p.watch {
             Some((
-                "READ-ONLY · keys, mouse and size stay with the agent".to_owned(),
+                "READ-ONLY · keys, mouse and size stay with the program".to_owned(),
                 c.fg3,
             ))
         } else if p.subscription.is_none() {
@@ -1426,6 +1453,7 @@ impl TakoApp {
         } else {
             Some(("NORMAL · keys are Tako's".to_owned(), c.fg3))
         };
+        let shell = p.shell();
         let grid = self.panes_view(window, cx);
         let (text, color) = footer.unwrap_or_default();
         let stop_key = self.hint_or("session.stop@terminal", "s");
@@ -1434,8 +1462,8 @@ impl TakoApp {
         let actions = div()
             .flex()
             .gap_3()
-            .child(hint(&stop_key, "stop"))
-            .child(hint(&resume_key, "resume"))
+            .child(hint(&stop_key, if shell { "end" } else { "stop" }))
+            .when(!shell, |d| d.child(hint(&resume_key, "resume")))
             .child(hint(&restart_key, "restart"));
         div()
             .flex()

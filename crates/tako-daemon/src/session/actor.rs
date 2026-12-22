@@ -15,7 +15,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -40,6 +40,7 @@ use tracing::{info, warn};
 
 use super::launch;
 use super::lifecycle::{self, Beat, NewSession, Step};
+use super::shell::Shells;
 use super::transcript::Tail;
 use crate::bus::Bus;
 use crate::command::{self, Actor, Change};
@@ -103,6 +104,7 @@ pub(crate) struct Registry {
     tasks: Mutex<Vec<JoinHandle<()>>>,
     snapshot_every: Duration,
     socket: String,
+    shells: Arc<Shells>,
 }
 
 /// What [`Registry::attach`] found.
@@ -135,6 +137,7 @@ impl Registry {
             tasks: Mutex::new(Vec::new()),
             snapshot_every,
             socket: String::new(),
+            shells: Arc::default(),
         }
     }
 
@@ -153,6 +156,16 @@ impl Registry {
     /// The event bus the registry publishes on.
     pub(crate) fn events(&self) -> &Bus {
         &self.events
+    }
+
+    /// Your own shells.
+    pub(crate) fn shells(&self) -> &Arc<Shells> {
+        &self.shells
+    }
+
+    /// The address clients reach takod at.
+    pub(crate) fn socket(&self) -> &str {
+        &self.socket
     }
 
     fn handle(&self, id: SessionId) -> Option<Handle> {
@@ -307,11 +320,21 @@ impl Registry {
             let adapter = launch::adapter(&conn, &agent.data)?;
             // A CLI that never came up, or ended before it wrote a word of its transcript, has
             // no conversation to resume: asking for one makes it exit at once, every time.
-            let never_began = session.stop_reason == Some(StopReason::Error)
-                || (session.transcript_path.is_none()
-                    && adapter.transcript_locator.is_some()
-                    // An id the CLI showed itself is a conversation, unless it crashed.
-                    && (session.stop_reason == Some(StopReason::Crash) || adapter.picks_token()));
+            // A transcript is one, however the last start went, for as long as the CLI keeps it.
+            let kept = session
+                .transcript_path
+                .as_deref()
+                .map(|p| Path::new(p).is_file());
+            let never_began = match kept {
+                Some(kept) => !kept,
+                None => {
+                    session.stop_reason == Some(StopReason::Error)
+                        || (adapter.transcript_locator.is_some()
+                            // An id the CLI showed itself is a conversation, unless it crashed.
+                            && (session.stop_reason == Some(StopReason::Crash)
+                                || adapter.picks_token()))
+                }
+            };
             if never_began {
                 session.resume_token = None;
             }
@@ -754,6 +777,7 @@ impl Registry {
         for id in ids {
             self.kill(id);
         }
+        self.shells.stop_in(|_| true);
         let tasks: Vec<JoinHandle<()>> = locked(&self.tasks).drain(..).collect();
         for task in tasks {
             task.abort();

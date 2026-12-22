@@ -393,7 +393,7 @@ impl TakoApp {
             .on_action(cx.listener(|app, _: &PriorityUp, _, cx| app.tasks_priority(true, cx)))
             .on_action(cx.listener(|app, _: &PriorityDown, _, cx| app.tasks_priority(false, cx)))
             .on_action(cx.listener(|app, _: &AttachAgents, _, cx| app.attach_key(cx)))
-            .on_action(cx.listener(|app, _: &OpenShell, _, cx| app.detail_shell(cx)))
+            .on_action(cx.listener(|app, _: &OpenShell, _, cx| app.terminal_key_task(cx)))
             .on_action(cx.listener(|app, _: &Approve, _, cx| app.decide_key(Act::Approve, cx)))
             .on_action(
                 cx.listener(|app, _: &RequestChanges, _, cx| app.decide_key(Act::Changes, cx)),

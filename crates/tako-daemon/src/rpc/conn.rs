@@ -448,7 +448,7 @@ impl Conn {
             let (session, sub) = crate::session::attach::detach_params(params).map_err(bad)?;
             let existed = self.subs.remove(&sub).map(|t| t.abort()).is_some();
             tokio::task::spawn_blocking(move || {
-                crate::session::attach::detached(&registry, session)
+                crate::session::attach::detached(&registry, &session)
             })
             .await
             .map_err(|e| ErrorObject::new(ErrorCode::Internal, e.to_string()))?
@@ -469,6 +469,7 @@ impl Conn {
                 updates,
                 id,
                 self.out.clone(),
+                answer.shell,
             ));
             self.subs.insert(id, task);
         }

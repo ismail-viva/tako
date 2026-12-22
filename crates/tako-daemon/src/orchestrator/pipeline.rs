@@ -18,6 +18,7 @@
 //! branches cleaned up and the task Done. Any failure fails the delivery and blocks the task
 //! (remembering In Progress), with every worktree left as it was.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -517,7 +518,7 @@ pub(crate) struct Done {
 }
 
 /// The git work and checks, outside the database lock.
-pub(crate) fn execute(layout: &Layout, plan: &Plan) -> Done {
+pub(crate) fn execute(layout: &Layout, plan: &Plan, leaving: &dyn Fn(&Path)) -> Done {
     let key = plan.task.data.key.to_string();
     let merge = delivery::merge_and_verify(layout, &key, &plan.targets);
     let mut done = Done {
@@ -587,6 +588,7 @@ pub(crate) fn execute(layout: &Layout, plan: &Plan) -> Done {
             done.tags.push(format!("{}: {name}", t.short));
         }
     }
+    leaving(&layout.task_dir(&key));
     for t in &plan.targets {
         let task = TaskRepo {
             repo: &t.repo,
@@ -824,7 +826,9 @@ pub(crate) fn pass(registry: &Arc<Registry>, layout: &Layout) {
             }
         };
         info!(task = %plan.task.data.key, workspaces = plan.targets.len(), "pipeline: merging");
-        let done = execute(layout, &plan);
+        let done = execute(layout, &plan, &|dir| {
+            registry.shells().stop_in(|cwd| cwd.starts_with(dir));
+        });
         match command::run(registry.db(), registry.events(), &DAEMON, |c| {
             record(c, &plan, &done, now())
         }) {

@@ -420,20 +420,47 @@ impl TakoApp {
             .sessions
             .cur()
             .is_some_and(|p| p.watch && p.subscription.is_some());
+        let shell = self.sessions.cur().is_some_and(TermPane::shell);
+        let tip = |what: &str, id: &str, or: &str| {
+            Tooltip::text(&t, format!("{what} ({})", self.hint_or(id, or)))
+        };
         let attach = seg_track(&t)
             .child(
-                seg_option(&t, "mode-attach", !watching, Some(path::SESSIONS), "Attach").on_click(
-                    cx.listener(|app, _, _, cx| {
-                        if app.sessions.cur().is_some_and(|p| p.watch) {
-                            app.term_toggle_watch(cx);
-                        }
-                        cx.notify();
-                    }),
-                ),
+                seg_option(
+                    &t,
+                    "mode-attach",
+                    !watching && !shell,
+                    Some(path::ATTACH),
+                    "Attach",
+                )
+                .tooltip(tip("The task's agents", "session.attach@terminal", "a"))
+                .on_click(cx.listener(|app, _, _, cx| {
+                    if app.sessions.cur().is_some_and(TermPane::shell) {
+                        app.attach_key(cx);
+                    } else if app.sessions.cur().is_some_and(|p| p.watch) {
+                        app.term_toggle_watch(cx);
+                    }
+                    cx.notify();
+                })),
             )
             .child(
-                seg_option(&t, "mode-watch", watching, Some(path::WATCH), "Watch")
-                    .on_click(cx.listener(|app, _, _, cx| app.go_watch(cx))),
+                seg_option(
+                    &t,
+                    "mode-watch",
+                    watching && !shell,
+                    Some(path::WATCH),
+                    "Watch",
+                )
+                .on_click(cx.listener(|app, _, _, cx| app.go_watch(cx))),
+            )
+            .child(
+                seg_option(&t, "mode-terminal", shell, Some(path::SESSIONS), "Terminal")
+                    .tooltip(tip(
+                        "Your shell in its workspaces",
+                        "session.shell@terminal",
+                        "t",
+                    ))
+                    .on_click(cx.listener(|app, _, _, cx| app.terminal_key_task(cx))),
             );
         let layouts = seg_track(&t).children(Layout::ALL.iter().map(|l| {
             let l = *l;
@@ -469,7 +496,6 @@ impl TakoApp {
             .border_t_1()
             .border_color(hsla(c.line))
             .child(attach)
-            .child(Kbd::new(&t, self.hint_or("session.watch@terminal", "w")))
             .when(!fit.narrow, |d| {
                 d.child(
                     div()
@@ -657,7 +683,13 @@ impl TakoApp {
                     .text_color(hsla(c.fg2))
                     .child((i + 1).to_string()),
             )
-            .child(self.agent_avatar(&p.handle, 16.0))
+            .map(|d| {
+                if p.shell() {
+                    d.child(Icon::new(path::SESSIONS, self.handle_color(&p.handle)).size(14.0))
+                } else {
+                    d.child(self.agent_avatar(&p.handle, 16.0))
+                }
+            })
             .child(
                 div()
                     .min_w_0()

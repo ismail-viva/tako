@@ -2,7 +2,7 @@
 //! check runs, approvals and timeline, and a right column of workspaces, agents and sessions,
 //! dependencies, notes and details. It opens over Tasks or the Dashboard (Enter), reads
 //! takod's `task.detail` through the connection thread (re-read after every event) and runs
-//! its actions: Watch (w), Shell (s), Attach (a, its running agents' terminals) and Review and
+//! its actions: Watch (w), Terminal (s), Attach (a, its running agents' terminals) and Review and
 //! approve (r, Needs you). Escape goes back.
 
 pub(crate) mod model;
@@ -114,23 +114,6 @@ impl TakoApp {
         Some((d.task.key.clone(), paths))
     }
 
-    /// Open a shell (s): the task's worktrees. A shell pane comes with the Sessions screen.
-    pub(crate) fn detail_shell(&mut self, cx: &mut Context<Self>) {
-        let Some((key, mut paths)) = self.detail_worktrees() else {
-            return;
-        };
-        paths.sort_unstable();
-        let text = if paths.is_empty() {
-            format!("{key} has no worktree yet")
-        } else {
-            format!(
-                "Tako can't open a shell here yet. Worktrees: {}",
-                paths.join(", ")
-            )
-        };
-        self.toast(text, cx);
-    }
-
     /// Reveal (o): the task's worktree in Finder, File Explorer or the file manager.
     pub(crate) fn detail_reveal(&mut self, cx: &mut Context<Self>) {
         let Some((key, paths)) = self.detail_worktrees() else {
@@ -224,11 +207,11 @@ impl TakoApp {
             .icon(path::WATCH)
             .when_some(hint("session.watch@task"), Button::shortcut)
             .on_click(cx.listener(|app, _, _, cx| app.watch_key(cx)));
-        let shell = Button::new(&t, "detail-shell", "Shell")
+        let shell = Button::new(&t, "detail-terminal", "Terminal")
             .kind(ButtonKind::Secondary)
             .icon(path::SESSIONS)
             .when_some(hint("session.shell@task"), Button::shortcut)
-            .on_click(cx.listener(|app, _, _, cx| app.detail_shell(cx)));
+            .on_click(cx.listener(|app, _, _, cx| app.terminal_key_task(cx)));
         let attach = Button::new(&t, "detail-attach", "Attach")
             .kind(ButtonKind::Secondary)
             .icon(path::ATTACH)
@@ -340,15 +323,9 @@ mod tests {
             let toast = app.toast.as_deref().unwrap();
             assert!(toast.contains("no agents running"), "{toast}");
         });
-        // s names the worktrees.
+        // s asks takod for the task's workspaces (crate::picker tests what follows).
         cx.simulate_keystrokes("s");
-        view.read_with(cx, |app, _| {
-            let toast = app.toast.as_deref().unwrap();
-            assert!(
-                toast.contains("/wt/nova") && toast.contains("/wt/shop-42"),
-                "{toast}"
-            );
-        });
+        assert_eq!(asked.try_recv().ok(), Some(Request::Shells(key.clone())));
         // o reveals the first worktree; e opens it in an editor.
         cx.simulate_keystrokes("o");
         view.read_with(cx, |app, _| {

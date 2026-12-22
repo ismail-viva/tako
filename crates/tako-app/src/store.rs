@@ -223,6 +223,13 @@ pub(crate) enum Update {
     },
     /// takod opened a task's writer, or why it didn't.
     WriterOpened(Result<crate::rewrite::Writer, String>),
+    /// A task's workspaces and your shell in each, or why takod can't say.
+    Shells {
+        /// The task's key.
+        task: String,
+        /// The answer.
+        result: Result<Vec<tako_proto::session::ShellInfo>, String>,
+    },
     /// The pending approvals, read after any event.
     Approvals(Vec<ApprovalRow>),
     /// The answer to a decision: what was decided, or why takod refused it.
@@ -443,6 +450,7 @@ impl Store {
             Update::TaskCreated(_)
             | Update::TaskChanged(_)
             | Update::WriterOpened(_)
+            | Update::Shells { .. }
             | Update::Decided(_)
             | Update::SetupDone(_)
             | Update::Preview { .. }

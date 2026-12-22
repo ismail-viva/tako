@@ -408,6 +408,10 @@ impl TakoApp {
                         app.writer_opened(result, cx);
                         return;
                     }
+                    if let Update::Shells { task, result } = update {
+                        app.shells_listed(&task, result, cx);
+                        return;
+                    }
                     if let Update::Decided(result) = update {
                         app.decided(result, cx);
                         return;

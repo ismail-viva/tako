@@ -98,6 +98,8 @@ pub(crate) enum Request {
     Decide(DecideParams),
     /// A terminal pane's session call; answered with [`Update::Term`].
     Term(TermRequest),
+    /// `shell.list` for a task; answered with [`Update::Shells`].
+    Shells(String),
     /// Watch mode's `transcript.query` (sent now, and again whenever the session stores new
     /// entries while following), or stop. Answered with [`Update::Transcript`].
     Watch(Option<WatchQuery>),
@@ -786,6 +788,17 @@ async fn answer(client: &mut Client, request: Request, tx: &UnboundedSender<Upda
                 result: out.map_err(|e| e.to_string()),
             }
         }
+        Request::Shells(task) => {
+            let out = client
+                .call::<tako_proto::session::ShellList>(&tako_proto::detail::TaskRef {
+                    task: task.clone(),
+                })
+                .await;
+            Update::Shells {
+                task,
+                result: out.map_err(|e| e.to_string()),
+            }
+        }
         // Handled by the loop, which keeps the watched task and query, or by the terminals'
         // own connection.
         Request::Term(_)
@@ -1295,6 +1308,9 @@ fn grid_event(event: tako_proto::methods::EventParams) -> TermEvent {
     let subscription = event.subscription.0;
     if event.data.get("lagged").is_some() {
         return TermEvent::Lagged { subscription };
+    }
+    if event.data.get("ended").is_some() {
+        return TermEvent::Ended { subscription };
     }
     match serde_json::from_value::<tako_pty::Update>(event.data) {
         Ok(update) => TermEvent::Grid {
