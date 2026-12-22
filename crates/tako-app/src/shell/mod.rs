@@ -23,9 +23,9 @@ use gpui::{
 use tako_client::paths::Paths;
 
 use self::actions::{
-    About, CloseWindow, ColumnNext, ColumnPrev, CycleSidePanel, CycleSidebar, CycleSort, Dismiss,
-    FilterList, FocusNext, FocusPrev, GoActivity, GoAgents, GoDashboard, GoInbox, GoNeedsYou,
-    GoProjects, GoSessions, GoSettings, GoTasks, GoUsage, LaunchAgents, ListNext, ListPrev,
+    About, AttachAgents, CloseWindow, ColumnNext, ColumnPrev, CycleSidePanel, CycleSidebar,
+    CycleSort, Dismiss, FilterList, FocusNext, FocusPrev, GoActivity, GoAgents, GoDashboard,
+    GoInbox, GoNeedsYou, GoProjects, GoSessions, GoSettings, GoTasks, GoUsage, ListNext, ListPrev,
     Minimize, NewTask, OpenLeader, OpenPalette, OpenShell, OpenTask, PriorityDown, PriorityUp,
     QueueDown, QueueUp, StartDaemon, SwitchProject, ToggleActiveOnly, ToggleBoardView, Zoom,
 };
@@ -45,7 +45,6 @@ use crate::components::hsla;
 use crate::components::icon::Icon;
 use crate::components::menu::{Menu, MenuItem};
 use crate::components::toast::{Toast, ToastKind};
-use crate::connection::Request;
 use crate::needs::model::Act;
 use crate::selection::SelectText as _;
 use crate::store::ProjectInfo;
@@ -92,11 +91,7 @@ impl TakoApp {
         if self.detail.is_some() {
             self.close_detail(cx);
         }
-        if self.watch.take().is_some()
-            && let Some(c) = &self.control
-        {
-            c.send(Request::Watch(None));
-        }
+        self.drop_watch();
         self.go(to, cx);
     }
 
@@ -235,7 +230,11 @@ impl TakoApp {
         let to = self.shell.destination;
         // New task shows in place of the screen it was opened on.
         let main = self.new_task_view(cx).unwrap_or(main);
+        // Terminals need a small window's width more than the panel does.
+        let crowded = self.on_terminal()
+            && window.viewport_size().width < px(crate::terminal::chrome::PANEL_ROOM);
         let side_panel = (to.has_side_panel()
+            && !crowded
             && !self.on_detail()
             && self.shell.side_panel != PanelMode::Hidden)
             .then(|| self.side_panel(to).into_any_element());
@@ -393,7 +392,7 @@ impl TakoApp {
             .on_action(cx.listener(|app, _: &QueueDown, _, cx| app.tasks_queue_step(false, cx)))
             .on_action(cx.listener(|app, _: &PriorityUp, _, cx| app.tasks_priority(true, cx)))
             .on_action(cx.listener(|app, _: &PriorityDown, _, cx| app.tasks_priority(false, cx)))
-            .on_action(cx.listener(|app, _: &LaunchAgents, _, cx| app.detail_launch(cx)))
+            .on_action(cx.listener(|app, _: &AttachAgents, _, cx| app.attach_key(cx)))
             .on_action(cx.listener(|app, _: &OpenShell, _, cx| app.detail_shell(cx)))
             .on_action(cx.listener(|app, _: &Approve, _, cx| app.decide_key(Act::Approve, cx)))
             .on_action(
@@ -485,6 +484,9 @@ impl TakoApp {
             && let Some(sheet) = self.edit_view(cx)
         {
             root = root.child(sheet);
+        }
+        if let Some(picker) = self.agent_picker_view(window, cx) {
+            root = root.child(picker);
         }
         if let Some(confirm) = self.confirm_view(cx) {
             root = root.child(confirm);

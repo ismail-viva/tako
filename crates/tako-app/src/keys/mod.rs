@@ -179,6 +179,9 @@ impl TakoApp {
         if self.confirm.is_some() {
             return self.confirm_key(ks, cx);
         }
+        if self.picker.is_some() {
+            return self.picker_key(ks, cx);
+        }
         if self.inbox_edit.is_some() && self.on_inbox() {
             return self.edit_key(ks, cx);
         }
@@ -495,6 +498,11 @@ impl TakoApp {
         // Pane keys only do something on Sessions.
         if !self.on_terminal() {
             sections.retain(|s| s.title != "Panes");
+        } else {
+            // `i` is Insert mode here, and its capital is taken; Needs you keeps its ⌘2.
+            for s in &mut sections {
+                s.hints.retain(|h| h.key != "i" || h.group);
+            }
         }
         for h in sections.iter_mut().flat_map(|s| &mut s.hints) {
             if h.label == "Show or hide archived" {
@@ -1224,7 +1232,7 @@ mod tests {
             (1280.0, 820.0, 2, false),
             (760.0, 480.0, 2, true),
             (480.0, 1400.0, 1, false),
-            (1600.0, 640.0, 3, false),
+            (1600.0, 640.0, 4, false),
             (320.0, 300.0, 1, true),
         ] {
             cx.simulate_resize(gpui::size(px(w), px(h)));

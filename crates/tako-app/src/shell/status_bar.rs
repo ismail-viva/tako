@@ -19,6 +19,8 @@ pub(crate) const HEIGHT: f32 = 28.0;
 fn mode(app: &TakoApp) -> (&'static str, Option<u32>) {
     if app.new_task.is_some() {
         ("NEW TASK", Some(0x006B_55D0))
+    } else if app.picker.is_some() {
+        ("PICK", Some(0x006B_55D0))
     } else if app.palette.is_some() {
         ("COMMAND", Some(0x006B_55D0))
     } else if app.leader.is_some() {
@@ -34,6 +36,15 @@ fn mode(app: &TakoApp) -> (&'static str, Option<u32>) {
 pub(crate) fn hints(app: &TakoApp) -> &'static [(&'static str, &'static str)] {
     if app.new_task.is_some() {
         return &[("⌘⏎", "create"), ("esc", "cancel"), ("tab", "next field")];
+    }
+    if app.picker.is_some() {
+        return &[
+            ("j k", "move"),
+            ("␣", "select"),
+            ("a", "all or none"),
+            ("⏎", "open"),
+            ("esc", "cancel"),
+        ];
     }
     if app.palette.is_some() {
         return &[("↑ ↓", "move"), ("⏎", "run"), ("esc", "close")];
@@ -54,9 +65,8 @@ pub(crate) fn hints(app: &TakoApp) -> &'static [(&'static str, &'static str)] {
         }
         return &[
             ("1–3", "tabs"),
-            ("j k", "work item"),
-            ("⏎", "watch"),
-            ("tab", "sessions"),
+            ("a", "attach"),
+            ("w", "watch"),
             ("⇧W", "rewrite"),
             ("r", "review"),
         ];
@@ -102,12 +112,27 @@ pub(crate) fn hints(app: &TakoApp) -> &'static [(&'static str, &'static str)] {
             ("⇧W", "rewrite"),
             ("⏎", "open"),
         ],
+        Destination::Sessions if app.on_watch() => &[
+            ("j k", "entry"),
+            ("g t", "next tab"),
+            ("/", "search"),
+            ("w", "terminals"),
+            ("esc", "back"),
+        ],
+        Destination::Sessions if app.term_typing() => {
+            if cfg!(target_os = "macos") {
+                &[("⌃␣", "Normal mode"), ("⌘C ⌘V", "copy, paste")]
+            } else {
+                &[("⌃␣", "Normal mode"), ("⌃⇧C ⌃⇧V", "copy, paste")]
+            }
+        }
         Destination::Sessions => &[
+            ("i", "insert"),
+            ("⌃U ⌃D", "scroll"),
             ("j k", "session"),
             ("⏎", "attach or detach"),
             ("o", "only this"),
             ("/", "find"),
-            ("tab", "panes"),
         ],
         Destination::Activity => &[("j k", "event"), ("f", "kind"), ("⌘K", "commands")],
         Destination::Usage => &[("⌘K", "commands")],
@@ -183,7 +208,12 @@ impl TakoApp {
             .text_size(px(11.5))
             .text_color(hsla(c.fg2))
             .child(pill);
-        if self.new_task.is_none() && self.palette.is_none() {
+        // The leader works in none of these.
+        let taken = self.new_task.is_some()
+            || self.palette.is_some()
+            || self.picker.is_some()
+            || self.term_typing();
+        if !taken {
             row = row.children(self.leader_button("status-leader", cx));
         }
         let mac = cfg!(target_os = "macos");

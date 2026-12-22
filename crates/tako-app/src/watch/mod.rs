@@ -1,7 +1,7 @@
 //! Watch mode (step 7.8): a session's saved transcript, read-only, from `transcript_entry`
 //! through takod's `transcript.query`. It opens over the Sessions screen: `w` on the Dashboard,
-//! Tasks or a task's detail watches that task's sessions (one tab each, the newest first
-//! shown), and `w` on Sessions watches the focused or selected session. It reads takod, never
+//! Tasks or a task's detail watches that task's sessions (one tab each; with several agents
+//! running, `crate::picker` asks which), and `w` on Sessions watches the focused or selected session. It reads takod, never
 //! the worktree, so a finished session reads the same after its worktree is gone.
 //!
 //! Keys (watch context): j/k move, enter or `z a` show or fold the entry, m minimal or
@@ -50,6 +50,9 @@ pub(crate) enum Target {
 pub(crate) struct WatchState {
     /// What it was opened on.
     pub(crate) target: Target,
+    /// The task's sessions to show, by id: the picked agents' tabs. One alone only picks the
+    /// tab on show, and none shows them all, the newest first.
+    pub(crate) picked: Vec<String>,
     /// The screen it opened from; Escape goes back there.
     pub(crate) from: Destination,
     /// The sessions, one tab each, oldest first.
@@ -82,7 +85,7 @@ pub(crate) struct WatchState {
 }
 
 impl WatchState {
-    fn new(target: Target, from: Destination) -> Self {
+    fn new(target: Target, picked: Vec<String>, from: Destination) -> Self {
         let sessions = match &target {
             Target::Session { id, handle } => vec![SessionInfo {
                 id: id.clone(),
@@ -94,6 +97,7 @@ impl WatchState {
         };
         Self {
             target,
+            picked,
             from,
             sessions,
             tab: 0,
@@ -145,13 +149,28 @@ impl TakoApp {
         self.watch.is_some() && self.shell.destination == Destination::Sessions
     }
 
-    /// Opens Watch mode on `target`, over the Sessions screen.
-    pub(crate) fn open_watch(&mut self, target: Target, cx: &mut Context<Self>) {
+    /// Leaves Watch mode, if it is open, for another view of the Sessions screen.
+    pub(crate) fn drop_watch(&mut self) {
+        if self.watch.take().is_some()
+            && let Some(c) = &self.control
+        {
+            c.send(Request::Watch(None));
+        }
+    }
+
+    /// Opens Watch mode on `target`, over the Sessions screen, with the `picked` sessions of a
+    /// task (see [`WatchState::picked`]).
+    pub(crate) fn open_watch(
+        &mut self,
+        target: Target,
+        picked: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
         let from = match &self.watch {
             Some(w) if self.on_watch() => w.from,
             _ => self.shell.destination,
         };
-        self.watch = Some(WatchState::new(target, from));
+        self.watch = Some(WatchState::new(target, picked, from));
         self.go(Destination::Sessions, cx);
         self.watch_send(cx);
     }
@@ -168,28 +187,14 @@ impl TakoApp {
         cx.notify();
     }
 
-    /// w: Watch mode for what the screen has selected.
+    /// w: Watch mode for what the screen has selected: a session, or a task's agents.
     pub(crate) fn watch_key(&mut self, cx: &mut Context<Self>) {
-        let target = if self.shell.destination == Destination::Sessions {
-            self.sessions
-                .cur()
-                .map(|p| (p.session.clone(), p.handle.clone()))
-                .or_else(|| self.selected_row())
-                .map(|(id, handle)| Target::Session { id, handle })
-        } else if self.on_detail() {
-            self.detail.as_ref().map(|d| Target::Task(d.task.clone()))
-        } else if self.on_tasks() {
-            self.tasks_model()
-                .and_then(|m| self.tasks_selected(&m))
-                .map(|c| Target::Task(c.key))
-        } else if self.shell.destination == Destination::Dashboard {
-            self.dashboard_selected_key().map(Target::Task)
+        if self.shell.destination == Destination::Sessions {
+            self.go_watch(cx);
+        } else if let Some(task) = self.current_task() {
+            self.watch_task(&task, cx);
         } else {
-            None
-        };
-        match target {
-            Some(t) => self.open_watch(t, cx),
-            None => self.toast("Pick a task or a session to watch".into(), cx),
+            self.toast("Pick a task or a session to watch".into(), cx);
         }
     }
 
@@ -201,7 +206,9 @@ impl TakoApp {
             .map(|p| (p.session.clone(), p.handle.clone()))
             .or_else(|| self.selected_row());
         match target {
-            Some((id, handle)) => self.open_watch(Target::Session { id, handle }, cx),
+            Some((id, handle)) => {
+                self.open_watch(Target::Session { id, handle }, Vec::new(), cx);
+            }
             None => self.toast("No session to watch yet".into(), cx),
         }
     }
@@ -211,10 +218,6 @@ impl TakoApp {
         let Some(s) = self.watch.as_ref().and_then(WatchState::session).cloned() else {
             return;
         };
-        self.watch = None;
-        if let Some(c) = &self.control {
-            c.send(Request::Watch(None));
-        }
         self.open_terminal(s.id, s.handle, cx);
     }
 
@@ -270,9 +273,20 @@ impl TakoApp {
             }
         }
         if params.session.is_none() {
-            // The task's sessions: one tab each, the newest on show.
+            // The task's sessions: one tab each, the newest on show. With agents picked, only
+            // their tabs, the first on show; one agent opens on its tab among the rest.
             w.sessions = r.sessions;
             w.tab = w.sessions.len().saturating_sub(1);
+            if let [one] = w.picked.as_slice() {
+                w.tab = w
+                    .sessions
+                    .iter()
+                    .position(|s| s.id == *one)
+                    .unwrap_or(w.tab);
+            } else if w.sessions.iter().any(|s| w.picked.contains(&s.id)) {
+                w.sessions.retain(|s| w.picked.contains(&s.id));
+                w.tab = 0;
+            }
             if w.sessions.is_empty() {
                 w.loaded = true;
                 cx.notify();
@@ -313,6 +327,20 @@ impl TakoApp {
         f(w);
         w.sel = 0;
         self.watch_send(cx);
+    }
+
+    /// Shows tab `i` (past the last is the first again), with its own tools and files.
+    fn watch_tab(&mut self, i: usize, cx: &mut Context<Self>) {
+        self.watch_change(cx, |w| {
+            if !w.sessions.is_empty() {
+                w.tab = i % w.sessions.len();
+                w.entries.clear();
+                w.tools.clear();
+                w.paths.clear();
+                w.filters.tool = None;
+                w.filters.path = None;
+            }
+        });
     }
 
     /// j and k.
@@ -454,16 +482,10 @@ impl TakoApp {
             };
             w.filters.group = None;
         }));
-        let root = act!(root, WatchNextTab, |a, cx| a.watch_change(cx, |w| {
-            if !w.sessions.is_empty() {
-                w.tab = (w.tab + 1) % w.sessions.len();
-                w.entries.clear();
-                w.tools.clear();
-                w.paths.clear();
-                w.filters.tool = None;
-                w.filters.path = None;
-            }
-        }));
+        let root = act!(root, WatchNextTab, |a, cx| {
+            let next = a.watch.as_ref().map_or(0, |w| w.tab + 1);
+            a.watch_tab(next, cx);
+        });
         let root = act!(root, WatchFold, |a, cx| a.watch_fold(cx));
         let root = act!(root, WatchFollow, |a, cx| {
             let follow = a.watch.as_mut().map(|w| {
@@ -562,14 +584,18 @@ impl TakoApp {
         let tabs = div()
             .flex()
             .flex_row()
+            .flex_wrap()
             .gap(px(4.0))
             .border_b_1()
             .border_color(hsla(t.c.line))
             .children(w.sessions.iter().enumerate().map(|(i, s)| {
                 let on = i == w.tab;
                 div()
+                    .id(("watch-tab", i))
                     .px(px(12.0))
                     .py(px(6.0))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |app, _, _, cx| app.watch_tab(i, cx)))
                     .text_size(px(t.sizes.small))
                     .font(t.fonts.mono.clone())
                     .text_color(hsla(if on { t.c.fg } else { t.c.fg3 }))

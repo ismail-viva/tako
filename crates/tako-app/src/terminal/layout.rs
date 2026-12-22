@@ -93,9 +93,21 @@ impl Rect {
     }
 }
 
-/// The rects for `n` panes in `layout`, in pane order.
+/// The rects for `n` panes in `layout`, in pane order. In a `tall` window Auto stacks first and
+/// then goes side by side.
 #[must_use]
-pub(crate) fn rects(n: usize, layout: Layout) -> Vec<Rect> {
+pub(crate) fn rects(n: usize, layout: Layout, tall: bool) -> Vec<Rect> {
+    if tall && layout == Layout::Auto {
+        return rects(n, layout, false)
+            .into_iter()
+            .map(|r| Rect {
+                x: r.y,
+                y: r.x,
+                w: r.h,
+                h: r.w,
+            })
+            .collect();
+    }
     match n {
         0 => return Vec::new(),
         1 => return vec![Rect::FULL],
@@ -270,17 +282,27 @@ mod tests {
     }
 
     #[test]
+    fn a_tall_window_stacks_first() {
+        let r = rects(2, Layout::Auto, true);
+        assert_eq!((r[0].w, r[0].h, r[1].y), (1.0, 0.5, 0.5));
+        assert_eq!(
+            rects(3, Layout::Columns, true),
+            rects(3, Layout::Columns, false)
+        );
+    }
+
+    #[test]
     fn layouts_split_like_the_design() {
-        assert!(rects(0, Layout::Auto).is_empty());
+        assert!(rects(0, Layout::Auto, false).is_empty());
         for l in Layout::ALL {
-            assert!(close(&rects(1, l), &[Rect::FULL]), "{l:?}");
+            assert!(close(&rects(1, l, false), &[Rect::FULL]), "{l:?}");
         }
         assert!(close(
-            &rects(2, Layout::Auto),
+            &rects(2, Layout::Auto, false),
             &[r(0.0, 0.0, 0.5, 1.0), r(0.5, 0.0, 0.5, 1.0)]
         ));
         assert!(close(
-            &rects(3, Layout::Auto),
+            &rects(3, Layout::Auto, false),
             &[
                 r(0.0, 0.0, 0.5, 1.0),
                 r(0.5, 0.0, 0.5, 0.5),
@@ -289,7 +311,7 @@ mod tests {
         ));
         // Four: two columns of two, 0 over 2 and 1 over 3.
         assert!(close(
-            &rects(4, Layout::Auto),
+            &rects(4, Layout::Auto, false),
             &[
                 r(0.0, 0.0, 0.5, 0.5),
                 r(0.5, 0.0, 0.5, 0.5),
@@ -298,10 +320,10 @@ mod tests {
             ]
         ));
         // Five: the last column holds one.
-        let five = rects(5, Layout::Auto);
+        let five = rects(5, Layout::Auto, false);
         assert!(close(&five[2..3], &[r(2.0 / 3.0, 0.0, 1.0 / 3.0, 1.0)]));
         assert!(close(
-            &rects(4, Layout::Columns),
+            &rects(4, Layout::Columns, false),
             &[
                 r(0.0, 0.0, 0.25, 1.0),
                 r(0.25, 0.0, 0.25, 1.0),
@@ -310,11 +332,11 @@ mod tests {
             ]
         ));
         assert!(close(
-            &rects(2, Layout::Rows),
+            &rects(2, Layout::Rows, false),
             &[r(0.0, 0.0, 1.0, 0.5), r(0.0, 0.5, 1.0, 0.5)]
         ));
         assert!(close(
-            &rects(3, Layout::Main),
+            &rects(3, Layout::Main, false),
             &[
                 r(0.0, 0.0, 0.62, 1.0),
                 r(0.62, 0.0, 0.38, 0.5),
@@ -327,7 +349,7 @@ mod tests {
     fn every_layout_tiles_the_area_without_overlap() {
         for n in 1..=8 {
             for l in Layout::ALL {
-                let rs = rects(n, l);
+                let rs = rects(n, l, false);
                 let area: f32 = rs.iter().map(|r| r.w * r.h).sum();
                 assert!((area - 1.0).abs() < 1e-4, "{n} {l:?} {area}");
             }
@@ -350,7 +372,7 @@ mod tests {
     fn focus_moves_to_the_neighbour() {
         // 0 1
         // 2 3
-        let rs = rects(4, Layout::Auto);
+        let rs = rects(4, Layout::Auto, false);
         assert_eq!(neighbor(&rs, 0, Direction::Right), Some(1));
         assert_eq!(neighbor(&rs, 0, Direction::Down), Some(2));
         assert_eq!(neighbor(&rs, 3, Direction::Left), Some(2));
@@ -358,7 +380,7 @@ mod tests {
         assert_eq!(neighbor(&rs, 0, Direction::Left), None);
         assert_eq!(neighbor(&rs, 0, Direction::Up), None);
         // Main: from the big pane right goes to the top of the stack.
-        let rs = rects(3, Layout::Main);
+        let rs = rects(3, Layout::Main, false);
         assert_eq!(neighbor(&rs, 0, Direction::Right), Some(1));
         assert_eq!(neighbor(&rs, 2, Direction::Left), Some(0));
         assert_eq!(neighbor(&rs, 1, Direction::Down), Some(2));

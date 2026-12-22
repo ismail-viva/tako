@@ -1,8 +1,8 @@
 # Built-in keybindings: two presets, from the Tako Mac app design (its leader menus and key table).
 # The keybinding rows hold one preset at a time (setting keys.preset, "vim" by default); a
 # preset is the `common` bindings plus its own. Keys: modifiers joined with "-" (cmd-k), a space
-# between the keys of a sequence (g t), <leader> for keys.leader. Inside a terminal Tako keys
-# start with ctrl-space; there, plain keys go to the agent once terminal.insert is on.
+# between the keys of a sequence (g t), <leader> for keys.leader. In a terminal pane
+# terminal.insert starts Insert mode, where every key but terminal.leave goes to the agent.
 # The design also has leader keys for Usage, Activity, Projects, Agents and Settings; the
 # keybinding contexts have no slot for those screens yet, so they are not seeded.
 
@@ -74,13 +74,21 @@ vim = [
   { context = "task_list", keys = "x", command = "task.archive" },
   { context = "task", keys = "D", command = "task.archive" },
   { context = "task", keys = "w", command = "session.watch" },
-  { context = "task", keys = "enter", command = "session.attach" },
   { context = "task", keys = "a", command = "session.attach" },
+  { context = "task", keys = "enter", command = "session.attach" },
   { context = "task", keys = "s", command = "session.shell" },
   { context = "task", keys = "o", command = "worktree.reveal" },
   { context = "task", keys = "e", command = "worktree.editor" },
   { context = "task", keys = "r", command = "approval.open" },
   { context = "terminal", keys = "i", command = "terminal.insert" },
+  { context = "terminal", keys = "ctrl-u", command = "terminal.scroll", args = { by = "half_up" } },
+  { context = "terminal", keys = "ctrl-d", command = "terminal.scroll", args = { by = "half_down" } },
+  { context = "terminal", keys = "pageup", command = "terminal.scroll", args = { by = "page_up" } },
+  { context = "terminal", keys = "pagedown", command = "terminal.scroll", args = { by = "page_down" } },
+  { context = "terminal", keys = "up", command = "terminal.scroll", args = { by = "up" } },
+  { context = "terminal", keys = "down", command = "terminal.scroll", args = { by = "down" } },
+  { context = "terminal", keys = "g g", command = "terminal.scroll", args = { by = "top" } },
+  { context = "terminal", keys = "G", command = "terminal.scroll", args = { by = "bottom" } },
   { context = "terminal", keys = "o", command = "session.only" },
   { context = "terminal", keys = "L", command = "layout.cycle" },
   { context = "terminal", keys = "Z", command = "pane.zoom" },
@@ -162,6 +170,10 @@ mac = [
   { context = "terminal", keys = "enter", command = "terminal.insert" },
   { context = "terminal", keys = "shift-cmd-o", command = "session.watch" },
   { context = "terminal", keys = "cmd-f", command = "terminal.search" },
+  { context = "terminal", keys = "pageup", command = "terminal.scroll", args = { by = "page_up" } },
+  { context = "terminal", keys = "pagedown", command = "terminal.scroll", args = { by = "page_down" } },
+  { context = "terminal", keys = "home", command = "terminal.scroll", args = { by = "top" } },
+  { context = "terminal", keys = "end", command = "terminal.scroll", args = { by = "bottom" } },
   { context = "terminal", keys = "down", command = "list.next" },
   { context = "terminal", keys = "up", command = "list.prev" },
   { context = "terminal", keys = "cmd-o", command = "session.toggle" },

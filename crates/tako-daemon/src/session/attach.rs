@@ -71,7 +71,12 @@ pub(crate) fn call(
         }
         m::SessionInput::NAME => {
             let p: InputParams = parse(params)?;
-            registry.input(session(&p.session)?, &p.text, p.paste)?;
+            let id = session(&p.session)?;
+            if p.quiet {
+                registry.type_keys(id, &p.text)?;
+            } else {
+                registry.input(id, &p.text, p.paste)?;
+            }
             Ok(Answer::plain(json!(true)))
         }
         m::SessionResize::NAME => {

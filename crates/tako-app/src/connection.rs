@@ -21,11 +21,11 @@ use tako_client::{Client, ClientError};
 use tako_proto::approval::{
     Decide, DecideParams, List as ApprovalList, ListParams as ApprovalListParams,
 };
-use tako_proto::detail::{LaunchResult, TaskRef};
+use tako_proto::detail::TaskRef;
 use tako_proto::methods::{ActivityFilter, Subscribe, SubscribeParams, topics};
 use tako_proto::session::{
     AttachResult, DetachParams, InputParams, ResizeParams, SessionAttach, SessionDetach,
-    SessionInput, SessionLaunch, SessionParams, SessionResize, SessionScreen, SessionStop,
+    SessionInput, SessionParams, SessionResize, SessionScreen, SessionStop,
 };
 use tako_proto::setup::{
     ActivityFeed, AdapterCodeParams, AgentCreate, AgentReset, AgentUpdate, CliAdapterCreate,
@@ -94,8 +94,6 @@ pub(crate) enum Request {
     /// Watch one task's `task.detail` (sent now and after every event), or stop watching.
     /// Answered with [`Update::Detail`].
     OpenDetail(Option<String>),
-    /// `session.launch` for a task; answered with [`Update::Launched`].
-    Launch(String),
     /// `approval.decide`; answered with [`Update::Decided`].
     Decide(DecideParams),
     /// A terminal pane's session call; answered with [`Update::Term`].
@@ -209,6 +207,9 @@ pub(crate) struct Control {
     start: Arc<AtomicBool>,
     restart: Arc<AtomicBool>,
     requests: UnboundedSender<Request>,
+    /// Pane calls, which have a connection of their own; none in tests, where they arrive with
+    /// the other requests.
+    terminals: Option<UnboundedSender<TermRequest>>,
 }
 
 impl Control {
@@ -225,7 +226,10 @@ impl Control {
 
     /// Sends `request` to takod once connected; false when the thread has gone.
     pub(crate) fn send(&self, request: Request) -> bool {
-        self.requests.unbounded_send(request).is_ok()
+        match (request, &self.terminals) {
+            (Request::Term(call), Some(terminals)) => terminals.unbounded_send(call).is_ok(),
+            (request, _) => self.requests.unbounded_send(request).is_ok(),
+        }
     }
 
     /// A control with no thread behind it; its requests arrive on the receiver.
@@ -239,6 +243,7 @@ impl Control {
                 start,
                 restart,
                 requests,
+                terminals: None,
             },
             rx,
         )
@@ -256,15 +261,26 @@ pub(crate) fn spawn(
 ) -> std::io::Result<(UnboundedReceiver<Update>, Control)> {
     let (tx, rx) = unbounded();
     let (requests, mut asked) = unbounded();
+    let (terminals, mut calls) = unbounded();
     let control = Control {
         start: Arc::default(),
         restart: Arc::default(),
         requests,
+        terminals: Some(terminals),
     };
     let thread_control = control.clone();
     std::thread::Builder::new()
         .name("tako-connection".into())
-        .spawn(move || run(&paths, &launcher, &tx, &thread_control, &mut asked))?;
+        .spawn(move || {
+            run(
+                &paths,
+                &launcher,
+                &tx,
+                &thread_control,
+                &mut asked,
+                &mut calls,
+            )
+        })?;
     Ok((rx, control))
 }
 
@@ -274,6 +290,7 @@ fn run(
     tx: &UnboundedSender<Update>,
     control: &Control,
     asked: &mut UnboundedReceiver<Request>,
+    calls: &mut UnboundedReceiver<TermRequest>,
 ) {
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -304,6 +321,7 @@ fn run(
                 launcher,
                 tx,
                 asked,
+                calls,
                 &mut watched,
                 &mut transcript,
                 &mut feed,
@@ -369,15 +387,70 @@ async fn session(
     launcher: &Launcher,
     tx: &UnboundedSender<Update>,
     asked: &mut UnboundedReceiver<Request>,
+    calls: &mut UnboundedReceiver<TermRequest>,
     watched: &mut Option<String>,
     transcript: &mut Option<WatchQuery>,
     feed: &mut Option<FeedParams>,
     usage: &mut Option<ReportParams>,
 ) -> (bool, String) {
-    let (mut client, hello) = match launcher.connect_or_start(paths, CLIENT).await {
+    let (client, hello) = match launcher.connect_or_start(paths, CLIENT).await {
         Ok(ok) => ok,
         Err(e) => return (false, e.to_string()),
     };
+    // Terminals have a connection of their own: every event makes the first one read the board,
+    // the dashboard and more again, and a key or its echo must not wait for that.
+    let (terminals, _) = match launcher.connect_or_start(paths, CLIENT).await {
+        Ok(ok) => ok,
+        Err(e) => return (false, e.to_string()),
+    };
+    tokio::select! {
+        ended = serve(client, hello, tx, asked, watched, transcript, feed, usage) => ended,
+        error = serve_terminals(terminals, tx, calls) => (true, error),
+    }
+}
+
+/// Answers the panes' calls in order and passes on their grid streams, until the connection
+/// fails: why it did.
+async fn serve_terminals(
+    mut client: Client,
+    tx: &UnboundedSender<Update>,
+    calls: &mut UnboundedReceiver<TermRequest>,
+) -> String {
+    client.set_call_timeout(Some(CALL_TIMEOUT));
+    loop {
+        let event = tokio::select! {
+            biased;
+            call = calls.next() => match call {
+                Some(call) => term(&mut client, call).await,
+                None => return "the window closed".into(),
+            },
+            // Cancel safe, as in `serve`.
+            event = client.next_event() => match event {
+                Ok(e) if e.topic == tako_proto::session::topics::GRID => grid_event(e),
+                Ok(_) => continue,
+                Err(e) => return e.to_string(),
+            },
+        };
+        if tx.unbounded_send(Update::Term(event)).is_err() {
+            return "the window closed".into();
+        }
+    }
+}
+
+/// Everything but the terminals, until the connection fails: whether it got live, and why it
+/// ended.
+// Each live query is its own piece of state kept across reconnects.
+#[allow(clippy::too_many_arguments)]
+async fn serve(
+    mut client: Client,
+    hello: tako_proto::methods::HelloResult,
+    tx: &UnboundedSender<Update>,
+    asked: &mut UnboundedReceiver<Request>,
+    watched: &mut Option<String>,
+    transcript: &mut Option<WatchQuery>,
+    feed: &mut Option<FeedParams>,
+    usage: &mut Option<ReportParams>,
+) -> (bool, String) {
     // Requests are answered one at a time, so one call takod never answers would hold every
     // later click and key behind it until the app restarts. Past the limit it is that
     // request's error (a toast, a form error) and the next request goes out.
@@ -472,13 +545,6 @@ async fn session(
                 Err(e) => return (true, e.to_string()),
             },
         };
-        // A pane's grid stream: the pane takes it as it is, with no re-reads.
-        if event.topic == tako_proto::session::topics::GRID {
-            if tx.unbounded_send(Update::Term(grid_event(event))).is_err() {
-                return (true, "the window closed".into());
-            }
-            continue;
-        }
         // New transcript entries matter only to Watch mode's session, while it follows.
         if event.topic == topics::TRANSCRIPT {
             let stored = serde_json::from_value::<Stored>(event.data).ok();
@@ -690,10 +756,6 @@ async fn answer(client: &mut Client, request: Request, tx: &UnboundedSender<Upda
                 }
             }))
         }
-        Request::Launch(task) => {
-            let out = client.call::<SessionLaunch>(&TaskRef { task }).await;
-            Update::Launched(out.map_err(|e| e.to_string()).map(|r| launched_text(&r)))
-        }
         Request::Decide(params) => {
             let out = client.call::<Decide>(&params).await;
             Update::Decided(
@@ -701,7 +763,6 @@ async fn answer(client: &mut Client, request: Request, tx: &UnboundedSender<Upda
                     .map(|row| crate::needs::model::decided_text(&row)),
             )
         }
-        Request::Term(request) => Update::Term(term(client, request).await),
         Request::Setup(call) => Update::SetupDone(setup_call(client, call).await),
         Request::SourcePreview(p) => Update::SourcePreview(
             client
@@ -725,8 +786,13 @@ async fn answer(client: &mut Client, request: Request, tx: &UnboundedSender<Upda
                 result: out.map_err(|e| e.to_string()),
             }
         }
-        // Handled by the loop, which keeps the watched task and query.
-        Request::OpenDetail(_) | Request::Watch(_) | Request::Feed(_) | Request::Usage(_) => {
+        // Handled by the loop, which keeps the watched task and query, or by the terminals'
+        // own connection.
+        Request::Term(_)
+        | Request::OpenDetail(_)
+        | Request::Watch(_)
+        | Request::Feed(_)
+        | Request::Usage(_) => {
             return true;
         }
     };
@@ -915,29 +981,6 @@ async fn one_call(client: &mut Client, call: SetupCall) -> Result<String, String
         SetupCall::Batch(_) => return Err("a batch can't hold another batch".to_owned()),
     };
     out.map_err(|e| e.to_string())
-}
-
-/// What a launch did, as one line for a toast.
-pub(crate) fn launched_text(r: &LaunchResult) -> String {
-    let count = |outcome: &str| r.sessions.iter().filter(|s| s.outcome == outcome).count();
-    let mut parts = Vec::new();
-    for (n, what) in [
-        (count("resumed"), "resumed"),
-        (count("running"), "already running"),
-        (count("watch_only"), "watch only (worktree gone)"),
-    ] {
-        if n > 0 {
-            parts.push(format!("{n} {what}"));
-        }
-    }
-    if !r.waiting.is_empty() {
-        parts.push(format!("{} waiting for the task to start", r.waiting.len()));
-    }
-    if parts.is_empty() {
-        format!("{}: no agents to launch", r.key)
-    } else {
-        format!("{}: {}", r.key, parts.join(", "))
-    }
 }
 
 /// Reads the watched task's detail and sends it; false once the window has gone. With no
@@ -1347,11 +1390,13 @@ async fn term(client: &mut Client, request: TermRequest) -> TermEvent {
             session,
             text,
             paste,
+            quiet,
         } => client
             .call::<SessionInput>(&InputParams {
                 session,
                 text,
                 paste,
+                quiet,
             })
             .await
             .map_or_else(failed, |_| TermEvent::Done),

@@ -714,7 +714,8 @@ impl TakoApp {
             ("r", true) => self.set_picker(Some(0), cx),
             ("x", false) => self.stage_action("skip", cx),
             ("u", false) => self.stage_action("resume", cx),
-            ("a", false) => self.stage_decide(true, cx),
+            // A stage that doesn't wait for you leaves `a` to Attach.
+            ("a", false) if self.stage_waits() => self.stage_decide(true, cx),
             ("x", true) => self.stage_decide(false, cx),
             _ => return false,
         }
@@ -837,6 +838,13 @@ impl TakoApp {
             return;
         }
         self.stage_send(params, cx);
+    }
+
+    /// Whether the focused stage waits for your decision.
+    fn stage_waits(&self) -> bool {
+        self.detail_runs()
+            .and_then(|r| r.panel)
+            .is_some_and(|p| p.can_decide)
     }
 
     /// Approves (`a`) or rejects (`⇧X`, asked first) the focused stage when it waits for you.

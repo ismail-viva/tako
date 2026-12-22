@@ -430,7 +430,8 @@ impl Registry {
     }
 
     /// Types `keys` into a live session as they are, with no status change: the caller has
-    /// already moved the session (an approval decided over RPC).
+    /// already moved the session (an approval decided over RPC), or nobody typed them (a mouse
+    /// report).
     ///
     /// # Errors
     ///

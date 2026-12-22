@@ -253,7 +253,8 @@ impl Keymap {
             .filter_map(|b| Some((b.keys.as_str(), b.target()?)))
     }
 
-    /// The shortest key hint for a registry entry: a direct binding before a leader sequence.
+    /// The shortest key hint for a registry entry: a direct binding before a leader sequence, and
+    /// a key of its own before Enter, which means something on every screen.
     #[must_use]
     pub(crate) fn hint(&self, id: &str) -> Option<String> {
         let mut found: Vec<&Binding> = self
@@ -261,7 +262,7 @@ impl Keymap {
             .iter()
             .filter(|b| b.target().is_some_and(|c| c.id() == id))
             .collect();
-        found.sort_by_key(|b| (b.is_leader(), b.strokes().len()));
+        found.sort_by_key(|b| (b.is_leader(), b.strokes().len(), b.keys == "enter"));
         found.first().map(|b| self.show(&b.keys))
     }
 
@@ -376,6 +377,7 @@ mod tests {
                 Some(map.show("cmd-k").as_str())
             );
             assert_eq!(map.hint("nav.go:tasks"), Some(map.show("cmd-3")));
+            assert_ne!(map.hint("session.attach"), Some(map.show("enter")));
         }
         let vim = Keymap::builtin("vim");
         assert!(

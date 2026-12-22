@@ -6,13 +6,15 @@ use gpui::Action;
 use serde_json::Value;
 
 use crate::shell::actions::{
-    About, Approve, ArchiveSelected, CloseWindow, ColumnNext, ColumnPrev, CycleSidePanel,
-    CycleSidebar, CycleSort, Deny, FilterList, GoActivity, GoAgents, GoBack, GoDashboard,
-    GoForward, GoInbox, GoNeedsYou, GoProjects, GoSessions, GoSettings, GoTasks, GoUsage, Hide,
-    HideOthers, LaunchAgents, ListNext, ListPrev, Minimize, NewTask, OpenApproval, OpenInEditor,
+    About, Approve, ArchiveSelected, AttachAgents, CloseWindow, ColumnNext, ColumnPrev,
+    CycleSidePanel, CycleSidebar, CycleSort, Deny, FilterList, GoActivity, GoAgents, GoBack,
+    GoDashboard, GoForward, GoInbox, GoNeedsYou, GoProjects, GoSessions, GoSettings, GoTasks,
+    GoUsage, Hide, HideOthers, ListNext, ListPrev, Minimize, NewTask, OpenApproval, OpenInEditor,
     OpenLeader, OpenPalette, OpenShell, OpenTask, PickOption1, PickOption2, PickTheme,
-    PriorityDown, PriorityUp, QueueDown, QueueUp, Quit, RequestChanges, RevealWorktree, ShowAll,
-    StartDaemon, SwitchProject, ToggleActiveOnly, ToggleArchived, ToggleBoardView, WriteNote, Zoom,
+    PriorityDown, PriorityUp, QueueDown, QueueUp, Quit, RequestChanges, RevealWorktree,
+    ScrollBottom, ScrollDown, ScrollHalfDown, ScrollHalfUp, ScrollPageDown, ScrollPageUp,
+    ScrollTop, ScrollUp, ShowAll, StartDaemon, SwitchProject, ToggleActiveOnly, ToggleArchived,
+    ToggleBoardView, WriteNote, Zoom,
 };
 use crate::shell::actions::{
     GoWatch, PaneReadOnly, WatchAttach, WatchCopy, WatchFold, WatchFollow, WatchKinds,
@@ -304,8 +306,14 @@ pub(crate) const COMMANDS: &[Command] = &[
     on("task", "task.archive", "Archive or un-archive", || {
         Box::new(ArchiveSelected)
     }),
-    on("task", "session.attach", "Launch agents", || {
-        Box::new(LaunchAgents)
+    on(
+        "task_list",
+        "session.attach",
+        "Attach to its agents",
+        || Box::new(AttachAgents),
+    ),
+    on("task", "session.attach", "Attach to its agents", || {
+        Box::new(AttachAgents)
     }),
     on("task", "session.shell", "Open a shell", || {
         Box::new(OpenShell)
@@ -385,12 +393,68 @@ pub(crate) const COMMANDS: &[Command] = &[
     on(
         "terminal",
         "terminal.insert",
-        "Type into the session",
+        "Insert mode: keys go to the agent",
         || Box::new(TerminalInsert),
     ),
-    on("terminal", "terminal.leave", "Stop typing", || {
+    on("terminal", "terminal.leave", "Back to Normal mode", || {
         Box::new(TerminalLeave)
     }),
+    with(
+        "terminal",
+        "terminal.scroll",
+        ("by", "up"),
+        "Scroll up a line",
+        || Box::new(ScrollUp),
+    ),
+    with(
+        "terminal",
+        "terminal.scroll",
+        ("by", "down"),
+        "Scroll down a line",
+        || Box::new(ScrollDown),
+    ),
+    with(
+        "terminal",
+        "terminal.scroll",
+        ("by", "half_up"),
+        "Scroll up half a screen",
+        || Box::new(ScrollHalfUp),
+    ),
+    with(
+        "terminal",
+        "terminal.scroll",
+        ("by", "half_down"),
+        "Scroll down half a screen",
+        || Box::new(ScrollHalfDown),
+    ),
+    with(
+        "terminal",
+        "terminal.scroll",
+        ("by", "page_up"),
+        "Scroll up a screen",
+        || Box::new(ScrollPageUp),
+    ),
+    with(
+        "terminal",
+        "terminal.scroll",
+        ("by", "page_down"),
+        "Scroll down a screen",
+        || Box::new(ScrollPageDown),
+    ),
+    with(
+        "terminal",
+        "terminal.scroll",
+        ("by", "top"),
+        "Scroll to the oldest line",
+        || Box::new(ScrollTop),
+    ),
+    with(
+        "terminal",
+        "terminal.scroll",
+        ("by", "bottom"),
+        "Scroll to the newest line",
+        || Box::new(ScrollBottom),
+    ),
     on(
         "terminal",
         "session.watch",
@@ -490,7 +554,7 @@ pub(crate) const COMMANDS: &[Command] = &[
     on(
         "terminal",
         "pane.read_only",
-        "Watch the terminal read-only",
+        "Read-only or attached",
         || Box::new(PaneReadOnly),
     ),
     Command {

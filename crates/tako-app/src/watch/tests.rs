@@ -232,6 +232,7 @@ fn errors_and_empty_tasks_show(cx: &mut TestAppContext) {
                 id: "s9".into(),
                 handle: "vega@SHOP-2.be".into(),
             },
+            Vec::new(),
             cx,
         );
     });

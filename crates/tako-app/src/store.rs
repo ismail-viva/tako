@@ -221,8 +221,6 @@ pub(crate) enum Update {
         /// The read, or why takod refused it.
         result: Result<Box<tako_proto::setup::IntakeView>, String>,
     },
-    /// The answer to a launch agents: what it did, or why takod refused it.
-    Launched(Result<String, String>),
     /// takod opened a task's writer, or why it didn't.
     WriterOpened(Result<crate::rewrite::Writer, String>),
     /// The pending approvals, read after any event.
@@ -444,7 +442,6 @@ impl Store {
             // The window handles them; nothing here reads them.
             Update::TaskCreated(_)
             | Update::TaskChanged(_)
-            | Update::Launched(_)
             | Update::WriterOpened(_)
             | Update::Decided(_)
             | Update::SetupDone(_)

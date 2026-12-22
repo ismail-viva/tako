@@ -114,7 +114,7 @@ actions!(
         /// Tasks: lower the selected task's priority (-).
         PriorityDown,
         /// Task detail: resume the task's agents (a).
-        LaunchAgents,
+        AttachAgents,
         /// Task detail: a shell in the task's worktrees (s).
         OpenShell,
         /// Task detail: show the task's worktree in Finder or the file manager (o).
@@ -145,6 +145,14 @@ actions!(
         SessionWatch,
         /// Terminal: search the terminal (/).
         TerminalSearch,
+        ScrollUp,
+        ScrollDown,
+        ScrollHalfUp,
+        ScrollHalfDown,
+        ScrollPageUp,
+        ScrollPageDown,
+        ScrollTop,
+        ScrollBottom,
         /// Terminal: copy the selection.
         TerminalCopy,
         /// Terminal: paste into the session.

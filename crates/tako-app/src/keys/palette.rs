@@ -158,6 +158,7 @@ pub(crate) fn command_icon(c: &Command) -> Glyph {
         "session.attach" | "session.shell" | "terminal.insert" => Some(path::SESSIONS),
         "terminal.copy" | "watch.copy_entry" => Some(path::DOC),
         "terminal.paste" => Some(path::ATTACH),
+        "terminal.scroll" => Some(path::UPDOWN),
         "terminal.search" | "watch.search" => Some(path::SEARCH),
         "watch.toggle_fold" => Some(path::LAYERS),
         "worktree.editor" => Some(path::EDIT),

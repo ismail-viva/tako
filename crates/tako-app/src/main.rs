@@ -24,6 +24,7 @@ mod needs;
 mod new_task;
 #[cfg(test)]
 mod perf;
+mod picker;
 mod platform;
 mod projects;
 mod rewrite;

@@ -1,10 +1,12 @@
 //! Small pieces every screen shares: workspace colours and chips, session handles in their
 //! workspace's colour, and an agent's avatar found by name, code name or handle.
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{AnyElement, IntoElement, Rgba, Styled as _, div, px};
 
 use super::avatar::{Avatar, color_hex};
 use super::hsla;
+use super::icon::{Icon, path};
 use crate::app::TakoApp;
 use crate::selection::SelectText as _;
 use crate::theme::{Appearance, Theme, parse_color};
@@ -53,6 +55,28 @@ pub(crate) fn handle(app: &TakoApp, h: &str) -> AnyElement {
         .text_color(hsla(colour))
         .truncate()
         .child(h.to_owned())
+        .into_any_element()
+}
+
+/// A small checkbox: filled in the accent with a tick when on.
+pub(crate) fn check(t: &Theme, on: bool) -> AnyElement {
+    let c = &t.c;
+    div()
+        .flex_none()
+        .size(px(15.0))
+        .rounded(px(4.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(on, |d| {
+            d.bg(hsla(c.accent))
+                .child(Icon::new(path::CHECK, c.accent_fg).size(11.0))
+        })
+        .when(!on, |d| {
+            d.bg(hsla(c.content))
+                .border(px(1.3))
+                .border_color(hsla(c.line2))
+        })
         .into_any_element()
 }
 

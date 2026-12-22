@@ -1,8 +1,8 @@
 //! The terminal pane's model (step 7.6): a session's screen, kept from attach's snapshot and
-//! the damage stream, with selection, search, links, colours and key encoding. No drawing.
+//! the damage stream, with selection, search, links and colours. No drawing.
 
-use gpui::{Hsla, Keystroke, Rgba};
-use tako_pty::{Color, Cursor, Line, Screen, Style, Update};
+use gpui::{Hsla, Rgba};
+use tako_pty::{Color, Cursor, Line, Modes, Screen, Style, Update};
 
 use crate::theme::Terminal as Palette;
 
@@ -26,6 +26,9 @@ pub(crate) mod flags {
     pub(crate) const STRIKE: u16 = 512;
 }
 
+/// The most scrollback lines a pane keeps, as takod does.
+const MAX_BACK: usize = 10_000;
+
 /// A session's terminal as the pane shows it: scrollback above the visible lines.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Term {
@@ -39,8 +42,12 @@ pub(crate) struct Term {
     pub(crate) title: Option<String>,
     /// Pastes go in brackets.
     pub(crate) bracketed_paste: bool,
-    /// The alternate screen is up (vim, htop): it has no scrollback.
-    pub(crate) alt_screen: bool,
+    /// How the program wants keys and the mouse.
+    pub(crate) modes: Modes,
+    /// Lines that ever went to scrollback, as takod counts them.
+    scrolled: u64,
+    /// The scrollback misses lines or was laid out again: read the screen before showing it.
+    pub(crate) stale: bool,
     /// Lines that scrolled off, oldest first.
     pub(crate) scrollback: Vec<Line>,
     /// The visible lines, top first.
@@ -57,7 +64,10 @@ impl Term {
             cursor: s.cursor,
             title: s.title,
             bracketed_paste: s.bracketed_paste,
-            alt_screen: s.alt_screen,
+            // The main screen's newest lines can't be read past a full-screen program.
+            stale: s.modes.alt_screen,
+            modes: s.modes,
+            scrolled: s.scrolled,
             scrollback: s.scrollback,
             lines: s.lines,
         };
@@ -65,8 +75,17 @@ impl Term {
         t
     }
 
-    /// Applies one damage update.
-    pub(crate) fn apply(&mut self, u: &Update) {
+    /// The terminal of a session with no program, from its saved screen: only to read.
+    #[must_use]
+    pub(crate) fn saved(s: Screen) -> Self {
+        let mut t = Self::new(s);
+        t.modes = Modes::default();
+        t.stale = false;
+        t
+    }
+
+    /// Applies one damage update; answers how the scrollback moved.
+    pub(crate) fn apply(&mut self, u: &Update) -> Moved {
         self.cols = u.cols;
         self.rows = u.rows;
         if u.full {
@@ -79,27 +98,61 @@ impl Term {
             }
         }
         self.cursor = u.cursor;
+        self.modes = u.modes;
+        let added = usize::try_from(u.scrolled.saturating_sub(self.scrolled)).unwrap_or(0);
+        if u.scrolled > self.scrolled || u.rewritten {
+            self.scrolled = u.scrolled;
+        }
+        let mut moved = Moved { added, trimmed: 0 };
+        if u.rewritten || added > u.history.len() {
+            self.stale = true;
+        } else if added > 0 {
+            self.scrollback
+                .extend_from_slice(&u.history[u.history.len() - added..]);
+            moved.trimmed = self.scrollback.len().saturating_sub(MAX_BACK);
+            self.scrollback.drain(..moved.trimmed);
+        }
+        moved
     }
 
-    /// Takes the scrollback (and the flags the stream doesn't carry) from a fresh screen.
-    pub(crate) fn refresh(&mut self, s: Screen) {
-        self.scrollback = s.scrollback;
-        self.alt_screen = s.alt_screen;
+    /// Takes the scrollback (and the title, which the stream doesn't carry) from a fresh
+    /// screen; answers how many lines were added in front of what was there. A screen older
+    /// than what the stream already brought is left alone.
+    pub(crate) fn refresh(&mut self, s: Screen) -> isize {
         self.bracketed_paste = s.bracketed_paste;
         self.title = s.title;
+        if s.scrolled < self.scrolled || s.modes.alt_screen {
+            return 0;
+        }
+        let newer = isize::try_from(s.scrolled - self.scrolled).unwrap_or(0);
+        let more = s.scrollback.len() as isize - self.scrollback.len() as isize;
+        self.scrollback = s.scrollback;
+        self.scrolled = s.scrolled;
+        self.stale = false;
+        more - newer
+    }
+
+    /// The scrollback that shows above the screen: none under a full-screen program.
+    #[must_use]
+    pub(crate) fn back(&self) -> &[Line] {
+        if self.modes.alt_screen {
+            &[]
+        } else {
+            &self.scrollback
+        }
     }
 
     /// Scrollback and visible lines together.
     #[must_use]
     pub(crate) fn total(&self) -> usize {
-        self.scrollback.len() + self.lines.len()
+        self.back().len() + self.lines.len()
     }
 
     /// Line `i` of [`Term::total`], scrollback first.
     #[must_use]
     pub(crate) fn row(&self, i: usize) -> Option<&Line> {
-        match i.checked_sub(self.scrollback.len()) {
-            None => self.scrollback.get(i),
+        match i.checked_sub(self.back().len()) {
+            None => self.back().get(i),
             Some(v) => self.lines.get(v),
         }
     }
@@ -107,8 +160,17 @@ impl Term {
     /// The first line shown when scrolled `back` lines up from the bottom.
     #[must_use]
     pub(crate) fn top(&self, back: usize) -> usize {
-        self.scrollback.len().saturating_sub(back)
+        self.back().len().saturating_sub(back)
     }
+}
+
+/// How an update moved the scrollback.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Moved {
+    /// Lines that went to it.
+    pub(crate) added: usize,
+    /// Its oldest lines, dropped at the limit.
+    pub(crate) trimmed: usize,
 }
 
 /// One run of a line that shares a style, at its column.
@@ -179,7 +241,7 @@ pub(crate) fn columns(line: &Line) -> Vec<(usize, char)> {
 #[must_use]
 pub(crate) fn preview(term: &Term, n: usize) -> Vec<String> {
     let mut out: Vec<String> = term
-        .scrollback
+        .back()
         .iter()
         .chain(term.lines.iter())
         .rev()
@@ -408,74 +470,6 @@ pub(crate) fn link_at(line: &Line, col: usize) -> Option<String> {
         .map(|l| l.url)
 }
 
-/// What a key sends to the program, or `None` for keys the terminal doesn't send (⌘ keys).
-/// Arrows use the normal (CSI) form: the screen doesn't say when the program asked for the
-/// application form, and full-screen programs take both.
-#[must_use]
-pub(crate) fn encode(ks: &Keystroke) -> Option<String> {
-    let m = &ks.modifiers;
-    if m.platform {
-        return None;
-    }
-    let named = match ks.key.as_str() {
-        "enter" => Some("\r"),
-        "backspace" if m.control => Some("\x08"),
-        "backspace" => Some("\x7f"),
-        "tab" if m.shift => Some("\x1b[Z"),
-        "tab" => Some("\t"),
-        "escape" => Some("\x1b"),
-        "space" if m.control => Some("\0"),
-        "up" => Some("\x1b[A"),
-        "down" => Some("\x1b[B"),
-        "right" => Some("\x1b[C"),
-        "left" => Some("\x1b[D"),
-        "home" => Some("\x1b[H"),
-        "end" => Some("\x1b[F"),
-        "pageup" => Some("\x1b[5~"),
-        "pagedown" => Some("\x1b[6~"),
-        "delete" => Some("\x1b[3~"),
-        "insert" => Some("\x1b[2~"),
-        _ => None,
-    };
-    if let Some(s) = named {
-        let mut out = String::new();
-        if m.alt && !s.starts_with('\x1b') {
-            out.push('\x1b');
-        }
-        out.push_str(s);
-        return Some(out);
-    }
-    // Ctrl plus a letter or one of @[\]^_ sends its C0 control code.
-    if m.control && !m.alt {
-        let mut chars = ks.key.chars();
-        if let (Some(ch), None) = (chars.next(), chars.next()) {
-            let upper = ch.to_ascii_uppercase();
-            if ('@'..='_').contains(&upper) {
-                return char::from_u32(u32::from(upper) & 0x1f).map(String::from);
-            }
-        }
-        return None;
-    }
-    let text = match &ks.key_char {
-        Some(t) => t.clone(),
-        None if ks.key == "space" => " ".to_owned(),
-        None => return None,
-    };
-    Some(if m.alt { format!("\x1b{text}") } else { text })
-}
-
-/// Whether a key is plain text the platform's input method should deliver (letters, digits,
-/// space and symbols, with or without shift).
-#[must_use]
-pub(crate) fn is_text(ks: &Keystroke) -> bool {
-    let m = &ks.modifiers;
-    !(m.control || m.alt || m.platform || m.function)
-        && ks
-            .key_char
-            .as_deref()
-            .is_some_and(|c| !c.is_empty() && !c.chars().any(char::is_control))
-}
-
 fn rgb(r: u8, g: u8, b: u8) -> Hsla {
     Rgba {
         r: f32::from(r) / 255.0,
@@ -545,7 +539,6 @@ pub(crate) fn colors(style: &Style, p: &Palette) -> (Hsla, Option<Hsla>) {
 pub(crate) mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-    use gpui::Modifiers;
     use tako_pty::Span;
 
     use super::*;
@@ -579,13 +572,66 @@ pub(crate) mod tests {
             title: None,
             bracketed_paste: false,
             alt_screen: false,
+            modes: Modes::default(),
+            scrolled: scrollback.len() as u64,
             scrollback: scrollback.iter().map(|t| line(t)).collect(),
             lines: lines.iter().map(|t| line(t)).collect(),
         }
     }
 
-    fn key(s: &'static str) -> Keystroke {
-        Keystroke::parse(s).unwrap()
+    /// An update that changes no line and says `scrolled` lines went to scrollback.
+    pub(crate) fn scrolled(scrolled: u64, history: &[&str]) -> Update {
+        Update {
+            cols: 40,
+            rows: 4,
+            cursor: Cursor {
+                line: 0,
+                col: 0,
+                visible: true,
+            },
+            full: false,
+            lines: Vec::new(),
+            modes: Modes::default(),
+            scrolled,
+            history: history.iter().map(|t| line(t)).collect(),
+            rewritten: false,
+        }
+    }
+
+    #[test]
+    fn the_scrollback_follows_the_stream() {
+        let mut t = Term::new(screen(&["now"], &["a", "b"]));
+        let back = |t: &Term| t.back().iter().map(Line::text).collect::<Vec<_>>();
+        assert_eq!(t.apply(&scrolled(4, &["c", "d"])).added, 2);
+        assert_eq!(back(&t), ["a", "b", "c", "d"]);
+        // The screen was read after some of these lines: only the new one is added.
+        assert_eq!(t.apply(&scrolled(5, &["c", "d", "e"])).added, 1);
+        assert_eq!(back(&t), ["a", "b", "c", "d", "e"]);
+        assert!(!t.stale);
+        // More lines than the update carries: the scrollback has a gap.
+        assert_eq!(t.apply(&scrolled(9, &["i"])).added, 4);
+        assert!(t.stale);
+        let fresh = |n: u64, back: &[&str]| Screen {
+            scrolled: n,
+            ..screen(&[], back)
+        };
+        assert_eq!(t.refresh(fresh(8, &["old"])), 0, "an older screen");
+        assert!(t.stale);
+        t.refresh(fresh(9, &["a", "b", "c", "d", "e", "f", "g", "h", "i"]));
+        assert!(!t.stale);
+        assert_eq!(back(&t).len(), 9);
+        // A full-screen program hides it, and brings it back.
+        let mut alt = scrolled(9, &[]);
+        alt.modes.alt_screen = true;
+        t.apply(&alt);
+        assert_eq!((back(&t).len(), t.total()), (0, 4));
+        t.apply(&scrolled(9, &[]));
+        assert_eq!(back(&t).len(), 9);
+        t.apply(&Update {
+            rewritten: true,
+            ..scrolled(9, &[])
+        });
+        assert!(t.stale);
     }
 
     #[test]
@@ -603,6 +649,7 @@ pub(crate) mod tests {
             cursor,
             full: false,
             lines: vec![(1, line("B!"))],
+            ..scrolled(1, &[])
         });
         let texts: Vec<String> = t.lines.iter().map(Line::text).collect();
         assert_eq!(texts, ["a", "B!", "", ""]);
@@ -613,6 +660,7 @@ pub(crate) mod tests {
             cursor,
             full: true,
             lines: vec![(2, line("z"))],
+            ..scrolled(1, &[])
         });
         let texts: Vec<String> = t.lines.iter().map(Line::text).collect();
         assert_eq!(texts, ["", "", "z"]);
@@ -731,30 +779,6 @@ pub(crate) mod tests {
         );
         assert_eq!(link_at(&l, 2), None);
         assert!(links(&line("https:// alone")).is_empty());
-    }
-
-    #[test]
-    fn keys_encode_like_xterm() {
-        assert_eq!(encode(&key("enter")).as_deref(), Some("\r"));
-        assert_eq!(encode(&key("backspace")).as_deref(), Some("\x7f"));
-        assert_eq!(encode(&key("escape")).as_deref(), Some("\x1b"));
-        assert_eq!(encode(&key("up")).as_deref(), Some("\x1b[A"));
-        assert_eq!(encode(&key("shift-tab")).as_deref(), Some("\x1b[Z"));
-        assert_eq!(encode(&key("ctrl-c")).as_deref(), Some("\x03"));
-        assert_eq!(encode(&key("ctrl-[")).as_deref(), Some("\x1b"));
-        assert_eq!(encode(&key("alt-left")).as_deref(), Some("\x1b[D"));
-        assert_eq!(encode(&key("cmd-c")), None);
-        let mut a = key("a");
-        a.key_char = Some("a".into());
-        assert_eq!(encode(&a).as_deref(), Some("a"));
-        assert!(is_text(&a));
-        a.modifiers = Modifiers {
-            alt: true,
-            ..Modifiers::default()
-        };
-        assert_eq!(encode(&a).as_deref(), Some("\x1ba"));
-        assert!(!is_text(&a));
-        assert!(!is_text(&key("enter")));
     }
 
     #[test]

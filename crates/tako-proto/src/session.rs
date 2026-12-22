@@ -13,8 +13,9 @@ use crate::methods::{Method, SubscriptionId};
 /// Notification topics for sessions.
 pub mod topics {
     /// A live session's screen changes; data is a damage update (`cols`, `rows`, `cursor`,
-    /// `full`, `lines`) or `{"lagged": <updates skipped>}`, after which the client attaches
-    /// again for a fresh screen.
+    /// `full`, `lines`, `modes`, `scrolled`, `history`, `rewritten`) or
+    /// `{"lagged": <updates skipped>}`, after which the client attaches again for a fresh
+    /// screen.
     pub const GRID: &str = "session.grid";
 }
 
@@ -97,6 +98,10 @@ pub struct InputParams {
     /// Send it as a paste.
     #[serde(default)]
     pub paste: bool,
+    /// It isn't something you typed (a mouse report): the session's status and its waiting
+    /// approvals stay as they are.
+    #[serde(default)]
+    pub quiet: bool,
 }
 
 impl Method for SessionInput {

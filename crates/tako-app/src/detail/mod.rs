@@ -2,7 +2,7 @@
 //! check runs, approvals and timeline, and a right column of workspaces, agents and sessions,
 //! dependencies, notes and details. It opens over Tasks or the Dashboard (Enter), reads
 //! takod's `task.detail` through the connection thread (re-read after every event) and runs
-//! its actions: Watch (w), Shell (s), Attach (a, takod's `session.launch`) and Review and
+//! its actions: Watch (w), Shell (s), Attach (a, its running agents' terminals) and Review and
 //! approve (r, Needs you). Escape goes back.
 
 pub(crate) mod model;
@@ -89,21 +89,6 @@ impl TakoApp {
         match self.store.detail.as_ref()? {
             Ok(d) => Some(Ok(model::build(d))),
             Err(e) => Some(Err(e.clone())),
-        }
-    }
-
-    /// Launch agents (a): resumes the task's stopped sessions through takod.
-    pub(crate) fn detail_launch(&mut self, cx: &mut Context<Self>) {
-        let Some(d) = self.detail.as_ref().filter(|_| self.on_detail()) else {
-            return;
-        };
-        let task = d.task.clone();
-        if !self
-            .control
-            .as_ref()
-            .is_some_and(|c| c.send(Request::Launch(task)))
-        {
-            self.toast("Can't reach takod".into(), cx);
         }
     }
 
@@ -215,15 +200,6 @@ impl TakoApp {
         self.toast(text, cx);
     }
 
-    /// takod's answer to a launch.
-    pub(crate) fn launched(&mut self, result: Result<String, String>, cx: &mut Context<Self>) {
-        let text = match result {
-            Ok(text) => text,
-            Err(e) => format!("Can't launch: {e}"),
-        };
-        self.toast(text, cx);
-    }
-
     /// The screen.
     pub(crate) fn detail_view(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = Arc::clone(&self.theme);
@@ -253,11 +229,11 @@ impl TakoApp {
             .icon(path::SESSIONS)
             .when_some(hint("session.shell@task"), Button::shortcut)
             .on_click(cx.listener(|app, _, _, cx| app.detail_shell(cx)));
-        let attach = Button::new(&t, "detail-launch", "Attach")
+        let attach = Button::new(&t, "detail-attach", "Attach")
             .kind(ButtonKind::Secondary)
             .icon(path::ATTACH)
             .when_some(hint("session.attach@task"), Button::shortcut)
-            .on_click(cx.listener(|app, _, _, cx| app.detail_launch(cx)));
+            .on_click(cx.listener(|app, _, _, cx| app.attach_key(cx)));
         let review = Button::new(&t, "detail-review", "Review and approve")
             .kind(ButtonKind::Primary)
             .icon(path::CHECK)
@@ -327,10 +303,10 @@ mod tests {
     use super::*;
     use crate::store::Update;
 
-    /// Enter on a task in Tasks opens its detail through takod; a and s run its actions;
+    /// Enter on a task in Tasks opens its detail through takod; a, s, o and e run its actions;
     /// Escape goes back and stops the watch.
     #[gpui::test]
-    fn enter_opens_and_a_launches(cx: &mut TestAppContext) {
+    fn enter_opens_and_its_keys_act(cx: &mut TestAppContext) {
         let (view, cx, mut asked) = crate::tasks::tests::open(20, cx);
         let key = view.read_with(cx, |app, _| {
             let m = app.tasks_model().unwrap();
@@ -358,18 +334,11 @@ mod tests {
             assert_eq!(app.detail_model().unwrap().unwrap().key, key);
         });
 
-        // a launches the task's agents through takod (vim preset; Enter on mac).
+        // a with no session to attach to says so (crate::picker tests the rest).
         cx.simulate_keystrokes("a");
-        cx.run_until_parked();
-        assert_eq!(asked.try_recv().unwrap(), Request::Launch(key.clone()));
-        view.update(cx, |app, cx| {
-            app.launched(Ok(format!("{key}: 1 resumed")), cx)
-        });
         view.read_with(cx, |app, _| {
-            assert_eq!(
-                app.toast.as_deref(),
-                Some(format!("{key}: 1 resumed").as_str())
-            );
+            let toast = app.toast.as_deref().unwrap();
+            assert!(toast.contains("no agents running"), "{toast}");
         });
         // s names the worktrees.
         cx.simulate_keystrokes("s");

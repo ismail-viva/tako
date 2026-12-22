@@ -10,14 +10,16 @@ use gpui::{
 };
 
 use super::layout::{self, Direction, Layout, Rect, Saved, SavedPane};
-use super::{TermPane, TermRequest};
+use super::{Scroll, TermPane, TermRequest};
 use crate::app::TakoApp;
 use crate::components::badge::{Kbd, StatusBadge};
 use crate::components::hsla;
 use crate::selection::SelectText as _;
 use crate::shell::actions::{
     LayoutCycle, PaneDown, PaneEarlier, PaneLater, PaneLeft, PaneRight, PaneUp, PaneZoom,
-    RestartSession, ResumeSession, SessionFilter, SessionOnly, SessionToggle, StopSession,
+    RestartSession, ResumeSession, ScrollBottom, ScrollDown, ScrollHalfDown, ScrollHalfUp,
+    ScrollPageDown, ScrollPageUp, ScrollTop, ScrollUp, SessionFilter, SessionOnly, SessionToggle,
+    StopSession,
 };
 use crate::store::SessionRow;
 
@@ -84,6 +86,8 @@ pub(crate) struct Sessions {
     pub(crate) focus: usize,
     /// How the panes share the screen.
     pub(crate) layout: Layout,
+    /// The window is taller than wide, so Auto stacks panes first.
+    pub(crate) tall: bool,
     /// The focused pane fills the screen.
     pub(crate) zoom: bool,
     /// The strip's selected row (of the filtered rows).
@@ -108,6 +112,7 @@ impl Sessions {
         for p in saved.panes {
             if !panes.iter().any(|q| q.session == p.id) {
                 let mut pane = TermPane::new(p.id, p.handle, p.watch || !p.live);
+                pane.was_watch = p.watch;
                 pane.live = p.live;
                 panes.push(pane);
             }
@@ -168,10 +173,16 @@ impl Sessions {
         }
     }
 
+    /// The layout's rects, unzoomed.
+    #[must_use]
+    pub(crate) fn split(&self) -> Vec<Rect> {
+        layout::rects(self.panes.len(), self.layout, self.tall)
+    }
+
     /// The panes' rects: the layout's, or the focused pane alone when zoomed.
     #[must_use]
     pub(crate) fn rects(&self) -> Vec<(usize, Rect)> {
-        let all = layout::rects(self.panes.len(), self.layout);
+        let all = self.split();
         if self.zoom {
             all.into_iter()
                 .enumerate()
@@ -195,6 +206,113 @@ impl Sessions {
 }
 
 impl TakoApp {
+    /// Follows what takod says of the open panes' sessions: a session whose program ended keeps
+    /// its last screen, one that runs again attaches again, and a conversation that was cleared
+    /// goes on in the session that took over its program.
+    pub(crate) fn sessions_sync(&mut self, cx: &mut Context<Self>) {
+        let typed_to = self
+            .sessions
+            .cur()
+            .filter(|p| p.typing())
+            .map(|p| p.handle.clone());
+        let rows = &self.store.finder.rows;
+        let open: Vec<String> = self
+            .sessions
+            .panes
+            .iter()
+            .map(|p| p.session.clone())
+            .collect();
+        let mut calls = Vec::new();
+        for p in &mut self.sessions.panes {
+            match rows.iter().find(|r| r.id == p.session) {
+                Some(r) if live(&r.status) => {
+                    p.status.clone_from(&r.status);
+                    if p.subscription.is_none() && !p.live {
+                        calls.push(p.revive());
+                    }
+                }
+                Some(r) if p.subscription.is_some() => p.ended(r.status.clone()),
+                Some(r) => p.status.clone_from(&r.status),
+                None => {
+                    let next = rows
+                        .iter()
+                        .find(|r| r.handle == p.handle && live(&r.status) && !open.contains(&r.id));
+                    if let Some(next) = next {
+                        if let Some(subscription) = p.subscription.take() {
+                            calls.push(TermRequest::Detach {
+                                session: p.session.clone(),
+                                subscription,
+                            });
+                        } else {
+                            p.watch = p.was_watch;
+                        }
+                        p.session.clone_from(&next.id);
+                        p.status.clone_from(&next.status);
+                        p.live = true;
+                        calls.push(p.connect());
+                    } else if p.subscription.is_some() {
+                        p.ended("closed".into());
+                    }
+                }
+            }
+        }
+        if !calls.is_empty() {
+            self.sessions.save();
+        }
+        for call in calls {
+            self.term_send(call);
+        }
+        if let Some(handle) = typed_to
+            && self
+                .sessions
+                .cur()
+                .is_some_and(|p| p.subscription.is_none() && !p.live)
+        {
+            self.toast(format!("{handle} ended. You're back in Normal mode"), cx);
+        }
+    }
+
+    /// Shows exactly `picked` (session and handle) side by side, attached; panes of other
+    /// sessions detach. `start` also attaches to sessions with no program, which starts them.
+    pub(crate) fn attach_sessions(
+        &mut self,
+        picked: &[(String, String)],
+        start: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.drop_watch();
+        while let Some(i) = self
+            .sessions
+            .panes
+            .iter()
+            .position(|p| !picked.iter().any(|(id, _)| *id == p.session))
+        {
+            self.close_pane(i);
+        }
+        for (at, (id, handle)) in picked.iter().enumerate() {
+            self.open_pane(id.clone(), handle.clone(), false);
+            let i = self.sessions.focus;
+            self.sessions.panes.swap(i, at);
+            self.sessions.focus = at;
+            let Some(p) = self.sessions.cur_mut() else {
+                continue;
+            };
+            if p.subscription.is_some() && p.watch {
+                // It was open read-only: attaching takes the keys and the size again.
+                p.watch = false;
+                p.sent.set((0, 0));
+            } else if start && !p.live {
+                p.was_watch = false;
+                let call = p.revive();
+                self.term_send(call);
+            }
+        }
+        self.sessions.focus = 0;
+        self.sessions.zoom = false;
+        self.sessions.save();
+        self.go(crate::shell::nav::Destination::Sessions, cx);
+    }
+
     /// The strip's rows that pass the filter.
     fn session_rows(&self) -> Vec<&SessionRow> {
         let f = self.sessions.filter;
@@ -217,10 +335,11 @@ impl TakoApp {
     pub(crate) fn sessions_panel(&self) -> AnyElement {
         let t = std::sync::Arc::clone(&self.theme);
         let c = &t.c;
-        let id = self
-            .sessions
-            .cur()
-            .map(|p| p.session.clone())
+        let watched = self.watch.as_ref().filter(|_| self.on_watch());
+        let id = watched
+            .and_then(crate::watch::WatchState::session)
+            .map(|s| s.id.clone())
+            .or_else(|| self.sessions.cur().map(|p| p.session.clone()))
             .or_else(|| self.selected_row().map(|(id, _)| id));
         let row = id.and_then(|id| self.store.finder.rows.iter().find(|r| r.id == id));
         let Some(row) = row else {
@@ -263,10 +382,10 @@ impl TakoApp {
             format!("{} · {}", row.task_key, row.task)
         };
         let keys = [
-            ("i", "Type in the session"),
+            ("i", "Insert mode: type to the agent"),
             ("s", "Stop"),
             ("r", "Resume"),
-            ("w", "Watch mode"),
+            ("w", "Watch the transcript"),
         ];
         div()
             .flex()
@@ -297,23 +416,25 @@ impl TakoApp {
                     .child(field("Agent", row.agent.clone(), false))
                     .child(field("Session", row.id.clone(), true)),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.0))
-                    .children(keys.into_iter().map(|(k, what)| {
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(8.0))
-                            .text_size(px(12.0))
-                            .text_color(hsla(c.fg2))
-                            .child(Kbd::new(&t, k))
-                            .child(what)
-                    })),
-            )
+            .when(watched.is_none(), |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.0))
+                        .children(keys.into_iter().map(|(k, what)| {
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(8.0))
+                                .text_size(px(12.0))
+                                .text_color(hsla(c.fg2))
+                                .child(Kbd::new(&t, k))
+                                .child(what)
+                        })),
+                )
+            })
             .into_any_element()
     }
 
@@ -391,7 +512,7 @@ impl TakoApp {
 
     /// The leader's `w h/j/k/l`: focuses the neighbouring pane.
     pub(crate) fn pane_focus(&mut self, direction: Direction, cx: &mut Context<Self>) {
-        let rects = layout::rects(self.sessions.panes.len(), self.sessions.layout);
+        let rects = self.sessions.split();
         if let Some(i) = layout::neighbor(&rects, self.sessions.focus, direction) {
             self.focus_pane(i);
             cx.notify();
@@ -443,11 +564,9 @@ impl TakoApp {
             self.toast("This session is running".into(), cx);
             return;
         }
-        p.watch = false;
-        p.error = None;
-        p.live = true;
-        let session = p.session.clone();
-        self.term_send(TermRequest::Attach(session));
+        p.was_watch = false;
+        let call = p.revive();
+        self.term_send(call);
         self.sessions.save();
         self.toast("Resuming the session".into(), cx);
     }
@@ -497,6 +616,22 @@ impl TakoApp {
         let root = act!(root, PaneRight, |a, cx| a.pane_focus(Direction::Right, cx));
         let root = act!(root, StopSession, |a, cx| a.session_stop(cx));
         let root = act!(root, ResumeSession, |a, cx| a.session_resume(cx));
+        let root = act!(root, ScrollUp, |a, cx| a
+            .term_scroll_key(Scroll::Line(true), cx));
+        let root = act!(root, ScrollDown, |a, cx| a
+            .term_scroll_key(Scroll::Line(false), cx));
+        let root = act!(root, ScrollHalfUp, |a, cx| a
+            .term_scroll_key(Scroll::Half(true), cx));
+        let root = act!(root, ScrollHalfDown, |a, cx| a
+            .term_scroll_key(Scroll::Half(false), cx));
+        let root = act!(root, ScrollPageUp, |a, cx| a
+            .term_scroll_key(Scroll::Page(true), cx));
+        let root = act!(root, ScrollPageDown, |a, cx| a
+            .term_scroll_key(Scroll::Page(false), cx));
+        let root = act!(root, ScrollTop, |a, cx| a
+            .term_scroll_key(Scroll::End(true), cx));
+        let root = act!(root, ScrollBottom, |a, cx| a
+            .term_scroll_key(Scroll::End(false), cx));
         act!(root, RestartSession, |a, cx| a.session_restart(cx))
     }
 }

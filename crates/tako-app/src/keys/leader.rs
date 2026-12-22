@@ -101,6 +101,8 @@ const MOVING_COMMANDS: &[&str] = &[
     "list.prev",
     "board.column_prev",
     "board.column_next",
+    // Only of use in Insert mode, where the panel never opens.
+    "terminal.leave",
 ];
 
 /// Keys that move around in every list; the panel leaves them out, in table form or as the
@@ -114,6 +116,10 @@ const MOVING_KEYS: &[&str] = &[
     "down",
     "left",
     "right",
+    "pageup",
+    "pagedown",
+    "home",
+    "end",
     "enter",
     "tab",
     "shift-tab",
@@ -123,6 +129,8 @@ const MOVING_KEYS: &[&str] = &[
     "⏎",
     "⇥",
     "[ ]",
+    // Listed one by one.
+    "⌃U ⌃D",
     "␣",
     "⌘K",
     "drag",

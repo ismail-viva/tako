@@ -330,6 +330,8 @@ pub(crate) struct TakoApp {
     pub(crate) palette: Option<PaletteState>,
     /// The confirmation popup, while open.
     pub(crate) confirm: Option<crate::confirm::Confirm>,
+    /// The open agent picker (Attach and Watch).
+    pub(crate) picker: Option<crate::picker::AgentPicker>,
     /// The keys pressed since the leader, while the which-key panel is open.
     pub(crate) leader: Option<Vec<String>>,
     /// Where the which-key panel is scrolled to, in a window too small for all of it.
@@ -406,10 +408,6 @@ impl TakoApp {
                         app.writer_opened(result, cx);
                         return;
                     }
-                    if let Update::Launched(result) = update {
-                        app.launched(result, cx);
-                        return;
-                    }
                     if let Update::Decided(result) = update {
                         app.decided(result, cx);
                         return;
@@ -465,7 +463,11 @@ impl TakoApp {
                     let keys = matches!(update, Update::Keys { .. });
                     let approvals = matches!(update, Update::Approvals(_));
                     let board = matches!(update, Update::Board(_));
+                    let sessions = matches!(update, Update::Finder(_));
                     if app.store.apply(update) {
+                        if sessions {
+                            app.sessions_sync(cx);
+                        }
                         if keys && let Some((rows, leader)) = app.store.keys.clone() {
                             app.set_keymap(Keymap::load(rows, &leader), cx);
                         }
@@ -557,6 +559,7 @@ impl TakoApp {
             keymap,
             palette: None,
             confirm: None,
+            picker: None,
             leader: None,
             leader_scroll: gpui::ScrollHandle::new(),
             new_task: None,
