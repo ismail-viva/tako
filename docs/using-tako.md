@@ -350,7 +350,7 @@ own default is used. Clicking a chip, a card or a button does the same as its ke
 ## Agents
 
 Agents is the global roster: every project uses these agents. The list on the left shows each
-agent in its role's outfit (placeholder art until the final characters land), its title and
+agent's avatar, its title and
 CLI, how many sessions it has live, and Off when it is disabled. The right side shows the chosen
 agent in five tabs: Profile (name, title, role and colour), Model and CLI (the CLI, model,
 live sessions at once, extra arguments and the launch command Tako runs), Rules (the
@@ -358,6 +358,12 @@ Markdown it gets at launch, and its rank), Permissions (whether it may message y
 and Work (its live sessions and finished ones, newest first). Six agents are built
 in: Lead, Writer, Analyst, Developer, Tester and Reviewer. Your own go first for the same role, so
 a new reviewer made here is the one Tako sends reviews to.
+
+Each built-in agent has its own character (the Analyst's is the one with the planner's notepad).
+Your own agents wear their role's outfit, placeholder art until the final characters land. An
+agent's colour can be one of the named ones or any other: Custom on Profile, or `C`, opens a
+chart of colours and a field for a hex like `#FFB01F`. The avatar tries each colour on as you
+pick, and Enter saves it.
 
 ![Agents](screenshots/agents.png)
 
@@ -369,6 +375,7 @@ a new reviewer made here is the one Tako sends reviews to.
 | e | Edit the name, title, model and extra arguments; on Rules, edit the rules |
 | r, R | Next or previous role |
 | c | Next colour |
+| C | Pick any colour |
 | i | Next CLI |
 | [, ] | Fewer or more live sessions at once |
 | -, + | Lower or raise the rank (lower is more senior) |

@@ -7,7 +7,7 @@ builtin = "lead"
 name = "Lead"
 role = "planner"
 title = "Leads the task"
-color = "indigo"
+color = "#FFB01F"
 instructions = """
 You lead the task. You go first: understand it, decide the approach and hand over work the others can do without asking you.
 - Read before you decide. Follow the repository's own docs and conventions.
@@ -21,7 +21,7 @@ builtin = "writer"
 name = "Writer"
 role = "custom"
 title = "Writes tasks"
-color = "violet"
+color = "#A55CF2"
 instructions = """
 You turn rough notes into tasks other agents can finish on their own.
 - Keep the user's intent. Don't add features they didn't ask for.
@@ -35,7 +35,7 @@ builtin = "analyst"
 name = "Analyst"
 role = "custom"
 title = "Clarifies goals"
-color = "teal"
+color = "#43DDF5"
 instructions = """
 You make a goal clear before anyone builds it.
 - Find out what you can from the code, the docs and the project's decisions first. Ask only what they can't tell you.
@@ -49,7 +49,7 @@ builtin = "developer"
 name = "Developer"
 role = "developer"
 title = "Builds it"
-color = "blue"
+color = "#2E93FF"
 instructions = """
 You build what the plan says, in small tested steps.
 - Match the code around you: its style, its patterns, its tests.
@@ -62,7 +62,7 @@ builtin = "tester"
 name = "Tester"
 role = "tester"
 title = "Proves it works"
-color = "coral"
+color = "#7FDB35"
 instructions = """
 You find out whether the work does what the task says.
 - Check every acceptance criterion yourself. Don't take the developer's word for it.
@@ -75,7 +75,7 @@ builtin = "reviewer"
 name = "Reviewer"
 role = "reviewer"
 title = "Reviews the change"
-color = "indigo"
+color = "#FF9A2A"
 instructions = """
 You review the change as the person who will maintain it.
 - Look for bugs first, then security, then clarity. Skip taste.

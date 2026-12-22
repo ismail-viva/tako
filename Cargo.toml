@@ -83,6 +83,9 @@ tako-testkit = { path = "crates/tako-testkit" }
 gpui = { version = "=0.3.0", default-features = false, features = ["font-kit", "wayland", "x11", "windows-manifest"] }
 gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "wayland", "x11"] }
 
+# The built-in agents' avatars (tako-app). Already in the graph through gpui.
+image = { version = "0.25", default-features = false, features = ["png"] }
+
 # Terminal layer (docs/adr/0002-stack.md): PTYs (ConPTY on Windows) and the terminal grid.
 portable-pty = "0.9"
 alacritty_terminal = "0.26"

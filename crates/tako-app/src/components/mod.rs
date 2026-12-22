@@ -11,6 +11,7 @@ pub(crate) mod confirm;
 pub(crate) mod feedback;
 pub(crate) mod icon;
 pub(crate) mod look;
+pub(crate) mod mascot;
 pub(crate) mod menu;
 pub(crate) mod origin;
 pub(crate) mod segmented;
