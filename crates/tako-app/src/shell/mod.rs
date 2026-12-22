@@ -43,6 +43,7 @@ use crate::components::hsla;
 use crate::components::icon::Icon;
 use crate::components::menu::{Menu, MenuItem};
 use crate::components::toast::{Toast, ToastKind};
+use crate::connection::Request;
 use crate::needs::model::Act;
 use crate::store::ProjectInfo;
 
@@ -80,6 +81,20 @@ impl TakoApp {
         self.usage_sync();
         self.inbox_refresh(cx);
         cx.notify();
+    }
+
+    /// Goes to `to`'s main screen, as the menu does: a task detail or Watch mode left open
+    /// anywhere closes, so it doesn't show again on return.
+    pub(crate) fn go_main(&mut self, to: Destination, cx: &mut Context<Self>) {
+        if self.detail.is_some() {
+            self.close_detail(cx);
+        }
+        if self.watch.take().is_some()
+            && let Some(c) = &self.control
+        {
+            c.send(Request::Watch(None));
+        }
+        self.go(to, cx);
     }
 
     /// The title bar's ‹ and ›: the screen before or after this one.
@@ -252,17 +267,27 @@ impl TakoApp {
             .when(!chrome::GLASS, |d| d.bg(hsla(t.c.content)))
             .text_color(hsla(t.c.fg))
             .on_action(
-                cx.listener(|app, _: &GoDashboard, _, cx| app.go(Destination::Dashboard, cx)),
+                cx.listener(|app, _: &GoDashboard, _, cx| app.go_main(Destination::Dashboard, cx)),
             )
-            .on_action(cx.listener(|app, _: &GoNeedsYou, _, cx| app.go(Destination::NeedsYou, cx)))
-            .on_action(cx.listener(|app, _: &GoTasks, _, cx| app.go(Destination::Tasks, cx)))
-            .on_action(cx.listener(|app, _: &GoSessions, _, cx| app.go(Destination::Sessions, cx)))
-            .on_action(cx.listener(|app, _: &GoActivity, _, cx| app.go(Destination::Activity, cx)))
-            .on_action(cx.listener(|app, _: &GoUsage, _, cx| app.go(Destination::Usage, cx)))
-            .on_action(cx.listener(|app, _: &GoInbox, _, cx| app.go(Destination::Inbox, cx)))
-            .on_action(cx.listener(|app, _: &GoProjects, _, cx| app.go(Destination::Projects, cx)))
-            .on_action(cx.listener(|app, _: &GoAgents, _, cx| app.go(Destination::Agents, cx)))
-            .on_action(cx.listener(|app, _: &GoSettings, _, cx| app.go(Destination::Settings, cx)))
+            .on_action(
+                cx.listener(|app, _: &GoNeedsYou, _, cx| app.go_main(Destination::NeedsYou, cx)),
+            )
+            .on_action(cx.listener(|app, _: &GoTasks, _, cx| app.go_main(Destination::Tasks, cx)))
+            .on_action(
+                cx.listener(|app, _: &GoSessions, _, cx| app.go_main(Destination::Sessions, cx)),
+            )
+            .on_action(
+                cx.listener(|app, _: &GoActivity, _, cx| app.go_main(Destination::Activity, cx)),
+            )
+            .on_action(cx.listener(|app, _: &GoUsage, _, cx| app.go_main(Destination::Usage, cx)))
+            .on_action(cx.listener(|app, _: &GoInbox, _, cx| app.go_main(Destination::Inbox, cx)))
+            .on_action(
+                cx.listener(|app, _: &GoProjects, _, cx| app.go_main(Destination::Projects, cx)),
+            )
+            .on_action(cx.listener(|app, _: &GoAgents, _, cx| app.go_main(Destination::Agents, cx)))
+            .on_action(
+                cx.listener(|app, _: &GoSettings, _, cx| app.go_main(Destination::Settings, cx)),
+            )
             .on_action(cx.listener(|app, _: &GoBack, _, cx| app.go_history(true, cx)))
             .on_action(cx.listener(|app, _: &GoForward, _, cx| app.go_history(false, cx)))
             .on_action(cx.listener(|app, _: &PickTheme, _, cx| app.open_themes(cx)))
@@ -619,6 +644,26 @@ mod tests {
         view.read_with(cx, |app, _| {
             assert_eq!(app.shell.destination, Destination::Agents);
         });
+    }
+
+    /// The menu opens a screen itself, not the task detail or Watch mode left open on it.
+    #[gpui::test]
+    fn the_menu_opens_main_screens(cx: &mut TestAppContext) {
+        let (view, cx, _asked) = crate::tasks::tests::open(20, cx);
+        cx.simulate_keystrokes("enter");
+        view.read_with(cx, |app, _| assert!(app.on_detail()));
+        // Its own menu item closes it, and so does leaving and coming back.
+        cx.simulate_keystrokes(&destination_key(Destination::Tasks));
+        view.read_with(cx, |app, _| assert!(app.on_tasks() && !app.on_detail()));
+        cx.simulate_keystrokes("enter");
+        cx.simulate_keystrokes(&destination_key(Destination::Dashboard));
+        cx.simulate_keystrokes(&destination_key(Destination::Tasks));
+        view.read_with(cx, |app, _| assert!(app.on_tasks() && !app.on_detail()));
+
+        cx.simulate_keystrokes("w");
+        view.read_with(cx, |app, _| assert!(app.on_watch()));
+        cx.simulate_keystrokes(&destination_key(Destination::Sessions));
+        view.read_with(cx, |app, _| assert!(app.on_terminal() && !app.on_watch()));
     }
 
     /// A press on a window button never asks the window to move or zoom, which makes a tiling

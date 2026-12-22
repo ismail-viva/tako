@@ -279,6 +279,7 @@ impl TakoApp {
             } else {
                 (t.c.line2, "off")
             };
+            let id = a.id.clone();
             list = list.child(
                 div()
                     .id(gpui::SharedString::from(format!("side-agent-{}", a.id)))
@@ -291,9 +292,11 @@ impl TakoApp {
                     .rounded(px(t.radii.control))
                     .cursor_pointer()
                     .hover(|s| s.bg(hsla(t.c.hover)))
-                    .on_click(|_, window, cx| {
-                        window.dispatch_action(Box::new(super::actions::GoAgents), cx);
-                    })
+                    .debug_selector(|| format!("side-agent-{}", a.id))
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        app.agents_pick(&id);
+                        app.go_main(Destination::Agents, cx);
+                    }))
                     .child(
                         div()
                             .relative()
@@ -351,7 +354,7 @@ impl TakoApp {
             .cursor_pointer()
             .hover(|s| s.bg(hsla(t.c.hover)))
             .on_click(cx.listener(|app, _, _, cx| {
-                app.go(super::nav::Destination::Agents, cx);
+                app.go_main(super::nav::Destination::Agents, cx);
             }))
             .child(Icon::new(path::PLUS, t.c.fg3).size(13.0));
         Some(
@@ -513,8 +516,8 @@ impl TakoApp {
             .when(on, |el| el.bg(hsla(t.c.sel)))
             .when(!on, |el| el.hover(|s| s.bg(hsla(t.c.hover))))
             .tooltip(Tooltip::with_shortcut(t, d.label(), hint.clone()))
-            .on_click(cx.listener(move |app, _, _, cx| app.go(d, cx)))
-            .on_action(cx.listener(move |app, _: &Activate, _, cx| app.go(d, cx)))
+            .on_click(cx.listener(move |app, _, _, cx| app.go_main(d, cx)))
+            .on_action(cx.listener(move |app, _: &Activate, _, cx| app.go_main(d, cx)))
             .child(icon)
             .when(!icons, |el| {
                 let el = el.child(div().flex_1().truncate().child(d.label()));

@@ -97,6 +97,15 @@ impl TakoApp {
         model::detail(setup, &picked)
     }
 
+    /// Picks agent `id`, dropping an open form unless takod is still answering it.
+    pub(crate) fn agents_pick(&mut self, id: &str) {
+        if self.agents_ui.form.as_ref().is_some_and(|f| f.submitting) {
+            return;
+        }
+        self.agents_ui.form = None;
+        self.agents_ui.selected = Some(id.to_owned());
+    }
+
     fn agents_open(&mut self, form: Form, cx: &mut Context<Self>) {
         self.agents_ui.form = Some(form);
         cx.notify();
@@ -550,11 +559,7 @@ impl TakoApp {
             let off = r.status != "active";
             let id = r.id.clone();
             let pick = self.agents_click(move |app, cx| {
-                if app.agents_ui.form.as_ref().is_some_and(|f| f.submitting) {
-                    return;
-                }
-                app.agents_ui.form = None;
-                app.agents_ui.selected = Some(id.clone());
+                app.agents_pick(&id);
                 cx.notify();
             });
             let right = if off {

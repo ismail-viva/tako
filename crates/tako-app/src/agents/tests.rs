@@ -126,3 +126,36 @@ fn agents_are_made_and_changed_from_the_keys(cx: &mut TestAppContext) {
     view.read_with(cx, |app, _| assert!(app.agents_ui.form.is_none()));
     assert!(asked.try_recv().is_err());
 }
+
+/// Clicking an agent in the sidebar opens that agent, not the one shown before.
+#[gpui::test]
+fn the_sidebar_opens_the_clicked_agent(cx: &mut TestAppContext) {
+    let (tx, rx) = unbounded();
+    let (view, cx) = cx.add_window_view(move |window, cx| TakoApp::new(rx, None, window, cx));
+    tx.unbounded_send(Update::Connected {
+        daemon_version: "0.1.0".into(),
+        counts: tako_proto::setup::Counts::default(),
+    })
+    .unwrap();
+    let mut two = setup();
+    let mut atlas = two.agents[0].clone();
+    atlas["id"] = json!("a2");
+    atlas["name"] = json!("Atlas");
+    atlas["code_name"] = json!("atlas");
+    two.agents.push(atlas);
+    tx.unbounded_send(Update::Setup(Box::new(two))).unwrap();
+    cx.run_until_parked();
+    for id in ["a2", "a1", "a2"] {
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let row = match id {
+            "a1" => "side-agent-a1",
+            _ => "side-agent-a2",
+        };
+        let at = cx.debug_bounds(row).expect("agent row").center();
+        cx.simulate_click(at, gpui::Modifiers::none());
+        view.update(cx, |app, _| {
+            assert!(app.on_agents());
+            assert_eq!(app.agents_detail().unwrap().id, id);
+        });
+    }
+}

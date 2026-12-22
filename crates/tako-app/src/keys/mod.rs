@@ -400,7 +400,7 @@ impl TakoApp {
         self.palette = None;
         match row.map(|r| r.run) {
             Some(Run::Command(c)) => window.dispatch_action((c.action)(), cx),
-            Some(Run::Go(d)) => self.go(d, cx),
+            Some(Run::Go(d)) => self.go_main(d, cx),
             Some(Run::Session(id, handle)) => self.open_terminal(id, handle, cx),
             None => {}
         }
