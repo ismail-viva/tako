@@ -23,6 +23,10 @@ Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
 
+### Command palette fits its rows - 2026-12-22 - see the step report for the commit - no tag
+Verified: fmt, clippy with warnings as errors and the tako-app tests on Linux; checked by eye in Tako Dark and Tako Light with many, few and no rows, and at 760x480. New test: keys the_palette_panel_fits_its_rows.
+Notes: the scrim is a flex row and stretched the panel to its full height (now items_start). The list scrolls to keep the selection in view and gives way in a small window. Open: the which-key panel runs off the top of a small window (its own fixed height, not this cause).
+
 ### Clean-up: what nothing read - 2026-12-22 - see the step report for the commits - no tag
 Verified: fmt, clippy with warnings as errors, the whole test suite with the end-to-end scenarios (693 tests), doc tests and cargo deny, all local on Linux; migration 19 is tested on an existing database; the smaller permission list was reviewed by hand.
 Notes: Ismail: "Clean if not break anything, unused". Gone (migration 0019, one way): 33 settings, four prompt template kinds, 13 shortcuts for six commands that did nothing, file claims (`tako claim|claims|release`, always refused in a shared worktree, and the prompt line that told agents to use them), `agent.reports_to_agent_id`, `agent.capabilities_json`, and every permission flag but `may_message_user` (the only one takod checks). Settings lost its Watch and transcripts section and its Terminal group. Older config files still import: the dropped keys, kinds, commands and agent fields are read and ignored. Kept on purpose: work items and `tako check` (history of older tasks), the Legacy pipeline workflow, the worktree mode columns.

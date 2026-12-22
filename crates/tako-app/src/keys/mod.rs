@@ -381,6 +381,10 @@ impl TakoApp {
                 _ => return false,
             },
         }
+        if let Some(state) = &self.palette {
+            let child = palette::list_child(&self.palette_items(), state.selected);
+            state.scroll.scroll_to_item(child);
+        }
         cx.notify();
         true
     }
@@ -587,10 +591,13 @@ impl TakoApp {
         let rows = self.palette_items();
         let mut list = div()
             .id("palette-list")
+            .debug_selector(|| "palette-list".to_owned())
             .flex()
             .flex_col()
+            .min_h_0()
             .max_h(px(400.0))
             .overflow_y_scroll()
+            .track_scroll(&state.scroll)
             .p(px(6.0));
         let mut group = "";
         for (i, row) in rows.iter().enumerate() {
@@ -671,8 +678,11 @@ impl TakoApp {
                 .left_0()
                 .size_full()
                 .flex()
+                // Not the default stretch: the panel is as tall as its rows.
+                .items_start()
                 .justify_center()
                 .pt(px(96.0))
+                .pb(px(24.0))
                 .bg(hsla(t.c.scrim))
                 .on_mouse_down(
                     gpui::MouseButton::Left,
@@ -684,8 +694,9 @@ impl TakoApp {
                 .child(
                     div()
                         .id("palette")
+                        .debug_selector(|| "palette".to_owned())
                         .w(px(620.0))
-                        .h_auto()
+                        .max_h_full()
                         .flex()
                         .flex_col()
                         .bg(hsla(t.c.win))
@@ -696,6 +707,7 @@ impl TakoApp {
                         .child(
                             div()
                                 .h(px(50.0))
+                                .flex_none()
                                 .flex()
                                 .flex_row()
                                 .items_center()
@@ -711,6 +723,9 @@ impl TakoApp {
                         .child(list)
                         .child(
                             div()
+                                .debug_selector(|| "palette-footer".to_owned())
+                                .flex_none()
+                                .rounded_b(px(13.0))
                                 .flex()
                                 .flex_row()
                                 .gap(px(14.0))
@@ -886,6 +901,57 @@ mod tests {
         cx.simulate_keystrokes(&platform_keys("cmd-k"));
         cx.simulate_keystrokes("escape");
         view.read_with(cx, |app, _| assert!(app.palette.is_none()));
+    }
+
+    /// The palette's panel is as tall as its rows, scrolls a long list with the selection in
+    /// view, and stays inside a small window.
+    #[gpui::test]
+    fn the_palette_panel_fits_its_rows(cx: &mut TestAppContext) {
+        fn bounds(cx: &mut VisualTestContext, name: &'static str) -> gpui::Bounds<gpui::Pixels> {
+            cx.run_until_parked();
+            cx.debug_bounds(name).unwrap_or_else(|| panic!("no {name}"))
+        }
+        /// The panel ends right under its footer.
+        fn hugs(cx: &mut VisualTestContext) -> gpui::Pixels {
+            let panel = bounds(cx, "palette");
+            assert_eq!(panel.bottom(), bounds(cx, "palette-footer").bottom());
+            panel.size.height
+        }
+        let (view, cx, _tx) = open(cx);
+        cx.simulate_resize(gpui::size(px(1280.0), px(820.0)));
+        cx.simulate_keystrokes(&platform_keys("cmd-k"));
+        let many = hugs(cx);
+        assert_eq!(bounds(cx, "palette-list").size.height, px(400.0));
+
+        // The last row is below the fold until the selection gets there.
+        let rows = view.read_with(cx, |app, _| app.palette_items().len());
+        for _ in 1..rows {
+            cx.simulate_keystrokes("down");
+        }
+        cx.run_until_parked();
+        view.read_with(cx, |app, _| {
+            let p = app.palette.as_ref().unwrap();
+            assert_eq!(p.selected, rows - 1);
+            let last = palette::list_child(&app.palette_items(), p.selected);
+            let row = p.scroll.bounds_for_item(last).unwrap();
+            let bottom = row.bottom() + p.scroll.offset().y;
+            assert!(p.scroll.offset().y < px(0.0));
+            assert!(bottom <= p.scroll.bounds().bottom(), "{bottom:?}");
+        });
+
+        cx.simulate_keystrokes("u s a g");
+        let few = hugs(cx);
+        assert!(few < many, "{few:?} {many:?}");
+        cx.simulate_keystrokes("z z z z");
+        view.read_with(cx, |app, _| assert!(app.palette_items().is_empty()));
+        assert!(hugs(cx) < many);
+
+        // A small window: the list gives way, the footer stays on screen.
+        cx.simulate_keystrokes("escape");
+        cx.simulate_resize(gpui::size(px(800.0), px(480.0)));
+        cx.simulate_keystrokes(&platform_keys("cmd-k"));
+        hugs(cx);
+        assert!(bounds(cx, "palette").bottom() <= px(480.0 - 24.0));
     }
 
     /// takod's rows replace the built-ins; your conflicting row is refused with a message and

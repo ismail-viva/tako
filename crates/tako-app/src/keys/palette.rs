@@ -37,12 +37,30 @@ pub(crate) struct Item {
 }
 
 /// The palette while open.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct PaletteState {
     /// What you typed.
     pub(crate) query: String,
     /// The highlighted row.
     pub(crate) selected: usize,
+    /// Where the list is scrolled to.
+    pub(crate) scroll: gpui::ScrollHandle,
+}
+
+/// The list child that shows `rows[selected]`: each group's heading is a child of its own, and
+/// the first row brings its heading along.
+#[must_use]
+pub(crate) fn list_child(rows: &[Item], selected: usize) -> usize {
+    if selected == 0 {
+        return 0;
+    }
+    let mut group = "";
+    let headings = rows
+        .iter()
+        .take(selected + 1)
+        .filter(|r| std::mem::replace(&mut group, r.group) != r.group)
+        .count();
+    selected + headings
 }
 
 /// Every row, in order: commands (global ones and those of the screen's `context`), then
