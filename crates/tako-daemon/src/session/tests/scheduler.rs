@@ -110,7 +110,7 @@ fn setup_with(graph: &WorkflowGraph) -> Two {
     let mut tws = [[TaskWorkspaceId::from_parts(now(), 0); 2]; 2];
     for (i, task) in tasks.iter().enumerate() {
         conn.execute(
-            "UPDATE task SET engine = 'workflow', lifecycle_state = 'ready' WHERE id = ?1",
+            "UPDATE task SET lifecycle_state = 'ready' WHERE id = ?1",
             [task.to_string()],
         )
         .unwrap();
@@ -403,7 +403,7 @@ fn a_two_workspace_task_moves_from_ready_through_in_progress_to_delivery() {
     set(
         &conn,
         &format!(
-            "UPDATE task SET engine = 'legacy' WHERE id = '{}'",
+            "UPDATE task SET lifecycle_state = 'backlog' WHERE id = '{}'",
             t.tasks[1]
         ),
     );
@@ -471,7 +471,7 @@ fn the_integration_stage_waits_for_every_workspace() {
     set(
         &conn,
         &format!(
-            "UPDATE task SET engine = 'legacy' WHERE id = '{}'",
+            "UPDATE task SET lifecycle_state = 'backlog' WHERE id = '{}'",
             t.tasks[1]
         ),
     );
@@ -512,7 +512,7 @@ fn a_parallel_group_moves_on_only_when_every_member_passed() {
     set(
         &conn,
         &format!(
-            "UPDATE task SET engine = 'legacy' WHERE id = '{}';
+            "UPDATE task SET lifecycle_state = 'backlog' WHERE id = '{}';
              DELETE FROM task_workspace WHERE id = '{}';",
             t.tasks[1], t.tws[0][1]
         ),

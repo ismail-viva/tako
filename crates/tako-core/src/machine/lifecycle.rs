@@ -6,12 +6,10 @@
 //! added so no state is a dead end (Reprocess, Defer, and the per-state unblock events).
 //!
 //! Blocked remembers the state it left (`task.blocked_from_state`); [`unblock_event`] picks the
-//! event that returns there, so unblocking stays table-driven. [`from_legacy`] maps the 13 old
-//! task statuses onto the lifecycle (migration 0007 and its status trigger hold the same map).
+//! event that returns there, so unblocking stays table-driven.
 
 use super::{Basis, Edge, Guard, Guards, Table, TransitionError, events};
 pub use crate::status::LifecycleState;
-use crate::status::TaskStatus;
 
 impl LifecycleState {
     /// The board column title.
@@ -232,28 +230,6 @@ pub const fn unblock_event(blocked_from: LifecycleState) -> Option<LifecycleEven
     }
 }
 
-/// The lifecycle state an old task status maps to (migration backfill).
-///
-/// A backlog task had not been through intake yet, so it waits in Inbox; clarifying becomes the
-/// Backlog "Needs answer" flag; testing, review and merging become workflow stages and delivery
-/// steps inside In Progress; cancelled joins Archived.
-#[must_use]
-pub const fn from_legacy(status: TaskStatus) -> LifecycleState {
-    match status {
-        TaskStatus::Backlog => Inbox,
-        TaskStatus::Clarifying => Backlog,
-        TaskStatus::Todo | TaskStatus::Planned => Ready,
-        TaskStatus::InProgress
-        | TaskStatus::Testing
-        | TaskStatus::InReview
-        | TaskStatus::Merging => InProgress,
-        TaskStatus::AwaitingApproval => AwaitingApproval,
-        TaskStatus::Blocked => Blocked,
-        TaskStatus::Done => Done,
-        TaskStatus::Cancelled | TaskStatus::Archived => Archived,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
@@ -288,18 +264,5 @@ mod tests {
                 .any(|e| e.from == state && e.event == E::Block);
             assert_eq!(unblock_event(state).is_some(), blockable, "{state}");
         }
-    }
-
-    #[test]
-    fn legacy_statuses_map_onto_eight_states() {
-        let mut hit: Vec<LifecycleState> =
-            TaskStatus::ALL.iter().map(|&s| from_legacy(s)).collect();
-        hit.sort();
-        hit.dedup();
-        assert_eq!(hit, LifecycleState::ALL);
-        assert_eq!(from_legacy(TaskStatus::Backlog), Inbox);
-        assert_eq!(from_legacy(TaskStatus::Merging), InProgress);
-        assert_eq!(from_legacy(TaskStatus::Clarifying), Backlog);
-        assert_eq!(from_legacy(TaskStatus::Cancelled), Archived);
     }
 }

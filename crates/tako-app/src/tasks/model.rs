@@ -5,8 +5,6 @@
 
 use std::collections::BTreeSet;
 
-use tako_core::machine::lifecycle::{LifecycleState, from_legacy};
-use tako_core::status::TaskStatus;
 use tako_proto::setup::{Board, SummaryTask};
 
 use crate::dashboard::model::age;
@@ -95,19 +93,6 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
     ("archived", "Archived"),
 ];
 
-/// A task's lifecycle state: takod's, or for an older takod the one its status maps to.
-#[must_use]
-pub(crate) fn lifecycle_of(t: &SummaryTask) -> String {
-    if !t.lifecycle.is_empty() {
-        return t.lifecycle.clone();
-    }
-    t.status
-        .parse::<TaskStatus>()
-        .map_or(LifecycleState::Inbox, from_legacy)
-        .as_str()
-        .to_owned()
-}
-
 /// Whether a task counts as active (A): agents are on it, or it waits on you.
 fn is_active(lifecycle: &str, needs_answer: bool) -> bool {
     needs_answer || matches!(lifecycle, "in_progress" | "awaiting_approval" | "blocked")
@@ -187,15 +172,13 @@ pub(crate) struct Card {
     pub(crate) key: String,
     /// Title.
     pub(crate) title: String,
-    /// Status (dot and pill colour).
-    pub(crate) status: String,
     /// The pill's words.
     pub(crate) status_label: String,
     /// Its lifecycle state, which picks its column.
     pub(crate) lifecycle: String,
     /// Its type, when it has one.
     pub(crate) task_type: Option<TypeLook>,
-    /// Its workspace tracks (workflow tasks), else none.
+    /// Its workspace tracks, else none.
     pub(crate) tracks: Vec<Track>,
     /// Intake (an agent) decided some of it: the AI badge.
     pub(crate) ai: bool,
@@ -307,7 +290,7 @@ fn line(t: &SummaryTask, queued: bool) -> String {
 
 fn card(t: &SummaryTask, now: i64, meta: String) -> Card {
     let queued = is_queued(t);
-    let lifecycle = lifecycle_of(t);
+    let lifecycle = t.lifecycle.clone();
     let progress =
         (lifecycle == "in_progress" || !t.tracks.is_empty()).then_some(t.progress.min(100));
     let status_label = COLUMNS
@@ -318,7 +301,6 @@ fn card(t: &SummaryTask, now: i64, meta: String) -> Card {
         project_id: t.project_id.clone(),
         key: t.key.clone(),
         title: t.title.clone(),
-        status: t.status.clone(),
         status_label,
         lifecycle,
         task_type: t.task_type.as_ref().map(|ty| TypeLook {
@@ -348,13 +330,13 @@ fn in_scope(t: &SummaryTask, project: Option<&str>, f: &Filters) -> bool {
 }
 
 fn is_queued(t: &SummaryTask) -> bool {
-    lifecycle_of(t) == "ready"
+    t.lifecycle == "ready"
 }
 
 /// Whether `t` passes the filters other than the query. Checked before a card is built, so a
 /// narrow filter builds few.
 fn passes(t: &SummaryTask, f: &Filters) -> bool {
-    if f.active_only && !is_active(&lifecycle_of(t), t.needs_answer) {
+    if f.active_only && !is_active(&t.lifecycle, t.needs_answer) {
         return false;
     }
     if f.priority.is_some_and(|p| t.priority != p) {
@@ -430,7 +412,7 @@ pub(crate) fn build(board: &Board, project: Option<&str>, f: &Filters, sort: Sor
     let sources = choices(&|t| t.source.iter().map(String::as_str).collect());
     let active = scoped
         .iter()
-        .filter(|t| is_active(&lifecycle_of(t), t.needs_answer))
+        .filter(|t| is_active(&t.lifecycle, t.needs_answer))
         .count();
     let q = f.query.trim().to_lowercase();
     let cards: Vec<Card> = scoped
@@ -617,16 +599,16 @@ pub(crate) mod tests {
 
     use super::*;
 
-    pub(crate) fn task(key: &str, status: &str, priority: u32) -> SummaryTask {
+    pub(crate) fn task(key: &str, lifecycle: &str, priority: u32) -> SummaryTask {
         SummaryTask {
             id: format!("id-{key}"),
             project_id: "P1".into(),
             key: key.into(),
             title: format!("Task {key}"),
-            status: status.into(),
+            lifecycle: lifecycle.into(),
             priority,
             iteration: 1,
-            queued_at: (status == "todo").then_some(10),
+            queued_at: (lifecycle == "ready").then_some(10),
             updated_at: 1_000,
             ..SummaryTask::default()
         }
@@ -634,13 +616,13 @@ pub(crate) mod tests {
 
     /// `n` tasks spread over every column and two projects, in queue order.
     pub(crate) fn seeded(n: usize) -> Board {
-        let statuses = [
+        let states = [
+            "inbox",
             "backlog",
-            "clarifying",
-            "todo",
-            "planned",
+            "ready",
+            "ready",
             "in_progress",
-            "testing",
+            "in_progress",
             "awaiting_approval",
             "blocked",
             "done",
@@ -649,7 +631,7 @@ pub(crate) mod tests {
             .map(|i| {
                 let mut t = task(
                     &format!("SHOP-{}", i + 1),
-                    statuses[i % statuses.len()],
+                    states[i % states.len()],
                     u32::try_from(i % 5).unwrap(),
                 );
                 t.project_id = if i % 10 == 0 {
@@ -689,15 +671,15 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn columns_hold_their_statuses_in_queue_order() {
+    fn columns_hold_their_tasks_in_queue_order() {
         let b = Board {
             seq: 1,
             now: 0,
             tasks: vec![
-                task("S-1", "todo", 1),
-                task("S-2", "testing", 1),
-                task("S-3", "todo", 2),
-                task("S-4", "merging", 3),
+                task("S-1", "ready", 1),
+                task("S-2", "in_progress", 1),
+                task("S-3", "ready", 2),
+                task("S-4", "in_progress", 3),
                 task("S-5", "done", 3),
             ],
         };
@@ -705,11 +687,7 @@ pub(crate) mod tests {
         assert_eq!(m.columns.len(), COLUMNS.len());
         let col = |id: &str| keys(&m.columns.iter().find(|c| c.id == id).unwrap().cards).join(",");
         assert_eq!(col("ready"), "S-1,S-3");
-        assert_eq!(
-            col("in_progress"),
-            "S-2,S-4",
-            "testing and merging sit in progress"
-        );
+        assert_eq!(col("in_progress"), "S-2,S-4");
         assert_eq!(col("done"), "S-5");
         assert!(m.columns[0].cards.is_empty());
         assert!(m.columns[2].cards.iter().all(|c| c.queued));
@@ -873,13 +851,13 @@ pub(crate) mod tests {
             seq: 1,
             now: 0,
             tasks: vec![
-                task("S-1", "todo", 1),
-                task("S-2", "todo", 1),
-                task("S-3", "todo", 2),
+                task("S-1", "ready", 1),
+                task("S-2", "ready", 1),
+                task("S-3", "ready", 2),
                 task("S-4", "backlog", 2),
             ],
         };
-        let mut other = task("O-1", "todo", 0);
+        let mut other = task("O-1", "ready", 0);
         other.project_id = "P2".into();
         b.tasks.push(other);
         let id = |k: &str| format!("id-{k}");
@@ -957,9 +935,7 @@ pub(crate) mod tests {
     #[test]
     fn workflow_cards_show_type_tracks_progress_and_flags() {
         use tako_proto::setup::{SummaryTrack, SummaryType};
-        let mut w = task("S-1", "backlog", 1);
-        w.engine = "workflow".into();
-        w.lifecycle = "in_progress".into();
+        let mut w = task("S-1", "in_progress", 1);
         w.progress = 55;
         w.ai = true;
         w.waiting = true;
@@ -983,16 +959,15 @@ pub(crate) mod tests {
                 status: "waiting".into(),
             },
         ];
-        let mut q = task("S-2", "clarifying", 2);
+        let mut q = task("S-2", "backlog", 2);
         q.needs_answer = true;
         let b = Board {
             seq: 1,
             now: 0,
-            tasks: vec![w, q, task("S-3", "cancelled", 2), task("S-4", "planned", 2)],
+            tasks: vec![w, q, task("S-3", "archived", 2), task("S-4", "ready", 2)],
         };
         let m = build(&b, Some("P1"), &Filters::default(), Sort::Stage);
         let col = |id: &str| m.columns.iter().find(|c| c.id == id).unwrap().cards.clone();
-        // The engine's lifecycle wins over the old status; legacy tasks map through it.
         let c = &col("in_progress")[0];
         assert_eq!(c.key, "S-1");
         assert_eq!(c.status_label, "In Progress");

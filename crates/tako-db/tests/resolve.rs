@@ -7,12 +7,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use rusqlite::{Connection, params};
 use tako_core::ids::{
-    ProjectId, TaskId, TaskSourceId, TaskTypeId, TaskWorkspaceId, WorkModeId, WorkflowDefinitionId,
+    ProjectId, TaskId, TaskSourceId, TaskTypeId, TaskWorkspaceId, WorkflowDefinitionId,
     WorkflowMappingId, WorkflowVersionId, WorkspaceId,
 };
 use tako_core::status::{
-    ProjectStatus, ResolutionLevel, TaskStatus, WorkflowMappingLevel, WorkflowScope,
-    WorkflowVersionStatus,
+    ProjectStatus, ResolutionLevel, WorkflowMappingLevel, WorkflowScope, WorkflowVersionStatus,
 };
 use tako_core::workflow::templates;
 use tako_core::{TaskKey, UnixMs};
@@ -78,15 +77,6 @@ fn fixture() -> F {
         )
         .unwrap();
     }
-    let mode: WorkModeId = c
-        .query_row(
-            "SELECT id FROM work_mode WHERE project_id IS NULL AND code = 'standard'",
-            [],
-            |r| r.get::<_, String>(0),
-        )
-        .unwrap()
-        .parse()
-        .unwrap();
     let task = task::insert(&c, new_id!(TaskId), project, |key: TaskKey| Task {
         project_id: project,
         branch_name: format!("tako/{key}"),
@@ -98,10 +88,8 @@ fn fixture() -> F {
         acceptance_criteria: None,
         definition_of_done: None,
         risks: None,
-        status: TaskStatus::Backlog,
         blocked_reason: None,
         priority: 2,
-        work_mode_id: mode,
         lead_agent_id: None,
         iteration: 1,
         parent_task_id: None,
@@ -110,7 +98,6 @@ fn fixture() -> F {
         due_at: None,
         started_at: None,
         completed_at: None,
-        plan_approval: None,
     })
     .unwrap()
     .id;

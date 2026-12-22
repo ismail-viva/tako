@@ -1,6 +1,5 @@
 //! Step 9.4: migration 0007 (task sources, lifecycle columns, transitions, intake decisions,
-//! external refs), its backfill from version 6, and the trigger that keeps the lifecycle in step
-//! with the old status.
+//! external refs), its backfill from version 6, and 0015, which drops the old status and work modes.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, missing_docs)]
 
@@ -8,21 +7,36 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use rusqlite::Connection;
 use tako_core::ids::{
-    IntakeDecisionId, ProjectId, TaskExternalRefId, TaskId, TaskSourceId, TaskTransitionId,
-    WorkModeId,
+    IntakeDecisionId, ProjectId, PromptTemplateId, TaskExternalRefId, TaskId, TaskSourceId,
+    TaskTransitionId, TaskTypeId,
 };
-use tako_core::machine::lifecycle;
 use tako_core::status::{
-    DecisionMaker, LifecycleState, ProjectStatus, TaskSourceKind, TaskStatus, TransitionActor,
+    DecisionMaker, LifecycleState, ProjectStatus, TaskSourceKind, TransitionActor,
 };
 use tako_core::{TaskKey, UnixMs};
 use tako_db::repo::project::Project;
 use tako_db::repo::task::{self, Task};
 use tako_db::repo::task_flow::{self, IntakeDecision, TaskExternalRef, TaskTransition};
 use tako_db::repo::task_source::{self, TaskSource};
-use tako_db::repo::work_mode::WorkMode;
 use tako_db::repo::{self, Record};
 use tako_db::{Constraint, DbError, migrate, seed};
+
+/// The 13 statuses tasks had before the lifecycle, and the state 0007 maps each to.
+const OLD_STATUSES: [(&str, LifecycleState); 13] = [
+    ("backlog", LifecycleState::Inbox),
+    ("clarifying", LifecycleState::Backlog),
+    ("todo", LifecycleState::Ready),
+    ("planned", LifecycleState::Ready),
+    ("in_progress", LifecycleState::InProgress),
+    ("testing", LifecycleState::InProgress),
+    ("in_review", LifecycleState::InProgress),
+    ("awaiting_approval", LifecycleState::AwaitingApproval),
+    ("merging", LifecycleState::InProgress),
+    ("blocked", LifecycleState::Blocked),
+    ("done", LifecycleState::Done),
+    ("cancelled", LifecycleState::Archived),
+    ("archived", LifecycleState::Archived),
+];
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
@@ -57,25 +71,7 @@ fn project(conn: &Connection, prefix: &str) -> ProjectId {
     repo::insert(conn, new_id!(ProjectId), &data).unwrap().id
 }
 
-fn work_mode(conn: &Connection, code: &str) -> WorkModeId {
-    let data = WorkMode {
-        project_id: None,
-        code: code.to_owned(),
-        name: code.to_owned(),
-        description: None,
-        instructions: "Do it.".to_owned(),
-        work_item_order_json: None,
-        plan_approval: None,
-        required_checks_json: None,
-        allow_code_changes: true,
-        definition_of_done: None,
-        is_builtin: false,
-        archived_at: None,
-    };
-    repo::insert(conn, new_id!(WorkModeId), &data).unwrap().id
-}
-
-fn task_data(project_id: ProjectId, mode: WorkModeId, key: TaskKey) -> Task {
+fn task_data(project_id: ProjectId, key: TaskKey) -> Task {
     Task {
         project_id,
         branch_name: format!("tako/{key}"),
@@ -87,10 +83,8 @@ fn task_data(project_id: ProjectId, mode: WorkModeId, key: TaskKey) -> Task {
         acceptance_criteria: None,
         definition_of_done: None,
         risks: None,
-        status: TaskStatus::Backlog,
         blocked_reason: None,
         priority: 2,
-        work_mode_id: mode,
         lead_agent_id: None,
         iteration: 1,
         parent_task_id: None,
@@ -99,22 +93,32 @@ fn task_data(project_id: ProjectId, mode: WorkModeId, key: TaskKey) -> Task {
         due_at: None,
         started_at: None,
         completed_at: None,
-        plan_approval: None,
     }
 }
 
-fn new_task(conn: &Connection, p: ProjectId, mode: WorkModeId) -> TaskId {
-    task::insert(conn, new_id!(TaskId), p, |key| task_data(p, mode, key))
-        .unwrap()
-        .id
-}
-
-fn set_status(conn: &Connection, id: TaskId, status: TaskStatus) {
+/// A task in a database from before 0015, whose tasks need a work mode (`standard`, or `mode`).
+fn old_task(conn: &Connection, project: ProjectId, mode: &str) -> TaskId {
+    let id = new_id!(TaskId);
     conn.execute(
-        "UPDATE task SET status = ?1 WHERE id = ?2",
-        [status.as_str(), &id.to_string()],
+        "INSERT INTO work_mode (id, code, name, instructions) SELECT ?1, ?1, ?1, 'x'
+         WHERE NOT EXISTS (SELECT 1 FROM work_mode WHERE id = ?1)",
+        [mode],
     )
     .unwrap();
+    conn.execute(
+        "INSERT INTO task (id, project_id, key, title, work_mode_id, branch_name)
+         SELECT ?1, id, key_prefix || '-' || next_task_no, 'Auth', ?3, 'tako/auth'
+         FROM project WHERE id = ?2",
+        [id.to_string(), project.to_string(), mode.to_owned()],
+    )
+    .unwrap();
+    id
+}
+
+fn new_task(conn: &Connection, p: ProjectId) -> TaskId {
+    task::insert(conn, new_id!(TaskId), p, |key| task_data(p, key))
+        .unwrap()
+        .id
 }
 
 fn state(conn: &Connection, id: TaskId) -> task_flow::TaskFlow {
@@ -141,13 +145,16 @@ fn a_version_6_database_backfills_the_lifecycle() {
             tx.commit().unwrap();
         }
         let p = project(&conn, "SHOP");
-        let review = work_mode(&conn, "review");
-        let tasks: Vec<(TaskId, TaskStatus)> = TaskStatus::ALL
+        let tasks: Vec<(TaskId, &str, LifecycleState)> = OLD_STATUSES
             .iter()
-            .map(|&status| {
-                let id = new_task(&conn, p, review);
-                set_status(&conn, id, status);
-                (id, status)
+            .map(|&(status, lifecycle)| {
+                let id = old_task(&conn, p, "review");
+                conn.execute(
+                    "UPDATE task SET status = ?1 WHERE id = ?2",
+                    [status, &id.to_string()],
+                )
+                .unwrap();
+                (id, status, lifecycle)
             })
             .collect();
         (p, tasks)
@@ -168,18 +175,14 @@ fn a_version_6_database_backfills_the_lifecycle() {
     assert_eq!(manual.data.kind, TaskSourceKind::Manual);
     assert_eq!(manual.data.initial_state, LifecycleState::Inbox);
 
-    for &(id, status) in &tasks {
+    for &(id, status, lifecycle) in &tasks {
         let flow = state(&conn, id);
-        assert_eq!(
-            flow.lifecycle_state,
-            lifecycle::from_legacy(status),
-            "{status}"
-        );
+        assert_eq!(flow.lifecycle_state, lifecycle, "{status}");
         assert_eq!(flow.source_id, Some(manual.id));
-        assert_eq!(flow.needs_answer, status == TaskStatus::Clarifying);
+        assert_eq!(flow.needs_answer, status == "clarifying");
         assert_eq!(
             flow.blocked_from_state,
-            (status == TaskStatus::Blocked).then_some(LifecycleState::InProgress)
+            (status == "blocked").then_some(LifecycleState::InProgress)
         );
         assert_eq!((flow.progress, flow.labels_json.as_str()), (0, "[]"));
         let rows = task_flow::transitions(&conn, id).unwrap();
@@ -194,57 +197,135 @@ fn a_version_6_database_backfills_the_lifecycle() {
         );
         assert_eq!(flow.task_type_id, None);
     }
+}
 
-    // Seeding brings the types in and gives each task the one its work mode maps to.
-    seed::seed_builtins(&conn).unwrap();
-    let code_review: String = conn
+/// 0015: the old status, engine, plan approval and work modes go. A typeless task gets the type
+/// its mode maps to, and prompt templates that use the work mode variables get their text (the
+/// launch prompt nobody edited then becomes today's).
+#[test]
+fn a_version_14_database_drops_the_status_and_work_modes() {
+    const STEPS: &str = "Work in small, tested steps. Commit when a work item is done and message \
+                         the lead when you finish or get stuck.";
+    let launch = |conn: &Connection, name: &str| -> String {
+        conn.query_row(
+            "SELECT body FROM prompt_template WHERE kind = 'launch' AND name = ?1",
+            [name],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    let shipped = {
+        let (_dir, conn) = fresh();
+        seed::seed_builtins(&conn).unwrap();
+        launch(&conn, "default")
+    };
+    // The body an earlier release shipped, before work modes left the launch prompt.
+    let old = shipped
+        .replace(
+            "Your rules:",
+            "Work mode: {{work_mode.name}}\n{{work_mode.instructions}}\n\nYour rules:",
+        )
+        .replace(&format!("\n\n{STEPS}"), "");
+    assert_ne!(old, shipped);
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tako.db");
+    let (typed, tasks) = {
+        let mut conn = Connection::open(&path).unwrap();
+        tako_db::conn::configure(&conn).unwrap();
+        for m in &migrate::MIGRATIONS[..14] {
+            let tx = conn.transaction().unwrap();
+            tx.execute_batch(&migrate::expand(m).unwrap()).unwrap();
+            tx.pragma_update(None, "user_version", m.version).unwrap();
+            tx.commit().unwrap();
+        }
+        // Built-in task types as an earlier start seeded them, and three launch prompts.
+        for code in ["feature", "research", "code_review", "hotfix"] {
+            conn.execute(
+                "INSERT INTO task_type (id, code, name, icon, color, is_builtin, work_mode_code)
+                 VALUES (?1, ?2, ?2, 'bug', '#ffffff', 1, 'x')",
+                [new_id!(TaskTypeId).to_string(), code.to_owned()],
+            )
+            .unwrap();
+        }
+        for (name, builtin, body) in [
+            ("default", true, old.as_str()),
+            (
+                "mine",
+                false,
+                "{{ work_mode.name }}: {{work_mode.instructions}} {{task.key}}",
+            ),
+            ("plain", false, "{{task.key}}"),
+        ] {
+            conn.execute(
+                "INSERT INTO prompt_template (id, kind, name, body, is_builtin)
+                 VALUES (?1, 'launch', ?2, ?3, ?4)",
+                rusqlite::params![new_id!(PromptTemplateId).to_string(), name, body, builtin],
+            )
+            .unwrap();
+        }
+        let p = project(&conn, "SHOP");
+        let typed = old_task(&conn, p, "review");
+        conn.execute(
+            "UPDATE task SET priority = 1,
+                 task_type_id = (SELECT id FROM task_type WHERE code = 'feature')",
+            [],
+        )
+        .unwrap();
+        let tasks = [
+            ("standard", "feature"),
+            ("tdd", "feature"),
+            ("ask", "research"),
+            ("review", "code_review"),
+            ("hotfix", "hotfix"),
+        ]
+        .map(|(mode, code)| (old_task(&conn, p, mode), code));
+        (typed, tasks)
+    };
+
+    let conn = tako_db::open(&path).unwrap();
+    let type_of = |id: TaskId| -> Option<String> {
+        conn.query_row(
+            "SELECT tt.code FROM task t JOIN task_type tt ON tt.id = t.task_type_id WHERE t.id = ?1",
+            [id.to_string()],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    for (id, code) in tasks {
+        assert_eq!(type_of(id).as_deref(), Some(code));
+    }
+    assert_eq!(
+        type_of(typed).as_deref(),
+        Some("feature"),
+        "a set type stays"
+    );
+    let kept: Record<Task> = repo::get(&conn, typed).unwrap().unwrap();
+    assert_eq!(
+        (kept.data.key.to_string().as_str(), kept.data.priority),
+        ("SHOP-1", 1)
+    );
+    let gone: i64 = conn
         .query_row(
-            "SELECT id FROM task_type WHERE project_id IS NULL AND code = 'code_review'",
+            "SELECT (SELECT count(*) FROM pragma_table_info('task')
+                     WHERE name IN ('status', 'engine', 'plan_approval', 'work_mode_id'))
+                  + (SELECT count(*) FROM pragma_table_info('task_type')
+                     WHERE name = 'work_mode_code')
+                  + (SELECT count(*) FROM sqlite_schema
+                     WHERE name IN ('work_mode', 'task_status_lifecycle'))",
             [],
             |r| r.get(0),
         )
         .unwrap();
-    for &(id, _) in &tasks {
-        assert_eq!(
-            state(&conn, id).task_type_id.unwrap().to_string(),
-            code_review
-        );
-    }
-}
+    assert_eq!(gone, 0);
 
-#[test]
-fn the_old_pipeline_keeps_the_lifecycle_in_step() {
-    let (_dir, conn) = fresh();
-    let p = project(&conn, "SHOP");
-    let mode = work_mode(&conn, "standard");
-    let id = new_task(&conn, p, mode);
-    // A new task the old way waits in Inbox until intake moves its status.
-    assert_eq!(state(&conn, id).lifecycle_state, LifecycleState::Inbox);
-    for status in TaskStatus::ALL.iter().rev().chain(TaskStatus::ALL) {
-        set_status(&conn, id, *status);
-        assert_eq!(
-            state(&conn, id).lifecycle_state,
-            lifecycle::from_legacy(*status),
-            "{status}"
-        );
-    }
-    set_status(&conn, id, TaskStatus::Clarifying);
-    assert!(state(&conn, id).needs_answer);
-    set_status(&conn, id, TaskStatus::Todo);
-    assert!(!state(&conn, id).needs_answer);
-    set_status(&conn, id, TaskStatus::Blocked);
     assert_eq!(
-        state(&conn, id).blocked_from_state,
-        Some(LifecycleState::Ready)
+        launch(&conn, "mine"),
+        format!("Standard: {STEPS} {{{{task.key}}}}")
     );
-    set_status(&conn, id, TaskStatus::InProgress);
-    assert_eq!(state(&conn, id).blocked_from_state, None);
-    set_status(&conn, id, TaskStatus::AwaitingApproval);
-    set_status(&conn, id, TaskStatus::Blocked);
-    assert_eq!(
-        state(&conn, id).blocked_from_state,
-        Some(LifecycleState::AwaitingApproval)
-    );
+    assert_eq!(launch(&conn, "plain"), "{{task.key}}");
+    seed::seed_builtins(&conn).unwrap();
+    assert_eq!(launch(&conn, "default"), shipped);
 }
 
 #[test]
@@ -288,8 +369,7 @@ fn flow_columns_round_trip_and_are_checked() {
     let (_dir, conn) = fresh();
     seed::seed_builtins(&conn).unwrap();
     let p = project(&conn, "SHOP");
-    let mode = work_mode(&conn, "mine");
-    let id = new_task(&conn, p, mode);
+    let id = new_task(&conn, p);
     let mut flow = state(&conn, id);
     flow.lifecycle_state = LifecycleState::Blocked;
     flow.blocked_from_state = Some(LifecycleState::Ready);
@@ -326,8 +406,7 @@ fn flow_columns_round_trip_and_are_checked() {
 fn transitions_decisions_and_refs_hold_their_rules() {
     let (_dir, conn) = fresh();
     let p = project(&conn, "SHOP");
-    let mode = work_mode(&conn, "standard");
-    let id = new_task(&conn, p, mode);
+    let id = new_task(&conn, p);
     let source = task_source::manual(&conn, p).unwrap().unwrap().id;
 
     let first = TaskTransition {

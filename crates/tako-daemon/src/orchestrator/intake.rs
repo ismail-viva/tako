@@ -13,10 +13,8 @@ use std::sync::Arc;
 use anyhow::{Result, anyhow, bail};
 use rusqlite::{Connection, OptionalExtension as _, params};
 use serde_json::{Value, json};
-use tako_core::ids::{
-    ProjectId, TaskDependencyId, TaskId, TaskWorkspaceId, WorkModeId, WorkspaceId,
-};
-use tako_core::status::{AgentRole, EntityType, TaskStatus, TaskWorkspaceStatus, WorktreeMode};
+use tako_core::ids::{ProjectId, TaskDependencyId, TaskId, TaskWorkspaceId, WorkspaceId};
+use tako_core::status::{AgentRole, EntityType, TaskWorkspaceStatus, WorktreeMode};
 use tako_db::repo::agent::Agent;
 use tako_db::repo::session::AgentSession;
 use tako_db::repo::task::{Task, TaskWorkspace};
@@ -140,17 +138,6 @@ pub(crate) fn create(
         bail!("priority runs from 0 (highest) to 4");
     }
     let project = project(c, p.project.as_deref())?;
-    // Work modes are out of scope: every task gets the global built-in `standard` row, which
-    // the schema still needs until a later migration drops `task.work_mode_id`.
-    let mode: WorkModeId = c
-        .query_row::<String, _, _>(
-            "SELECT id FROM work_mode WHERE code = 'standard' AND project_id IS NULL",
-            [],
-            |r| r.get(0),
-        )
-        .optional()?
-        .ok_or_else(|| anyhow!("the built-in standard work mode is missing"))?
-        .parse()?;
     let mut after: Vec<(TaskId, String)> = Vec::new();
     for key in &p.depends_on {
         let key = key.trim();
@@ -190,10 +177,8 @@ pub(crate) fn create(
             acceptance_criteria: None,
             definition_of_done: None,
             risks: None,
-            status: TaskStatus::Backlog,
             blocked_reason: None,
             priority: p.priority.map_or(2, u32::from),
-            work_mode_id: mode,
             lead_agent_id: None,
             branch_name,
             iteration: 1,
@@ -203,22 +188,17 @@ pub(crate) fn create(
             due_at: None,
             started_at: None,
             completed_at: None,
-            plan_approval: None,
         }
     })?;
     let key = task.data.key.to_string();
-    // Step 10.9: a task made here comes from the project's manual source.
+    // It starts in Inbox (the column's default). Step 10.9: a task made here comes from the
+    // project's manual source.
     c.execute(
         "UPDATE task SET source_id = (SELECT id FROM task_source
                                       WHERE project_id = ?2 AND kind = 'manual'
                                       ORDER BY rowid LIMIT 1)
          WHERE id = ?1 AND source_id IS NULL",
         params![id.to_string(), project.to_string()],
-    )?;
-    // Every task runs on the workflow engine: it starts in Inbox for structured intake.
-    c.execute(
-        "UPDATE task SET engine = 'workflow', lifecycle_state = 'inbox' WHERE id = ?1",
-        [id.to_string()],
     )?;
     let mut changes = vec![Change {
         project_id: Some(project),
@@ -271,7 +251,9 @@ pub(crate) fn create(
             data: Some(json!({ "key": key, "after": dep_key })),
         });
     }
-    Ok((crate::commands::row_json(&task), changes))
+    let mut row = crate::commands::row_json(&task);
+    row["lifecycle_state"] = json!("inbox");
+    Ok((row, changes))
 }
 
 /// The project `name` (key prefix or id) names, or the one active project.

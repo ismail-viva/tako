@@ -1,4 +1,4 @@
-//! Step 10.7: the delivery pipeline of a workflow-engine task, on two real repos (Backend, then
+//! Step 10.7: the delivery pipeline of a task, on two real repos (Backend, then
 //! Frontend which depends on it). A failing second merge blocks the task and leaves both
 //! worktrees (and both default branches) as they were; a clean delivery merges, tags, cleans up
 //! and completes; the merge approval gate waits for you, and changes requested opens a new run.
@@ -112,7 +112,7 @@ fn setup() -> Two {
         worktrees.push(checkout.path);
     }
     conn.execute(
-        "UPDATE task SET engine = 'workflow', lifecycle_state = 'in_progress' WHERE id = ?1",
+        "UPDATE task SET lifecycle_state = 'in_progress' WHERE id = ?1",
         [f.task.to_string()],
     )
     .unwrap();

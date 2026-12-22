@@ -4,7 +4,7 @@
 //!
 //! A new built-in workflow gets version 1, published at the seed time, as its current version.
 //! Later template changes need a new version (published versions never change), so they are not
-//! brought up to date here. Seeding also gives typeless tasks the type their work mode maps to.
+//! brought up to date here. Seeding also makes typeless tasks Features.
 
 use rusqlite::Connection;
 use tako_core::ids::{WorkflowDefinitionId, WorkflowVersionId};
@@ -43,15 +43,6 @@ fn definition_row(template: &Template) -> WorkflowDefinition {
     }
 }
 
-/// The work mode code a built-in type replaced, from tako-core's mapping (the first mode that
-/// maps to it, standard for Feature).
-fn work_mode_code(code: &str) -> Option<String> {
-    ["standard", "tdd", "plan_first", "ask", "review", "hotfix"]
-        .into_iter()
-        .find(|mode| task_type::from_work_mode(mode).0 == code)
-        .map(str::to_owned)
-}
-
 fn task_type_row(builtin: &Builtin) -> TaskType {
     TaskType {
         project_id: None,
@@ -63,7 +54,6 @@ fn task_type_row(builtin: &Builtin) -> TaskType {
         default_workflow_id: Some(definition_id(builtin.workflow)),
         required_workspace_ids_json: "[]".to_owned(),
         fields_schema_json: "[]".to_owned(),
-        work_mode_code: work_mode_code(builtin.code),
         is_builtin: true,
         archived_at: None,
     }
@@ -107,25 +97,13 @@ pub(super) fn seed(conn: &Connection, superseded: &[Shipped]) -> Result<usize, D
     Ok(added)
 }
 
-/// Gives every task without a type the built-in type its work mode maps to (tasks from before
-/// step 9.4, and tasks the old pipeline still creates without one). Not counted as seeded rows.
+/// Makes every task without a type a Feature. Not counted as seeded rows.
 fn backfill_task_types(conn: &Connection) -> Result<(), DbError> {
-    let codes: Vec<String> = conn
-        .prepare(
-            "SELECT DISTINCT wm.code FROM task t JOIN work_mode wm ON wm.id = t.work_mode_id \
-             WHERE t.task_type_id IS NULL",
-        )?
-        .query_map([], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    for mode in codes {
-        let (type_code, _) = task_type::from_work_mode(&mode);
-        conn.execute(
-            "UPDATE task SET task_type_id = \
-                 (SELECT id FROM task_type WHERE project_id IS NULL AND code = ?1) \
-             WHERE task_type_id IS NULL \
-                 AND work_mode_id IN (SELECT id FROM work_mode WHERE code = ?2)",
-            [type_code, mode.as_str()],
-        )?;
-    }
+    conn.execute(
+        "UPDATE task SET task_type_id = \
+             (SELECT id FROM task_type WHERE project_id IS NULL AND code = 'feature') \
+         WHERE task_type_id IS NULL",
+        [],
+    )?;
     Ok(())
 }

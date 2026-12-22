@@ -27,8 +27,6 @@ table_row! {
         required_workspace_ids_json: String,
         /// JSON array of custom field definitions (tako-core `FieldDef`).
         fields_schema_json: String,
-        /// The work mode code it replaced, if any.
-        work_mode_code: Option<String>,
         /// Shipped with Tako.
         is_builtin: bool,
         /// When it was archived.

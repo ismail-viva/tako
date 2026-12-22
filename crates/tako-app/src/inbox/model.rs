@@ -61,10 +61,9 @@ pub(crate) struct Item {
     pub(crate) status: Status,
 }
 
-/// Whether a task belongs in the Inbox: a workflow task in Inbox, or in Backlog with a question.
+/// Whether a task belongs in the Inbox: one in Inbox, or in Backlog with a question.
 fn waits(t: &SummaryTask) -> bool {
-    t.engine == "workflow"
-        && (t.lifecycle == "inbox" || (t.lifecycle == "backlog" && t.needs_answer))
+    t.lifecycle == "inbox" || (t.lifecycle == "backlog" && t.needs_answer)
 }
 
 /// The Inbox rows of `project` (none: every project), oldest first.
@@ -439,13 +438,12 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_inbox_lists_workflow_tasks_waiting_for_review() {
-        let t = |key: &str, lifecycle: &str, engine: &str, ai: bool, needs: bool| SummaryTask {
+    fn the_inbox_lists_tasks_waiting_for_review() {
+        let t = |key: &str, lifecycle: &str, ai: bool, needs: bool| SummaryTask {
             id: key.into(),
             project_id: "P1".into(),
             key: key.into(),
             lifecycle: lifecycle.into(),
-            engine: engine.into(),
             ai,
             needs_answer: needs,
             ..SummaryTask::default()
@@ -454,12 +452,11 @@ pub(crate) mod tests {
             seq: 1,
             now: 0,
             tasks: vec![
-                t("S-1", "inbox", "workflow", false, false),
-                t("S-2", "inbox", "workflow", true, false),
-                t("S-3", "backlog", "workflow", true, true),
-                t("S-4", "backlog", "workflow", true, false),
-                t("S-5", "inbox", "legacy", false, false),
-                t("S-6", "ready", "workflow", true, false),
+                t("S-1", "inbox", false, false),
+                t("S-2", "inbox", true, false),
+                t("S-3", "backlog", true, true),
+                t("S-4", "backlog", true, false),
+                t("S-6", "ready", true, false),
             ],
         };
         let rows: Vec<_> = items(&b, Some("P1"))

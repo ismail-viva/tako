@@ -5662,7 +5662,6 @@ dependencies = [
  "regex",
  "serde_json",
  "sha2",
- "tako-config",
  "tako-core",
  "tako-db",
  "tempfile",

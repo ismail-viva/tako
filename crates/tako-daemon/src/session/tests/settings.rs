@@ -82,7 +82,7 @@ fn template_and_setting_changes_reach_the_next_launch() {
         &s,
         "template.create",
         json!({"fields": {"kind": "launch", "name": "strict",
-                "body": "STRICT {{agent.name}} {{task.key}}: {{work_mode.instructions}}"}}),
+                "body": "STRICT {{agent.name}} {{task.key}}: {{task.status}}"}}),
     );
     assert_eq!(text(), shipped);
     call(
@@ -90,12 +90,8 @@ fn template_and_setting_changes_reach_the_next_launch() {
         "setting.set",
         json!({"key": "template.launch", "scope": "global", "value": "strict"}),
     );
-    // The deprecated work mode variables still render, from the task's mode row.
-    let strict = text();
-    let mode = strict
-        .strip_prefix("STRICT Nova SHOP-1: ")
-        .unwrap_or_default();
-    assert!(!mode.is_empty(), "{strict}");
+    // task.status is the lifecycle state.
+    assert_eq!(text(), "STRICT Nova SHOP-1: inbox");
 
     // An agent-scope setting wins over the global one.
     call(

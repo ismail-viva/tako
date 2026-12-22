@@ -57,7 +57,7 @@ pub(crate) fn detail(c: &Connection, p: &TaskRef) -> Result<Detail> {
     let task: tako_proto::detail::DetailTask = rows(
         c,
         "SELECT t.id, t.project_id, pr.name AS project, t.key, t.title, t.description, t.goal,
-           t.scope, t.acceptance_criteria, t.definition_of_done, t.risks, t.status,
+           t.scope, t.acceptance_criteria, t.definition_of_done, t.risks, t.lifecycle_state AS status,
            t.blocked_reason, t.priority,
            (SELECT name FROM agent WHERE id = t.lead_agent_id) AS lead, t.branch_name,
            t.iteration, (SELECT key FROM task WHERE id = t.parent_task_id) AS parent,
@@ -73,13 +73,13 @@ pub(crate) fn detail(c: &Connection, p: &TaskRef) -> Result<Detail> {
     .ok_or_else(|| anyhow!("no task {}", p.task))?;
     let depends_on = rows(
         c,
-        "SELECT o.key, o.title, o.status FROM task_dependency d
+        "SELECT o.key, o.title, o.lifecycle_state AS status FROM task_dependency d
          JOIN task o ON o.id = d.depends_on_task_id WHERE d.task_id = ?1 ORDER BY o.rowid",
         &[id],
     )?;
     let blocks = rows(
         c,
-        "SELECT o.key, o.title, o.status FROM task_dependency d
+        "SELECT o.key, o.title, o.lifecycle_state AS status FROM task_dependency d
          JOIN task o ON o.id = d.task_id WHERE d.depends_on_task_id = ?1 ORDER BY o.rowid",
         &[id],
     )?;
@@ -208,14 +208,11 @@ mod tests {
         let f = fx();
         let c = f.db.lock().unwrap();
         let (p, t) = (f.project.to_string(), f.task.to_string());
-        let mode: String = c
-            .query_row("SELECT id FROM work_mode LIMIT 1", [], |r| r.get(0))
-            .unwrap();
         let adapter: String = c
             .query_row("SELECT id FROM cli_adapter LIMIT 1", [], |r| r.get(0))
             .unwrap();
         c.execute_batch(&format!(
-            "UPDATE task SET status = 'in_progress', goal = 'Ship it', scope = 'Only be',
+            "UPDATE task SET lifecycle_state = 'in_progress', goal = 'Ship it', scope = 'Only be',
                acceptance_criteria = 'Tests pass' WHERE id = '{t}';
              INSERT INTO agent (id, name, code_name, role, rank, cli_adapter_id, default_worktree_mode)
                VALUES ('A1', 'Nova', 'nova', 'developer', 1, '{adapter}', 'shared');
@@ -231,9 +228,9 @@ mod tests {
                       ('I2', '{t}', 'TW1', 'X1', 'implement', 'UI', 'todo');
              INSERT INTO work_item_dependency (id, work_item_id, depends_on_work_item_id)
                VALUES ('D1', 'I2', 'I1');
-             INSERT INTO task (id, project_id, key, title, status, priority, work_mode_id, branch_name)
-               VALUES ('T2', '{p}', 'SHOP-2', 'Before', 'done', 2, '{mode}', 'b2'),
-                      ('T3', '{p}', 'SHOP-3', 'After', 'todo', 2, '{mode}', 'b3');
+             INSERT INTO task (id, project_id, key, title, lifecycle_state, priority, branch_name)
+               VALUES ('T2', '{p}', 'SHOP-2', 'Before', 'done', 2, 'b2'),
+                      ('T3', '{p}', 'SHOP-3', 'After', 'ready', 2, 'b3');
              INSERT INTO task_dependency (id, task_id, depends_on_task_id)
                VALUES ('TD1', '{t}', 'T2'), ('TD2', 'T3', '{t}');
              INSERT INTO task_note (id, task_id, kind, author_agent_id, body, pinned, created_at)

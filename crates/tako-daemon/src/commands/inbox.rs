@@ -20,12 +20,12 @@ use crate::command::Change;
 use crate::lifecycle::{now, random_u128};
 use crate::orchestrator::parent::move_task;
 
-/// The task's id, key, engine and lifecycle, by id or key.
-fn find(c: &Connection, id: &str) -> Result<(String, String, String, String)> {
+/// The task's id, key and lifecycle, by id or key.
+fn find(c: &Connection, id: &str) -> Result<(String, String, String)> {
     c.query_row(
-        "SELECT id, key, engine, lifecycle_state FROM task WHERE id = ?1 OR key = ?1",
+        "SELECT id, key, lifecycle_state FROM task WHERE id = ?1 OR key = ?1",
         [id],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )
     .optional()?
     .ok_or_else(|| anyhow!("no task {id}"))
@@ -120,12 +120,9 @@ pub(crate) fn intake(c: &Connection, p: &IdParams) -> Result<IntakeView> {
     Ok(view)
 }
 
-/// Your decision on a workflow task in Inbox or Backlog.
+/// Your decision on a task in Inbox or Backlog.
 pub(crate) fn move_to(c: &Connection, p: &TaskMoveParams) -> Result<(Value, Vec<Change>)> {
-    let (id, key, engine, from) = find(c, &p.id)?;
-    if engine != "workflow" {
-        bail!("{key} isn't on the workflow engine; its status moves it");
-    }
+    let (id, key, from) = find(c, &p.id)?;
     let event = match p.action.as_str() {
         "approve" => LifecycleEvent::Approve,
         "backlog" => match from.as_str() {
@@ -194,12 +191,9 @@ fn decisions(
     Ok((newest, ai.and_then(|v| serde_json::from_str(&v).ok())))
 }
 
-/// One change to a workflow task's setup, recorded as your decision over the newest one.
+/// One change to a task's setup, recorded as your decision over the newest one.
 pub(crate) fn configure(c: &Connection, p: &TaskConfigureParams) -> Result<(Value, Vec<Change>)> {
-    let (id, key, engine, lifecycle) = find(c, &p.id)?;
-    if engine != "workflow" {
-        bail!("{key} isn't on the workflow engine");
-    }
+    let (id, key, lifecycle) = find(c, &p.id)?;
     if matches!(lifecycle.as_str(), "done" | "archived") {
         bail!("{key} is {lifecycle}; its setup can't change");
     }
@@ -385,7 +379,7 @@ mod tests {
                       ('01HZZZZZZZZZZZZZZZZZZZZZT2', '{t}', '01HZZZZZZZZZZZZZZZZZZZZZW2', 'b', 'c', 'shared', 'ai');
              UPDATE task_workspace SET depends_on_task_workspace_id = '01HZZZZZZZZZZZZZZZZZZZZZT1'
                WHERE id = '01HZZZZZZZZZZZZZZZZZZZZZT2';
-             UPDATE task SET engine = 'workflow', lifecycle_state = 'inbox',
+             UPDATE task SET lifecycle_state = 'inbox',
                task_type_id = (SELECT id FROM task_type WHERE code = 'feature' AND project_id IS NULL)
                WHERE id = '{t}';
              INSERT INTO intake_decision (id, task_id, task_workspace_id, field, value_json, reason, confidence, decided_by)
@@ -502,8 +496,6 @@ mod tests {
         assert_eq!((actor.as_str(), reason.as_str()), ("human", "duplicate"));
         assert!(mv("approve").is_err(), "archived is the end");
         assert!(mv("sideways").is_err());
-        c.execute("UPDATE task SET engine = 'legacy'", []).unwrap();
-        assert!(mv("approve").is_err());
     }
 
     #[test]

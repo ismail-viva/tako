@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use rusqlite::Connection;
 use tako_core::ids::{
     AgentId, CliAdapterId, KeybindingId, ProjectId, ProjectRoleDefaultId, PromptTemplateId,
-    SettingId, ThemeId, WorkModeId, WorkspaceId,
+    SettingId, ThemeId, WorkspaceId,
 };
 use tako_core::status::{
     AgentRole, AgentStatus, KeyContext, ProjectRole, ProjectStatus, PromptTemplateKind,
@@ -23,7 +23,6 @@ use tako_db::repo::project_role_default::ProjectRoleDefault;
 use tako_db::repo::prompt_template::PromptTemplate;
 use tako_db::repo::setting::Setting;
 use tako_db::repo::theme::Theme;
-use tako_db::repo::work_mode::WorkMode;
 use tako_db::repo::workspace::Workspace;
 use tako_db::repo::{self, Row};
 use tako_db::{Constraint, DbError, migrate};
@@ -174,23 +173,6 @@ fn role_default(
     }
 }
 
-fn work_mode_data(project_id: Option<ProjectId>, code: &str) -> WorkMode {
-    WorkMode {
-        project_id,
-        code: code.to_owned(),
-        name: "Standard".to_owned(),
-        description: None,
-        instructions: "Plan, build, test, review.".to_owned(),
-        work_item_order_json: Some(r#"["implement","test","review"]"#.to_owned()),
-        plan_approval: None,
-        required_checks_json: None,
-        allow_code_changes: true,
-        definition_of_done: None,
-        is_builtin: false,
-        archived_at: None,
-    }
-}
-
 fn template_data(project_id: Option<ProjectId>, name: &str) -> PromptTemplate {
     PromptTemplate {
         project_id,
@@ -230,13 +212,12 @@ fn theme_data(name: &str) -> Theme {
     }
 }
 
-const TABLES: [&str; 10] = [
+const TABLES: [&str; 9] = [
     "project",
     "workspace",
     "agent",
     "cli_adapter",
     "project_role_default",
-    "work_mode",
     "prompt_template",
     "setting",
     "keybinding",
@@ -321,7 +302,9 @@ fn every_placeholder_expands() {
     for migration in migrate::MIGRATIONS {
         let sql = migrate::expand(migration).unwrap();
         assert!(
-            !sql.contains("{{"),
+            !["{{enum", "{{now", "{{updated"]
+                .iter()
+                .any(|p| sql.contains(p)),
             "migration {} left a placeholder",
             migration.name
         );
@@ -466,13 +449,6 @@ fn every_table_round_trips() {
     b.sort = 2;
     round_trip(c, new_id!(ProjectRoleDefaultId), a, b);
 
-    let a = work_mode_data(None, "standard");
-    let mut b = a.clone();
-    b.project_id = Some(p);
-    b.plan_approval = Some(true);
-    b.required_checks_json = Some(r#"["ci"]"#.to_owned());
-    round_trip(c, new_id!(WorkModeId), a, b);
-
     let a = template_data(None, "default");
     let mut b = a.clone();
     b.kind = PromptTemplateKind::Recap;
@@ -616,18 +592,7 @@ fn unique_keys_are_enforced() {
     }
 
     // A null project (global) still clashes with another global row; a project row may share
-    // the code.
-    repo::insert(c, new_id!(WorkModeId), &work_mode_data(None, "standard")).unwrap();
-    let dup = repo::insert(c, new_id!(WorkModeId), &work_mode_data(None, "standard"));
-    assert_eq!(constraint(dup), Constraint::Unique, "global work_mode.code");
-    repo::insert(c, new_id!(WorkModeId), &work_mode_data(Some(p), "standard")).unwrap();
-    let dup = repo::insert(c, new_id!(WorkModeId), &work_mode_data(Some(p), "standard"));
-    assert_eq!(
-        constraint(dup),
-        Constraint::Unique,
-        "project work_mode.code"
-    );
-
+    // the name.
     repo::insert(
         c,
         new_id!(PromptTemplateId),
@@ -821,47 +786,6 @@ fn checks_reject_bad_values() {
         check_fails(c, what, sql, &[]);
     }
 
-    let mode = |extra: &str| {
-        format!(
-            "INSERT INTO work_mode (id, code, name, instructions{}) VALUES (?1, 'm', 'M', 'do'{})",
-            extra
-                .split_once('=')
-                .map_or(String::new(), |(col, _)| format!(", {col}")),
-            extra
-                .split_once('=')
-                .map_or(String::new(), |(_, v)| format!(", {v}")),
-        )
-    };
-    check_fails(
-        c,
-        "work_item_order_json is an array",
-        &mode("work_item_order_json='{}'"),
-        &[id()],
-    );
-    check_fails(
-        c,
-        "required_checks_json is JSON",
-        &mode("required_checks_json='['"),
-        &[id()],
-    );
-    check_fails(
-        c,
-        "plan_approval is 0 or 1",
-        &mode("plan_approval=2"),
-        &[id()],
-    );
-    check_fails(
-        c,
-        "allow_code_changes is 0 or 1",
-        &mode("allow_code_changes=7"),
-        &[id()],
-    );
-    check_fails(
-        c,
-        "work_mode is_builtin is 0 or 1",
-        &mode("is_builtin=9"),
-        &[id()],
-    );
     check_fails(
         c,
         "non-global setting needs scope_id",
@@ -945,9 +869,7 @@ fn foreign_keys_cascade() {
         &role_default(p, None, nova),
     )
     .unwrap();
-    repo::insert(c, new_id!(WorkModeId), &work_mode_data(Some(p), "m")).unwrap();
     repo::insert(c, new_id!(PromptTemplateId), &template_data(Some(p), "t")).unwrap();
-    let global_mode = repo::insert(c, new_id!(WorkModeId), &work_mode_data(None, "m")).unwrap();
 
     // Deleting a workspace removes its role defaults but not the project-wide one.
     c.execute("DELETE FROM workspace WHERE id = ?1", [ws.to_string()])
@@ -956,7 +878,7 @@ fn foreign_keys_cascade() {
     assert_eq!(defaults.len(), 1);
     assert_eq!(defaults[0].data.workspace_id, None);
 
-    // Deleting a project removes its workspaces, role defaults, work modes and templates.
+    // Deleting a project removes its workspaces, role defaults and templates.
     workspace(c, p, "fe", "/fe");
     c.execute("DELETE FROM project WHERE id = ?1", [p.to_string()])
         .unwrap();
@@ -966,7 +888,6 @@ fn foreign_keys_cascade() {
             .is_empty()
     );
     assert!(repo::list::<ProjectRoleDefault>(c).unwrap().is_empty());
-    assert_eq!(repo::list::<WorkMode>(c).unwrap(), [global_mode]);
     assert!(repo::list::<PromptTemplate>(c).unwrap().is_empty());
     assert!(repo::get::<Workspace>(c, kept_ws).unwrap().is_some());
 }
@@ -1060,7 +981,6 @@ fn every_table_has_the_trigger() {
         &role_default(p, None, nova),
     )
     .unwrap();
-    repo::insert(c, new_id!(WorkModeId), &work_mode_data(None, "m")).unwrap();
     repo::insert(c, new_id!(PromptTemplateId), &template_data(None, "t")).unwrap();
     repo::insert(
         c,

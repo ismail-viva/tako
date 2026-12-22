@@ -94,6 +94,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "drop_own_worktrees",
         sql: include_str!("../migrations/0014_drop_own_worktrees.sql"),
     },
+    Migration {
+        version: 15,
+        name: "drop_status_and_work_modes",
+        sql: include_str!("../migrations/0015_drop_status_and_work_modes.sql"),
+    },
 ];
 
 /// The current time in unix ms, as SQL.

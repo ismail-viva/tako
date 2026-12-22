@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use anyhow::{Context as _, Result, anyhow};
 use rusqlite::{Connection, OptionalExtension as _, params};
-use tako_adapters::render::{self, AgentArgs, Env};
+use tako_adapters::render::{AgentArgs, Env};
 use tako_adapters::{Adapter, Which};
 use tako_core::ids::SessionId;
 use tako_core::status::AgentRole;
@@ -17,7 +17,6 @@ use tako_db::repo::cli_adapter::CliAdapter;
 use tako_db::repo::project::Project;
 use tako_db::repo::session::AgentSession;
 use tako_db::repo::task::{Task, TaskNote, TaskWorkspace};
-use tako_db::repo::work_mode::WorkMode;
 use tako_db::repo::workspace::Workspace;
 use tako_db::repo::{self, Record};
 
@@ -71,10 +70,6 @@ pub(crate) fn prepare(
         }
         None => None,
     };
-    let mode = task
-        .as_ref()
-        .map(|t| need::<WorkMode>(conn, t.data.work_mode_id, "work mode"))
-        .transpose()?;
     let env = Env {
         handle: session.handle.clone(),
         agent: agent.code_name.to_string(),
@@ -87,10 +82,6 @@ pub(crate) fn prepare(
             .map(|w| w.short_code.to_string())
             .unwrap_or_default(),
         worktree_mode: session.worktree_mode.to_string(),
-        work_mode: mode
-            .as_ref()
-            .map(|m| m.data.code.clone())
-            .unwrap_or_default(),
     };
     // A planner's session on a task with no assignment or workspace is intake: it gets the
     // structured intake prompt (step 10.8).
@@ -98,23 +89,23 @@ pub(crate) fn prepare(
         && session.task_workspace_id.is_none()
         && agent.role == AgentRole::Planner;
     let fresh = !(resuming || command.which == Which::Resume);
-    let instructions =
-        match (&task, &mode, fresh) {
-            (Some(task), Some(_), true) if project_level => Some(
-                crate::orchestrator::triage::prompt(conn, task, &agent.name)?,
-            ),
-            (Some(task), Some(mode), true) => Some(render_template(
-                conn,
-                "launch",
-                session,
-                &agent,
-                task,
-                &mode.data,
-                workspace.as_ref(),
-                &[],
-            )?),
-            _ => None,
-        };
+    let instructions = match (&task, fresh) {
+        (Some(task), true) if project_level => Some(crate::orchestrator::triage::prompt(
+            conn,
+            task,
+            &agent.name,
+        )?),
+        (Some(task), true) => Some(render_template(
+            conn,
+            "launch",
+            session,
+            &agent,
+            task,
+            workspace.as_ref(),
+            &[],
+        )?),
+        _ => None,
+    };
     Ok(Prepared {
         launch: Launch {
             argv: command.argv.into_iter().map(OsString::from).collect(),
@@ -145,7 +136,6 @@ pub(crate) fn recap(conn: &Connection, id: SessionId) -> Result<Option<String>> 
     };
     let agent = need::<Agent>(conn, session.agent_id, "agent")?.data;
     let task = need::<Task>(conn, task_id, "task")?;
-    let mode = need::<WorkMode>(conn, task.data.work_mode_id, "work mode")?.data;
     let workspace = match session.task_workspace_id {
         Some(id) => {
             let tw = need::<TaskWorkspace>(conn, id, "task workspace")?.data;
@@ -159,7 +149,6 @@ pub(crate) fn recap(conn: &Connection, id: SessionId) -> Result<Option<String>> 
         session,
         &agent,
         &task,
-        &mode,
         workspace.as_ref(),
         &unread(conn, id)?,
     )
@@ -186,17 +175,12 @@ fn unread(conn: &Connection, session: SessionId) -> Result<Vec<String>> {
 }
 
 /// A template of `kind` (the project's own before the global one) rendered for this session.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the rows a template reads, loaded once by each caller"
-)]
 fn render_template(
     conn: &Connection,
     kind: &str,
     session: &AgentSession,
     agent: &Agent,
     task: &Record<Task>,
-    mode: &WorkMode,
     workspace: Option<&Workspace>,
     unread: &[String],
 ) -> Result<String> {
@@ -233,6 +217,11 @@ fn render_template(
         .filter(|n| n.data.pinned)
         .map(|n| n.data.body)
         .collect();
+    let state: String = conn.query_row(
+        "SELECT lifecycle_state FROM task WHERE id = ?1",
+        [task.id.to_string()],
+        |r| r.get(0),
+    )?;
     let t = &task.data;
     let opt = |v: &Option<String>| v.clone().unwrap_or_default();
     let mut values: BTreeMap<&str, String> = tako_config::template::VARIABLES
@@ -252,9 +241,8 @@ fn render_template(
         ("task.key", t.key.to_string()),
         ("task.pinned_notes", pinned.join("\n")),
         ("task.risks", opt(&t.risks)),
-        ("task.status", t.status.to_string()),
+        ("task.status", state),
         ("task.title", t.title.clone()),
-        ("work_mode.name", mode.name.clone()),
         (
             "workspace.name",
             workspace.map(|w| w.name.clone()).unwrap_or_default(),
@@ -263,9 +251,5 @@ fn render_template(
     ] {
         values.insert(k, v);
     }
-    Ok(render::instructions(
-        &template,
-        &mode.instructions,
-        &values,
-    )?)
+    Ok(tako_config::template::render(&template, &values)?)
 }

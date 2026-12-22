@@ -161,31 +161,17 @@ impl Model {
     }
 }
 
-/// Statuses that wait on you.
-const WAITING: &[&str] = &["clarifying", "awaiting_approval", "blocked"];
-/// Statuses of active tasks: past intake and not yet finished.
-const ACTIVE: &[&str] = &[
-    "clarifying",
-    "planned",
-    "in_progress",
-    "testing",
-    "in_review",
-    "awaiting_approval",
-    "merging",
-    "blocked",
-];
-/// Statuses where agents are at work.
-const WORKING: &[&str] = &["in_progress", "testing", "in_review", "merging"];
+/// Lifecycle states of active tasks: past the queue and not yet finished.
+const ACTIVE: &[&str] = &["in_progress", "awaiting_approval", "blocked"];
 
 fn group_of(t: &SummaryTask) -> Option<GroupKind> {
-    let s = t.status.as_str();
-    if t.pending > 0 || WAITING.contains(&s) {
+    if t.pending > 0 || t.needs_answer {
         return Some(GroupKind::NeedsYou);
     }
-    match s {
-        "planned" => Some(GroupKind::InProgress),
-        _ if WORKING.contains(&s) => Some(GroupKind::InProgress),
-        "todo" | "backlog" => Some(GroupKind::Queued),
+    match t.lifecycle.as_str() {
+        "awaiting_approval" | "blocked" => Some(GroupKind::NeedsYou),
+        "in_progress" => Some(GroupKind::InProgress),
+        "inbox" | "backlog" | "ready" => Some(GroupKind::Queued),
         "done" => Some(GroupKind::Done),
         _ => None,
     }
@@ -230,25 +216,24 @@ pub(crate) fn approval_status(kind: &str) -> &'static str {
 }
 
 fn meta(t: &SummaryTask, next: Option<&str>) -> String {
-    let items = (t.items_total > 0)
-        .then(|| format!("{} of {} work items done", t.items_done, t.items_total));
-    match t.status.as_str() {
-        "awaiting_approval" => format!("Iteration {} · review ready", t.iteration),
-        "clarifying" => t.agents.first().map_or_else(
+    if t.needs_answer {
+        return t.agents.first().map_or_else(
             || "A question for you".into(),
             |a| format!("{a} has a question"),
-        ),
-        "planned" if t.pending > 0 => "Plan waiting for you".into(),
-        "planned" => "Planning".into(),
-        "blocked" => format!("Blocked in iteration {}", t.iteration),
-        "testing" => items.map_or_else(|| "Testing".into(), |i| format!("Testing · {i}")),
-        "in_review" => "In review".into(),
-        "merging" => "Merging".into(),
-        "todo" if next == Some(t.id.as_str()) => "Starts next in the queue".into(),
-        "todo" => "Queued".into(),
-        "backlog" => "Waiting for intake".into(),
+        );
+    }
+    match t.lifecycle.as_str() {
+        "awaiting_approval" => "Ready for your review".into(),
+        "blocked" => "Blocked".into(),
+        _ if t.pending > 0 => "Waiting for you".into(),
+        "in_progress" if t.progress > 0 => format!("{}% done", t.progress.min(100)),
+        "in_progress" => "Agents are working".into(),
+        "ready" if next == Some(t.id.as_str()) => "Starts next in the queue".into(),
+        "ready" => "Queued".into(),
+        "inbox" => "Waiting for intake".into(),
+        "backlog" => "Waiting for you to approve it".into(),
         "done" => "Finished".into(),
-        _ => items.unwrap_or_else(|| status_label(&t.status)),
+        other => status_label(other),
     }
 }
 
@@ -310,7 +295,7 @@ pub(crate) fn build(s: &Summary, project: Option<&str>, active_only: bool) -> Mo
     let tasks: Vec<&SummaryTask> = s.tasks.iter().filter(|t| mine(&t.project_id)).collect();
     let next = tasks
         .iter()
-        .find(|t| t.status == "todo" && t.queued_at.is_some())
+        .find(|t| t.lifecycle == "ready")
         .map(|t| t.id.as_str());
     let mut groups: Vec<Group> = [
         GroupKind::NeedsYou,
@@ -334,8 +319,8 @@ pub(crate) fn build(s: &Summary, project: Option<&str>, active_only: bool) -> Mo
             id: t.id.clone(),
             key: t.key.clone(),
             title: t.title.clone(),
-            status: t.status.clone(),
-            status_label: status_label(&t.status),
+            status: t.lifecycle.clone(),
+            status_label: status_label(&t.lifecycle),
             meta: meta(t, next),
             workspaces: t.workspaces.clone(),
             agents: t.agents.clone(),
@@ -377,7 +362,7 @@ pub(crate) fn build(s: &Summary, project: Option<&str>, active_only: bool) -> Mo
 
     let active: Vec<_> = tasks
         .iter()
-        .filter(|t| ACTIVE.contains(&t.status.as_str()))
+        .filter(|t| t.needs_answer || ACTIVE.contains(&t.lifecycle.as_str()))
         .collect();
     let waiting = active
         .iter()
@@ -413,7 +398,7 @@ pub(crate) fn build(s: &Summary, project: Option<&str>, active_only: bool) -> Mo
 
     let queued = tasks
         .iter()
-        .filter(|t| matches!(t.status.as_str(), "todo" | "backlog"))
+        .filter(|t| group_of(t) == Some(GroupKind::Queued))
         .count();
     let (used, max) = s
         .slots
@@ -514,13 +499,13 @@ pub(crate) mod tests {
 
     const MIN: i64 = 60_000;
 
-    fn task(key: &str, status: &str, pending: u32) -> SummaryTask {
+    fn task(key: &str, lifecycle: &str, pending: u32) -> SummaryTask {
         SummaryTask {
             id: format!("t-{key}"),
             project_id: "p1".into(),
             key: key.into(),
             title: format!("{key} title"),
-            status: status.into(),
+            lifecycle: lifecycle.into(),
             iteration: 1,
             pending,
             updated_at: 100 * MIN - 5 * MIN,
@@ -530,9 +515,9 @@ pub(crate) mod tests {
 
     /// Two projects: Shop with a task in each group, Blog with one queued task.
     pub(crate) fn summary() -> Summary {
-        let mut queued = task("SHOP-4", "todo", 0);
+        let mut queued = task("SHOP-4", "ready", 0);
         queued.queued_at = Some(1);
-        let mut later = task("SHOP-5", "todo", 0);
+        let mut later = task("SHOP-5", "ready", 0);
         later.queued_at = Some(2);
         let mut done = task("SHOP-6", "done", 0);
         done.completed_at = Some(100 * MIN - 3 * 60 * MIN);
@@ -541,17 +526,18 @@ pub(crate) mod tests {
         let mut working = task("SHOP-2", "in_progress", 0);
         working.workspaces = vec!["be".into(), "fe".into()];
         working.agents = vec!["Nova".into(), "Orion".into()];
-        working.items_done = 1;
-        working.items_total = 3;
-        let mut blog = task("BLOG-1", "todo", 0);
+        working.progress = 33;
+        let mut asks = task("SHOP-3", "backlog", 0);
+        asks.needs_answer = true;
+        let mut blog = task("BLOG-1", "backlog", 0);
         blog.project_id = "p2".into();
         Summary {
             seq: 9,
             now: 100 * MIN,
             tasks: vec![
-                task("SHOP-1", "planned", 1),
+                task("SHOP-1", "awaiting_approval", 1),
                 working,
-                task("SHOP-3", "clarifying", 0),
+                asks,
                 queued,
                 later,
                 older,
@@ -646,8 +632,8 @@ pub(crate) mod tests {
         );
         assert_eq!(m.row_count(), 7);
         let row = |k: &str| m.rows().find(|r| r.key == k).unwrap();
-        assert_eq!(row("SHOP-1").meta, "Plan waiting for you");
-        assert_eq!(row("SHOP-2").meta, "1 of 3 work items done");
+        assert_eq!(row("SHOP-1").meta, "Ready for your review");
+        assert_eq!(row("SHOP-2").meta, "33% done");
         assert_eq!(row("SHOP-2").agents, ["Nova", "Orion"]);
         assert_eq!(row("SHOP-3").meta, "A question for you");
         assert_eq!(row("SHOP-4").meta, "Starts next in the queue");

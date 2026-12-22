@@ -1,4 +1,4 @@
-//! Step 10.8: intake for workflow-engine tasks. For the auth sample ("Add login with email and
+//! Step 10.8: intake. For the auth sample ("Add login with email and
 //! password") the scripted intake agent picks Backend and Frontend; its proposal is recorded
 //! field by field, gives the task its type, criteria, workspaces, agents and workspace order,
 //! and routes it (Inbox for review, Backlog with open questions or low confidence, Ready when
@@ -75,7 +75,7 @@ fn setup() -> Auth {
         .unwrap();
     }
     conn.execute(
-        "UPDATE task SET title = 'Add login with email and password', engine = 'workflow',
+        "UPDATE task SET title = 'Add login with email and password',
              lifecycle_state = 'inbox' WHERE id = ?1",
         [f.task.to_string()],
     )

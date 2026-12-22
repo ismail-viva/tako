@@ -28,13 +28,13 @@ use rusqlite::{Connection, OpenFlags};
 use tako_client::Client;
 use tako_core::ids::{AgentId, ProjectId, SessionId, TaskId, TranscriptEntryId};
 use tako_core::status::{
-    AgentRole, AgentStatus, CloseReason, ProjectStatus, SessionStatus, StopReason, TaskStatus,
+    AgentRole, AgentStatus, CloseReason, LifecycleState, ProjectStatus, SessionStatus, StopReason,
     TranscriptKind, WorktreeMode,
 };
 use tako_core::{TaskKey, UnixMs};
 use tako_db::repo::{
     self, agent::Agent, cli_adapter::CliAdapter, project::Project, session::AgentSession,
-    task::Task, transcript, work_mode::WorkMode,
+    task::Task, transcript,
 };
 use tako_proto::PROTOCOL_VERSION;
 use tako_proto::methods::{HelloParams, Ping};
@@ -182,7 +182,6 @@ fn seed(home: &Path) -> Duration {
         set_global(&conn, key, value);
     }
 
-    let mode = repo::list::<WorkMode>(&conn).unwrap()[0].id;
     let agents: Vec<AgentId> = (0..AGENTS)
         .map(|i| {
             let name = ["Nova", "Orion", "Vega", "Lyra", "Atlas"][i as usize];
@@ -214,13 +213,13 @@ fn seed(home: &Path) -> Duration {
         })
         .collect();
 
-    let statuses = [
-        TaskStatus::Backlog,
-        TaskStatus::Todo,
-        TaskStatus::InProgress,
-        TaskStatus::Testing,
-        TaskStatus::AwaitingApproval,
-        TaskStatus::Done,
+    let states = [
+        LifecycleState::Backlog,
+        LifecycleState::Ready,
+        LifecycleState::InProgress,
+        LifecycleState::Blocked,
+        LifecycleState::AwaitingApproval,
+        LifecycleState::Done,
     ];
     let mut rng = Rng(0x2545_f491_4f6c_dd1d);
     let mut projects = Vec::new();
@@ -243,37 +242,35 @@ fn seed(home: &Path) -> Duration {
         projects.push(project);
         for t in 0..TASKS_PER_PROJECT {
             let n = p * TASKS_PER_PROJECT + t;
-            let status = statuses[(n % 6) as usize];
+            let state = states[(n % 6) as usize];
             let title = format!("{} {}", rng.words(3), rng.words(2));
-            repo::task::insert(
-                &conn,
-                TaskId::from_parts(at(i64::from(n)), u128::from(n)),
-                project,
-                |key: TaskKey| Task {
-                    project_id: project,
-                    branch_name: format!("tako/{}", key.to_string().to_lowercase()),
-                    key,
-                    title,
-                    description: Some(rng.words(30)),
-                    goal: None,
-                    scope: None,
-                    acceptance_criteria: None,
-                    definition_of_done: None,
-                    risks: None,
-                    status,
-                    blocked_reason: None,
-                    priority: n % 5,
-                    work_mode_id: mode,
-                    lead_agent_id: Some(agents[(n % AGENTS) as usize]),
-                    iteration: 1,
-                    parent_task_id: None,
-                    created_by_agent_id: None,
-                    queued_at: (status == TaskStatus::Todo).then(|| at(i64::from(n))),
-                    due_at: None,
-                    started_at: None,
-                    completed_at: None,
-                    plan_approval: None,
-                },
+            let id = TaskId::from_parts(at(i64::from(n)), u128::from(n));
+            repo::task::insert(&conn, id, project, |key: TaskKey| Task {
+                project_id: project,
+                branch_name: format!("tako/{}", key.to_string().to_lowercase()),
+                key,
+                title,
+                description: Some(rng.words(30)),
+                goal: None,
+                scope: None,
+                acceptance_criteria: None,
+                definition_of_done: None,
+                risks: None,
+                blocked_reason: None,
+                priority: n % 5,
+                lead_agent_id: Some(agents[(n % AGENTS) as usize]),
+                iteration: 1,
+                parent_task_id: None,
+                created_by_agent_id: None,
+                queued_at: (state == LifecycleState::Ready).then(|| at(i64::from(n))),
+                due_at: None,
+                started_at: None,
+                completed_at: None,
+            })
+            .unwrap();
+            conn.execute(
+                "UPDATE task SET lifecycle_state = ?2 WHERE id = ?1",
+                [id.to_string(), state.to_string()],
             )
             .unwrap();
         }

@@ -6,7 +6,7 @@
 //! the source's cursor and writes back once when an item's task is Done. On the queue tick each
 //! source whose sync interval (`policies_json` `sync_minutes`, default 5) has passed is synced:
 //! the items that pass its filters (`filters_json` `labels`, all of which an item must carry,
-//! and `include_prs` for GitHub) become workflow-engine tasks in the source's initial state, with
+//! and `include_prs` for GitHub) become tasks in the source's initial state, with
 //! its default type and priority, keyed by `task_external_ref` (source, item id), so a re-sync
 //! updates a task's title and description instead of adding a second one. Intake then runs as
 //! for any new task. When such a task is Done, the source writes back once: a comment with the
@@ -281,7 +281,7 @@ pub(crate) fn import(
             .ok_or_else(|| anyhow!("task.create gave no id"))?
             .parse()?;
         c.execute(
-            "UPDATE task SET engine = 'workflow', lifecycle_state = ?2, source_id = ?3,
+            "UPDATE task SET lifecycle_state = ?2, source_id = ?3,
                  task_type_id = ifnull(?4, task_type_id) WHERE id = ?1",
             params![task.to_string(), initial, source.to_string(), ty],
         )?;
@@ -335,7 +335,7 @@ pub(crate) fn write_backs(c: &Connection) -> Result<Vec<WriteBack>> {
             "SELECT t.id, t.project_id, t.key, s.kind, s.config_json, r.external_id
              FROM task t JOIN task_external_ref r ON r.task_id = t.id
              JOIN task_source s ON s.id = r.source_id
-             WHERE s.kind <> 'manual' AND t.engine = 'workflow' AND t.lifecycle_state = 'done'
+             WHERE s.kind <> 'manual' AND t.lifecycle_state = 'done'
                AND NOT EXISTS (SELECT 1 FROM activity_log l WHERE l.entity_type = 'task'
                                AND l.entity_id = t.id AND l.action = 'source.written_back')
              ORDER BY t.rowid",

@@ -330,20 +330,6 @@ pub const BUILTIN: &[Builtin] = &[
     },
 ];
 
-/// The task type and workflow template an old work mode maps to (migration backfill): work
-/// modes mixed the kind of work with how to run it, so each gives both.
-#[must_use]
-pub fn from_work_mode(code: &str) -> (&'static str, &'static str) {
-    match code {
-        "tdd" => ("feature", "tdd"),
-        "ask" => ("research", "quick"),
-        "review" => ("code_review", "pr_review"),
-        "hotfix" => ("hotfix", "quick"),
-        // standard, plan_first and custom modes.
-        _ => ("feature", "standard"),
-    }
-}
-
 /// The built-in type with `code`.
 #[must_use]
 pub fn builtin(code: &str) -> Option<&'static Builtin> {
@@ -368,24 +354,6 @@ mod tests {
             assert_eq!(b.to_task_type().problems(), [], "{}", b.code);
             assert!(templates::by_code(b.workflow).is_some(), "{}", b.code);
         }
-    }
-
-    #[test]
-    fn work_modes_map_to_real_types_and_templates() {
-        for mode in [
-            "standard",
-            "tdd",
-            "plan_first",
-            "ask",
-            "review",
-            "hotfix",
-            "mine",
-        ] {
-            let (ty, workflow) = from_work_mode(mode);
-            assert!(builtin(ty).is_some(), "{mode}");
-            assert!(templates::by_code(workflow).is_some(), "{mode}");
-        }
-        assert_eq!(from_work_mode("review"), ("code_review", "pr_review"));
     }
 
     #[test]

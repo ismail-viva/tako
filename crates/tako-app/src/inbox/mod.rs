@@ -674,8 +674,6 @@ mod tests {
             project_id: "P1".into(),
             key: key.into(),
             title: title.into(),
-            status: "backlog".into(),
-            engine: "workflow".into(),
             lifecycle: "inbox".into(),
             ai: true,
             created_at: created,
@@ -783,7 +781,6 @@ mod tests {
                 project_id: "P1".into(),
                 key: "SHOP-1".into(),
                 title: "Add login".into(),
-                engine: "workflow".into(),
                 lifecycle: "inbox".into(),
                 ai: true,
                 ..SummaryTask::default()

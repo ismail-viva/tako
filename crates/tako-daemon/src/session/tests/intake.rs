@@ -2,7 +2,6 @@
 //! the workspaces and dependencies you named. The planner's structured intake is in
 //! [`super::triage`].
 
-use serde_json::Value;
 use tako_proto::setup::TaskCreateParams;
 
 use super::*;
@@ -74,7 +73,7 @@ fn a_new_task_takes_its_workspaces_and_dependencies() {
     )
     .unwrap();
     assert_eq!(row["title"], "Add CSV export");
-    assert_eq!(row["plan_approval"], Value::Null);
+    assert_eq!(row["lifecycle_state"], "inbox");
     let actions: Vec<_> = changes.iter().map(|c| c.action).collect();
     assert_eq!(
         actions,
@@ -85,22 +84,14 @@ fn a_new_task_takes_its_workspaces_and_dependencies() {
         ]
     );
     let id = row["id"].as_str().unwrap();
-    let mode: String = conn
+    let state: String = conn
         .query_row(
-            "SELECT m.code FROM task t JOIN work_mode m ON m.id = t.work_mode_id WHERE t.id = ?1",
+            "SELECT lifecycle_state FROM task WHERE id = ?1",
             [id],
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(mode, "standard");
-    let (engine, state): (String, String) = conn
-        .query_row(
-            "SELECT engine, lifecycle_state FROM task WHERE id = ?1",
-            [id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .unwrap();
-    assert_eq!((engine.as_str(), state.as_str()), ("workflow", "inbox"));
+    assert_eq!(state, "inbox");
     let (ws_base, deps): (String, i64) = conn
         .query_row(
             "SELECT (SELECT base_commit FROM task_workspace WHERE task_id = ?1),

@@ -85,9 +85,6 @@ pub enum AdapterError {
     /// `interrupt_keys` names a key Tako doesn't know.
     #[error("interrupt_keys: unknown key {0:?}")]
     UnknownKey(String),
-    /// A prompt template didn't render.
-    #[error(transparent)]
-    Template(#[from] tako_config::ConfigError),
 }
 
 /// A `cli_adapter` row, checked and compiled.

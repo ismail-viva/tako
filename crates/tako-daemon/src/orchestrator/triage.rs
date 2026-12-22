@@ -1,5 +1,4 @@
-//! Step 10.8, the intake service for workflow-engine tasks (legacy tasks keep
-//! [`super::intake`]'s planner flow).
+//! Step 10.8, the intake service.
 //!
 //! The project's planner gets a structured intake prompt ([`prompt`]): the task text, the task
 //! type registry, the workspaces with their descriptions, the agents, the task's source and the
@@ -57,7 +56,7 @@ fn rows(c: &Connection, sql: &str, p: impl rusqlite::Params) -> Result<Vec<Vec<S
     Ok(out)
 }
 
-/// The structured intake prompt for a workflow-engine task.
+/// The structured intake prompt for a task.
 ///
 /// # Errors
 ///
@@ -147,7 +146,7 @@ pub(crate) fn prompt(c: &Connection, task: &Record<Task>, agent: &str) -> Result
     ))
 }
 
-/// The task an intake session works on, checked to be a workflow task still in intake.
+/// The task an intake session works on, checked to be still in intake.
 fn intake_task(c: &Connection, session: SessionId) -> Result<Record<Task>> {
     let s =
         repo::get::<AgentSession>(c, session)?.ok_or_else(|| anyhow!("no session {session}"))?;
@@ -159,17 +158,11 @@ fn intake_task(c: &Connection, session: SessionId) -> Result<Record<Task>> {
         .task_id
         .ok_or_else(|| bad("this session has no task"))?;
     let task = repo::get::<Task>(c, id)?.ok_or_else(|| anyhow!("no task {id}"))?;
-    let (engine, state): (String, String) = c.query_row(
-        "SELECT engine, lifecycle_state FROM task WHERE id = ?1",
+    let state: String = c.query_row(
+        "SELECT lifecycle_state FROM task WHERE id = ?1",
         [id.to_string()],
-        |r| Ok((r.get(0)?, r.get(1)?)),
+        |r| r.get(0),
     )?;
-    if engine != "workflow" {
-        return Err(bad(format!(
-            "{} isn't on the workflow engine; use tako task update",
-            task.data.key
-        )));
-    }
     if !matches!(state.as_str(), "inbox" | "backlog") {
         return Err(bad(format!("{} is past intake ({state})", task.data.key)));
     }

@@ -11,7 +11,7 @@ use std::str::FromStr;
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("invalid {kind} {value:?}: expected one of {expected}")]
 pub struct ParseEnumError {
-    /// What was being parsed, e.g. `task status`.
+    /// What was being parsed, e.g. `session status`.
     pub kind: &'static str,
     /// The text that failed to parse.
     pub value: String,
@@ -21,7 +21,7 @@ pub struct ParseEnumError {
 
 /// An enum stored as text, with a fixed list of values.
 pub trait StringEnum: Copy + Eq + fmt::Debug + fmt::Display + FromStr + 'static {
-    /// A readable name for error messages, e.g. `task status`.
+    /// A readable name for error messages, e.g. `session status`.
     const KIND: &'static str;
     /// The `table.column` names that hold this enum.
     const COLUMNS: &'static [&'static str];
@@ -37,7 +37,7 @@ pub trait StringEnum: Copy + Eq + fmt::Debug + fmt::Display + FromStr + 'static 
 /// One enum's name, columns and values, for code that needs all of them (SQL `CHECK`s, docs).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EnumInfo {
-    /// The Rust type name, e.g. `TaskStatus`.
+    /// The Rust type name, e.g. `LifecycleState`.
     pub type_name: &'static str,
     /// The `table.column` names that hold this enum.
     pub columns: &'static [&'static str],
@@ -223,23 +223,6 @@ string_enums! {
         ReviewSummary => "review_summary",
         Clarification => "clarification",
         DefinitionOfDone => "definition_of_done",
-    }
-
-    /// Where a task is in its workflow.
-    TaskStatus ("task status") ["task.status"] {
-        Backlog => "backlog",
-        Clarifying => "clarifying",
-        Todo => "todo",
-        Planned => "planned",
-        InProgress => "in_progress",
-        Testing => "testing",
-        InReview => "in_review",
-        AwaitingApproval => "awaiting_approval",
-        Merging => "merging",
-        Blocked => "blocked",
-        Done => "done",
-        Cancelled => "cancelled",
-        Archived => "archived",
     }
 
     /// Where a task stands with you: one board column per state (step 9.4). The machine is
@@ -681,10 +664,6 @@ mod tests {
             "prompt_template.kind",
             "intake, launch, recap, review_summary, clarification, definition_of_done",
         ),
-        (
-            "task.status",
-            "backlog, clarifying, todo, planned, in_progress, testing, in_review, awaiting_approval, merging, blocked, done, cancelled, archived",
-        ),
         ("task_note.kind", "note, decision, feedback"),
         ("task_workspace.worktree_mode", "own, shared, shared_aware"),
         (
@@ -922,7 +901,6 @@ mod tests {
 
     #[test]
     fn counts_match_the_plan() {
-        assert_eq!(TaskStatus::ALL.len(), 13);
         assert_eq!(SessionStatus::ALL.len(), 9);
         assert_eq!(WorkItemStatus::ALL.len(), 6);
         assert_eq!(ProjectStatus::default(), ProjectStatus::Backlog);

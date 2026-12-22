@@ -13,12 +13,12 @@ use tako_core::ids::{
     ActivityLogId, AgentId, ApprovalId, AssignmentId, CheckRunId, CliAdapterId, DaemonInstanceId,
     DeliveryId, EventConsumerId, FileClaimId, MessageId, ProjectId, SessionId,
     SessionStatusChangeId, TaskId, TaskNoteId, TaskWorkspaceId, TerminalSnapshotId,
-    TranscriptEntryId, WorkModeId, WorkspaceId,
+    TranscriptEntryId, WorkspaceId,
 };
 use tako_core::status::{
     ActivityActor, AgentRole, AgentStatus, ApprovalStatus, ApprovalType, AssignmentRole, CheckKind,
     CheckStatus, CloseReason, DeliveryState, EntityType, MessagePriority, MessageTarget,
-    ProjectStatus, ResumeStrategy, SessionStatus, StatusChangeActor, TaskNoteKind, TaskStatus,
+    ProjectStatus, ResumeStrategy, SessionStatus, StatusChangeActor, TaskNoteKind,
     TaskWorkspaceStatus, TranscriptFormat, TranscriptKind, WorkspaceStatus, WorktreeMode,
 };
 use tako_core::{TaskKey, UnixMs, ids, status};
@@ -33,7 +33,6 @@ use tako_db::repo::project::Project;
 use tako_db::repo::session::{AgentSession, FileClaim, SessionStatusChange, TerminalSnapshot};
 use tako_db::repo::task::{self, Assignment, Task, TaskNote, TaskWorkspace};
 use tako_db::repo::transcript::{self, NewEntry};
-use tako_db::repo::work_mode::WorkMode;
 use tako_db::repo::workspace::Workspace;
 use tako_db::{Constraint, DbError, blob, migrate};
 
@@ -87,13 +86,12 @@ fn count(conn: &Connection, table: &str) -> i64 {
         .unwrap()
 }
 
-/// A project, an agent and a work mode to hang tasks on.
+/// A project and an agent to hang tasks on.
 struct Fixture {
     cli: CliAdapterId,
     agent: AgentId,
     project: ProjectId,
     workspace: WorkspaceId,
-    mode: WorkModeId,
 }
 
 fn fixture(conn: &Connection) -> Fixture {
@@ -120,15 +118,11 @@ fn fixture(conn: &Connection) -> Fixture {
     let agent = agent(conn, "nova", cli);
     let project = project(conn, "SHOP");
     let workspace = workspace(conn, project, "be");
-    let mode = repo::insert(conn, new_id!(WorkModeId), &work_mode(None, "standard"))
-        .unwrap()
-        .id;
     Fixture {
         cli,
         agent,
         project,
         workspace,
-        mode,
     }
 }
 
@@ -198,24 +192,7 @@ fn workspace(conn: &Connection, project_id: ProjectId, short_code: &str) -> Work
     .id
 }
 
-fn work_mode(project_id: Option<ProjectId>, code: &str) -> WorkMode {
-    WorkMode {
-        project_id,
-        code: code.to_owned(),
-        name: "Standard".to_owned(),
-        description: None,
-        instructions: "Plan, build, test, review.".to_owned(),
-        work_item_order_json: None,
-        plan_approval: None,
-        required_checks_json: None,
-        allow_code_changes: true,
-        definition_of_done: None,
-        is_builtin: false,
-        archived_at: None,
-    }
-}
-
-fn task_data(project_id: ProjectId, mode: WorkModeId, key: TaskKey) -> Task {
+fn task_data(project_id: ProjectId, key: TaskKey) -> Task {
     Task {
         project_id,
         branch_name: format!("tako/{key}-csv-export"),
@@ -227,10 +204,8 @@ fn task_data(project_id: ProjectId, mode: WorkModeId, key: TaskKey) -> Task {
         acceptance_criteria: Some("- [ ] downloads a file".to_owned()),
         definition_of_done: None,
         risks: None,
-        status: TaskStatus::Backlog,
         blocked_reason: None,
         priority: 2,
-        work_mode_id: mode,
         lead_agent_id: None,
         iteration: 1,
         parent_task_id: None,
@@ -239,19 +214,41 @@ fn task_data(project_id: ProjectId, mode: WorkModeId, key: TaskKey) -> Task {
         due_at: None,
         started_at: None,
         completed_at: None,
-        plan_approval: None,
     }
 }
 
 fn new_task(conn: &Connection, f: &Fixture) -> Record {
-    new_task_in(conn, f.project, f.mode)
+    new_task_in(conn, f.project)
 }
 
 type Record = tako_db::Record<Task>;
 
-fn new_task_in(conn: &Connection, project: ProjectId, mode: WorkModeId) -> Record {
+/// A task in a database from before 0015, whose tasks need a work mode (`standard`, or `mode`).
+fn old_task(conn: &Connection, project: ProjectId, mode: &str) -> TaskId {
+    let id = new_id!(TaskId);
+    conn.execute(
+        "INSERT INTO work_mode (id, code, name, instructions) SELECT ?1, ?1, ?1, 'x'
+         WHERE NOT EXISTS (SELECT 1 FROM work_mode WHERE id = ?1)",
+        [mode],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO task (id, project_id, key, title, work_mode_id, branch_name)
+         SELECT ?1, id, key_prefix || '-' || next_task_no, 'Auth', ?3, 'tako/auth'
+         FROM project WHERE id = ?2",
+        [id.to_string(), project.to_string(), mode.to_owned()],
+    )
+    .unwrap();
+    id
+}
+
+fn new_task_in(conn: &Connection, project: ProjectId) -> Record {
+    if migrate::current_version(conn).unwrap() < 15 {
+        let id = old_task(conn, project, "standard");
+        return repo::get(conn, id).unwrap().unwrap();
+    }
     task::insert(conn, new_id!(TaskId), project, |key| {
-        task_data(project, mode, key)
+        task_data(project, key)
     })
     .unwrap()
 }
@@ -358,13 +355,12 @@ fn approval_data(project_id: ProjectId, task_id: Option<TaskId>) -> Approval {
     }
 }
 
-const TABLES: [&str; 43] = [
+const TABLES: [&str; 42] = [
     "project",
     "workspace",
     "agent",
     "cli_adapter",
     "project_role_default",
-    "work_mode",
     "prompt_template",
     "task",
     "task_dependency",
@@ -535,11 +531,11 @@ fn activity_entry(seq: i64) -> ActivityLog {
 // ---------- schema ----------
 
 #[test]
-fn all_43_tables_exist_strict_with_their_triggers() {
+fn all_42_tables_exist_strict_with_their_triggers() {
     let db = db();
     let c = &db.conn;
-    assert_eq!(migrate::latest_version(), 14);
-    assert_eq!(migrate::current_version(c).unwrap(), 14);
+    assert_eq!(migrate::latest_version(), 15);
+    assert_eq!(migrate::current_version(c).unwrap(), 15);
     let mut stmt = c
         .prepare(
             "SELECT name FROM pragma_table_list \
@@ -553,9 +549,9 @@ fn all_43_tables_exist_strict_with_their_triggers() {
         .unwrap();
     let expected: BTreeSet<String> = TABLES.iter().map(|t| (*t).to_owned()).collect();
     assert_eq!(found, expected);
-    assert_eq!(found.len(), 43);
-    // tako-core has one id type per table, for the same 43 (29 from the data model, then 4, 4
-    // and 6 from steps 9.3, 9.4 and 9.5).
+    assert_eq!(found.len(), 42);
+    // tako-core has one id type per table, for the same 42 (29 from the data model less
+    // work_mode, then 4, 4 and 6 from steps 9.3, 9.4 and 9.5).
     let core: BTreeSet<String> = ids::TABLES.iter().map(|t| (*t).to_owned()).collect();
     assert_eq!(core, expected);
     for table in NEW_TABLES {
@@ -784,7 +780,6 @@ fn fixture_like(f: &Fixture) -> Fixture {
         agent: f.agent,
         project: f.project,
         workspace: f.workspace,
-        mode: f.mode,
     }
 }
 
@@ -1331,12 +1326,7 @@ fn a_version_2_database_upgrades() {
             tx.pragma_update(None, "user_version", m.version).unwrap();
             tx.commit().unwrap();
         }
-        // Today's fixture writes columns later versions added; lend them for the rows.
-        conn.execute_batch("ALTER TABLE task ADD COLUMN plan_approval INTEGER")
-            .unwrap();
         let w = work(&conn);
-        conn.execute_batch("ALTER TABLE task DROP COLUMN plan_approval")
-            .unwrap();
         conn.execute(
             "INSERT INTO task_note (id, task_id, kind, body) VALUES (?1, ?2, 'decision', 'x')",
             [new_id!(TaskNoteId).to_string(), w.task.to_string()],

@@ -23,7 +23,8 @@ pub(crate) fn counts(c: &Connection) -> Result<m::Counts> {
         Ok(u64::try_from(n).unwrap_or(0))
     };
     let mut tasks = std::collections::BTreeMap::new();
-    let mut stmt = c.prepare("SELECT status, count(*) FROM task GROUP BY status")?;
+    let mut stmt =
+        c.prepare("SELECT lifecycle_state, count(*) FROM task GROUP BY lifecycle_state")?;
     let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
     for row in rows {
         let (status, n) = row?;
@@ -83,13 +84,13 @@ pub(crate) fn summary_at(c: &Connection, now: i64) -> Result<Summary> {
 fn tasks(c: &Connection, now: i64) -> Result<Vec<SummaryTask>> {
     task_rows(
         c,
-        "t.status NOT IN ('done', 'cancelled', 'archived')
-           OR (t.status = 'done' AND t.completed_at >= ?1)",
+        "t.lifecycle_state NOT IN ('done', 'archived')
+           OR (t.lifecycle_state = 'done' AND t.completed_at >= ?1)",
         now.saturating_sub(DONE_FOR_MS),
     )
 }
 
-/// Every task the Tasks screen shows: all but those archived (or cancelled) over a week ago.
+/// Every task the Tasks screen shows: all but those archived over a week ago.
 pub(crate) fn board_tasks(c: &Connection) -> Result<Vec<SummaryTask>> {
     task_rows(
         c,
@@ -102,7 +103,7 @@ pub(crate) fn board_tasks(c: &Connection) -> Result<Vec<SummaryTask>> {
 /// in queue order.
 fn task_rows(c: &Connection, filter: &str, arg: i64) -> Result<Vec<SummaryTask>> {
     let sql = format!(
-        "SELECT t.id, t.project_id, t.key, t.title, t.status, t.priority, t.iteration,
+        "SELECT t.id, t.project_id, t.key, t.title, t.lifecycle_state, t.priority, t.iteration,
            (SELECT group_concat(w.short_code, char(31)) FROM
               (SELECT w.short_code FROM task_workspace tw JOIN workspace w ON w.id = tw.workspace_id
                WHERE tw.task_id = t.id ORDER BY tw.rowid) w),
@@ -116,7 +117,7 @@ fn task_rows(c: &Connection, filter: &str, arg: i64) -> Result<Vec<SummaryTask>>
            (SELECT count(*) FROM work_item wi WHERE wi.task_id = t.id AND wi.status <> 'cancelled'),
            (SELECT count(*) FROM approval ap WHERE ap.task_id = t.id AND ap.status = 'pending'),
            t.queued_at, t.completed_at, t.updated_at, t.created_at,
-           t.lifecycle_state, t.needs_answer, t.engine, t.progress, t.labels_json,
+           t.needs_answer, t.progress, t.labels_json,
            tt.code, tt.name, tt.icon, tt.color, ts.name,
            EXISTS (SELECT 1 FROM intake_decision d WHERE d.task_id = t.id AND d.decided_by = 'agent'),
            EXISTS (SELECT 1 FROM task_dependency dep JOIN task o ON o.id = dep.depends_on_task_id
@@ -134,7 +135,7 @@ fn task_rows(c: &Connection, filter: &str, arg: i64) -> Result<Vec<SummaryTask>>
             project_id: r.get(1)?,
             key: r.get(2)?,
             title: r.get(3)?,
-            status: r.get(4)?,
+            lifecycle: r.get(4)?,
             priority: r.get(5)?,
             iteration: r.get(6)?,
             workspaces: split(r.get(7)?),
@@ -146,23 +147,21 @@ fn task_rows(c: &Connection, filter: &str, arg: i64) -> Result<Vec<SummaryTask>>
             completed_at: r.get(13)?,
             updated_at: r.get(14)?,
             created_at: r.get(15)?,
-            lifecycle: r.get(16)?,
-            needs_answer: r.get(17)?,
-            engine: r.get(18)?,
-            progress: r.get(19)?,
-            labels: serde_json::from_str(&r.get::<_, String>(20)?).unwrap_or_default(),
-            task_type: match r.get::<_, Option<String>>(21)? {
+            needs_answer: r.get(16)?,
+            progress: r.get(17)?,
+            labels: serde_json::from_str(&r.get::<_, String>(18)?).unwrap_or_default(),
+            task_type: match r.get::<_, Option<String>>(19)? {
                 Some(code) => Some(SummaryType {
                     code,
-                    name: r.get(22)?,
-                    icon: r.get(23)?,
-                    color: r.get(24)?,
+                    name: r.get(20)?,
+                    icon: r.get(21)?,
+                    color: r.get(22)?,
                 }),
                 None => None,
             },
-            source: r.get(25)?,
-            ai: r.get(26)?,
-            waiting: r.get(27)?,
+            source: r.get(23)?,
+            ai: r.get(24)?,
+            waiting: r.get(25)?,
             tracks: Vec::new(),
         })
     })?;
@@ -325,14 +324,11 @@ mod tests {
         let (p, t) = (f.project.to_string(), f.task.to_string());
         let now = 40 * 24 * 3_600_000_i64;
         let day = 24 * 3_600_000_i64;
-        let mode: String = c
-            .query_row("SELECT id FROM work_mode LIMIT 1", [], |r| r.get(0))
-            .unwrap();
         let adapter: String = c
             .query_row("SELECT id FROM cli_adapter LIMIT 1", [], |r| r.get(0))
             .unwrap();
         c.execute_batch(&format!(
-            "UPDATE task SET status = 'in_progress', queued_at = 5 WHERE id = '{t}';
+            "UPDATE task SET lifecycle_state = 'in_progress', queued_at = 5 WHERE id = '{t}';
              INSERT INTO execution_run (id, task_id, run_no, status) VALUES ('R1', '{t}', 1, 'running');
              INSERT INTO agent (id, name, code_name, role, rank, cli_adapter_id, default_worktree_mode)
                VALUES ('A1', 'Nova', 'nova', 'developer', 1, '{adapter}', 'shared'),
@@ -360,11 +356,11 @@ mod tests {
              INSERT INTO agent_session (id, project_id, agent_id, seq, handle, worktree_mode,
                                         worktree_path, branch, token_hash, status, closed_at)
                VALUES ('S2', '{p}', 'A2', 2, 'orion@SHOP-1.fe', 'shared', '/w', 'b', 'h2', 'closed', 3);
-             INSERT INTO task (id, project_id, key, title, status, priority, work_mode_id, branch_name, queued_at, completed_at)
-               VALUES ('T2', '{p}', 'SHOP-2', 'Queued', 'todo', 1, '{mode}', 'b2', 9, NULL),
-                      ('T3', '{p}', 'SHOP-3', 'Done lately', 'done', 2, '{mode}', 'b3', 1, {recent}),
-                      ('T4', '{p}', 'SHOP-4', 'Done long ago', 'done', 2, '{mode}', 'b4', 1, 1),
-                      ('T5', '{p}', 'SHOP-5', 'Cancelled', 'cancelled', 2, '{mode}', 'b5', 1, NULL);",
+             INSERT INTO task (id, project_id, key, title, lifecycle_state, priority, branch_name, queued_at, completed_at)
+               VALUES ('T2', '{p}', 'SHOP-2', 'Queued', 'ready', 1, 'b2', 9, NULL),
+                      ('T3', '{p}', 'SHOP-3', 'Done lately', 'done', 2, 'b3', 1, {recent}),
+                      ('T4', '{p}', 'SHOP-4', 'Done long ago', 'done', 2, 'b4', 1, 1),
+                      ('T5', '{p}', 'SHOP-5', 'Cancelled', 'archived', 2, 'b5', 1, NULL);",
             recent = now - day,
         ))
         .unwrap();
@@ -377,7 +373,7 @@ mod tests {
             "priority, then queue order"
         );
         let run = &s.tasks[2];
-        assert_eq!(run.status, "in_progress");
+        assert_eq!(run.lifecycle, "in_progress");
         assert_eq!(run.workspaces, ["be", "fe"]);
         assert_eq!(
             run.agents,

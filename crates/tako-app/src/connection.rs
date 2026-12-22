@@ -1365,7 +1365,7 @@ fn finder(tasks: &[Value], sessions: &[Value], agents: &[Value]) -> Finder {
         .map(|t| Found {
             id: text(t, "id"),
             label: format!("{} {}", text(t, "key"), text(t, "title")),
-            hint: status_label(&text(t, "status")),
+            hint: status_label(&text(t, "lifecycle_state")),
         })
         .collect();
     let sessions = sessions

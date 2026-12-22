@@ -528,3 +528,32 @@ allow_code_changes = true
     assert!(plan.is_noop(), "{}", plan.diff());
     assert!(!toml_io::export(&db.conn).unwrap().contains("work_mode"));
 }
+
+#[test]
+fn an_older_files_template_gets_the_work_mode_text() {
+    let db = seeded();
+    let text = r#"version = 1
+
+[[template]]
+kind = "launch"
+name = "mine"
+body = "{{task.key}} ({{ work_mode.name }}): {{work_mode.instructions}} {{agent.name}}"
+"#;
+    let plan = toml_io::plan_import(&db.conn, text, NOW).unwrap();
+    toml_io::apply(&db.conn, &plan).unwrap();
+    let body: String = db
+        .conn
+        .query_row(
+            "SELECT body FROM prompt_template WHERE name = 'mine'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        body,
+        "{{task.key}} (Standard): Work in small, tested steps. Commit when a work item is done \
+         and message the lead when you finish or get stuck. {{agent.name}}"
+    );
+    // An unclosed variable is still an error, not swallowed.
+    assert!(template::check(&template::without_retired("a {{work_mode.name")).is_err());
+}

@@ -261,15 +261,11 @@ mod tests {
         let f = crate::command::tests::fx();
         let c = f.db.lock().unwrap();
         let p = f.project.to_string();
-        let mode: String = c
-            .query_row("SELECT id FROM work_mode LIMIT 1", [], |r| r.get(0))
-            .unwrap();
         c.execute_batch(&format!(
-            "INSERT INTO task (id, project_id, key, title, status, priority, work_mode_id, branch_name, created_at)
-               VALUES ('01HZZZZZZZZZZZZZZZZZZZZZ02', '{p}', 'SHOP-2', 'a', 'backlog', 2, '{mode}', 'b2', 100),
-                      ('01HZZZZZZZZZZZZZZZZZZZZZ03', '{p}', 'SHOP-3', 'b', 'backlog', 2, '{mode}', 'b3', 101),
-                      ('01HZZZZZZZZZZZZZZZZZZZZZ04', '{p}', 'SHOP-4', 'c', 'backlog', 3, '{mode}', 'b4', 50);
-             UPDATE task SET engine = 'workflow', lifecycle_state = 'ready' WHERE key <> 'SHOP-1';"
+            "INSERT INTO task (id, project_id, key, title, lifecycle_state, priority, branch_name, created_at)
+               VALUES ('01HZZZZZZZZZZZZZZZZZZZZZ02', '{p}', 'SHOP-2', 'a', 'ready', 2, 'b2', 100),
+                      ('01HZZZZZZZZZZZZZZZZZZZZZ03', '{p}', 'SHOP-3', 'b', 'ready', 2, 'b3', 101),
+                      ('01HZZZZZZZZZZZZZZZZZZZZZ04', '{p}', 'SHOP-4', 'c', 'ready', 3, 'b4', 50);"
         ))
         .unwrap();
         let first = |c: &Connection| queue(c, &p).unwrap()[0].0.clone();
@@ -387,21 +383,17 @@ mod tests {
         let version: String = c
             .query_row("SELECT id FROM workflow_version LIMIT 1", [], |r| r.get(0))
             .unwrap();
-        let mode: String = c
-            .query_row("SELECT id FROM work_mode LIMIT 1", [], |r| r.get(0))
-            .unwrap();
         c.execute_batch(&format!(
             "INSERT INTO workspace (id, project_id, name, short_code, color, description, path, default_branch)
                VALUES ('W1', '{p}', 'Backend', 'BE', '#336699', 'APIs', '/tmp/be', 'main'),
                       ('W2', '{p}', 'Frontend', 'FE', '#993366', 'UI', '/tmp/fe', 'main');
              INSERT INTO task_workspace (id, task_id, workspace_id, branch, base_commit, worktree_mode)
                VALUES ('TW1', '{t}', 'W1', 'b', 'c', 'shared'), ('TW2', '{t}', 'W2', 'b', 'c', 'shared');
-             INSERT INTO task (id, project_id, key, title, status, priority, work_mode_id, branch_name)
-               VALUES ('01HZZZZZZZZZZZZZZZZZZZZZ09', '{p}', 'SHOP-2', 'other', 'backlog', 2, '{mode}', 'b9');
-             UPDATE task SET status = 'todo' WHERE key = 'SHOP-2';
+             INSERT INTO task (id, project_id, key, title, lifecycle_state, priority, branch_name)
+               VALUES ('01HZZZZZZZZZZZZZZZZZZZZZ09', '{p}', 'SHOP-2', 'other', 'ready', 2, 'b9');
              INSERT INTO task_dependency (id, task_id, depends_on_task_id)
                VALUES ('D1', '{t}', '01HZZZZZZZZZZZZZZZZZZZZZ09');
-             UPDATE task SET engine = 'workflow', lifecycle_state = 'in_progress', progress = 40,
+             UPDATE task SET lifecycle_state = 'in_progress', progress = 40,
                labels_json = '[\"auth\"]',
                task_type_id = (SELECT id FROM task_type WHERE code = 'feature' AND project_id IS NULL)
                WHERE id = '{t}';
@@ -418,7 +410,6 @@ mod tests {
         let b = board(&c).unwrap();
         let task = b.tasks.iter().find(|x| x.id == t).unwrap();
         assert_eq!(task.lifecycle, "in_progress");
-        assert_eq!(task.engine, "workflow");
         assert_eq!(task.progress, 40);
         assert_eq!(task.labels, ["auth"]);
         assert_eq!(task.task_type.as_ref().unwrap().code, "feature");
@@ -443,9 +434,18 @@ mod tests {
         let other = b.tasks.iter().find(|x| x.key == "SHOP-2").unwrap();
         assert_eq!(other.lifecycle, "ready");
         assert!(other.tracks.is_empty() && !other.ai && !other.waiting);
+        // The palette's list says where each task stands too.
+        let list = super::super::list(&c, "task").unwrap();
+        let states: Vec<_> = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["lifecycle_state"].as_str().unwrap())
+            .collect();
+        assert_eq!(states, ["in_progress", "ready"]);
         // An archived task leaves the board a week later.
         c.execute_batch(
-            "UPDATE task SET status = 'archived' WHERE key = 'SHOP-2';
+            "UPDATE task SET lifecycle_state = 'archived' WHERE key = 'SHOP-2';
              UPDATE task SET updated_at = 1 WHERE key = 'SHOP-2';",
         )
         .unwrap();

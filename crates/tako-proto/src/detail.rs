@@ -77,7 +77,7 @@ pub struct DetailTask {
     pub definition_of_done: Option<String>,
     /// Risks.
     pub risks: Option<String>,
-    /// Status (`in_progress`).
+    /// Where it stands: its lifecycle state (`in_progress`).
     pub status: String,
     /// Why it is blocked.
     pub blocked_reason: Option<String>,
@@ -306,7 +306,7 @@ pub struct Detail {
     pub approvals: Vec<DetailApproval>,
     /// What happened to it, newest first.
     pub timeline: Vec<SummaryActivity>,
-    /// Its workflow runs, newest first (step 11.4; empty on the old engine).
+    /// Its workflow runs, newest first (step 11.4).
     #[serde(default)]
     pub runs: Vec<DetailRun>,
     /// Its newest delivery run's steps, in pipeline order.

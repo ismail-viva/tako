@@ -1,5 +1,4 @@
-//! Step 10.7, the delivery pipeline of a workflow-engine task (legacy tasks keep
-//! [`super::delivery`]).
+//! Step 10.7, the delivery pipeline of a task.
 //!
 //! [`begin`] takes a pending `delivery_run` (opened by [`super::parent`] when every track is
 //! done), snapshots the pipeline into it and writes its steps: changes ready, the merge approval
@@ -128,7 +127,7 @@ fn step(
     Ok(())
 }
 
-/// Snapshots and starts every pending delivery of a workflow-engine task (see the module docs).
+/// Snapshots and starts every pending delivery (see the module docs).
 ///
 /// # Errors
 ///
@@ -136,8 +135,7 @@ fn step(
 pub(crate) fn begin(c: &Connection, at: UnixMs) -> Result<(Vec<DeliveryRunId>, Vec<Change>)> {
     let rows: Vec<(String, String)> = {
         let mut stmt = c.prepare(
-            "SELECT d.id, d.task_id FROM delivery_run d JOIN task t ON t.id = d.task_id
-             WHERE d.status = 'pending' AND t.engine = 'workflow' ORDER BY d.rowid",
+            "SELECT id, task_id FROM delivery_run WHERE status = 'pending' ORDER BY rowid",
         )?;
         stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?
@@ -336,7 +334,7 @@ pub(crate) fn gate(c: &Connection, at: UnixMs) -> Result<((), Vec<Change>)> {
     let rows: Vec<(String, String, String)> = {
         let mut stmt = c.prepare(
             "SELECT d.id, d.task_id, t.project_id FROM delivery_run d JOIN task t ON t.id = d.task_id
-             WHERE d.status = 'awaiting_approval' AND t.engine = 'workflow' ORDER BY d.rowid",
+             WHERE d.status = 'awaiting_approval' ORDER BY d.rowid",
         )?;
         stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
             .collect::<rusqlite::Result<_>>()?
@@ -453,8 +451,8 @@ pub(crate) struct Plan {
 /// A database error.
 pub(crate) fn due(c: &Connection) -> Result<Vec<DeliveryRunId>> {
     let mut stmt = c.prepare(
-        "SELECT d.id FROM delivery_run d JOIN task t ON t.id = d.task_id
-         WHERE d.status = 'running' AND t.engine = 'workflow'
+        "SELECT d.id FROM delivery_run d
+         WHERE d.status = 'running'
            AND EXISTS (SELECT 1 FROM delivery_step s WHERE s.delivery_run_id = d.id
                        AND s.step = 'merge' AND s.status = 'pending')
          ORDER BY d.rowid",

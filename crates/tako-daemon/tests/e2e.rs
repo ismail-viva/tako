@@ -644,7 +644,7 @@ impl Run {
         for (title, sql) in [
             (
                 "tasks",
-                "SELECT key, status, iteration, blocked_reason FROM task",
+                "SELECT key, lifecycle_state, blocked_from_state, blocked_reason FROM task",
             ),
             (
                 "work items",

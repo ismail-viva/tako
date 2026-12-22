@@ -11,11 +11,11 @@ use std::sync::{Arc, Barrier};
 use rusqlite::Connection;
 use tako_core::ids::{
     AgentId, ApprovalId, AssignmentId, CheckRunId, CliAdapterId, ProjectId, TaskDependencyId,
-    TaskId, TaskNoteId, TaskWorkspaceId, WorkItemDependencyId, WorkItemId, WorkModeId, WorkspaceId,
+    TaskId, TaskNoteId, TaskWorkspaceId, WorkItemDependencyId, WorkItemId, WorkspaceId,
 };
 use tako_core::status::{
     AgentRole, AgentStatus, ApprovalStatus, ApprovalType, AssignmentRole, CheckKind, CheckStatus,
-    ProjectStatus, ResumeStrategy, TaskNoteKind, TaskStatus, TaskWorkspaceStatus, TranscriptFormat,
+    ProjectStatus, ResumeStrategy, TaskNoteKind, TaskWorkspaceStatus, TranscriptFormat,
     UnassignedReason, WorkItemKind, WorkItemStatus, WorkspaceStatus, WorktreeMode,
 };
 use tako_core::{TaskKey, UnixMs, status};
@@ -26,7 +26,6 @@ use tako_db::repo::cli_adapter::CliAdapter;
 use tako_db::repo::project::Project;
 use tako_db::repo::task::{self, Assignment, Task, TaskDependency, TaskNote, TaskWorkspace};
 use tako_db::repo::work_item::{self, WorkItem, WorkItemDependency};
-use tako_db::repo::work_mode::WorkMode;
 use tako_db::repo::workspace::Workspace;
 use tako_db::repo::{self, Row};
 use tako_db::{Constraint, DbError, migrate};
@@ -93,13 +92,12 @@ fn count(conn: &Connection, table: &str) -> i64 {
         .unwrap()
 }
 
-/// A project, an agent and a work mode to hang tasks on.
+/// A project and an agent to hang tasks on.
 struct Fixture {
     cli: CliAdapterId,
     agent: AgentId,
     project: ProjectId,
     workspace: WorkspaceId,
-    mode: WorkModeId,
 }
 
 fn fixture(conn: &Connection) -> Fixture {
@@ -126,15 +124,11 @@ fn fixture(conn: &Connection) -> Fixture {
     let agent = agent(conn, "nova", cli);
     let project = project(conn, "SHOP");
     let workspace = workspace(conn, project, "be");
-    let mode = repo::insert(conn, new_id!(WorkModeId), &work_mode(None, "standard"))
-        .unwrap()
-        .id;
     Fixture {
         cli,
         agent,
         project,
         workspace,
-        mode,
     }
 }
 
@@ -204,24 +198,7 @@ fn workspace(conn: &Connection, project_id: ProjectId, short_code: &str) -> Work
     .id
 }
 
-fn work_mode(project_id: Option<ProjectId>, code: &str) -> WorkMode {
-    WorkMode {
-        project_id,
-        code: code.to_owned(),
-        name: "Standard".to_owned(),
-        description: None,
-        instructions: "Plan, build, test, review.".to_owned(),
-        work_item_order_json: None,
-        plan_approval: None,
-        required_checks_json: None,
-        allow_code_changes: true,
-        definition_of_done: None,
-        is_builtin: false,
-        archived_at: None,
-    }
-}
-
-fn task_data(project_id: ProjectId, mode: WorkModeId, key: TaskKey) -> Task {
+fn task_data(project_id: ProjectId, key: TaskKey) -> Task {
     Task {
         project_id,
         branch_name: format!("tako/{key}-csv-export"),
@@ -233,10 +210,8 @@ fn task_data(project_id: ProjectId, mode: WorkModeId, key: TaskKey) -> Task {
         acceptance_criteria: Some("- [ ] downloads a file".to_owned()),
         definition_of_done: None,
         risks: None,
-        status: TaskStatus::Backlog,
         blocked_reason: None,
         priority: 2,
-        work_mode_id: mode,
         lead_agent_id: None,
         iteration: 1,
         parent_task_id: None,
@@ -245,19 +220,18 @@ fn task_data(project_id: ProjectId, mode: WorkModeId, key: TaskKey) -> Task {
         due_at: None,
         started_at: None,
         completed_at: None,
-        plan_approval: None,
     }
 }
 
 fn new_task(conn: &Connection, f: &Fixture) -> Record {
-    new_task_in(conn, f.project, f.mode)
+    new_task_in(conn, f.project)
 }
 
 type Record = tako_db::Record<Task>;
 
-fn new_task_in(conn: &Connection, project: ProjectId, mode: WorkModeId) -> Record {
+fn new_task_in(conn: &Connection, project: ProjectId) -> Record {
     task::insert(conn, new_id!(TaskId), project, |key| {
-        task_data(project, mode, key)
+        task_data(project, key)
     })
     .unwrap()
 }
@@ -532,11 +506,11 @@ fn enum_checks_come_from_tako_core() {
             checked += 1;
         }
     }
-    // task.status, task_note.kind, task_workspace.status and worktree_mode,
+    // task_note.kind, task_workspace.status and worktree_mode,
     // task_workspace_agent.role, worktree_mode and unassigned_reason, work_item.kind and status,
     // check_run.kind and status, approval.type and status; step 9.4 adds task.lifecycle_state,
     // task.blocked_from_state and task_workspace.recommended_by.
-    assert_eq!(checked, 16);
+    assert_eq!(checked, 15);
 }
 
 // ---------- round trips ----------
@@ -569,7 +543,6 @@ fn every_table_round_trips() {
     let t = new_task(c, &f);
     assert_eq!(t.data.key, key("SHOP-1"));
     let mut changed = t.data.clone();
-    changed.status = TaskStatus::InProgress;
     changed.priority = 0;
     changed.lead_agent_id = Some(lead);
     changed.goal = Some("Finance can reconcile orders".to_owned());
@@ -659,17 +632,12 @@ fn defaults_apply_when_a_column_is_left_out() {
     let c = &db.conn;
     let f = fixture(c);
     c.execute(
-        "INSERT INTO task (id, project_id, key, title, work_mode_id, branch_name) \
-         VALUES (?1, ?2, 'SHOP-1', 'T', ?3, 'b')",
-        [
-            new_id!(TaskId).to_string(),
-            f.project.to_string(),
-            f.mode.to_string(),
-        ],
+        "INSERT INTO task (id, project_id, key, title, branch_name) \
+         VALUES (?1, ?2, 'SHOP-1', 'T', 'b')",
+        [new_id!(TaskId).to_string(), f.project.to_string()],
     )
     .unwrap();
     let t = &repo::list::<Task>(c).unwrap()[0];
-    assert_eq!(t.data.status, TaskStatus::Backlog);
     assert_eq!(t.data.priority, 2);
     assert_eq!(t.data.iteration, 1);
 
@@ -753,7 +721,7 @@ fn task_keys_count_up_per_project() {
     // Another project has its own numbers.
     let ops = project(c, "OPS");
     assert_eq!(task::next_key(c, ops).unwrap(), key("OPS-1"));
-    assert_eq!(new_task_in(c, ops, f.mode).data.key, key("OPS-1"));
+    assert_eq!(new_task_in(c, ops).data.key, key("OPS-1"));
     assert!(shop(3));
     assert_eq!(next_task_no(c, ops), 2);
     assert_eq!(task::next_key(c, f.project).unwrap(), key("SHOP-4"));
@@ -768,7 +736,7 @@ fn task_keys_count_up_per_project() {
         })
     ));
     assert!(matches!(
-        task::insert(c, new_id!(TaskId), ghost, |k| task_data(ghost, f.mode, k)),
+        task::insert(c, new_id!(TaskId), ghost, |k| task_data(ghost, k)),
         Err(DbError::NotFound { .. })
     ));
 }
@@ -780,15 +748,17 @@ fn a_failed_insert_uses_no_number() {
     let f = fixture(c);
     new_task(c, &f);
     let bad = task::insert(c, new_id!(TaskId), f.project, |k| {
-        let mut t = task_data(f.project, f.mode, k);
+        let mut t = task_data(f.project, k);
         t.priority = 9;
         t
     });
     assert_eq!(constraint(bad), Constraint::Check);
-    let bad_mode = task::insert(c, new_id!(TaskId), f.project, |k| {
-        task_data(f.project, new_id!(WorkModeId), k)
+    let bad_lead = task::insert(c, new_id!(TaskId), f.project, |k| {
+        let mut t = task_data(f.project, k);
+        t.lead_agent_id = Some(new_id!(AgentId));
+        t
     });
-    assert_eq!(constraint(bad_mode), Constraint::ForeignKey);
+    assert_eq!(constraint(bad_lead), Constraint::ForeignKey);
     assert_eq!(next_task_no(c, f.project), 2);
     assert_eq!(new_task(c, &f).data.key, key("SHOP-2"));
     assert!(c.is_autocommit(), "no transaction is left open");
@@ -803,13 +773,12 @@ fn the_schema_refuses_any_key_but_the_next() {
     // Skipping a number, reusing one, or another project's prefix.
     for wrong in ["SHOP-2", "SHOP-0", "OPS-1", "shop-1"] {
         let raw = c.execute(
-            "INSERT INTO task (id, project_id, key, title, work_mode_id, branch_name) \
-             VALUES (?1, ?2, ?3, 'T', ?4, 'b')",
+            "INSERT INTO task (id, project_id, key, title, branch_name) \
+             VALUES (?1, ?2, ?3, 'T', 'b')",
             [
                 new_id!(TaskId).to_string(),
                 f.project.to_string(),
                 wrong.to_owned(),
-                f.mode.to_string(),
             ],
         );
         assert_eq!(
@@ -819,23 +788,14 @@ fn the_schema_refuses_any_key_but_the_next() {
         );
     }
     // The generic insert works with the right key, and still raises the number.
-    let right = repo::insert(
-        c,
-        new_id!(TaskId),
-        &task_data(f.project, f.mode, key("SHOP-1")),
-    )
-    .unwrap();
+    let right = repo::insert(c, new_id!(TaskId), &task_data(f.project, key("SHOP-1"))).unwrap();
     assert_eq!(next_task_no(c, f.project), 2);
-    let again = repo::insert(
-        c,
-        new_id!(TaskId),
-        &task_data(f.project, f.mode, key("SHOP-1")),
-    );
+    let again = repo::insert(c, new_id!(TaskId), &task_data(f.project, key("SHOP-1")));
     assert_eq!(constraint(again), Constraint::Rule);
 
     // A missing project fails as a foreign key, not as a key rule.
     let ghost = new_id!(ProjectId);
-    let orphan = repo::insert(c, new_id!(TaskId), &task_data(ghost, f.mode, key("SHOP-2")));
+    let orphan = repo::insert(c, new_id!(TaskId), &task_data(ghost, key("SHOP-2")));
     assert_eq!(constraint(orphan), Constraint::ForeignKey);
 
     // Keys and projects never change.
@@ -867,7 +827,7 @@ fn task_insert_joins_the_callers_transaction() {
         assert_eq!(new_task(&tx, &f).data.key, key("SHOP-2"));
         // A failure inside rolls back only its own savepoint.
         let bad = task::insert(&tx, new_id!(TaskId), f.project, |k| {
-            let mut t = task_data(f.project, f.mode, k);
+            let mut t = task_data(f.project, k);
             t.iteration = 0;
             t
         });
@@ -895,7 +855,7 @@ fn slow_keys_stay_gap_free_with_concurrent_writers() {
         .map(|w| {
             let path = path.clone();
             let start = Arc::clone(&start);
-            let (shop, mode) = (f.project, f.mode);
+            let shop = f.project;
             std::thread::spawn(move || {
                 let conn = tako_db::open(Path::new(&path)).unwrap();
                 start.wait();
@@ -903,7 +863,7 @@ fn slow_keys_stay_gap_free_with_concurrent_writers() {
                 for i in 0..EACH {
                     // Half the writers alternate projects, so both sequences interleave.
                     let project = if w % 2 == 0 && i % 2 == 1 { ops } else { shop };
-                    keys.push(new_task_in(&conn, project, mode).data.key);
+                    keys.push(new_task_in(&conn, project).data.key);
                 }
                 keys
             })
@@ -1110,14 +1070,10 @@ fn deleting_a_project_cascades_through_its_tasks() {
     let db = db();
     let c = &db.conn;
     let f = fixture(c);
-    // A project-level work mode, used by a task, goes with the project too.
-    let local_mode = repo::insert(c, new_id!(WorkModeId), &work_mode(Some(f.project), "local"))
-        .unwrap()
-        .id;
     full_task(c, &f);
-    new_task_in(c, f.project, local_mode);
+    new_task_in(c, f.project);
     let other = project(c, "OPS");
-    new_task_in(c, other, f.mode);
+    new_task_in(c, other);
 
     c.execute("DELETE FROM project WHERE id = ?1", [f.project.to_string()])
         .unwrap();
@@ -1136,11 +1092,6 @@ fn foreign_keys_restrict() {
     let full = full_task(c, &f);
     let fk = Constraint::ForeignKey;
 
-    // A work mode in use by a task.
-    assert_eq!(
-        sql_constraint(c, "DELETE FROM work_mode WHERE id = ?1", f.mode),
-        fk
-    );
     // A workspace a task works in.
     assert_eq!(
         sql_constraint(c, "DELETE FROM workspace WHERE id = ?1", f.workspace),
@@ -1220,7 +1171,7 @@ fn foreign_keys_restrict() {
         )),
         fk
     );
-    let mut child = task_data(f.project, f.mode, key("SHOP-1"));
+    let mut child = task_data(f.project, key("SHOP-1"));
     child.parent_task_id = Some(ghost_task);
     assert_eq!(
         constraint(task::insert(c, new_id!(TaskId), f.project, |k| Task {
@@ -1239,7 +1190,7 @@ fn foreign_keys_set_null() {
     let lead = agent(c, "lead", f.cli);
     let parent = new_task(c, &f).id;
     let child = task::insert(c, new_id!(TaskId), f.project, |k| {
-        let mut t = task_data(f.project, f.mode, k);
+        let mut t = task_data(f.project, k);
         t.lead_agent_id = Some(lead);
         t.created_by_agent_id = Some(lead);
         t.parent_task_id = Some(parent);
@@ -1377,7 +1328,7 @@ fn checks_reject_bad_values() {
     };
     let tid = t.id.to_string();
     for bad in [
-        "status = 'started'",
+        "lifecycle_state = 'started'",
         "priority = 5",
         "priority = -1",
         "iteration = 0",

@@ -7,7 +7,7 @@
 //! by natural key and never deletes. Only global templates are exported; project ones belong to
 //! their project. Older files may still hold `[[work_mode]]` entries, `message_header`
 //! templates and settings Tako no longer has ([`RETIRED_SETTINGS`]); import reads and ignores
-//! them.
+//! them, and templates that name the old work mode variables get their text instead.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -470,7 +470,8 @@ pub fn plan_file(
         once(&mut seen, &at)?;
         let kind = parse_enum::<PromptTemplateKind>(&at, "kind", &e.kind)?;
         nonempty(&at, "name", &e.name)?;
-        template::check(&e.body).map_err(|err| invalid(&format!("{at}: body"), err.to_string()))?;
+        let body = template::without_retired(&e.body);
+        template::check(&body).map_err(|err| invalid(&format!("{at}: body"), err.to_string()))?;
         let existing = templates
             .iter()
             .find(|r| r.data.project_id.is_none() && r.data.kind == kind && r.data.name == e.name);
@@ -478,7 +479,7 @@ pub fn plan_file(
             project_id: None,
             kind,
             name: e.name.clone(),
-            body: e.body.clone(),
+            body,
             is_builtin: existing.is_some_and(|r| r.data.is_builtin),
         };
         let key = format!("{kind} {}", e.name);

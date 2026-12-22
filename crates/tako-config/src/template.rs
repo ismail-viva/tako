@@ -5,11 +5,6 @@ use std::collections::BTreeMap;
 
 pub use tako_db::seed::TEMPLATE_VARIABLES as VARIABLES;
 
-/// Variables that still render, so templates people wrote keep working, but that Tako no longer
-/// offers: work modes are gone, and these read the task's mode row (the built-in Standard mode
-/// for every new task).
-pub const DEPRECATED: &[&str] = &["work_mode.instructions", "work_mode.name"];
-
 use crate::ConfigError;
 
 /// Help text for a template variable, shown in the template editor; `None` if Tako doesn't know
@@ -36,8 +31,6 @@ pub fn help(name: &str) -> Option<&'static str> {
         "task.risks" => "Risks found during intake",
         "task.status" => "The task's status",
         "task.title" => "The task's title",
-        "work_mode.instructions" => "Deprecated: the task's work mode instructions",
-        "work_mode.name" => "Deprecated: the task's work mode name (Standard)",
         "workspace.name" => "The workspace's name",
         "workspace.path" => "The workspace's path on disk",
         _ => return None,
@@ -68,8 +61,6 @@ pub fn sample(name: &str) -> &'static str {
         "task.risks" => "Large reports may time out",
         "task.status" => "in_progress",
         "task.title" => "Add CSV export",
-        "work_mode.instructions" => "Follow the plan. Keep commits small.",
-        "work_mode.name" => "Standard",
         "workspace.name" => "Backend",
         "workspace.path" => "~/code/shop-api",
         _ => "",
@@ -126,6 +117,44 @@ fn parse(body: &str) -> Result<Vec<Piece<'_>>, ConfigError> {
         pieces.push(Piece::Text(rest));
     }
     Ok(pieces)
+}
+
+/// Variables Tako no longer has, with the text they stood for: the built-in Standard work mode's
+/// (migration 0015 rewrote stored templates the same way).
+const RETIRED: &[(&str, &str)] = &[
+    (
+        "work_mode.instructions",
+        "Work in small, tested steps. Commit when a work item is done and message the lead when \
+         you finish or get stuck.",
+    ),
+    ("work_mode.name", "Standard"),
+];
+
+/// `body` with every retired variable replaced by the text it stood for, for templates from an
+/// older config file.
+#[must_use]
+pub fn without_retired(body: &str) -> String {
+    let mut out = String::with_capacity(body.len());
+    let mut rest = body;
+    while let Some(open) = rest.find("{{") {
+        let (before, after) = rest.split_at(open);
+        out.push_str(before);
+        let Some(close) = after.find("}}") else {
+            rest = after;
+            break;
+        };
+        let (var, tail) = after.split_at(close + 2);
+        let name = var[2..close].trim();
+        out.push_str(
+            RETIRED
+                .iter()
+                .find(|(retired, _)| *retired == name)
+                .map_or(var, |(_, text)| text),
+        );
+        rest = tail;
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Checks a template body and returns the variables it uses, in order of first use.

@@ -127,12 +127,6 @@ fn the_fixture_imports_once_and_resyncs_without_duplicates() {
         .unwrap();
     assert_eq!(flow.lifecycle_state, LifecycleState::Inbox);
     assert_eq!(flow.source_id, Some(source));
-    let engine: String = conn
-        .query_row("SELECT engine FROM task WHERE id = ?1", [&task], |r| {
-            r.get(0)
-        })
-        .unwrap();
-    assert_eq!(engine, "workflow");
 
     // The same answer again: nothing new.
     assert_eq!(import(&mut conn, source, &items), (0, 0));

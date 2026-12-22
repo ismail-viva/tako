@@ -1,4 +1,4 @@
-//! Step 10.6, parent orchestration: what a workflow-engine task's tracks add up to.
+//! Step 10.6, parent orchestration: what a task's tracks add up to.
 //!
 //! [`pass`] (run by the scheduler before it picks stages) keeps each running task's progress at
 //! the weighted sum of its tracks (each track weighs its graph's required stages), and when
@@ -98,7 +98,7 @@ pub(crate) fn pass(c: &Connection, at: UnixMs) -> Result<(Vec<TaskId>, Vec<Chang
         let mut stmt = c.prepare(
             "SELECT er.id, er.task_id, t.project_id FROM execution_run er
              JOIN task t ON t.id = er.task_id
-             WHERE er.status = 'running' AND t.engine = 'workflow' ORDER BY er.rowid",
+             WHERE er.status = 'running' ORDER BY er.rowid",
         )?;
         stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
             .collect::<rusqlite::Result<_>>()?
@@ -162,7 +162,7 @@ pub(crate) fn pass(c: &Connection, at: UnixMs) -> Result<(Vec<TaskId>, Vec<Chang
     Ok((delivered, changes))
 }
 
-/// Moves a workflow-engine task's lifecycle by `event` with a transition row (Block remembers
+/// Moves a task's lifecycle by `event` with a transition row (Block remembers
 /// the state it left). `None` when the event doesn't apply in the task's state.
 ///
 /// # Errors

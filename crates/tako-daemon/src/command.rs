@@ -108,7 +108,7 @@ pub(crate) mod tests {
     use std::collections::BTreeSet;
 
     use tako_core::ids::TaskId;
-    use tako_core::status::{ProjectStatus, TaskStatus};
+    use tako_core::status::ProjectStatus;
     use tako_db::repo::project::Project;
     use tako_db::repo::{self, task::Task};
     use tako_proto::methods::topics;
@@ -148,9 +148,6 @@ pub(crate) mod tests {
             },
         )
         .unwrap();
-        let mode: String = conn
-            .query_row("SELECT id FROM work_mode LIMIT 1", [], |r| r.get(0))
-            .unwrap();
         let task = TaskId::from_parts(now(), random_u128());
         repo::task::insert(&conn, task, project, |key| Task {
             project_id: project,
@@ -162,10 +159,8 @@ pub(crate) mod tests {
             acceptance_criteria: None,
             definition_of_done: None,
             risks: None,
-            status: TaskStatus::Backlog,
             blocked_reason: None,
             priority: 2,
-            work_mode_id: mode.parse().unwrap(),
             lead_agent_id: None,
             branch_name: "tako/shop-1".into(),
             iteration: 1,
@@ -175,7 +170,6 @@ pub(crate) mod tests {
             due_at: None,
             started_at: None,
             completed_at: None,
-            plan_approval: None,
         })
         .unwrap();
         Fx {

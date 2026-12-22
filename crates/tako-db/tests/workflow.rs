@@ -116,7 +116,6 @@ fn task_type_data(project_id: Option<ProjectId>, code: &str) -> TaskType {
         default_workflow_id: None,
         required_workspace_ids_json: "[]".to_owned(),
         fields_schema_json: "[]".to_owned(),
-        work_mode_code: None,
         is_builtin: false,
         archived_at: None,
     }
@@ -378,21 +377,6 @@ fn builtins_seed_every_template_and_task_type() {
         );
         assert!(row.data.is_builtin);
     }
-    let mode = |code: &str| {
-        types
-            .iter()
-            .find(|t| t.data.code == code)
-            .unwrap()
-            .data
-            .work_mode_code
-            .clone()
-    };
-    assert_eq!(mode("feature").as_deref(), Some("standard"));
-    assert_eq!(mode("code_review").as_deref(), Some("review"));
-    assert_eq!(mode("research").as_deref(), Some("ask"));
-    assert_eq!(mode("hotfix").as_deref(), Some("hotfix"));
-    assert_eq!(mode("debug"), None);
-
     // Seeding again adds nothing; a deleted built-in type comes back with its fixed id.
     assert_eq!(seed::seed_builtins(c).unwrap(), 0);
     c.execute("DELETE FROM task_type WHERE code = 'chore'", [])

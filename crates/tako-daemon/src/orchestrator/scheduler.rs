@@ -1,5 +1,4 @@
-//! Step 10.5, the scheduler: runs tasks on the workflow engine (`task.engine = 'workflow'`);
-//! legacy tasks keep [`super::queue`] and the old pipeline.
+//! Step 10.5, the scheduler: runs tasks on their workflows.
 //!
 //! Each pass, in order:
 //! 1. [`open_runs`]: every Ready task whose task dependencies are done and that has no running
@@ -102,7 +101,7 @@ pub(crate) fn open_runs(c: &Connection, at: UnixMs) -> Result<(Vec<TaskId>, Vec<
     let ids: Vec<(String, String)> = {
         let mut stmt = c.prepare(
             "SELECT t.id, t.project_id FROM task t
-             WHERE t.engine = 'workflow' AND t.lifecycle_state = 'ready'
+             WHERE t.lifecycle_state = 'ready'
                AND NOT EXISTS (SELECT 1 FROM execution_run r
                                WHERE r.task_id = t.id AND r.status = 'running')
                AND EXISTS (SELECT 1 FROM task_workspace tw WHERE tw.task_id = t.id)
@@ -250,7 +249,7 @@ fn waiting(c: &Connection) -> Result<Vec<Waiting>> {
          JOIN task_workspace tw ON tw.id = we.task_workspace_id
          JOIN workspace w ON w.id = tw.workspace_id
          JOIN task t ON t.id = tw.task_id
-         WHERE t.engine = 'workflow' AND t.lifecycle_state IN ('ready', 'in_progress')
+         WHERE t.lifecycle_state IN ('ready', 'in_progress')
            AND we.status IN ('pending', 'running')
            AND NOT EXISTS (SELECT 1 FROM stage_execution s
                            WHERE s.workspace_execution_id = we.id AND s.status IN ({OPEN}))

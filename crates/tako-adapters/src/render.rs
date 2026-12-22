@@ -5,8 +5,6 @@
 //! because the program runs from argv with no shell. `{placeholder}`s are filled in after the
 //! split, so a value is always part of one argument, whatever it holds.
 
-use std::collections::BTreeMap;
-
 use crate::AdapterError;
 
 /// Placeholders a command line may use.
@@ -28,8 +26,6 @@ pub mod var {
     pub const WORKSPACE: &str = "TAKO_WORKSPACE";
     /// The session's worktree mode.
     pub const WORKTREE_MODE: &str = "TAKO_WORKTREE_MODE";
-    /// The task's work mode code; empty for project-level sessions.
-    pub const WORK_MODE: &str = "TAKO_WORK_MODE";
     /// Proves the caller; only its hash is stored.
     pub const TOKEN: &str = "TAKO_TOKEN";
     /// Every variable, so none leaks in from the daemon's own environment.
@@ -41,7 +37,6 @@ pub mod var {
         TASK,
         WORKSPACE,
         WORKTREE_MODE,
-        WORK_MODE,
         TOKEN,
     ];
 }
@@ -278,8 +273,6 @@ pub struct Env {
     pub workspace: String,
     /// `TAKO_WORKTREE_MODE`.
     pub worktree_mode: String,
-    /// `TAKO_WORK_MODE`.
-    pub work_mode: String,
 }
 
 impl Env {
@@ -292,7 +285,6 @@ impl Env {
             (var::TASK, self.task.clone()),
             (var::WORKSPACE, self.workspace.clone()),
             (var::WORKTREE_MODE, self.worktree_mode.clone()),
-            (var::WORK_MODE, self.work_mode.clone()),
         ]
     }
 }
@@ -328,22 +320,4 @@ pub fn keys(line: &str) -> Result<Vec<u8>, AdapterError> {
         out.push(byte);
     }
     Ok(out)
-}
-
-/// Builds a session's launch instructions: the work mode's instructions are rendered first
-/// (they may use template variables too) and become `{{work_mode.instructions}}`, then the
-/// launch template is rendered with every value.
-///
-/// # Errors
-///
-/// When either template uses an unknown variable or one with no value.
-pub fn instructions(
-    template: &str,
-    work_mode_instructions: &str,
-    values: &BTreeMap<&str, String>,
-) -> Result<String, AdapterError> {
-    let mut values = values.clone();
-    let mode = tako_config::template::render(work_mode_instructions, &values)?;
-    values.insert("work_mode.instructions", mode);
-    Ok(tako_config::template::render(template, &values)?)
 }

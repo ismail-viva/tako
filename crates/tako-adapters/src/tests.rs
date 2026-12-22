@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use proptest::prelude::*;
 use tako_core::status::{ResumeStrategy, TranscriptFormat};
 use tako_db::repo::{self, cli_adapter::CliAdapter};
@@ -339,29 +337,6 @@ fn interrupt_keys_turn_into_bytes() {
         Err(AdapterError::UnknownKey(_))
     ));
     assert_eq!(builtin("codex").interrupt, [0x1b]);
-}
-
-#[test]
-fn launch_instructions_render_work_mode_and_agent_rules() {
-    let values: BTreeMap<&str, String> = [
-        ("agent.name", "Nova"),
-        ("task.key", "SHOP-42"),
-        ("agent.instructions", "Keep diffs small."),
-    ]
-    .into_iter()
-    .map(|(k, v)| (k, v.to_owned()))
-    .collect();
-    let text = render::instructions(
-        "{{agent.name}} on {{task.key}}\n{{work_mode.instructions}}\n{{agent.instructions}}",
-        "Write a failing test for {{task.key}} first.",
-        &values,
-    )
-    .unwrap();
-    assert_eq!(
-        text,
-        "Nova on SHOP-42\nWrite a failing test for SHOP-42 first.\nKeep diffs small."
-    );
-    assert!(render::instructions("{{task.title}}", "", &values).is_err());
 }
 
 #[test]

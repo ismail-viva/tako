@@ -444,8 +444,8 @@ pub struct SummaryTask {
     pub key: String,
     /// Title.
     pub title: String,
-    /// Status.
-    pub status: String,
+    /// Its board column: the lifecycle state (`inbox`, `ready`...).
+    pub lifecycle: String,
     /// 0 (highest) to 4.
     pub priority: u32,
     /// QA iteration.
@@ -469,19 +469,13 @@ pub struct SummaryTask {
     /// When it was made, Unix ms.
     #[serde(default)]
     pub created_at: i64,
-    /// Its board column: the lifecycle state (`inbox`, `ready`...); empty from an older takod.
-    #[serde(default)]
-    pub lifecycle: String,
     /// The Backlog "Needs answer" badge.
     #[serde(default)]
     pub needs_answer: bool,
-    /// `legacy` or `workflow`.
-    #[serde(default)]
-    pub engine: String,
     /// Its task type, when it has one.
     #[serde(default)]
     pub task_type: Option<SummaryType>,
-    /// Percent of required workflow stages done (workflow tasks).
+    /// Percent of required workflow stages done.
     #[serde(default)]
     pub progress: u32,
     /// Intake (an agent) decided some of it.
@@ -496,7 +490,7 @@ pub struct SummaryTask {
     /// The name of the source it came from.
     #[serde(default)]
     pub source: Option<String>,
-    /// Its workspace tracks in the newest run (workflow tasks), in workspace order.
+    /// Its workspace tracks in the newest run, in workspace order.
     #[serde(default)]
     pub tracks: Vec<SummaryTrack>,
 }

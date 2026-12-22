@@ -12,7 +12,7 @@ Branch: main (Ismail: push everything to main)
 
 Plan for phases 9 to 13: the Claude Doc "Tako multi-workspace flow plan" (not in the repo, which is public). Ismail chose to build this flow before 8.4 Security pass and the last release steps (8.4 to 8.6 wait for his fixes). Local note: the gate runs on Rust 1.97 with RUSTC_BOOTSTRAP=1, rust-version lowered locally and a rustc wrapper that enables two newer library features for registry crates only (not committed).
 
-Next action: Ismail's fixes and improvements, then 8.4 Security pass and the release steps when he says so. Open from the flow, for him to pick: drop the legacy `task.status` (plan decision 3: read-only for one release, and the legacy engine still uses it), start a workflow task whose workspaces have no assigned agents (today it waits silently). The stored settings that were never read (merge strategy, CI checks, branch pattern, agent lists, a source's auto-start, workspace detection and agent assignment) were removed on 2026-12-21 (migration 0011), with the stack spike, the component gallery, the message_header template and the unused Expire delivery state.
+Next action: Ismail's fixes and improvements, then 8.4 Security pass and the release steps when he says so. Open from the flow, for him to pick: start a workflow task whose workspaces have no assigned agents (today it waits silently). The stored settings that were never read (merge strategy, CI checks, branch pattern, agent lists, a source's auto-start, workspace detection and agent assignment) were removed on 2026-12-21 (migration 0011), with the stack spike, the component gallery, the message_header template and the unused Expire delivery state.
 
 ## Log
 
@@ -21,6 +21,10 @@ Next action: Ismail's fixes and improvements, then 8.4 Security pass and the rel
 Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
+
+### Cleanup: task.status and work modes dropped from the database - 2026-12-22 - see the step report for the commit - no tag
+Verified locally: fmt, clippy -D warnings, nextest (workspace), the e2e scenarios, doc tests and cargo deny green apart from the four known local-only failures (three tako-app connection tests, xtask workspace_root_holds_the_workspace_manifest). New tests: tako-db task_flow a_version_14_database_drops_the_status_and_work_modes (types mapped from the mode, a set type kept, templates rewritten, an unedited old launch prompt becomes today's, columns, table and trigger gone); tako-config an_older_files_template_gets_the_work_mode_text.
+Notes: Migration 0015 drops `task.status`, `task.engine`, `task.plan_approval`, `task.work_mode_id`, `task_type.work_mode_code` and the `work_mode` table, and rebuilds the `task_queue` index on lifecycle_state, priority, queued_at. `TAKO_WORK_MODE` and the `work_mode.*` template variables are gone; stored templates and older config files that use them get the Standard mode's text. Fixed on the way: since the legacy engine left, every task's status read `backlog`, so the dashboard kept finished tasks under Queued and counted no active ones, and the task detail, palette, dependency links, `tako task` list and `{{task.status}}` all said backlog; they now read the lifecycle state. A database older than migration 0006 opened straight by this build gets type Feature on its old tasks. The `work_item` tables stay as history.
 
 ### Cleanup: legacy engine, old approvals and own mode removed - 2026-12-21 - commits 86c0ec7, cb40983 and the own-mode commit - no tag
 Verified locally: fmt, clippy -D warnings (workspace), nextest (workspace, e2e included) and doc tests green apart from the four known local-only failures (three tako-app connection tests, xtask workspace_root_holds_the_workspace_manifest); cargo deny ok. Not pushed.
@@ -413,7 +417,7 @@ Notes: 13 empty crates plus xtask; binaries are takod (tako-daemon), tako (tako-
 
 ## Follow-ups and known issues
 
-- Work modes are gone from the app, CLI, RPC and settings (task types and workflows cover them). The `work_mode` table, `task.work_mode_id` and `task_type.work_mode_code` stay in the schema, with every new task pinned to the built-in standard mode, until a later migration drops them; session launch still reads the mode row for its instructions and the template variable `work_mode.name`.
+- The `work_item` tables hold only the history of tasks from the old engine (the task detail still lists them); nothing writes them.
 - 8.3: CI holds the budgets times 3 on shared runners, not the plan's 10% regression guard (needs a dedicated machine with stored baselines). Prefix transcript searches are the slowest (about 30 ms, up to 50 ms): a prefix index needs the FTS index rebuilt from the compressed bodies. Board and dashboard send every task in one answer (about 70 ms for 5,000). Metal frame times, nine panes at 60 fps, app idle CPU and macOS daemon numbers still need Ismail's Mac (docs/perf.md).
 - 8.1: no real menu bar or tray item (GPUI 0.3 has no API); no Windows taskbar badge; macOS login item and URL scheme move to SMAppService and Info.plist with the bundle in 8.5; reduced motion is read but unused until something animates; the Linux single-instance mailbox is polled every 400 ms.
 

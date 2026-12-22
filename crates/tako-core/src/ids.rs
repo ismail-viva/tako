@@ -121,8 +121,6 @@ id_types! {
     CliAdapterId => "cli_adapter";
     /// Id of a `project_role_default` row.
     ProjectRoleDefaultId => "project_role_default";
-    /// Id of a `work_mode` row.
-    WorkModeId => "work_mode";
     /// Id of a `prompt_template` row.
     PromptTemplateId => "prompt_template";
     /// Id of a `task` row.
@@ -208,7 +206,7 @@ mod tests {
     #[test]
     fn one_id_type_per_table() {
         // The data model doc's heading says "Tables (29)"; steps 9.3, 9.4 and 9.5 add 4, 4 and 6.
-        assert_eq!(TABLES.len(), 43);
+        assert_eq!(TABLES.len(), 42);
         let unique: HashSet<_> = TABLES.iter().collect();
         assert_eq!(unique.len(), TABLES.len());
     }

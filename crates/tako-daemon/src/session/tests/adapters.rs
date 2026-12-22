@@ -370,7 +370,7 @@ fn launch_renders_argv_environment_and_instructions() {
     assert_eq!(env["TAKO_TASK"], "SHOP-1");
     assert_eq!(env["TAKO_WORKSPACE"], "");
     assert_eq!(env["TAKO_WORKTREE_MODE"], "shared");
-    assert!(!env["TAKO_WORK_MODE"].is_empty());
+    assert!(!env.contains_key("TAKO_WORK_MODE"));
     assert!(
         !env.contains_key("TAKO_TOKEN"),
         "the registry adds the token"

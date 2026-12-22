@@ -1,13 +1,11 @@
-//! Built-in rows: the CLI adapters, work modes, prompt templates, themes, keybindings, global
-//! settings, task types and workflow templates a new database starts with. Work modes are no
-//! longer offered; their rows stay seeded because every task still points at one (see
-//! `task.work_mode_id`), and new tasks get the built-in `standard` mode.
+//! Built-in rows: the CLI adapters, prompt templates, themes, keybindings, global settings, task
+//! types and workflow templates a new database starts with.
 //!
 //! The data lives in `crates/tako-db/seed/*.toml` and is compiled in. [`seed_builtins`] adds
 //! every built-in that is missing, and brings a built-in still exactly as an earlier release
 //! shipped it up to date (see `SUPERSEDED`); edited rows are left alone. It runs on every start
 //! and after every upgrade, and running it twice changes nothing. A row counts as present by its
-//! natural key (an adapter's code, a mode's code, a template's kind and name, a theme's name, a
+//! natural key (an adapter's code, a template's kind and name, a theme's name, a
 //! binding's context and keys, a setting's key), so a row the user made under the same key wins.
 //! [`reset`] puts one built-in back to its shipped version.
 //!
@@ -19,7 +17,7 @@ pub mod flow;
 use rusqlite::{Connection, OptionalExtension, ToSql};
 use tako_core::UnixMs;
 use tako_core::ids::{
-    CliAdapterId, KeybindingId, PromptTemplateId, SettingId, TaskTypeId, ThemeId, WorkModeId,
+    CliAdapterId, KeybindingId, PromptTemplateId, SettingId, TaskTypeId, ThemeId,
     WorkflowDefinitionId,
 };
 use tako_core::status::{KeyContext, PromptTemplateKind, SettingScope};
@@ -31,7 +29,6 @@ use crate::repo::prompt_template::PromptTemplate;
 use crate::repo::setting::Setting;
 use crate::repo::task_type::TaskType;
 use crate::repo::theme::Theme;
-use crate::repo::work_mode::WorkMode;
 use crate::repo::workflow::WorkflowDefinition;
 use crate::repo::{self, Column};
 
@@ -60,8 +57,6 @@ pub const TEMPLATE_VARIABLES: &[&str] = &[
     "task.risks",
     "task.status",
     "task.title",
-    "work_mode.instructions",
-    "work_mode.name",
     "workspace.name",
     "workspace.path",
 ];
@@ -121,8 +116,9 @@ const SUPERSEDED: &[Shipped] = &[
     ("theme", "solarized-light", 5785452501287297470),
     ("theme", "github-dark", 16054277751769766427),
     ("theme", "github-light", 12939683336706996660),
-    // Work modes left the launch prompt; task types and workflows cover them.
-    ("prompt_template", "launch/default", 8702183936249758659),
+    // Work modes left the launch prompt; task types and workflows cover them. This is the shipped
+    // body after migration 0015 replaced its work mode lines.
+    ("prompt_template", "launch/default", 6311682600730588242),
 ];
 
 /// A stable hash of a row's column values (FNV-1a over a tagged encoding).
@@ -148,9 +144,6 @@ fn seed_with(conn: &Connection, superseded: &[Shipped]) -> Result<usize, DbError
     repo::write(conn, |conn| {
         let mut added = 0;
         for row in data::cli_adapters()? {
-            added += usize::from(ensure(conn, &row, false, superseded)?);
-        }
-        for row in data::work_modes()? {
             added += usize::from(ensure(conn, &row, false, superseded)?);
         }
         for row in data::prompt_templates()? {
@@ -427,14 +420,6 @@ seeded!(
     r.code.clone()
 );
 seeded!(
-    WorkMode,
-    WorkModeId,
-    true,
-    |r| "project_id IS NULL AND code = ?1",
-    [&r.code],
-    r.code.clone()
-);
-seeded!(
     PromptTemplate,
     PromptTemplateId,
     true,
@@ -494,31 +479,34 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let conn = crate::open(&dir.path().join("t.db")).unwrap();
         seed_builtins(&conn).unwrap();
-        let get = |code: &str| {
-            repo::list::<WorkMode>(&conn)
+        let get = |name: &str| {
+            repo::list::<Theme>(&conn)
                 .unwrap()
                 .into_iter()
-                .find(|m| m.data.code == code)
+                .find(|t| t.data.name == name)
                 .unwrap()
         };
-        // Pretend an earlier release shipped `tdd` and `ask` with other instructions; the user
-        // then edited `ask`.
+        // Pretend an earlier release shipped `nord` and `dracula` with other tokens; the user
+        // then edited `dracula`.
         conn.execute(
-            "UPDATE work_mode SET instructions = 'old' WHERE code IN ('tdd', 'ask')",
+            "UPDATE theme SET tokens_json = '{\"old\":1}' WHERE name IN ('nord', 'dracula')",
             [],
         )
         .unwrap();
-        let old_tdd = shipped_hash(&get("tdd").data);
-        let old_ask = shipped_hash(&get("ask").data);
+        let old_nord = shipped_hash(&get("nord").data);
+        let old_dracula = shipped_hash(&get("dracula").data);
         conn.execute(
-            "UPDATE work_mode SET instructions = 'mine' WHERE code = 'ask'",
+            "UPDATE theme SET tokens_json = '{\"mine\":1}' WHERE name = 'dracula'",
             [],
         )
         .unwrap();
-        let shipped = [("work_mode", "tdd", old_tdd), ("work_mode", "ask", old_ask)];
+        let shipped = [
+            ("theme", "nord", old_nord),
+            ("theme", "dracula", old_dracula),
+        ];
         assert_eq!(seed_with(&conn, &shipped).unwrap(), 1);
-        assert_ne!(get("tdd").data.instructions, "old");
-        assert_eq!(get("ask").data.instructions, "mine");
+        assert_ne!(get("nord").data.tokens_json, r#"{"old":1}"#);
+        assert_eq!(get("dracula").data.tokens_json, r#"{"mine":1}"#);
         // And running again changes nothing.
         assert_eq!(seed_with(&conn, &shipped).unwrap(), 0);
     }

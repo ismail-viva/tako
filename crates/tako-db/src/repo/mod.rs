@@ -42,7 +42,6 @@ pub mod theme;
 pub mod transcript;
 pub mod usage;
 pub mod work_item;
-pub mod work_mode;
 pub mod workflow;
 pub mod workspace;
 
@@ -300,7 +299,6 @@ text_columns!(
     ids::AgentId,
     ids::CliAdapterId,
     ids::ProjectRoleDefaultId,
-    ids::WorkModeId,
     ids::PromptTemplateId,
     ids::SettingId,
     ids::KeybindingId,
@@ -365,7 +363,6 @@ text_columns!(
     status::SettingScope,
     status::KeyContext,
     status::ThemeBase,
-    status::TaskStatus,
     status::TaskNoteKind,
     status::TaskWorkspaceStatus,
     status::AssignmentRole,

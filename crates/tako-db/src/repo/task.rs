@@ -8,10 +8,10 @@
 use rusqlite::Connection;
 use tako_core::ids::{
     AgentId, AssignmentId, ProjectId, SessionId, TaskDependencyId, TaskId, TaskNoteId,
-    TaskWorkspaceId, WorkModeId, WorkspaceId,
+    TaskWorkspaceId, WorkspaceId,
 };
 use tako_core::status::{
-    AssignmentRole, TaskNoteKind, TaskStatus, TaskWorkspaceStatus, UnassignedReason, WorktreeMode,
+    AssignmentRole, TaskNoteKind, TaskWorkspaceStatus, UnassignedReason, WorktreeMode,
 };
 use tako_core::{KeyPrefix, TaskKey, UnixMs};
 
@@ -39,14 +39,10 @@ table_row! {
         definition_of_done: Option<String>,
         /// Risks found at intake or during work.
         risks: Option<String>,
-        /// Workflow status.
-        status: TaskStatus,
         /// Why it is blocked.
         blocked_reason: Option<String>,
         /// 0 urgent to 4 low.
         priority: u32,
-        /// The work mode (restrict).
-        work_mode_id: WorkModeId,
         /// Coordinates and submits for approval (set null).
         lead_agent_id: Option<AgentId>,
         /// The branch name, the same in every workspace.
@@ -65,8 +61,6 @@ table_row! {
         started_at: Option<UnixMs>,
         /// When it was done or cancelled.
         completed_at: Option<UnixMs>,
-        /// Plan approval for this task alone; none leaves it to the work mode, then the policy.
-        plan_approval: Option<bool>,
     }
 }
 

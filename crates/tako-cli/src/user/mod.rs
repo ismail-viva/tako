@@ -224,7 +224,7 @@ fn line(table: &str, row: &Value) -> String {
         "workspace" => &["short_code", "name", "path"],
         "agent" => &["code_name", "name", "role", "status"],
         "setting" => &["scope", "key", "value_json"],
-        "task" => &["key", "status", "title"],
+        "task" => &["key", "lifecycle_state", "title"],
         _ => &["id"],
     };
     columns

@@ -9,12 +9,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use rusqlite::{Connection, params};
 use tako_core::ids::{
     AgentHandoffId, AgentId, CliAdapterId, DeliveryRunId, DeliveryStepId, ExecutionRunId,
-    ProjectId, SessionId, StageExecutionId, TaskId, TaskWorkspaceId, WorkModeId, WorkflowVersionId,
+    ProjectId, SessionId, StageExecutionId, TaskId, TaskWorkspaceId, WorkflowVersionId,
     WorkspaceExecutionId, WorkspaceId,
 };
 use tako_core::status::{
     DeliveryRunStatus, DeliveryStepKind, DeliveryStepStatus, ProjectStatus, ResolutionLevel,
-    RunStatus, StageStatus, TaskStatus, TrackStatus,
+    RunStatus, StageStatus, TrackStatus,
 };
 use tako_core::{TaskKey, UnixMs};
 use tako_db::repo::execution::{
@@ -59,7 +59,6 @@ struct F {
     agents: [AgentId; 2],
     task: TaskId,
     tws: [TaskWorkspaceId; 2],
-    mode: WorkModeId,
 }
 
 fn fixture(c: &Connection) -> F {
@@ -94,13 +93,7 @@ fn fixture(c: &Connection) -> F {
         )
         .unwrap();
     }
-    let mode = new_id!(WorkModeId);
-    c.execute(
-        "INSERT INTO work_mode (id, code, name, instructions) VALUES (?1, 'standard', 'S', 'x')",
-        [mode.to_string()],
-    )
-    .unwrap();
-    let task = new_task(c, project, mode);
+    let task = new_task(c, project);
     let tws = [new_id!(TaskWorkspaceId), new_id!(TaskWorkspaceId)];
     for (tw, code) in tws.iter().zip(["be", "fe"]) {
         let ws = new_id!(WorkspaceId);
@@ -127,11 +120,32 @@ fn fixture(c: &Connection) -> F {
         agents,
         task,
         tws,
-        mode,
     }
 }
 
-fn new_task(c: &Connection, project: ProjectId, mode: WorkModeId) -> TaskId {
+/// A task in a database from before 0015, whose tasks need a work mode (`standard`, or `mode`).
+fn old_task(conn: &Connection, project: ProjectId, mode: &str) -> TaskId {
+    let id = new_id!(TaskId);
+    conn.execute(
+        "INSERT INTO work_mode (id, code, name, instructions) SELECT ?1, ?1, ?1, 'x'
+         WHERE NOT EXISTS (SELECT 1 FROM work_mode WHERE id = ?1)",
+        [mode],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO task (id, project_id, key, title, work_mode_id, branch_name)
+         SELECT ?1, id, key_prefix || '-' || next_task_no, 'Auth', ?3, 'tako/auth'
+         FROM project WHERE id = ?2",
+        [id.to_string(), project.to_string(), mode.to_owned()],
+    )
+    .unwrap();
+    id
+}
+
+fn new_task(c: &Connection, project: ProjectId) -> TaskId {
+    if migrate::current_version(c).unwrap() < 15 {
+        return old_task(c, project, "standard");
+    }
     task::insert(c, new_id!(TaskId), project, |key: TaskKey| Task {
         project_id: project,
         branch_name: format!("tako/{key}"),
@@ -143,10 +157,8 @@ fn new_task(c: &Connection, project: ProjectId, mode: WorkModeId) -> TaskId {
         acceptance_criteria: None,
         definition_of_done: None,
         risks: None,
-        status: TaskStatus::Backlog,
         blocked_reason: None,
         priority: 2,
-        work_mode_id: mode,
         lead_agent_id: None,
         iteration: 1,
         parent_task_id: None,
@@ -155,7 +167,6 @@ fn new_task(c: &Connection, project: ProjectId, mode: WorkModeId) -> TaskId {
         due_at: None,
         started_at: None,
         completed_at: None,
-        plan_approval: None,
     })
     .unwrap()
     .id
@@ -329,7 +340,7 @@ fn a_twin_live_session_fails_to_insert() {
     // Another agent, another workspace, or another task each get their own session.
     session(&c, &f, f.task, Some(be), rex).unwrap();
     session(&c, &f, f.task, Some(fe), nova).unwrap();
-    let other = new_task(&c, f.project, f.mode);
+    let other = new_task(&c, f.project);
     let other_tw = new_id!(TaskWorkspaceId);
     c.execute(
         "INSERT INTO task_workspace (id, task_id, workspace_id, branch, base_commit, \
@@ -478,7 +489,7 @@ fn runs_handoffs_and_delivery_hold_their_rules() {
 
 /// 0008 put tasks that were running on the legacy workflow (run 1); 0012 then retired the
 /// legacy engine: that run ends as cancelled, the started task waits Blocked (back to Ready on
-/// unblock) and the one not started yet goes back to Inbox, both on the workflow engine.
+/// unblock) and the one not started yet goes back to Inbox.
 #[test]
 fn a_version_7_database_puts_running_tasks_on_the_legacy_workflow() {
     let dir = tempfile::tempdir().unwrap();
@@ -498,7 +509,7 @@ fn a_version_7_database_puts_running_tasks_on_the_legacy_workflow() {
             [f.task.to_string()],
         )
         .unwrap();
-        let waiting = new_task(&conn, f.project, f.mode);
+        let waiting = new_task(&conn, f.project);
         // Two live sessions on one task + workspace + agent (only possible before 0008).
         let twins = [
             session(&conn, &f, f.task, Some(f.tws[0]), f.agents[0]).unwrap(),
@@ -529,31 +540,27 @@ fn a_version_7_database_puts_running_tasks_on_the_legacy_workflow() {
         assert_eq!(t.data.status, TrackStatus::Cancelled);
         assert!(f.tws.contains(&t.data.task_workspace_id));
     }
-    let moved = |id: TaskId| -> (String, String, Option<String>, Option<String>) {
+    let moved = |id: TaskId| -> (String, Option<String>, Option<String>) {
         c.query_row(
-            "SELECT t.engine, t.lifecycle_state, t.blocked_from_state,
+            "SELECT t.lifecycle_state, t.blocked_from_state,
                     (SELECT actor_kind || ' ' || to_state FROM task_transition
                      WHERE task_id = t.id ORDER BY rowid DESC LIMIT 1)
              FROM task t WHERE t.id = ?1",
             [id.to_string()],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .unwrap()
     };
     assert_eq!(
         moved(f.task),
         (
-            "workflow".into(),
             "blocked".into(),
             Some("ready".into()),
             Some("migration blocked".into())
         )
     );
-    // Already in Inbox: only the engine changed, so no transition row.
-    assert_eq!(
-        moved(waiting),
-        ("workflow".into(), "inbox".into(), None, None)
-    );
+    // Already in Inbox: so no transition row.
+    assert_eq!(moved(waiting), ("inbox".into(), None, None));
 
     // The older twin closed as replaced (0008); the newer, on its own branch, closed when own
     // worktrees went (0014).

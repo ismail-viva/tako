@@ -12,10 +12,8 @@ use crate::repo::cli_adapter::CliAdapter;
 use crate::repo::keybinding::Keybinding;
 use crate::repo::prompt_template::PromptTemplate;
 use crate::repo::theme::Theme;
-use crate::repo::work_mode::WorkMode;
 
 pub(super) const CLI_ADAPTERS: &str = "cli_adapters.toml";
-pub(super) const WORK_MODES: &str = "work_modes.toml";
 pub(super) const PROMPT_TEMPLATES: &str = "prompt_templates.toml";
 pub(super) const THEMES: &str = "themes.toml";
 pub(super) const KEYBINDINGS: &str = "keybindings.toml";
@@ -24,7 +22,6 @@ pub(super) const SETTINGS: &str = "settings.toml";
 fn text(file: &'static str) -> &'static str {
     match file {
         CLI_ADAPTERS => include_str!("../../seed/cli_adapters.toml"),
-        WORK_MODES => include_str!("../../seed/work_modes.toml"),
         PROMPT_TEMPLATES => include_str!("../../seed/prompt_templates.toml"),
         THEMES => include_str!("../../seed/themes.toml"),
         KEYBINDINGS => include_str!("../../seed/keybindings.toml"),
@@ -96,56 +93,6 @@ pub(super) fn cli_adapters() -> Result<Vec<CliAdapter>, DbError> {
                 clear_pattern: a.clear_pattern,
                 interrupt_keys: a.interrupt_keys,
                 transcript_locator: a.transcript_locator,
-            })
-        })
-        .collect()
-}
-
-// ---------- work modes ----------
-
-#[derive(Deserialize)]
-struct ModeFile {
-    mode: Vec<ModeSeed>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ModeSeed {
-    code: String,
-    name: String,
-    description: Option<String>,
-    instructions: String,
-    work_item_order: Option<Vec<String>>,
-    plan_approval: Option<bool>,
-    required_checks: Option<Vec<String>>,
-    allow_code_changes: bool,
-    definition_of_done: Option<String>,
-}
-
-pub(super) fn work_modes() -> Result<Vec<WorkMode>, DbError> {
-    let file: ModeFile = parse(WORK_MODES)?;
-    file.mode
-        .into_iter()
-        .map(|m| {
-            Ok(WorkMode {
-                project_id: None,
-                work_item_order_json: m
-                    .work_item_order
-                    .map(|o| json(WORK_MODES, &o))
-                    .transpose()?,
-                required_checks_json: m
-                    .required_checks
-                    .map(|c| json(WORK_MODES, &c))
-                    .transpose()?,
-                code: m.code,
-                name: m.name,
-                description: m.description,
-                instructions: m.instructions,
-                plan_approval: m.plan_approval,
-                allow_code_changes: m.allow_code_changes,
-                definition_of_done: m.definition_of_done,
-                is_builtin: true,
-                archived_at: None,
             })
         })
         .collect()

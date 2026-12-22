@@ -716,7 +716,7 @@ pub(crate) mod tests {
                 acceptance_criteria: Some("Pays with a saved card".into()),
                 definition_of_done: Some("Deployed behind a flag".into()),
                 risks: Some("Payment provider limits".into()),
-                status: "testing".into(),
+                status: "in_progress".into(),
                 blocked_reason: Some("Waiting on keys".into()),
                 priority: 1,
                 lead: Some("Nova".into()),
@@ -739,7 +739,7 @@ pub(crate) mod tests {
             blocks: vec![DetailLink {
                 key: "SHOP-43".into(),
                 title: "Receipts".into(),
-                status: "todo".into(),
+                status: "ready".into(),
             }],
             workspaces: vec![DetailWorkspace {
                 id: "TW1".into(),
@@ -889,8 +889,8 @@ pub(crate) mod tests {
             "Pays with a saved card",
             "Deployed behind a flag",
             "Payment provider limits",
-            "testing",
-            "Testing",
+            "in_progress",
+            "In progress",
             "Iteration 2",
             "P1",
             "Nova",

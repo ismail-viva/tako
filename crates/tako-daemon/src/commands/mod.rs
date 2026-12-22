@@ -21,6 +21,8 @@ pub(crate) mod work;
 pub(crate) mod workflows;
 pub(crate) mod workspace;
 
+use std::collections::HashMap;
+
 use anyhow::{Context as _, Result, anyhow, bail};
 use rusqlite::Connection;
 use rusqlite::types::Value as Sql;
@@ -259,7 +261,6 @@ fn list(conn: &Connection, table: &str) -> Result<Value> {
         prompt_template::PromptTemplate,
         session::AgentSession,
         setting::Setting,
-        task::Task,
         task_source::TaskSource,
         task_type::TaskType,
         theme::Theme,
@@ -287,10 +288,24 @@ fn list(conn: &Connection, table: &str) -> Result<Value> {
         "workflow_mapping" => all::<WorkflowMapping>(conn),
         // Read by the app's command palette until the task and session screens get their own
         // queries (phase 7).
-        "task" => all::<Task>(conn),
+        "task" => tasks(conn),
         "session" => all::<AgentSession>(conn),
         other => bail!("no setup table {other:?}"),
     }
+}
+
+/// Every task as JSON, each with its `lifecycle_state` (which the task row leaves to `task_flow`).
+fn tasks(conn: &Connection) -> Result<Value> {
+    let mut stmt = conn.prepare("SELECT id, lifecycle_state FROM task")?;
+    let states: HashMap<String, String> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let rows = repo::list::<repo::task::Task>(conn)?.into_iter().map(|t| {
+        let mut row = row_json(&t);
+        row["lifecycle_state"] = json!(states.get(&t.id.to_string()));
+        row
+    });
+    Ok(Value::Array(rows.collect()))
 }
 
 /// A row as JSON: `id`, its columns, `created_at` and `updated_at`.

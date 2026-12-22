@@ -96,9 +96,6 @@ mod tests {
         let f = fx();
         let c = f.db.lock().unwrap();
         let (p, t) = (f.project.to_string(), f.task.to_string());
-        let mode: String = c
-            .query_row("SELECT id FROM work_mode LIMIT 1", [], |r| r.get(0))
-            .unwrap();
         let adapter: String = c
             .query_row("SELECT id FROM cli_adapter LIMIT 1", [], |r| r.get(0))
             .unwrap();
@@ -107,8 +104,8 @@ mod tests {
                VALUES ('A1', 'Nova', 'nova', 'developer', 1, '{adapter}', 'shared'),
                       ('A2', 'Orion', 'orion', 'developer', 1, '{adapter}', 'shared');
              INSERT INTO project (id, name, key_prefix) VALUES ('P2', 'Other', 'OTH');
-             INSERT INTO task (id, project_id, key, title, status, priority, work_mode_id, branch_name)
-               VALUES ('T2', '{p}', 'SHOP-2', 'Two', 'todo', 1, '{mode}', 'b2');
+             INSERT INTO task (id, project_id, key, title, lifecycle_state, priority, branch_name)
+               VALUES ('T2', '{p}', 'SHOP-2', 'Two', 'ready', 1, 'b2');
              INSERT INTO agent_session (id, project_id, agent_id, task_id, seq, handle, worktree_mode,
                                         worktree_path, branch, token_hash, status)
                VALUES ('S1', '{p}', 'A1', '{t}', 1, 'nova@SHOP-1.be', 'shared', '/w', 'b', 'h', 'running');

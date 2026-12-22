@@ -12,7 +12,6 @@ use tako_db::repo::keybinding::Keybinding;
 use tako_db::repo::prompt_template::PromptTemplate;
 use tako_db::repo::setting::Setting;
 use tako_db::repo::theme::Theme;
-use tako_db::repo::work_mode::WorkMode;
 use tako_db::repo::{self, Record, Row};
 use tako_db::seed::{self, Builtin};
 
@@ -50,19 +49,11 @@ fn theme(conn: &Connection, name: &str) -> Record<Theme> {
         .unwrap()
 }
 
-fn mode(conn: &Connection, code: &str) -> Record<WorkMode> {
-    all::<WorkMode>(conn)
-        .into_iter()
-        .find(|m| m.data.code == code)
-        .unwrap()
-}
-
 /// Every row of every seeded table, with ids and timestamps, as text.
 fn snapshot(conn: &Connection) -> String {
     format!(
-        "{:?}{:?}{:?}{:?}{:?}{:?}",
+        "{:?}{:?}{:?}{:?}{:?}",
         all::<CliAdapter>(conn),
-        all::<WorkMode>(conn),
         all::<PromptTemplate>(conn),
         all::<Theme>(conn),
         all::<Keybinding>(conn),
@@ -83,26 +74,6 @@ fn a_new_database_shows_every_builtin() {
         codes,
         ["claude", "codex", "gemini", "opencode", "omp", "pi"]
     );
-
-    let modes = all::<WorkMode>(c);
-    let codes: Vec<&str> = modes.iter().map(|m| m.data.code.as_str()).collect();
-    assert_eq!(
-        codes,
-        ["standard", "tdd", "plan_first", "ask", "review", "hotfix"]
-    );
-    assert!(
-        modes
-            .iter()
-            .all(|m| m.data.is_builtin && m.data.project_id.is_none())
-    );
-    assert_eq!(
-        mode(c, "tdd").data.work_item_order_json.as_deref(),
-        Some(r#"["test","implement","review"]"#)
-    );
-    assert_eq!(mode(c, "plan_first").data.plan_approval, Some(true));
-    assert!(!mode(c, "ask").data.allow_code_changes);
-    assert!(!mode(c, "review").data.allow_code_changes);
-    assert!(mode(c, "hotfix").data.allow_code_changes);
 
     let templates = all::<PromptTemplate>(c);
     for kind in PromptTemplateKind::VALUES {
@@ -190,12 +161,12 @@ fn seeding_keeps_edits_and_restores_deleted_builtins() {
     let mut nord = theme(c, "nord");
     nord.data.tokens_json = r#"{"edited":true}"#.into();
     repo::update(c, nord.id, &nord.data).unwrap();
-    c.execute("DELETE FROM work_mode WHERE code = 'hotfix'", [])
+    c.execute("DELETE FROM theme WHERE name = 'dracula'", [])
         .unwrap();
 
     assert_eq!(seed::seed_builtins(c).unwrap(), 1);
     assert_eq!(theme(c, "nord").data.tokens_json, r#"{"edited":true}"#);
-    assert!(mode(c, "hotfix").data.is_builtin);
+    assert!(theme(c, "dracula").data.is_builtin);
 }
 
 #[test]
@@ -347,41 +318,6 @@ fn theme_tokens_are_complete() {
         assert!(tokens["sizes"]["ui"].is_number(), "{name}");
         assert!(tokens["radii"]["window"].is_number(), "{name}");
     }
-}
-
-#[test]
-fn an_unedited_launch_template_loses_the_work_mode_lines() {
-    let db = seeded();
-    let c = &db.conn;
-    let body = || -> String {
-        c.query_row(
-            "SELECT body FROM prompt_template
-             WHERE kind = 'launch' AND name = 'default' AND project_id IS NULL",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap()
-    };
-    let new = body();
-    assert!(!new.contains("work_mode"), "{new}");
-    // The body an earlier release shipped, before work modes were dropped.
-    let old = new
-        .replace(
-            "Your rules:",
-            "Work mode: {{work_mode.name}}\n{{work_mode.instructions}}\n\nYour rules:",
-        )
-        .replace(
-            "\n\nWork in small, tested steps. Commit when a work item is done and message the \
-             lead when you finish or get stuck.",
-            "",
-        );
-    c.execute(
-        "UPDATE prompt_template SET body = ?1 WHERE kind = 'launch' AND name = 'default'",
-        [&old],
-    )
-    .unwrap();
-    seed::seed_builtins(c).unwrap();
-    assert_eq!(body(), new);
 }
 
 #[test]
