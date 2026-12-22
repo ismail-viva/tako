@@ -8,6 +8,7 @@
 mod activity;
 mod agents;
 mod app;
+mod archive;
 #[allow(
     dead_code,
     reason = "the kit's API is for the screens from step 6.3 on"

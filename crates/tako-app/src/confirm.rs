@@ -2,7 +2,7 @@
 //! to undo. While it is open it takes every key: Enter confirms, Esc cancels.
 
 use gpui::{AnyElement, Context, IntoElement as _, Keystroke, SharedString};
-use tako_proto::setup::{IdParams, RestoreParams};
+use tako_proto::setup::RestoreParams;
 
 use crate::app::TakoApp;
 use crate::components::confirm::ConfirmDialog;
@@ -11,11 +11,6 @@ use crate::connection::SetupCall;
 /// What a confirmed popup does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ConfirmAction {
-    /// Archive a project.
-    ArchiveProject {
-        /// Its id.
-        id: String,
-    },
     /// Archive a workspace.
     ArchiveWorkspace {
         /// Its name.
@@ -101,10 +96,6 @@ impl TakoApp {
             return;
         };
         match c.action {
-            ConfirmAction::ArchiveProject { id } => {
-                self.projects_send(SetupCall::ArchiveProject(IdParams { id }), cx);
-                self.projects_ui.selected = None;
-            }
             ConfirmAction::ArchiveWorkspace { name } => {
                 self.toast(format!("Not saved: takod can't archive {name} yet"), cx);
             }

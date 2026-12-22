@@ -158,8 +158,8 @@ impl TakoApp {
             Confirm {
                 title: title.into(),
                 body: format!(
-                    "\u{201c}{}\u{201d} moves to Archived and no agent works on it. Archived \
-                     tasks can't be brought back yet.",
+                    "\u{201c}{}\u{201d} moves to Archived and no agent works on it. You can \
+                     un-archive it on Tasks.",
                     item.title
                 )
                 .into(),

@@ -59,8 +59,9 @@ fn clis() -> Vec<(String, String)> {
 
 #[test]
 fn the_roster_reads_the_setup_rows() {
-    let rows = roster(&setup(), Some(&rows()));
+    let rows = roster(&setup(), Some(&rows()), false);
     assert_eq!(rows.len(), 2, "retired agents are left out");
+    assert_eq!(roster(&setup(), None, true)[2].status, "retired");
     assert_eq!(rows[0].sub, "Backend developer · claude");
     assert_eq!(rows[0].live, 1);
     assert_eq!(
@@ -82,7 +83,7 @@ fn the_roster_reads_the_setup_rows() {
     );
     assert!(d.flag(MESSAGE_USER));
     assert!(!detail(&setup(), "a2").unwrap().flag(MESSAGE_USER));
-    assert!(detail(&setup(), "a3").is_none(), "retired");
+    assert_eq!(detail(&setup(), "a3").unwrap().status, "retired");
 }
 
 #[test]

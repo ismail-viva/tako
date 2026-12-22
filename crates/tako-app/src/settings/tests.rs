@@ -454,7 +454,11 @@ fn the_flow_panes_edit_types_sources_and_delivery(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("enter");
     assert_eq!(
         next_call(&mut asked),
-        SetupCall::ArchiveType(tako_proto::setup::IdParams { id: "ty2".into() })
+        SetupCall::SetArchived(tako_proto::setup::ArchiveSetParams {
+            table: "task_type".into(),
+            id: "ty2".into(),
+            archived: true,
+        })
     );
 
     // The project's Sources tab: the manual source stays; the GitHub one is archived after the

@@ -10,7 +10,7 @@
 //! Keys: j k move, Enter opens a workflow, Esc goes back to the list; in the builder Tab and
 //! Shift+Tab pick a field, ← → change it, Enter edits a text field, a adds a stage, c copies it,
 //! x deletes it (asks first), o marks it optional, Alt+↑ Alt+↓ reorder, t runs the dry run,
-//! D duplicates the workflow, X drops the draft (asks first), u and U use a template.
+//! x in the list archives a workflow or brings it back, D duplicates the workflow, X drops the draft (asks first), u and U use a template.
 
 use std::sync::Arc;
 
@@ -139,14 +139,17 @@ pub(crate) struct Entry {
     pub(crate) scope: String,
     /// Has a published version.
     pub(crate) published: bool,
+    /// Archived.
+    pub(crate) archived: bool,
 }
 
-/// The definitions, templates first, then yours by name; archived ones and task-level copies
-/// left out.
-pub(crate) fn entries(rows: &[Value]) -> Vec<Entry> {
+/// The definitions, templates first, then yours by name; task-level copies left out, archived
+/// ones too unless asked for.
+pub(crate) fn entries(rows: &[Value], archived: bool) -> Vec<Entry> {
+    let live = |r: &Value| r.get("archived_at").is_none_or(Value::is_null);
     let mut out: Vec<Entry> = rows
         .iter()
-        .filter(|r| r.get("archived_at").is_none_or(Value::is_null))
+        .filter(|r| archived || live(r))
         .filter(|r| {
             !matches!(
                 r.get("scope").and_then(Value::as_str),
@@ -162,6 +165,7 @@ pub(crate) fn entries(rows: &[Value]) -> Vec<Entry> {
                     || r.get("is_builtin").and_then(Value::as_i64) == Some(1),
                 scope: status_label(r.get("scope").and_then(Value::as_str).unwrap_or("global")),
                 published: r.get("current_version_id").is_some_and(|v| !v.is_null()),
+                archived: !live(r),
             })
         })
         .collect();
@@ -331,8 +335,17 @@ impl TakoApp {
         self.store
             .setup
             .as_ref()
-            .map(|s| entries(&s.workflows))
+            .map(|s| entries(&s.workflows, self.show_archived))
             .unwrap_or_default()
+    }
+
+    /// The workflow the archive key acts on: the open one in the builder, else the list's row.
+    pub(crate) fn wf_chosen(&self) -> Option<Entry> {
+        let list = self.wf_entries();
+        match self.workflows.open.as_ref() {
+            Some(open) if self.workflows.editing => list.into_iter().find(|e| e.id == open.id),
+            _ => list.into_iter().nth(self.workflows.row),
+        }
     }
 
     fn wf_open(&mut self, cx: &mut Context<Self>) {
@@ -548,6 +561,7 @@ impl TakoApp {
                 "enter" | "l" | "right" => self.wf_open(cx),
                 "u" => self.wf_use_template(false, cx),
                 "U" => self.wf_use_template(true, cx),
+                "x" => self.archive_selected(cx),
                 _ => return false,
             }
             cx.notify();
@@ -760,7 +774,9 @@ impl TakoApp {
                     div()
                         .text_size(px(11.0))
                         .text_color(hsla(c.fg3))
-                        .child(if e.builtin {
+                        .child(if e.archived {
+                            "Archived".to_owned()
+                        } else if e.builtin {
                             "Template".to_owned()
                         } else if e.published {
                             e.scope.clone()
@@ -944,6 +960,15 @@ impl TakoApp {
                             .shortcut("D")
                             .on_click(cx.listener(|app, _, _, cx| app.wf_use_template(false, cx))),
                     )
+                    .children(self.wf_chosen().filter(|e| e.id == open.id).map(|e| {
+                        Button::new(
+                            t,
+                            "wf-archive",
+                            crate::settings::flow::archive_label(e.archived),
+                        )
+                        .kind(ButtonKind::Secondary)
+                        .on_click(cx.listener(|app, _, _, cx| app.archive_selected(cx)))
+                    }))
                     .child(
                         Button::new(t, "wf-publish", "Publish")
                             .kind(ButtonKind::Primary)
@@ -1287,8 +1312,14 @@ mod tests {
             json!({"id": "2", "name": "TDD", "scope": "global", "is_builtin": 1, "current_version_id": "v"}),
             json!({"id": "3", "name": "Mine", "scope": "task", "is_builtin": 0}),
             json!({"id": "4", "name": "Legacy pipeline", "scope": "global", "is_builtin": 1, "template_code": "legacy"}),
+            json!({"id": "5", "name": "Old", "scope": "global", "is_builtin": 0, "archived_at": 5}),
         ];
-        let e = entries(&rows);
+        assert!(
+            entries(&rows, true)
+                .iter()
+                .any(|e| e.name == "Old" && e.archived)
+        );
+        let e = entries(&rows, false);
         assert_eq!(
             e.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(),
             ["TDD", "Zed"]

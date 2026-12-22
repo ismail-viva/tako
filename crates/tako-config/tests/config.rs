@@ -474,7 +474,7 @@ fn imported_agents_follow_the_agent_rules() {
     let cases = [
         (
             format!("{v}{}", agent("b", "mine", "status = \"active\"")),
-            "agent b: status is retired for good",
+            "agent b: status is retired: un-archive it first",
         ),
         (
             format!("{v}{}", agent("a", "mine", "status = \"active\""))

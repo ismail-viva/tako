@@ -94,7 +94,7 @@ impl TakoApp {
         self.store
             .setup
             .as_deref()
-            .map(model::list)
+            .map(|s| model::list(s, self.show_archived))
             .unwrap_or_default()
     }
 
@@ -431,11 +431,7 @@ impl TakoApp {
                 }
             }
             "r" => self.projects_ui.role = (self.projects_ui.role + 1) % (model::ROWS + 1),
-            "x" => {
-                if let Some(d) = &detail {
-                    self.projects_archive(d, cx);
-                }
-            }
+            "x" => self.archive_selected(cx),
             n if n.len() == 1 && ("1"..="9").contains(&n) => {
                 let Some(d) = &detail else {
                     return true;
@@ -586,22 +582,6 @@ impl TakoApp {
         if let Some(form) = self.projects_ui.form.as_mut() {
             form.focus_on(field);
         }
-    }
-
-    /// Asks before archiving `d`.
-    pub(crate) fn projects_archive(&mut self, d: &Detail, cx: &mut Context<Self>) {
-        self.ask(
-            Confirm {
-                title: format!("Archive {}?", d.name).into(),
-                body: "Its tasks leave the board and agents stop picking up its work. Archived \
-                       projects can't be brought back from the app yet."
-                    .into(),
-                label: "Archive project".into(),
-                danger: true,
-                action: ConfirmAction::ArchiveProject { id: d.id.clone() },
-            },
-            cx,
-        );
     }
 
     /// Asks before archiving workspace `name`.

@@ -57,6 +57,7 @@ impl TakoApp {
                     } else {
                         gpui::transparent_black()
                     })
+                    .when(r.archived, |d| d.opacity(0.55))
                     .when(on, |d| d.bg(hsla(c.accent_soft)))
                     .when(!on, |d| d.hover(|s| s.bg(hsla(c.hover))))
                     .cursor_pointer()
@@ -80,7 +81,11 @@ impl TakoApp {
                                     .text_size(px(11.5))
                                     .text_color(hsla(c.fg2))
                                     .truncate()
-                                    .child(format!("{} workspace{plural}", r.workspaces)),
+                                    .child(if r.archived {
+                                        "Archived".to_owned()
+                                    } else {
+                                        format!("{} workspace{plural}", r.workspaces)
+                                    }),
                             ),
                     ),
             );
@@ -456,11 +461,7 @@ impl TakoApp {
                 .when(!fresh, |d| d.on_click(set))
                 .child(label)
         };
-        let archive = self.projects_click(|app, cx| {
-            if let Some(d) = app.projects_detail() {
-                app.projects_archive(&d, cx);
-            }
-        });
+        let archive = self.projects_click(|app, cx| app.archive_selected(cx));
         div()
             .w(px(250.0))
             .flex_none()
@@ -507,12 +508,20 @@ impl TakoApp {
                     .border_t_1()
                     .border_color(hsla(c.line))
                     .child(
-                        Button::new(t, "project-archive", "Archive project")
-                            .kind(ButtonKind::Plain)
-                            .icon(path::ARCHIVE)
-                            .disabled(fresh)
-                            .shortcut("x")
-                            .on_click(move |e, w, cx| archive(e, w, cx)),
+                        Button::new(
+                            t,
+                            "project-archive",
+                            if d.archived {
+                                "Un-archive project"
+                            } else {
+                                "Archive project"
+                            },
+                        )
+                        .kind(ButtonKind::Plain)
+                        .icon(path::ARCHIVE)
+                        .disabled(fresh)
+                        .shortcut("x")
+                        .on_click(move |e, w, cx| archive(e, w, cx)),
                     ),
             )
     }
@@ -1371,6 +1380,7 @@ mod tests {
             offered: vec![],
         };
         let d = Detail {
+            archived: false,
             id: "p1".into(),
             name: "Shop".into(),
             key: "SHOP".into(),

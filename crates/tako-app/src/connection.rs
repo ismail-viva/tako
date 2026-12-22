@@ -32,12 +32,12 @@ use tako_proto::setup::{
     CliAdapterReset, CliAdapterTest, CliAdapterUpdate, ConfigExport, Counts, CreateParams,
     DaemonStatus, DaemonStop, DashboardCounts, DashboardSummary, DataBackup, DataRestore,
     DisableParams, FeedParams, IdParams, KeybindingDisable, KeybindingPreset, KeybindingRebind,
-    KeybindingReset, ListParams, PresetParams, ProjectArchive, ProjectCreate, ProjectUpdate,
-    RebindParams, RestoreParams, RoleDefaultRemove, RoleDefaultSet, SettingGet, SettingGetParams,
-    SettingSet, SettingSetParams, SetupList, TaskBoard, TaskConfigure, TaskConfigureParams,
-    TaskCreate, TaskCreateParams, TaskDetail, TaskIntake, TaskMove, TaskMoveParams,
-    TaskPriorityParams, TaskQueueMove, TaskQueueMoveParams, TaskRewrite, TaskRewriteParams,
-    TaskSetPriority, TemplateCreate, TemplateDuplicate, TemplateDuplicateParams, TemplatePreview,
+    KeybindingReset, ListParams, PresetParams, ProjectCreate, ProjectUpdate, RebindParams,
+    RestoreParams, RoleDefaultRemove, RoleDefaultSet, SettingGet, SettingGetParams, SettingSet,
+    SettingSetParams, SetupList, TaskBoard, TaskConfigure, TaskConfigureParams, TaskCreate,
+    TaskCreateParams, TaskDetail, TaskIntake, TaskMove, TaskMoveParams, TaskPriorityParams,
+    TaskQueueMove, TaskQueueMoveParams, TaskRewrite, TaskRewriteParams, TaskSetPriority,
+    TemplateCreate, TemplateDuplicate, TemplateDuplicateParams, TemplatePreview,
     TemplatePreviewParams, TemplateReset, TemplateResetParams, TemplateUpdate, UpdateParams,
     WorkspaceAdd, WorkspaceAddParams,
 };
@@ -126,8 +126,8 @@ pub(crate) enum SetupCall {
     CreateProject(CreateParams),
     /// `project.update`.
     UpdateProject(UpdateParams),
-    /// `project.archive`.
-    ArchiveProject(IdParams),
+    /// `archive.set`.
+    SetArchived(tako_proto::setup::ArchiveSetParams),
     /// `workspace.add`.
     AddWorkspace(WorkspaceAddParams),
     /// `setting.set`.
@@ -178,8 +178,6 @@ pub(crate) enum SetupCall {
     CreateType(CreateParams),
     /// `task_type.update`.
     UpdateType(UpdateParams),
-    /// `task_type.archive`.
-    ArchiveType(IdParams),
     /// `source.create`.
     CreateSource(CreateParams),
     /// `source.update`.
@@ -765,10 +763,14 @@ async fn one_call(client: &mut Client, call: SetupCall) -> Result<String, String
             .call::<ProjectUpdate>(&p)
             .await
             .map(|r| format!("{} saved", text(&r, "name"))),
-        SetupCall::ArchiveProject(p) => client
-            .call::<ProjectArchive>(&p)
-            .await
-            .map(|r| format!("{} archived", text(&r, "name"))),
+        SetupCall::SetArchived(p) => client.call::<m::ArchiveSet>(&p).await.map(|r| {
+            let what = if p.archived {
+                "archived"
+            } else {
+                "un-archived"
+            };
+            format!("{} {what}", text(&r, "name"))
+        }),
         SetupCall::AddWorkspace(p) => client.call::<WorkspaceAdd>(&p).await.map(|r| {
             format!(
                 "{} added on {}",
@@ -887,10 +889,6 @@ async fn one_call(client: &mut Client, call: SetupCall) -> Result<String, String
             .call::<m::TaskTypeUpdate>(&p)
             .await
             .map(|r| format!("{} saved", text(&r, "name"))),
-        SetupCall::ArchiveType(p) => client
-            .call::<m::TaskTypeArchive>(&p)
-            .await
-            .map(|r| format!("{} archived", text(&r, "name"))),
         SetupCall::CreateSource(p) => client
             .call::<m::SourceCreate>(&p)
             .await

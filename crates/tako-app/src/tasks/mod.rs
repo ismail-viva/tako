@@ -6,7 +6,8 @@
 //!
 //! Keys (the `task_list` context): j/k move, h/l change column, v board or list, / filter,
 //! o sort, A active only, J/K move down/up the queue, = and - raise or lower the priority,
-//! Enter opens. Dragging a queued card onto another queued card moves it there.
+//! Enter opens, x archives or un-archives. Archived tasks and their column are hidden until the
+//! archive key shows them. Dragging a queued card onto another queued card moves it there.
 
 pub(crate) mod card;
 pub(crate) mod model;
@@ -124,12 +125,16 @@ impl TakoApp {
     pub(crate) fn tasks_model(&self) -> Option<Rc<Model>> {
         let board = self.store.board.as_ref()?;
         let project = self.current_project().map(|p| p.id.clone());
+        let filters = Filters {
+            archived: self.show_archived,
+            ..self.tasks.filters.clone()
+        };
         let key: CacheKey = (
             board.seq,
             board.now,
             board.tasks.len(),
             project,
-            self.tasks.filters.clone(),
+            filters,
             self.tasks.sort,
         );
         let mut cache = self.tasks.cache.borrow_mut();
@@ -141,7 +146,7 @@ impl TakoApp {
         let m = Rc::new(model::build(
             board,
             key.3.as_deref(),
-            &self.tasks.filters,
+            &key.4,
             self.tasks.sort,
         ));
         *cache = Some((key, Rc::clone(&m)));
@@ -197,7 +202,9 @@ impl TakoApp {
         if self.tasks.view != View::Board {
             return;
         }
-        let last = model::COLUMNS.len() - 1;
+        let last = self
+            .tasks_model()
+            .map_or(0, |m| m.columns.len().saturating_sub(1));
         self.tasks.col = self.tasks.col.saturating_add_signed(by).min(last);
         self.tasks.row = 0;
         cx.notify();
@@ -435,6 +442,15 @@ impl TakoApp {
                     .unwrap_or_else(|| "A".to_owned()),
             ))
             .on_click(cx.listener(|app, _: &ClickEvent, _, cx| app.tasks_toggle_active(cx)));
+        let archived = chip(
+            t,
+            "archived",
+            Some(path::ARCHIVE),
+            "Archived".to_owned(),
+            self.show_archived,
+        )
+        .children(self.key_hint("archive.toggle").map(|k| Kbd::new(t, k)))
+        .on_click(cx.listener(|app, _: &ClickEvent, _, cx| app.toggle_archived(cx)));
         div()
             .flex()
             .flex_row()
@@ -453,6 +469,7 @@ impl TakoApp {
             ))
             .child(div().ml(px(6.0)).child(self.filter_box(t, cx)))
             .child(active)
+            .child(archived)
             .child(self.filters_button(t, m, cx))
             .child(div().flex_1())
             .child(

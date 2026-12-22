@@ -4,7 +4,8 @@
 //!
 //! Keys (fixed on this screen): j/k or ↓/↑ pick an agent, n adds one, 1 to 5 pick a tab, e edits
 //! (the rules on the Rules tab), r steps the role, c the colour, i the CLI, [ and ] change
-//! live sessions at once, - and + the rank, d disables or enables, b puts a built-in agent back as
+//! live sessions at once, - and + the rank, d disables or enables, x archives (asks first) or
+//! un-archives, b puts a built-in agent back as
 //! Tako ships it (asks first), and
 //! on Permissions space flips the switch.
 
@@ -70,14 +71,14 @@ impl TakoApp {
         self.store
             .setup
             .as_deref()
-            .map(|s| model::roster(s, self.store.work.as_deref()))
+            .map(|s| model::roster(s, self.store.work.as_deref(), self.show_archived))
             .unwrap_or_default()
     }
 
     /// The chosen agent: the one picked here, a new one once it shows, else the first.
     pub(crate) fn agents_detail(&mut self) -> Option<Detail> {
         let setup = self.store.setup.as_deref()?;
-        let rows = model::roster(setup, None);
+        let rows = model::roster(setup, None, self.show_archived);
         if let Some(code) = self.agents_ui.select_code.clone()
             && let Some(a) = setup
                 .agents
@@ -362,6 +363,7 @@ impl TakoApp {
                     self.agents_step(d, &key, cx);
                 }
             }
+            "x" => self.archive_selected(cx),
             "b" => {
                 if let Some(d) = &detail {
                     self.agents_put_back(d, cx);
@@ -415,9 +417,7 @@ impl TakoApp {
                 let Some(setup) = self.store.setup.as_deref() else {
                     return;
                 };
-                let ids: Vec<&str> = setup
-                    .cli_adapters
-                    .iter()
+                let ids: Vec<&str> = model::clis(setup, &d.cli_id)
                     .filter_map(|c| c.get("id").and_then(Value::as_str))
                     .collect();
                 if ids.len() < 2 {
@@ -563,7 +563,11 @@ impl TakoApp {
                 cx.notify();
             });
             let right = if off {
-                Some(pill(t, "Off", c.orange))
+                Some(if r.status == "retired" {
+                    pill(t, "Archived", c.gray)
+                } else {
+                    pill(t, "Off", c.orange)
+                })
             } else if r.live > 0 {
                 Some(
                     div()
@@ -1085,7 +1089,7 @@ impl TakoApp {
             .store
             .setup
             .as_deref()
-            .map(|s| s.cli_adapters.clone())
+            .map(|s| model::clis(s, &d.cli_id).cloned().collect::<Vec<_>>())
             .unwrap_or_default();
         let from_form = self.form_has(Field::Cli);
         let cli_chips = chips(

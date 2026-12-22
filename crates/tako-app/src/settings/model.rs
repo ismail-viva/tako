@@ -512,6 +512,10 @@ fn flag(v: &Value, k: &str) -> Option<bool> {
     }
 }
 
+fn is_archived(v: &Value) -> bool {
+    v.get("archived_at").is_some_and(|a| !a.is_null())
+}
+
 /// The template kinds, in order; others follow by name.
 pub(crate) const KINDS: [&str; 2] = ["launch", "recap"];
 
@@ -539,6 +543,8 @@ pub(crate) struct Template {
     pub(crate) builtin: bool,
     /// The one `template.<kind>` picks globally.
     pub(crate) active: bool,
+    /// Archived.
+    pub(crate) archived: bool,
 }
 
 /// The templates, grouped by kind in [`KINDS`] order, each marked when it's the active one.
@@ -558,6 +564,7 @@ pub(crate) fn templates(setup: &Setup) -> Vec<Template> {
                 kind,
                 name,
                 active,
+                archived: is_archived(t),
             }
         })
         .collect();
@@ -1195,6 +1202,8 @@ const ADAPTER_COLUMNS: [(Field, &str); 10] = [
 /// An agent CLI row as the editor shows it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Adapter {
+    /// Archived.
+    pub(crate) archived: bool,
     /// Its id.
     pub(crate) id: String,
     /// Its code (`claude`).
@@ -1277,6 +1286,7 @@ pub(crate) fn adapters(setup: &Setup) -> Vec<Adapter> {
             interrupt: text(a, "interrupt_keys").to_owned(),
             locator: text(a, "transcript_locator").to_owned(),
             format: text(a, "transcript_format").to_owned(),
+            archived: is_archived(a),
         })
         .collect();
     out.sort_by_key(|a| a.name.to_lowercase());

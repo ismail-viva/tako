@@ -6,13 +6,13 @@ use gpui::Action;
 use serde_json::Value;
 
 use crate::shell::actions::{
-    About, Approve, CloseWindow, ColumnNext, ColumnPrev, CycleSidePanel, CycleSidebar, CycleSort,
-    Deny, FilterList, GoActivity, GoAgents, GoBack, GoDashboard, GoForward, GoInbox, GoNeedsYou,
-    GoProjects, GoSessions, GoSettings, GoTasks, GoUsage, Hide, HideOthers, LaunchAgents, ListNext,
-    ListPrev, Minimize, NewTask, OpenApproval, OpenInEditor, OpenLeader, OpenPalette, OpenShell,
-    OpenTask, PickOption1, PickOption2, PickTheme, PriorityDown, PriorityUp, QueueDown, QueueUp,
-    Quit, RequestChanges, RevealWorktree, ShowAll, StartDaemon, SwitchProject, ToggleActiveOnly,
-    ToggleBoardView, WriteNote, Zoom,
+    About, Approve, ArchiveSelected, CloseWindow, ColumnNext, ColumnPrev, CycleSidePanel,
+    CycleSidebar, CycleSort, Deny, FilterList, GoActivity, GoAgents, GoBack, GoDashboard,
+    GoForward, GoInbox, GoNeedsYou, GoProjects, GoSessions, GoSettings, GoTasks, GoUsage, Hide,
+    HideOthers, LaunchAgents, ListNext, ListPrev, Minimize, NewTask, OpenApproval, OpenInEditor,
+    OpenLeader, OpenPalette, OpenShell, OpenTask, PickOption1, PickOption2, PickTheme,
+    PriorityDown, PriorityUp, QueueDown, QueueUp, Quit, RequestChanges, RevealWorktree, ShowAll,
+    StartDaemon, SwitchProject, ToggleActiveOnly, ToggleArchived, ToggleBoardView, WriteNote, Zoom,
 };
 use crate::shell::actions::{
     GoWatch, PaneReadOnly, WatchAttach, WatchCopy, WatchFold, WatchFollow, WatchKinds,
@@ -205,6 +205,9 @@ pub(crate) const COMMANDS: &[Command] = &[
         "View",
         || Box::new(CycleSidePanel),
     ),
+    cmd("archive.toggle", "Show or hide archived", "View", || {
+        Box::new(ToggleArchived)
+    }),
     cmd("project.switch", "Switch project", "Commands", || {
         Box::new(SwitchProject)
     }),
@@ -295,6 +298,12 @@ pub(crate) const COMMANDS: &[Command] = &[
         "Lower the priority",
         || Box::new(PriorityDown),
     ),
+    on("task_list", "task.archive", "Archive or un-archive", || {
+        Box::new(ArchiveSelected)
+    }),
+    on("task", "task.archive", "Archive or un-archive", || {
+        Box::new(ArchiveSelected)
+    }),
     on("task", "session.attach", "Launch agents", || {
         Box::new(LaunchAgents)
     }),

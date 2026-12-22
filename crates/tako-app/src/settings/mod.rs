@@ -9,7 +9,7 @@
 //! A project's Sources and Delivery are drawn and edited here too ([`TakoApp::pane`]), but show
 //! as tabs on Projects.
 
-mod flow;
+pub(crate) mod flow;
 pub(crate) mod model;
 mod panes;
 #[cfg(test)]
@@ -141,14 +141,17 @@ impl TakoApp {
     }
 
     fn settings_templates(&self) -> Vec<Template> {
-        self.store
+        let mut all = self
+            .store
             .setup
             .as_deref()
             .map(model::templates)
-            .unwrap_or_default()
+            .unwrap_or_default();
+        all.retain(|t| self.show_archived || !t.archived);
+        all
     }
 
-    fn chosen_template(&self) -> Option<Template> {
+    pub(crate) fn chosen_template(&self) -> Option<Template> {
         let all = self.settings_templates();
         let id = self.settings_ui.template.as_deref();
         all.iter()
@@ -541,7 +544,9 @@ impl TakoApp {
             "d" => self.settings_duplicate(cx),
             "R" => self.settings_reset(cx),
             "a" if section == model::TEMPLATES => self.settings_activate(cx),
-            "x" if section == model::TYPES => self.types_archive(cx),
+            "x" if matches!(section, model::TYPES | model::TEMPLATES | model::CLIS) => {
+                self.archive_selected(cx);
+            }
             "x" if section == model::SOURCES => self.sources_archive(cx),
             "p" if section == model::SOURCES => self.sources_preview(cx),
             _ => return false,
@@ -1046,8 +1051,10 @@ impl TakoApp {
         &self,
         t: &Arc<Theme>,
         builtin: bool,
+        archived: bool,
         extra: Option<AnyElement>,
     ) -> AnyElement {
+        let archive = self.settings_click(|app, cx| app.archive_selected(cx));
         let edit = self.settings_click(|app, cx| app.settings_edit(cx));
         let dup = self.settings_click(|app, cx| app.settings_duplicate(cx));
         let reset = self.settings_click(|app, cx| app.settings_reset(cx));
@@ -1077,6 +1084,12 @@ impl TakoApp {
                         .on_click(move |e, w, cx| reset(e, w, cx)),
                 )
             })
+            .child(
+                Button::new(t, "settings-archive", flow::archive_label(archived))
+                    .kind(ButtonKind::Secondary)
+                    .shortcut("x")
+                    .on_click(move |e, w, cx| archive(e, w, cx)),
+            )
             .children(extra)
             .child(div().flex_1())
             .child(
@@ -1119,7 +1132,12 @@ impl TakoApp {
                 t,
                 ("settings-template", i),
                 x.name.clone(),
-                if x.builtin { "Built-in" } else { "Yours" }.to_owned(),
+                match (x.archived, x.builtin) {
+                    (true, _) => "Archived",
+                    (_, true) => "Built-in",
+                    _ => "Yours",
+                }
+                .to_owned(),
                 badge,
                 x.id == tpl.id,
                 pick,
@@ -1186,7 +1204,9 @@ impl TakoApp {
                     .child(section_title(t, "Body", "", ""))
                     .child(self.settings_cell(t, model::Field::Body, code_block(t, &tpl.body)))
                     .child(self.preview_view(t))
-                    .child(self.settings_footer(t, || self.settings_buttons(t, tpl.builtin, None))),
+                    .child(self.settings_footer(t, || {
+                        self.settings_buttons(t, tpl.builtin, tpl.archived, None)
+                    })),
             )
             .into_any_element()
     }

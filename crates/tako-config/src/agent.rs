@@ -17,7 +17,11 @@ pub const FLAGS: &[&str] = &["may_message_user"];
 /// [`ConfigError::Invalid`] naming the field.
 pub fn check(at: &str, row: &Agent, old: Option<&Agent>) -> Result<(), ConfigError> {
     if old.is_some_and(|o| o.status == AgentStatus::Retired) && row.status != AgentStatus::Retired {
-        return Err(invalid(at, "status", "is retired for good".into()));
+        return Err(invalid(
+            at,
+            "status",
+            "is retired: un-archive it first".into(),
+        ));
     }
     if row.default_worktree_mode == WorktreeMode::Own {
         return Err(invalid(

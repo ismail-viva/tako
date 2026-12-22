@@ -35,7 +35,8 @@ stateDiagram-v2
     backlog --> archived: you archive
     ready --> archived: you archive
     done --> archived: you archive
-    archived --> [*]
+    archived --> backlog: you un-archive (added)
+    archived --> done: you un-archive finished work (added)
 ```
 
 | From | Event | Guard | To | Basis |
@@ -68,6 +69,8 @@ stateDiagram-v2
 | backlog | archive | - | archived | doc |
 | ready | archive | - | archived | doc |
 | done | archive | - | archived | doc |
+| archived | unarchive | - | backlog | added |
+| archived | unarchive_done | - | done | added |
 
 ## Agent session
 

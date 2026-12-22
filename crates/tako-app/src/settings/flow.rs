@@ -848,17 +848,25 @@ fn with_none(list: &[(String, String)], none: &str) -> Vec<(String, String)> {
     out
 }
 
+/// The archive button's words.
+pub(crate) fn archive_label(archived: bool) -> &'static str {
+    if archived { "Un-archive" } else { "Archive" }
+}
+
 impl TakoApp {
     fn types_now(&self) -> Vec<TypeRow> {
         let project = self.pane_project().map(|p| p.id.clone());
-        self.store
+        let mut rows = self
+            .store
             .setup
             .as_deref()
             .map(|s| type_rows(s, project.as_deref()))
-            .unwrap_or_default()
+            .unwrap_or_default();
+        rows.retain(|r| self.show_archived || !r.archived);
+        rows
     }
 
-    fn chosen_type(&self) -> Option<TypeRow> {
+    pub(crate) fn chosen_type(&self) -> Option<TypeRow> {
         let all = self.types_now();
         let id = self.settings_ui.task_type.as_deref();
         all.iter()
@@ -946,37 +954,6 @@ impl TakoApp {
             let f = Form::edit_type(&ty, &self.workflows_now());
             self.settings_open(f, cx);
         }
-    }
-
-    pub(super) fn types_archive(&mut self, cx: &mut Context<Self>) {
-        let Some(ty) = self.chosen_type() else {
-            return;
-        };
-        if ty.builtin {
-            self.toast(
-                format!(
-                    "{} is built in: edit it, or copy it into a project",
-                    ty.name
-                ),
-                cx,
-            );
-            return;
-        }
-        if ty.archived {
-            return;
-        }
-        self.ask(
-            Confirm {
-                title: format!("Archive the {} type?", ty.name).into(),
-                body: "The Writer stops picking it and it leaves the type pickers. Tasks of this \
-                       type keep it."
-                    .into(),
-                label: "Archive type".into(),
-                danger: true,
-                action: ConfirmAction::Setup(SetupCall::ArchiveType(IdParams { id: ty.id })),
-            },
-            cx,
-        );
     }
 
     pub(super) fn sources_new(&mut self, cx: &mut Context<Self>) {
@@ -1416,7 +1393,7 @@ impl TakoApp {
         let edit = self.settings_click(|app, cx| app.settings_edit(cx));
         let dup = self.settings_click(|app, cx| app.settings_duplicate(cx));
         let new = self.settings_click(|app, cx| app.settings_new(cx));
-        let archive = self.settings_click(|app, cx| app.types_archive(cx));
+        let archive = self.settings_click(|app, cx| app.archive_selected(cx));
         let in_project = self.pane_project().is_some();
         let buttons = div()
             .flex()
@@ -1443,9 +1420,9 @@ impl TakoApp {
                 .shortcut("d")
                 .on_click(move |e, w, cx| dup(e, w, cx)),
             )
-            .when(!ty.builtin && !ty.archived, |d| {
+            .when(!ty.builtin, |d| {
                 d.child(
-                    Button::new(t, "types-archive", "Archive")
+                    Button::new(t, "types-archive", archive_label(ty.archived))
                         .kind(ButtonKind::Secondary)
                         .shortcut("x")
                         .on_click(move |e, w, cx| archive(e, w, cx)),

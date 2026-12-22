@@ -52,6 +52,8 @@ Migration 0018 then dropped fields nothing acted on: `project.status`, `workspac
 
 Migration 0019 dropped what nothing read: 33 settings (all of the terminal, watch and transcript ones among them), the `intake`, `review_summary`, `clarification` and `definition_of_done` prompt templates, six shortcut commands that did nothing, `agent.reports_to_agent_id`, `agent.capabilities_json`, every permission flag but `may_message_user`, and the `file_claim` table.
 
+Migration 0020 added `archived_at` to `cli_adapter` and `prompt_template`. `archive.set` sets and clears it, as it does for `project`, `task_type` and `workflow_definition`; an archived agent is `status = 'retired'` and an archived task is in the `archived` lifecycle state.
+
 ## The old pipeline retired (0012)
 
 Migration 0012 moved every task left on the old pipeline to the workflow engine: tasks not started yet (backlog, clarifying, todo, planned) went back to Inbox; started ones (in progress, testing, in review, awaiting approval, merging, blocked) went to Blocked, back to Ready when you unblock them, with their legacy runs cancelled.

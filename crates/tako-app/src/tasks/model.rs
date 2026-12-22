@@ -78,6 +78,8 @@ pub(crate) struct Filters {
     pub(crate) query: String,
     /// Only tasks agents are on or that wait on you.
     pub(crate) active_only: bool,
+    /// Archived tasks and their column too.
+    pub(crate) archived: bool,
 }
 
 /// The board's columns, one per lifecycle state, in the order tasks move: id and heading.
@@ -231,7 +233,7 @@ pub(crate) enum Item {
 /// Everything the screen shows.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Model {
-    /// Board columns, all of them, empty ones too.
+    /// Board columns, empty ones too; Archived only when it is shown.
     pub(crate) columns: Vec<Column>,
     /// The list's rows, sorted.
     pub(crate) rows: Vec<Card>,
@@ -326,7 +328,8 @@ fn card(t: &SummaryTask, now: i64, meta: String) -> Card {
 }
 
 fn in_scope(t: &SummaryTask, project: Option<&str>, f: &Filters) -> bool {
-    f.all_projects || project.is_none_or(|p| t.project_id == p)
+    (f.archived || t.lifecycle != "archived")
+        && (f.all_projects || project.is_none_or(|p| t.project_id == p))
 }
 
 fn is_queued(t: &SummaryTask) -> bool {
@@ -427,6 +430,7 @@ pub(crate) fn build(board: &Board, project: Option<&str>, f: &Filters, sort: Sor
         .collect();
     let mut columns: Vec<Column> = COLUMNS
         .iter()
+        .filter(|(id, _)| f.archived || *id != "archived")
         .map(|(id, label)| Column {
             id,
             label,
@@ -684,7 +688,7 @@ pub(crate) mod tests {
             ],
         };
         let m = build(&b, Some("P1"), &Filters::default(), Sort::Stage);
-        assert_eq!(m.columns.len(), COLUMNS.len());
+        assert_eq!(m.columns.len(), COLUMNS.len() - 1, "Archived is hidden");
         let col = |id: &str| keys(&m.columns.iter().find(|c| c.id == id).unwrap().cards).join(",");
         assert_eq!(col("ready"), "S-1,S-3");
         assert_eq!(col("in_progress"), "S-2,S-4");
@@ -966,7 +970,13 @@ pub(crate) mod tests {
             now: 0,
             tasks: vec![w, q, task("S-3", "archived", 2), task("S-4", "ready", 2)],
         };
-        let m = build(&b, Some("P1"), &Filters::default(), Sort::Stage);
+        let hidden = build(&b, Some("P1"), &Filters::default(), Sort::Stage);
+        assert_eq!((hidden.columns.len(), hidden.shown), (7, 3));
+        let shown = Filters {
+            archived: true,
+            ..Filters::default()
+        };
+        let m = build(&b, Some("P1"), &shown, Sort::Stage);
         let col = |id: &str| m.columns.iter().find(|c| c.id == id).unwrap().cards.clone();
         let c = &col("in_progress")[0];
         assert_eq!(c.key, "S-1");

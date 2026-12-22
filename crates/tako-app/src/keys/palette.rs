@@ -136,6 +136,7 @@ pub(crate) fn command_icon(c: &Command) -> Glyph {
         "nav.back" => Some(path::BACK),
         "theme.pick" => Some(path::PALETTE),
         "leader.open" | "keys.show" => Some(path::KEYBOARD),
+        "archive.toggle" | "task.archive" => Some(path::ARCHIVE),
         "sidebar.cycle" => Some(path::SIDE_LEFT),
         "inspector.cycle" => Some(path::SIDE_RIGHT),
         "project.switch" => Some(path::PROJECTS),

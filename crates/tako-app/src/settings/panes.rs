@@ -37,14 +37,17 @@ const PRESETS: [&str; 2] = ["vim", "mac"];
 
 impl TakoApp {
     pub(super) fn settings_adapters(&self) -> Vec<Adapter> {
-        self.store
+        let mut all = self
+            .store
             .setup
             .as_deref()
             .map(model::adapters)
-            .unwrap_or_default()
+            .unwrap_or_default();
+        all.retain(|a| self.show_archived || !a.archived);
+        all
     }
 
-    pub(super) fn chosen_adapter(&self) -> Option<Adapter> {
+    pub(crate) fn chosen_adapter(&self) -> Option<Adapter> {
         let all = self.settings_adapters();
         let id = self.settings_ui.adapter.as_deref();
         all.iter()
@@ -304,7 +307,12 @@ impl TakoApp {
                 t,
                 ("settings-cli", i),
                 x.name.clone(),
-                if builtin { "Built-in" } else { "Your own" }.to_owned(),
+                match (x.archived, builtin) {
+                    (true, _) => "Archived",
+                    (_, true) => "Built-in",
+                    _ => "Your own",
+                }
+                .to_owned(),
                 Some(mono_pill(t, &x.code)),
                 x.id == a.id,
                 pick,
@@ -383,7 +391,7 @@ impl TakoApp {
                             ),
                     )
                     .child(self.settings_footer(t, || {
-                        self.settings_buttons(t, builtin, Some(test_button))
+                        self.settings_buttons(t, builtin, a.archived, Some(test_button))
                     })),
             )
             .into_any_element()

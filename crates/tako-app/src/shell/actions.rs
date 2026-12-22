@@ -89,6 +89,10 @@ actions!(
         OpenTask,
         /// Shows only active tasks, or every task again (A).
         ToggleActiveOnly,
+        /// Shows or hides everything archived (⇧⌘A).
+        ToggleArchived,
+        /// Archives the selected item, or brings an archived one back (x).
+        ArchiveSelected,
         /// ⌘N: the New task overlay, from anywhere.
         NewTask,
         /// Tasks: board or list (v).
@@ -278,6 +282,7 @@ pub(crate) fn menus(needs_you: u64) -> Vec<Menu> {
             MenuItem::separator(),
             MenuItem::action("Cycle Sidebar", CycleSidebar),
             MenuItem::action("Cycle Side Panel", CycleSidePanel),
+            MenuItem::action("Show or Hide Archived", ToggleArchived),
         ]),
         Menu::new("Go").items([
             MenuItem::action("Dashboard", GoDashboard),

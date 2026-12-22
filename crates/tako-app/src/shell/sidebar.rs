@@ -259,7 +259,7 @@ impl TakoApp {
     fn sidebar_agents(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let t = &self.theme;
         let setup = self.store.setup.as_deref()?;
-        let rows = crate::agents::model::roster(setup, self.store.work.as_deref());
+        let rows = crate::agents::model::roster(setup, self.store.work.as_deref(), false);
         if rows.is_empty() {
             return None;
         }

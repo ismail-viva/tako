@@ -152,12 +152,12 @@ fn is_live(status: &str) -> bool {
     matches!(status, "starting" | "running" | "idle" | "waiting")
 }
 
-/// The agents that aren't retired, in takod's order.
-pub(crate) fn roster(setup: &Setup, work: Option<&WorkRows>) -> Vec<Row> {
+/// The agents in takod's order; archived (retired) ones only when asked for.
+pub(crate) fn roster(setup: &Setup, work: Option<&WorkRows>, archived: bool) -> Vec<Row> {
     setup
         .agents
         .iter()
-        .filter(|a| text(a, "status") != "retired")
+        .filter(|a| archived || text(a, "status") != "retired")
         .map(|a| {
             let id = text(a, "id");
             let code = text(a, "code_name");
@@ -229,12 +229,9 @@ pub(crate) struct Detail {
     pub(crate) builtin: bool,
 }
 
-/// The agent `id`, unless it's gone or retired.
+/// The agent `id`, unless it's gone.
 pub(crate) fn detail(setup: &Setup, id: &str) -> Option<Detail> {
-    let a = setup
-        .agents
-        .iter()
-        .find(|a| text(a, "id") == id && text(a, "status") != "retired")?;
+    let a = setup.agents.iter().find(|a| text(a, "id") == id)?;
     let code = text(a, "code_name");
     let cli_id = text(a, "cli_adapter_id");
     let adapter = setup.cli_adapters.iter().find(|c| text(c, "id") == cli_id);
@@ -495,9 +492,16 @@ pub(crate) struct Form {
     pub(crate) submitting: bool,
 }
 
-/// The CLI adapter codes, in takod's order.
+/// The CLI adapters an agent can pick: those not archived, and `current` (an id), which it has.
+pub(crate) fn clis<'a>(setup: &'a Setup, current: &str) -> impl Iterator<Item = &'a Value> {
+    setup.cli_adapters.iter().filter(move |c| {
+        c.get("archived_at").is_none_or(Value::is_null) || text(c, "id") == current
+    })
+}
+
+/// The codes of the CLI adapters a new agent can pick, in takod's order.
 pub(crate) fn cli_codes(setup: &Setup) -> Vec<String> {
-    setup.cli_adapters.iter().map(|c| text(c, "code")).collect()
+    clis(setup, "").map(|c| text(c, "code")).collect()
 }
 
 impl Form {

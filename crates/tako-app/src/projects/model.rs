@@ -62,14 +62,16 @@ pub(crate) struct ListRow {
     pub(crate) key: String,
     /// How many workspaces it has.
     pub(crate) workspaces: usize,
+    /// Archived.
+    pub(crate) archived: bool,
 }
 
-/// The projects that aren't archived, in takod's order.
-pub(crate) fn list(setup: &Setup) -> Vec<ListRow> {
+/// The projects in takod's order; archived ones only when asked for.
+pub(crate) fn list(setup: &Setup, archived: bool) -> Vec<ListRow> {
     setup
         .projects
         .iter()
-        .filter(|p| live(p))
+        .filter(|p| archived || live(p))
         .map(|p| {
             let id = text(p, "id");
             ListRow {
@@ -80,6 +82,7 @@ pub(crate) fn list(setup: &Setup) -> Vec<ListRow> {
                     .count(),
                 name: text(p, "name"),
                 key: text(p, "key_prefix"),
+                archived: !live(p),
                 id,
             }
         })
@@ -172,6 +175,8 @@ pub(crate) struct Detail {
     pub(crate) id: String,
     /// Display name.
     pub(crate) name: String,
+    /// Archived.
+    pub(crate) archived: bool,
     /// Key prefix.
     pub(crate) key: String,
     /// What agents should know.
@@ -194,6 +199,7 @@ impl Detail {
         Self {
             id: String::new(),
             name: String::new(),
+            archived: false,
             key: String::new(),
             description: String::new(),
             lead: None,
@@ -222,12 +228,9 @@ fn setting(setup: &Setup, key: &str, scope: &str, scope_id: Option<&str>) -> Opt
         })
 }
 
-/// The detail of project `id`, when it exists and isn't archived.
+/// The detail of project `id`, when it exists.
 pub(crate) fn detail(setup: &Setup, id: &str) -> Option<Detail> {
-    let p = setup
-        .projects
-        .iter()
-        .find(|p| text(p, "id") == id && live(p))?;
+    let p = setup.projects.iter().find(|p| text(p, "id") == id)?;
     let everyone: Vec<AgentPick> = setup
         .agents
         .iter()
@@ -360,6 +363,7 @@ pub(crate) fn detail(setup: &Setup, id: &str) -> Option<Detail> {
         }
     }));
     Some(Detail {
+        archived: !live(p),
         id: id.to_owned(),
         name: text(p, "name"),
         key: text(p, "key_prefix"),
@@ -949,6 +953,7 @@ mod tests {
 
     fn shop() -> Detail {
         Detail {
+            archived: false,
             id: "p1".into(),
             name: "Shop".into(),
             key: "SHOP".into(),
@@ -1169,10 +1174,11 @@ mod tests {
     #[test]
     fn the_detail_reads_the_setup_rows() {
         let s = setup();
-        let rows = list(&s);
+        let rows = list(&s, false);
         assert_eq!(rows.len(), 1, "archived projects are left out");
+        assert!(list(&s, true)[1].archived);
         assert_eq!(rows[0].workspaces, 2);
-        assert!(detail(&s, "p2").is_none());
+        assert!(detail(&s, "p2").unwrap().archived);
         let d = detail(&s, "p1").unwrap();
         assert_eq!(d.parallel, 4);
         assert_eq!(d.lead.as_deref(), Some("a2"));

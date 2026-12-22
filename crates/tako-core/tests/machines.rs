@@ -124,6 +124,8 @@ const LIFECYCLE_EDGES: Expected<L, LE> = &[
     (L::Backlog, LE::Archive, None, L::Archived),
     (L::Ready, LE::Archive, None, L::Archived),
     (L::Done, LE::Archive, None, L::Archived),
+    (L::Archived, LE::Unarchive, None, L::Backlog),
+    (L::Archived, LE::UnarchiveDone, None, L::Done),
 ];
 
 /// The expected result of `event` in `from` with `guards`, from a hand-written edge list.
@@ -262,7 +264,7 @@ fn lifecycle_table_is_exactly_the_plan() {
     check_exhaustive(&lifecycle::TABLE, L::ALL, LE::ALL, LIFECYCLE_EDGES);
     check_shape(&lifecycle::TABLE, L::ALL);
     assert_eq!(lifecycle::TABLE.initial, L::Inbox);
-    assert_eq!(lifecycle::TABLE.terminal, &[L::Archived]);
+    assert_eq!(lifecycle::TABLE.terminal, &[] as &[L]);
     assert_eq!(L::ALL.len(), 8, "one board column per state");
     let decided: Vec<(String, String)> = lifecycle::TABLE
         .edges
@@ -278,6 +280,8 @@ fn lifecycle_table_is_exactly_the_plan() {
             ("blocked", "ready"),
             ("blocked", "in_progress"),
             ("blocked", "awaiting_approval"),
+            ("archived", "backlog"),
+            ("archived", "done"),
         ]
         .map(|(a, b)| (a.to_owned(), b.to_owned()))
     );

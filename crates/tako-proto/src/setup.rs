@@ -37,6 +37,19 @@ pub struct IdParams {
     pub id: String,
 }
 
+/// [`ArchiveSet`]'s parameters.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArchiveSetParams {
+    /// `project`, `agent`, `task`, `task_type`, `workflow_definition`, `cli_adapter` or
+    /// `prompt_template`.
+    pub table: String,
+    /// The row's id (a task's key works too).
+    pub id: String,
+    /// Archive it, or bring it back.
+    pub archived: bool,
+}
+
 /// [`SetupList`]'s parameters.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -921,6 +934,9 @@ methods! {
     ProjectUpdate = "project.update" (UpdateParams) -> Value;
     /// Archives a project (soft delete).
     ProjectArchive = "project.archive" (IdParams) -> Value;
+    /// Archives a row or brings it back. Built-in task types and workflow templates can't be
+    /// archived. An un-archived task goes to Done when it was done, else to Backlog.
+    ArchiveSet = "archive.set" (ArchiveSetParams) -> Value;
     /// Adds a git repo to a project.
     WorkspaceAdd = "workspace.add" (WorkspaceAddParams) -> Value;
     /// Creates an agent. `permissions_json` is an object of the documented permission keys (as
@@ -928,7 +944,7 @@ methods! {
     AgentCreate = "agent.create" (CreateParams) -> Value;
     /// Changes an agent; `code_name` never changes.
     AgentUpdate = "agent.update" (UpdateParams) -> Value;
-    /// Retires an agent: it is never assigned again.
+    /// Retires (archives) an agent: it isn't assigned again until `archive.set` brings it back.
     AgentRetire = "agent.retire" (IdParams) -> Value;
     /// Puts a built-in agent's name, role and rules back as Tako ships them; its CLI, model and
     /// limits stay.

@@ -6,6 +6,7 @@
 mod activity;
 mod adapter;
 mod agent;
+mod archive;
 mod board;
 mod dashboard;
 mod data;
@@ -93,6 +94,7 @@ pub(crate) fn dispatch(
         m::ProjectCreate::NAME => run(|c, p| project::create(c, parse::<m::ProjectCreate>(p)?)),
         m::ProjectUpdate::NAME => run(|c, p| project::update(c, parse::<m::ProjectUpdate>(p)?)),
         m::ProjectArchive::NAME => run(|c, p| project::archive(c, parse::<m::ProjectArchive>(p)?)),
+        m::ArchiveSet::NAME => run(|c, p| archive::set(c, &parse::<m::ArchiveSet>(p)?)),
         m::RoleDefaultSet::NAME => run(|c, p| project::set_role(c, parse::<m::RoleDefaultSet>(p)?)),
         m::RoleDefaultRemove::NAME => {
             run(|c, p| project::remove_role(c, parse::<m::RoleDefaultRemove>(p)?))
@@ -280,9 +282,9 @@ fn list(conn: &Connection, table: &str) -> Result<Value> {
         "workspace" => all::<Workspace>(conn),
         "agent" => agents(conn),
         "project_role_default" => all::<ProjectRoleDefault>(conn),
-        "prompt_template" => all::<PromptTemplate>(conn),
+        "prompt_template" => with_archived::<PromptTemplate>(conn),
         "setting" => all::<Setting>(conn),
-        "cli_adapter" => all::<CliAdapter>(conn),
+        "cli_adapter" => with_archived::<CliAdapter>(conn),
         "theme" => all::<Theme>(conn),
         "keybinding" => all::<Keybinding>(conn),
         "task_type" => all::<TaskType>(conn),
@@ -295,6 +297,23 @@ fn list(conn: &Connection, table: &str) -> Result<Value> {
         "session" => all::<AgentSession>(conn),
         other => bail!("no setup table {other:?}"),
     }
+}
+
+/// Every row of `T` as JSON, each with its `archived_at` (which the row type leaves out).
+fn with_archived<T: Row>(conn: &Connection) -> Result<Value> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT id, archived_at FROM {} WHERE archived_at IS NOT NULL",
+        T::TABLE
+    ))?;
+    let archived: HashMap<String, i64> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let rows = repo::list::<T>(conn)?.into_iter().map(|r| {
+        let mut row = row_json(&r);
+        row["archived_at"] = json!(archived.get(&r.id.to_string()));
+        row
+    });
+    Ok(Value::Array(rows.collect()))
 }
 
 /// Every agent as JSON, each with its `builtin` code (null for your own).

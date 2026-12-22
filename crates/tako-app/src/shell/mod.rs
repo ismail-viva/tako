@@ -34,7 +34,9 @@ use self::actions::{
     RequestChanges, SessionWatch, TerminalCopy, TerminalInsert, TerminalLeave, TerminalPaste,
     TerminalSearch, WriteNote,
 };
-use self::actions::{GoBack, GoForward, OpenInEditor, PickTheme, RevealWorktree};
+use self::actions::{
+    ArchiveSelected, GoBack, GoForward, OpenInEditor, PickTheme, RevealWorktree, ToggleArchived,
+};
 use self::nav::Destination;
 use self::state::PanelMode;
 use crate::app::TakoApp;
@@ -293,6 +295,8 @@ impl TakoApp {
             .on_action(cx.listener(|app, _: &PickTheme, _, cx| app.open_themes(cx)))
             .on_action(cx.listener(|app, _: &CycleSidebar, _, cx| app.cycle_sidebar(cx)))
             .on_action(cx.listener(|app, _: &CycleSidePanel, _, cx| app.cycle_side_panel(cx)))
+            .on_action(cx.listener(|app, _: &ToggleArchived, _, cx| app.toggle_archived(cx)))
+            .on_action(cx.listener(|app, _: &ArchiveSelected, _, cx| app.archive_selected(cx)))
             .on_action(cx.listener(|app, _: &SwitchProject, _, cx| {
                 if app.shell.sidebar == PanelMode::Hidden {
                     app.shell.sidebar = PanelMode::Full;

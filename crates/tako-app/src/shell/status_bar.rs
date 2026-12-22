@@ -119,6 +119,7 @@ pub(crate) fn hints(app: &TakoApp) -> &'static [(&'static str, &'static str)] {
                 ("w", "add workspace"),
                 ("e", "edit"),
                 ("r", "agent row"),
+                ("x", "archive"),
                 ("⌘K", "commands"),
             ],
             crate::projects::Tab::Sources => &[
@@ -145,6 +146,7 @@ pub(crate) fn hints(app: &TakoApp) -> &'static [(&'static str, &'static str)] {
             ("n", "new agent"),
             ("e", "edit"),
             ("d", "disable"),
+            ("x", "archive"),
             ("b", "reset a built-in one"),
         ],
         Destination::Settings => &[("j k", "section"), ("⌘K", "commands")],

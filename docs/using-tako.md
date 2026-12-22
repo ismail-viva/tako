@@ -46,14 +46,27 @@ only active tasks. With a task selected, a approves its waiting approval.
 
 ![Tasks board](screenshots/tasks.png)
 
-Tasks (Ctrl+3) shows every task in one of eight columns: Inbox, Backlog, Ready, In Progress,
-Awaiting Approval, Blocked, Done and Archived (archived tasks stay for a week). Workflow stages
+Tasks (Ctrl+3) shows every task in one of seven columns: Inbox, Backlog, Ready, In Progress,
+Awaiting Approval, Blocked and Done. An eighth, Archived, shows when you turn archived items on
+(see below; it holds the last week's). Workflow stages
 never become columns: each card shows its type icon, one chip per workspace with that
 workspace's stage and a progress line, the overall progress bar, and flags for AI decisions (AI),
 a task it waits for (lock) and a question for you (?). The Filters menu narrows by type,
 workspace, priority, label, source and agent. Switch between Board and List with v, filter with
 /, and drag queued cards in Ready (or use the queue keys) to change what starts next. Ctrl+N (Cmd+N on a Mac,
 or Space n) opens the New task form in place of the current screen; Ctrl+Enter creates the task.
+
+### Archived items
+
+Archived tasks, projects, agents, workflows, task types, agent CLIs and prompt templates are
+hidden. Space a (Shift+Cmd+A on a Mac) shows or hides them all; they are hidden again when Tako
+restarts. Press x on a selected item to archive it (asks first: Enter confirms, Esc cancels), or on
+an archived one to bring it back at once. On the Mac preset, tasks use Cmd+Backspace instead of x;
+on a task's own screen the Vim preset uses D.
+
+A task that was done comes back to Done, any other to Backlog. A task agents are working on can't
+be archived. Built-in task types and workflow templates, and the active prompt template of each
+kind, can't be archived either.
 
 ![Tasks board, in Tako Light](screenshots/tasks-light.png)
 
@@ -259,7 +272,7 @@ task, and a banner says so until it has one.
 | +, - | More or fewer tasks at once |
 | [, ] then v | Pick a workspace card, then edit its verify command |
 | r then 1 to 9 | Pick the lead, a role or a writer row, then set the lead or add or remove that agent (agents are tried in the order shown) |
-| x | Archive the project (asks first: Enter confirms, Esc cancels) |
+| x | Archive the project (asks first: Enter confirms, Esc cancels), or un-archive it |
 
 On Sources, n adds a source, e edits the chosen one, p previews what it would import and x archives
 it (asks first). On Delivery, Enter edits a row or flips a switch.
@@ -298,6 +311,7 @@ a new reviewer made here is the one Tako sends reviews to.
 | [, ] | Fewer or more live sessions at once |
 | -, + | Lower or raise the rank (lower is more senior) |
 | d | Disable or enable: a disabled agent gets no new work |
+| x | Archive the agent (asks first), or un-archive it |
 | b | Reset a built-in agent to how Tako ships it (asks first) |
 | space | On Permissions, let the agent message you or stop it |
 

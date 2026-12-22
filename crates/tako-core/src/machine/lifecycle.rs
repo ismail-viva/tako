@@ -65,6 +65,10 @@ events! {
         Cancel => "cancel",
         /// You archive the task (also: duplicate).
         Archive => "archive",
+        /// You bring back an archived task that was never done.
+        Unarchive => "unarchive",
+        /// You bring back an archived task that was done.
+        UnarchiveDone => "unarchive_done",
     }
 }
 
@@ -114,7 +118,7 @@ pub static TABLE: Table<LifecycleState, LifecycleEvent> = Table {
     name: "lifecycle",
     initial: Inbox,
     initial_label: "imported, captured or created",
-    terminal: &[Archived],
+    terminal: &[],
     edges: &[
         // Intake.
         edge(
@@ -200,6 +204,14 @@ pub static TABLE: Table<LifecycleState, LifecycleEvent> = Table {
         edge(Backlog, E::Archive, None, Archived, ARCHIVE),
         edge(Ready, E::Archive, None, Archived, ARCHIVE),
         edge(Done, E::Archive, None, Archived, ARCHIVE),
+        // And back.
+        decided(Archived, E::Unarchive, Backlog, "you un-archive"),
+        decided(
+            Archived,
+            E::UnarchiveDone,
+            Done,
+            "you un-archive finished work",
+        ),
     ],
 };
 

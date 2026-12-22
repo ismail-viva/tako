@@ -3,7 +3,7 @@
 use futures::channel::mpsc::unbounded;
 use gpui::TestAppContext;
 use serde_json::json;
-use tako_proto::setup::IdParams;
+use tako_proto::setup::ArchiveSetParams;
 
 use super::model::{Field, FormKind};
 use crate::app::TakoApp;
@@ -150,7 +150,11 @@ fn projects_are_set_up_from_the_keys(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("x enter");
     assert_eq!(
         asked.try_recv().unwrap(),
-        Request::Setup(SetupCall::ArchiveProject(IdParams { id: "p1".into() }))
+        Request::Setup(SetupCall::SetArchived(ArchiveSetParams {
+            table: "project".into(),
+            id: "p1".into(),
+            archived: true,
+        }))
     );
 }
 
@@ -207,4 +211,47 @@ fn fields_are_edited_in_place(cx: &mut TestAppContext) {
         app.projects_pick("p2");
         assert!(app.projects_ui.form.is_none());
     });
+}
+
+/// Archived projects stay hidden until the archive toggle; x on one brings it back at once.
+#[gpui::test]
+fn archived_projects_show_on_demand_and_come_back(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (tx, rx) = unbounded();
+    let (control, mut asked) = Control::for_test();
+    let (view, cx) = cx.add_window_view(move |window, cx| {
+        let mut app = TakoApp::new(rx, None, window, cx);
+        app.control = Some(control);
+        app
+    });
+    tx.unbounded_send(Update::Connected {
+        daemon_version: "0.1.0".into(),
+        counts: tako_proto::setup::Counts::default(),
+    })
+    .unwrap();
+    let mut rows = setup(dir.path());
+    rows.projects
+        .push(json!({"id": "p2", "name": "Old", "key_prefix": "OLD", "archived_at": 5}));
+    tx.unbounded_send(Update::Setup(Box::new(rows))).unwrap();
+    cx.run_until_parked();
+    view.update(cx, |app, cx| {
+        app.go(Destination::Projects, cx);
+        app.projects_ui.selected = Some("p2".into());
+        assert_eq!(app.projects_detail().unwrap().id, "p1", "p2 is hidden");
+        app.toggle_archived(cx);
+        app.projects_ui.selected = Some("p2".into());
+        assert_eq!(app.projects_detail().unwrap().id, "p2");
+    });
+    cx.run_until_parked();
+    while asked.try_recv().is_ok() {}
+    cx.simulate_keystrokes("x");
+    view.read_with(cx, |app, _| assert!(app.confirm.is_none()));
+    assert_eq!(
+        asked.try_recv().unwrap(),
+        Request::Setup(SetupCall::SetArchived(ArchiveSetParams {
+            table: "project".into(),
+            id: "p2".into(),
+            archived: false,
+        }))
+    );
 }

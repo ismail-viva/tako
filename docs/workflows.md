@@ -23,6 +23,8 @@ stateDiagram-v2
     Blocked --> InProgress: you resume or retry
     Inbox --> Archived: rejected or a duplicate
     Done --> Archived
+    Archived --> Backlog: you un-archive
+    Archived --> Done: you un-archive finished work
 ```
 
 | Column | What it means | Who moves it on |
@@ -34,7 +36,7 @@ stateDiagram-v2
 | Awaiting Approval | Every track is done; the merge waits for you | You |
 | Blocked | A stage or delivery failed and needs a decision | You |
 | Done | Merged, verified and delivered | Tako |
-| Archived | Rejected, cancelled, a duplicate, or old done work (kept for a week) | |
+| Archived | Rejected, cancelled, a duplicate, or old done work (hidden by default; the board keeps a week) | You |
 
 ## Writing a task
 

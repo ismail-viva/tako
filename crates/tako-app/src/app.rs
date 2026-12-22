@@ -341,6 +341,8 @@ pub(crate) struct TakoApp {
     pub(crate) dash_sel: usize,
     /// The Dashboard shows only active tasks (A).
     pub(crate) active_only: bool,
+    /// Archived items show too, on every screen; off at each start.
+    pub(crate) show_archived: bool,
     /// The Tasks screen.
     pub(crate) tasks: crate::tasks::TasksState,
     /// The Inbox screen.
@@ -558,6 +560,7 @@ impl TakoApp {
             new_task: None,
             dash_sel: 0,
             active_only: false,
+            show_archived: false,
             tasks: crate::tasks::TasksState::new(),
             inbox: crate::inbox::InboxState::default(),
             inbox_edit: None,
