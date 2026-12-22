@@ -59,6 +59,8 @@ pub enum Scopes {
     Agent,
     /// Per project, and for one workspace, source or task of it; never for all projects.
     Delivery,
+    /// As [`Scopes::Delivery`], but never for one workspace.
+    DeliveryRun,
     /// Per project only.
     OneProject,
 }
@@ -68,11 +70,15 @@ impl Scopes {
     #[must_use]
     pub const fn allows(self, scope: SettingScope) -> bool {
         match scope {
-            SettingScope::Global => !matches!(self, Self::Delivery | Self::OneProject),
+            SettingScope::Global => {
+                !matches!(self, Self::Delivery | Self::DeliveryRun | Self::OneProject)
+            }
             SettingScope::Project => !matches!(self, Self::Global),
             SettingScope::Workspace => matches!(self, Self::Workspace | Self::Delivery),
             SettingScope::Agent => matches!(self, Self::Agent),
-            SettingScope::Source | SettingScope::Task => matches!(self, Self::Delivery),
+            SettingScope::Source | SettingScope::Task => {
+                matches!(self, Self::Delivery | Self::DeliveryRun)
+            }
         }
     }
 }
@@ -204,7 +210,7 @@ defs! {
     "delivery.health_command", Text { multiline: false }, r#""""#, Delivery, "Health check after a workflow task merges (empty: none)";
     "delivery.release_tag", Text { multiline: false }, r#""""#, OneProject, "Release tag for a delivered workflow task, {key} is the task key (empty: none)";
     "delivery.deploy_command", Text { multiline: false }, r#""""#, Delivery, "Deploy command after the health check, run in the repo (empty: no deploy)";
-    "delivery.deploy_env", Text { multiline: false }, r#""""#, Delivery, "Environment the deploy goes to, given to the command as TAKO_DEPLOY_ENV";
+    "delivery.deploy_env", Text { multiline: false }, r#""""#, DeliveryRun, "Environment the deploy goes to, given to the command as TAKO_DEPLOY_ENV";
     "delivery.target_branch", Text { multiline: false }, r#""""#, Delivery, "Branch a task merges into (empty: the workspace's default branch)";
     "task.definition_of_done", Text { multiline: true }, "\"- [ ] Tests added and passing\\n- [ ] Reviewed by a reviewer agent\\n- [ ] Docs updated\"", Project, "Checklist for new tasks";
     "task.writer", Text { multiline: false }, r#""""#, Project, "Code name of the agent that writes tasks (empty: the built-in Writer)";

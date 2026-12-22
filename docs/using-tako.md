@@ -241,8 +241,8 @@ Tako doesn't have yet, so Usage shows tokens only.
 ## Projects
 
 Projects is where a project and its git repos are set up. The list on the left shows each
-project with its key, workspace count and status; the right side shows the chosen project: its
-status and how many of its tasks run at once, its workspaces (one git checkout each) and the
+project with its key and workspace count; the right side shows the chosen project: how
+many of its tasks run at once, its workspaces (one git checkout each) and the
 agents it tries first for each role, with who leads and who writes its tasks. Its Sources tab holds
 where its tasks come from, and its Delivery tab what happens after a merge. A project needs at least one workspace before its first
 task, and a banner says so until it has one.
@@ -256,7 +256,6 @@ task, and a banner says so until it has one.
 | a | Add a project (name, key prefix like SHOP, description) |
 | w | Add a workspace (see below): the repo's path, its name and short code, the branch tasks start from, the verify command and what agents should know about it |
 | e | Edit the name and description (the key prefix never changes) |
-| s | Next status: backlog, planned, in progress, completed, cancelled |
 | +, - | More or fewer tasks at once |
 | [, ] then v | Pick a workspace card, then edit its verify command |
 | r then 1 to 9 | Pick the lead, a role or a writer row, then set the lead or add or remove that agent (agents are tried in the order shown) |

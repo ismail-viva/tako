@@ -60,8 +60,6 @@ pub struct RepoInfo {
     pub path: PathBuf,
     /// `origin/HEAD`'s branch, else the checked-out branch, else `main`.
     pub default_branch: String,
-    /// `origin`'s URL, when there is one.
-    pub remote_url: Option<String>,
 }
 
 /// Reads the repo whose top is `path`.
@@ -101,7 +99,6 @@ pub fn repo_info(path: &Path) -> Result<RepoInfo, GitError> {
             .unwrap_or_else(|| "main".to_owned()),
     };
     Ok(RepoInfo {
-        remote_url: git(&canonical, &["remote", "get-url", "origin"])?,
         default_branch,
         path: canonical,
     })
@@ -202,17 +199,9 @@ mod tests {
         let repo = dir.join("be");
         std::fs::create_dir_all(repo.join("src")).unwrap();
         git_in(&repo, &["init", "-q", "-b", "trunk"]);
-        git_in(
-            &repo,
-            &["remote", "add", "origin", "https://example.com/be.git"],
-        );
         let info = repo_info(&repo).unwrap();
         assert_eq!(info.path, repo.canonicalize().unwrap());
         assert_eq!(info.default_branch, "trunk");
-        assert_eq!(
-            info.remote_url.as_deref(),
-            Some("https://example.com/be.git")
-        );
         assert!(matches!(
             repo_info(&repo.join("src")),
             Err(GitError::NotTop { .. })

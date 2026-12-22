@@ -69,7 +69,7 @@ pub(crate) fn agent_for(
 
 /// The agent `role` gets on `tw` when nobody picked one (see the module docs).
 fn default_agent(c: &Connection, tw: &str, role: AssignmentRole) -> Result<Option<String>> {
-    // The lead is the project's own, then its lead and planner defaults, then a planner.
+    // The lead is the project's own, then its lead defaults, then an agent that plans.
     let own = match role {
         AssignmentRole::Lead => "planner",
         other => other.as_str(),
@@ -80,14 +80,14 @@ fn default_agent(c: &Connection, tw: &str, role: AssignmentRole) -> Result<Optio
          JOIN workspace w ON w.id = tw.workspace_id
          JOIN project p ON p.id = w.project_id
          LEFT JOIN project_role_default d ON d.agent_id = a.id AND d.project_id = w.project_id
-           AND d.role IN (?2, ?3) AND (d.workspace_id IS NULL OR d.workspace_id = w.id)
+           AND d.role = ?2 AND (d.workspace_id IS NULL OR d.workspace_id = w.id)
          WHERE a.status = 'active' AND (d.id IS NOT NULL OR a.role = ?3
                 OR (?2 = 'lead' AND a.id = p.lead_agent_id))
            -- One agent has one role on a workspace.
            AND NOT EXISTS (SELECT 1 FROM task_workspace_agent x
                            WHERE x.task_workspace_id = tw.id AND x.agent_id = a.id
                              AND x.unassigned_at IS NULL)
-         ORDER BY (?2 = 'lead' AND a.id IS p.lead_agent_id) DESC, d.id IS NULL, d.workspace_id IS NULL, d.role <> ?2, d.sort, a.rank, a.rowid
+         ORDER BY (?2 = 'lead' AND a.id IS p.lead_agent_id) DESC, d.id IS NULL, d.workspace_id IS NULL, d.sort, a.rank, a.rowid
          LIMIT 1",
         params![tw, role.as_str(), own],
         |r| r.get(0),

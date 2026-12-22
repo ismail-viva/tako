@@ -48,6 +48,8 @@ The legacy pipeline is seeded as the `legacy` workflow, and tasks that were runn
 
 `agent.builtin` names the agents Tako ships (`lead`, `writer`, `analyst`, `developer`, `tester`, `reviewer`); they are added once and never overwritten unless you reset one. The `delivery.*` settings lost their global scope: a value set for all projects was copied to every project that had none of its own.
 
+Migration 0018 then dropped fields nothing acted on: `project.status`, `workspace.remote_url`, the `planner` role default (`project.lead_agent_id` says who leads; a project without one got its first planner default) and a workspace's own `delivery.deploy_env` (the project's stays).
+
 ## The old pipeline retired (0012)
 
 Migration 0012 moved every task left on the old pipeline to the workflow engine: tasks not started yet (backlog, clarifying, todo, planned) went back to Inbox; started ones (in progress, testing, in review, awaiting approval, merging, blocked) went to Blocked, back to Ready when you unblock them, with their legacy runs cancelled.

@@ -14,7 +14,7 @@ use interprocess::local_socket::tokio::prelude::*;
 use tako_client::{Client, ClientError};
 use tako_core::UnixMs;
 use tako_core::ids::{AgentId, ProjectId, SessionId};
-use tako_core::status::{AgentRole, AgentStatus, ProjectStatus, SessionStatus, WorktreeMode};
+use tako_core::status::{AgentRole, AgentStatus, SessionStatus, WorktreeMode};
 use tako_db::repo::{
     self, agent::Agent, cli_adapter::CliAdapter, project::Project, session::AgentSession,
 };
@@ -129,7 +129,6 @@ fn home_with_sessions(token: &str) -> (tempfile::TempDir, SessionId, SessionId) 
             name: "Shop".into(),
             key_prefix: "SHOP".parse().unwrap(),
             description: None,
-            status: ProjectStatus::Backlog,
             lead_agent_id: None,
             next_task_no: 1,
             archived_at: None,

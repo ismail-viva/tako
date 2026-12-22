@@ -136,16 +136,6 @@ macro_rules! string_enums {
 }
 
 string_enums! {
-    /// Where a project is in its life.
-    ProjectStatus ("project status") ["project.status"] {
-        /// The default for a new project.
-        Backlog => "backlog",
-        Planned => "planned",
-        InProgress => "in_progress",
-        Completed => "completed",
-        Cancelled => "cancelled",
-    }
-
     /// Whether a workspace's checkout is usable.
     WorkspaceStatus ("workspace status") ["workspace.status"] {
         Active => "active",
@@ -208,7 +198,6 @@ string_enums! {
 
     /// The role a project default fills.
     ProjectRole ("project role") ["project_role_default.role"] {
-        Planner => "planner",
         Lead => "lead",
         Developer => "developer",
         Tester => "tester",
@@ -644,13 +633,6 @@ string_enums! {
     }
 }
 
-impl Default for ProjectStatus {
-    /// `backlog`, the data model's default.
-    fn default() -> Self {
-        Self::Backlog
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -659,10 +641,6 @@ mod tests {
     /// Every status and kind column in the data model doc with its listed values, copied from
     /// the doc. The tests check the enums match this exactly.
     const DOC: &[(&str, &str)] = &[
-        (
-            "project.status",
-            "backlog, planned, in_progress, completed, cancelled",
-        ),
         ("workspace.status", "active, missing, archived"),
         (
             "agent.role",
@@ -677,7 +655,7 @@ mod tests {
         ),
         (
             "project_role_default.role",
-            "planner, lead, developer, tester, reviewer",
+            "lead, developer, tester, reviewer",
         ),
         (
             "prompt_template.kind",
@@ -924,6 +902,5 @@ mod tests {
     fn counts_match_the_plan() {
         assert_eq!(SessionStatus::ALL.len(), 9);
         assert_eq!(WorkItemStatus::ALL.len(), 6);
-        assert_eq!(ProjectStatus::default(), ProjectStatus::Backlog);
     }
 }

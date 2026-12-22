@@ -4,7 +4,7 @@
 //! goal first (mode `goal`); [`rewrite`] opens either on a task that hasn't started yet.
 //!
 //! The writer is the project's own choice (`task.writer`, `task.analyst`), else Tako's built-in
-//! one, else the project's planner ([`writer`]).
+//! one, else the project's lead or an agent that plans ([`writer`]).
 //!
 //! A writing session is one on the task with no assignment and no task workspace. A task needs
 //! one when it was created in Inbox, or you asked for a rewrite, after anything last happened to
@@ -331,7 +331,7 @@ fn pending(conn: &Connection) -> Result<Vec<NewSession>> {
     let mut out = Vec::new();
     for (task, project, key, mode) in tasks {
         let Some((agent, code)) = writer(conn, project.parse()?, mode.parse()?)? else {
-            warn!(task = %key, "nobody can write this task: no active Writer or planner");
+            warn!(task = %key, "nobody can write this task: no active Writer, lead or planner");
             continue;
         };
         let (path, branch) = conn
@@ -362,8 +362,8 @@ fn pending(conn: &Connection) -> Result<Vec<NewSession>> {
 }
 
 /// The agent that writes tasks in `mode` for `project`, by id and code name: the one the
-/// project's setting names, else Tako's built-in one, else the project's planner (its default
-/// first, then by rank).
+/// project's setting names, else Tako's built-in one, else the project's lead, else
+/// an agent that plans, by rank.
 ///
 /// # Errors
 ///
@@ -381,12 +381,10 @@ pub(crate) fn writer(
     Ok(conn
         .query_row(
             "SELECT a.id, a.code_name FROM agent a
-             LEFT JOIN project_role_default d
-               ON d.agent_id = a.id AND d.project_id = ?1 AND d.role = 'planner'
+             LEFT JOIN project p ON p.id = ?1 AND p.lead_agent_id = a.id
              WHERE a.status = 'active'
-               AND (a.code_name = ?2 OR a.builtin = ?3 OR a.role = 'planner')
-             ORDER BY a.code_name <> ?2, ifnull(a.builtin, '') <> ?3, d.sort IS NULL, d.sort,
-                      a.rank, a.rowid
+               AND (a.code_name = ?2 OR a.builtin = ?3 OR a.role = 'planner' OR p.id IS NOT NULL)
+             ORDER BY a.code_name <> ?2, ifnull(a.builtin, '') <> ?3, p.id IS NULL, a.rank, a.rowid
              LIMIT 1",
             params![
                 project.to_string(),

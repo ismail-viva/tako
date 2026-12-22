@@ -11,8 +11,8 @@ use tako_core::ids::{
     SettingId, ThemeId, WorkspaceId,
 };
 use tako_core::status::{
-    AgentRole, AgentStatus, KeyContext, ProjectRole, ProjectStatus, PromptTemplateKind,
-    ResumeStrategy, SettingScope, ThemeBase, TranscriptFormat, WorkspaceStatus, WorktreeMode,
+    AgentRole, AgentStatus, KeyContext, ProjectRole, PromptTemplateKind, ResumeStrategy,
+    SettingScope, ThemeBase, TranscriptFormat, WorkspaceStatus, WorktreeMode,
 };
 use tako_core::{UnixMs, status};
 use tako_db::repo::agent::Agent;
@@ -117,7 +117,6 @@ fn project_data(prefix: &str) -> Project {
         name: "Shop".to_owned(),
         key_prefix: prefix.parse().unwrap(),
         description: None,
-        status: ProjectStatus::Backlog,
         lead_agent_id: None,
         next_task_no: 1,
         archived_at: None,
@@ -139,7 +138,6 @@ fn workspace_data(project_id: ProjectId, short_code: &str, path: &str) -> Worksp
         description: "The API".to_owned(),
         path: path.to_owned(),
         default_branch: "main".to_owned(),
-        remote_url: None,
         status: WorkspaceStatus::Active,
     }
 }
@@ -430,7 +428,6 @@ fn every_table_round_trips() {
 
     let a = project_data("SHOP");
     let mut b = a.clone();
-    b.status = ProjectStatus::InProgress;
     b.lead_agent_id = Some(boss);
     b.archived_at = Some(UnixMs::from_millis(1_234));
     round_trip(c, new_id!(ProjectId), a, b);
@@ -439,7 +436,6 @@ fn every_table_round_trips() {
     let a = workspace_data(p, "be", "/src/be");
     let mut b = a.clone();
     b.status = WorkspaceStatus::Missing;
-    b.remote_url = Some("git@example.com:be.git".to_owned());
     round_trip(c, new_id!(WorkspaceId), a, b);
 
     let ws = workspace(c, p, "fe", "/src/fe");
@@ -538,7 +534,6 @@ fn defaults_apply_when_a_column_is_left_out() {
     )
     .unwrap();
     let p = &repo::list::<Project>(c).unwrap()[0].data;
-    assert_eq!(p.status, ProjectStatus::Backlog);
     assert_eq!(p.next_task_no, 1);
 }
 
@@ -674,7 +669,6 @@ fn checks_reject_bad_values() {
 
     // Enum columns take only tako-core's values.
     let bad_enums = [
-        ("project.status", "UPDATE project SET status = 'paused'"),
         ("workspace.status", "UPDATE workspace SET status = 'gone'"),
         ("agent.role", "UPDATE agent SET role = 'boss'"),
         ("agent.status", "UPDATE agent SET status = 'asleep'"),
@@ -1133,4 +1127,64 @@ fn migration_17_gives_every_project_its_own_delivery_settings() {
     );
     // The new rows' ids are real ids.
     repo::list::<Setting>(&c).unwrap();
+}
+
+/// 0018: the unused fields go, a project led by its planner default gets it as lead, a set lead
+/// stays, and only the workspace's own deploy environment goes.
+#[test]
+fn migration_18_drops_the_unused_fields_and_keeps_who_leads() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tako.db");
+    let (p1, p2) = ("01HZZZZZZZZZZZZZZZZZZZZZP1", "01HZZZZZZZZZZZZZZZZZZZZZP2");
+    let (atlas, nova) = {
+        let mut conn = Connection::open(&path).unwrap();
+        tako_db::conn::configure(&conn).unwrap();
+        for m in &migrate::MIGRATIONS[..17] {
+            let tx = conn.transaction().unwrap();
+            tx.execute_batch(&migrate::expand(m).unwrap()).unwrap();
+            tx.pragma_update(None, "user_version", m.version).unwrap();
+            tx.commit().unwrap();
+        }
+        let cli = adapter(&conn, "claude");
+        let (atlas, nova) = (agent(&conn, "atlas", cli), agent(&conn, "nova", cli));
+        conn.execute_batch(&format!(
+            "INSERT INTO project (id, name, key_prefix, status, lead_agent_id) VALUES
+                 ('{p1}', 'Shop', 'SHOP', 'planned', NULL),
+                 ('{p2}', 'Blog', 'BLOG', 'backlog', '{nova}');
+             INSERT INTO workspace (id, project_id, name, short_code, color, description, path,
+                 default_branch, remote_url)
+                 VALUES ('01HZZZZZZZZZZZZZZZZZZZZZW1', '{p1}', 'Backend', 'be', '#3fcad8', '',
+                         '/r/be', 'main', 'git@example.com:be.git');
+             INSERT INTO project_role_default (id, project_id, role, agent_id, sort) VALUES
+                 ('01HZZZZZZZZZZZZZZZZZZZZZR1', '{p1}', 'planner', '{nova}', 1),
+                 ('01HZZZZZZZZZZZZZZZZZZZZZR2', '{p1}', 'planner', '{atlas}', 0),
+                 ('01HZZZZZZZZZZZZZZZZZZZZZR3', '{p1}', 'developer', '{nova}', 0),
+                 ('01HZZZZZZZZZZZZZZZZZZZZZR4', '{p2}', 'planner', '{atlas}', 0);
+             INSERT INTO setting (id, scope, scope_id, key, value_json) VALUES
+                 ('01HZZZZZZZZZZZZZZZZZZZZZ01', 'project', '{p1}', 'delivery.deploy_env', '\"a\"'),
+                 ('01HZZZZZZZZZZZZZZZZZZZZZ02', 'workspace', '01HZZZZZZZZZZZZZZZZZZZZZW1',
+                  'delivery.deploy_env', '\"b\"'),
+                 ('01HZZZZZZZZZZZZZZZZZZZZZ03', 'workspace', '01HZZZZZZZZZZZZZZZZZZZZZW1',
+                  'delivery.deploy_command', '\"./ship\"');"
+        ))
+        .unwrap();
+        (atlas, nova)
+    };
+    let c = tako_db::open(&path).unwrap();
+    let leads: Vec<_> = repo::list::<Project>(&c)
+        .unwrap()
+        .into_iter()
+        .map(|p| p.data.lead_agent_id)
+        .collect();
+    assert_eq!(leads, [Some(atlas), Some(nova)]);
+    let roles = repo::list::<ProjectRoleDefault>(&c).unwrap();
+    assert_eq!(roles.len(), 1);
+    assert_eq!(roles[0].data.role, ProjectRole::Developer);
+    assert_eq!(repo::list::<Workspace>(&c).unwrap().len(), 1);
+    let settings: Vec<_> = repo::list::<Setting>(&c)
+        .unwrap()
+        .into_iter()
+        .map(|s| s.data.value_json)
+        .collect();
+    assert_eq!(settings, ["\"a\"", "\"./ship\""]);
 }

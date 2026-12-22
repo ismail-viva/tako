@@ -31,7 +31,6 @@ const ADD: &[&str] = &[
     "description",
     "path",
     "default_branch",
-    "remote_url",
     "status",
 ];
 
@@ -84,7 +83,6 @@ fn insert_row(
         ("description".to_owned(), json!(p.description)),
         ("path".to_owned(), json!(repo.path.to_string_lossy())),
         ("default_branch".to_owned(), json!(repo.default_branch)),
-        ("remote_url".to_owned(), json!(repo.remote_url)),
         ("status".to_owned(), json!("active")),
     ]);
     let r = insert::<Workspace>(c, &fields, ADD)?;

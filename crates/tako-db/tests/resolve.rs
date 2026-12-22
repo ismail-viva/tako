@@ -11,7 +11,7 @@ use tako_core::ids::{
     WorkflowMappingId, WorkflowVersionId, WorkspaceId,
 };
 use tako_core::status::{
-    ProjectStatus, ResolutionLevel, WorkflowMappingLevel, WorkflowScope, WorkflowVersionStatus,
+    ResolutionLevel, WorkflowMappingLevel, WorkflowScope, WorkflowVersionStatus,
 };
 use tako_core::workflow::templates;
 use tako_core::{TaskKey, UnixMs};
@@ -55,7 +55,6 @@ fn fixture() -> F {
             name: "Shop".to_owned(),
             key_prefix: "SHOP".parse().unwrap(),
             description: None,
-            status: ProjectStatus::Backlog,
             lead_agent_id: None,
             next_task_no: 1,
             archived_at: None,

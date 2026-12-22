@@ -13,9 +13,8 @@ use super::{change, done, insert, read_back, setting, update as update_row};
 use crate::command::Change;
 use crate::lifecycle::now;
 
-/// No `status`: a project starts in the schema's initial status.
 const CREATE: &[&str] = &["name", "key_prefix", "description", "lead_agent_id"];
-const UPDATE: &[&str] = &["name", "description", "status", "lead_agent_id"];
+const UPDATE: &[&str] = &["name", "description", "lead_agent_id"];
 /// Tasks at once, kept as the project's `automation.max_parallel_tasks` setting.
 const TASKS_AT_ONCE: &str = "max_parallel_tasks";
 

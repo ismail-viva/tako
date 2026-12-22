@@ -15,8 +15,8 @@ use tako_core::ids::{
 };
 use tako_core::status::{
     AgentRole, AgentStatus, ApprovalStatus, ApprovalType, AssignmentRole, CheckKind, CheckStatus,
-    ProjectStatus, ResumeStrategy, TaskNoteKind, TaskWorkspaceStatus, TranscriptFormat,
-    UnassignedReason, WorkItemKind, WorkItemStatus, WorkspaceStatus, WorktreeMode,
+    ResumeStrategy, TaskNoteKind, TaskWorkspaceStatus, TranscriptFormat, UnassignedReason,
+    WorkItemKind, WorkItemStatus, WorkspaceStatus, WorktreeMode,
 };
 use tako_core::{TaskKey, UnixMs, status};
 use tako_db::repo::agent::Agent;
@@ -168,7 +168,6 @@ fn project(conn: &Connection, prefix: &str) -> ProjectId {
             name: "Shop".to_owned(),
             key_prefix: prefix.parse().unwrap(),
             description: None,
-            status: ProjectStatus::Backlog,
             lead_agent_id: None,
             next_task_no: 1,
             archived_at: None,
@@ -190,7 +189,6 @@ fn workspace(conn: &Connection, project_id: ProjectId, short_code: &str) -> Work
             description: "The API".to_owned(),
             path: format!("/{project_id}/{short_code}"),
             default_branch: "main".to_owned(),
-            remote_url: None,
             status: WorkspaceStatus::Active,
         },
     )

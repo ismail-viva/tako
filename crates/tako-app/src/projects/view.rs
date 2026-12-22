@@ -80,18 +80,8 @@ impl TakoApp {
                                     .text_size(px(11.5))
                                     .text_color(hsla(c.fg2))
                                     .truncate()
-                                    .child(format!(
-                                        "{} workspace{plural} · {}",
-                                        r.workspaces, r.status
-                                    )),
+                                    .child(format!("{} workspace{plural}", r.workspaces)),
                             ),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .size(px(7.0))
-                            .rounded_full()
-                            .bg(hsla(t.status_color(&r.status_code))),
                     ),
             );
         }
@@ -440,26 +430,10 @@ impl TakoApp {
             )
     }
 
-    /// The 250 px card beside the fields: status, tasks at once, archive.
+    /// The 250 px card beside the fields: tasks at once, archive.
     fn project_settings(&self, t: &Arc<Theme>, d: &Detail) -> Div {
         let c = &t.c;
         let fresh = d.id.is_empty();
-        let mut statuses = div().flex().flex_row().flex_wrap().gap(px(4.0));
-        for (i, &(code, label)) in model::STATUSES.iter().enumerate() {
-            let on = d.status == code;
-            let id = d.id.clone();
-            let set = self.projects_click(move |app, cx| {
-                app.projects_send(model::update(&id, "status", json!(code)), cx);
-            });
-            statuses = statuses.child(
-                pill_chip(t, on)
-                    .id(("pj-status", i))
-                    .h(px(22.0))
-                    .text_size(px(11.5))
-                    .when(!fresh, |d| d.on_click(set))
-                    .child(label),
-            );
-        }
         let stepper = |label: &'static str, n: u32, ix: &'static str| {
             let id = d.id.clone();
             let set = self.projects_click(move |app, cx| {
@@ -500,14 +474,6 @@ impl TakoApp {
             .border_1()
             .border_color(hsla(c.line))
             .when(fresh, |d| d.opacity(0.5))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(5.0))
-                    .child(small_label(t, "Status", "s"))
-                    .child(statuses),
-            )
             .child(
                 div()
                     .flex()
@@ -1409,7 +1375,6 @@ mod tests {
             name: "Shop".into(),
             key: "SHOP".into(),
             description: String::new(),
-            status: "backlog".into(),
             lead: None,
             parallel: 2,
             workspaces: vec![],

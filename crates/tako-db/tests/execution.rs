@@ -13,8 +13,8 @@ use tako_core::ids::{
     WorkspaceExecutionId, WorkspaceId,
 };
 use tako_core::status::{
-    DeliveryRunStatus, DeliveryStepKind, DeliveryStepStatus, ProjectStatus, ResolutionLevel,
-    RunStatus, StageStatus, TrackStatus,
+    DeliveryRunStatus, DeliveryStepKind, DeliveryStepStatus, ResolutionLevel, RunStatus,
+    StageStatus, TrackStatus,
 };
 use tako_core::{TaskKey, UnixMs};
 use tako_db::repo::execution::{
@@ -69,7 +69,6 @@ fn fixture(c: &Connection) -> F {
             name: "Shop".to_owned(),
             key_prefix: "SHOP".parse().unwrap(),
             description: None,
-            status: ProjectStatus::Backlog,
             lead_agent_id: None,
             next_task_no: 1,
             archived_at: None,

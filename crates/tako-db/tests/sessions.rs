@@ -18,8 +18,8 @@ use tako_core::ids::{
 use tako_core::status::{
     ActivityActor, AgentRole, AgentStatus, ApprovalStatus, ApprovalType, AssignmentRole, CheckKind,
     CheckStatus, CloseReason, DeliveryState, EntityType, MessagePriority, MessageTarget,
-    ProjectStatus, ResumeStrategy, SessionStatus, StatusChangeActor, TaskNoteKind,
-    TaskWorkspaceStatus, TranscriptFormat, TranscriptKind, WorkspaceStatus, WorktreeMode,
+    ResumeStrategy, SessionStatus, StatusChangeActor, TaskNoteKind, TaskWorkspaceStatus,
+    TranscriptFormat, TranscriptKind, WorkspaceStatus, WorktreeMode,
 };
 use tako_core::{TaskKey, UnixMs, ids, status};
 use tako_db::repo;
@@ -162,7 +162,6 @@ fn project(conn: &Connection, prefix: &str) -> ProjectId {
             name: "Shop".to_owned(),
             key_prefix: prefix.parse().unwrap(),
             description: None,
-            status: ProjectStatus::Backlog,
             lead_agent_id: None,
             next_task_no: 1,
             archived_at: None,
@@ -184,7 +183,6 @@ fn workspace(conn: &Connection, project_id: ProjectId, short_code: &str) -> Work
             description: "The API".to_owned(),
             path: format!("/{project_id}/{short_code}"),
             default_branch: "main".to_owned(),
-            remote_url: None,
             status: WorkspaceStatus::Active,
         },
     )
@@ -534,8 +532,8 @@ fn activity_entry(seq: i64) -> ActivityLog {
 fn all_42_tables_exist_strict_with_their_triggers() {
     let db = db();
     let c = &db.conn;
-    assert_eq!(migrate::latest_version(), 17);
-    assert_eq!(migrate::current_version(c).unwrap(), 17);
+    assert_eq!(migrate::latest_version(), 18);
+    assert_eq!(migrate::current_version(c).unwrap(), 18);
     let mut stmt = c
         .prepare(
             "SELECT name FROM pragma_table_list \

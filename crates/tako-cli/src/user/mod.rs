@@ -240,7 +240,7 @@ pub(crate) fn print(table: &str, value: &Value, json: bool) {
 
 fn line(table: &str, row: &Value) -> String {
     let columns: &[&str] = match table {
-        "project" => &["key_prefix", "name", "status"],
+        "project" => &["key_prefix", "name"],
         "workspace" => &["short_code", "name", "path"],
         "agent" => &["code_name", "name", "role", "status"],
         "setting" => &["scope", "key", "value_json"],

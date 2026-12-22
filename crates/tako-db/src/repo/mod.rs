@@ -351,7 +351,6 @@ text_columns!(
     status::WorkflowScope,
     status::WorkflowVersionStatus,
     status::WorkflowMappingLevel,
-    status::ProjectStatus,
     status::WorkspaceStatus,
     status::AgentRole,
     status::AgentStatus,

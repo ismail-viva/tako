@@ -271,13 +271,7 @@ pub(super) fn mapping_remove(c: &Connection, p: &IdParams) -> Result<(Value, Vec
     ))
 }
 
-const WORKSPACE_EDIT: &[&str] = &[
-    "name",
-    "description",
-    "color",
-    "default_branch",
-    "remote_url",
-];
+const WORKSPACE_EDIT: &[&str] = &["name", "description", "color", "default_branch"];
 
 pub(super) fn workspace_update(c: &Connection, p: UpdateParams) -> Result<(Value, Vec<Change>)> {
     if let Some(name) = p.fields.get("name").and_then(Value::as_str)

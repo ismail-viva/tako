@@ -10,9 +10,7 @@ use tako_core::ids::{
     IntakeDecisionId, ProjectId, PromptTemplateId, TaskExternalRefId, TaskId, TaskSourceId,
     TaskTransitionId, TaskTypeId,
 };
-use tako_core::status::{
-    DecisionMaker, LifecycleState, ProjectStatus, TaskSourceKind, TransitionActor,
-};
+use tako_core::status::{DecisionMaker, LifecycleState, TaskSourceKind, TransitionActor};
 use tako_core::{TaskKey, UnixMs};
 use tako_db::repo::project::Project;
 use tako_db::repo::task::{self, Task};
@@ -63,7 +61,6 @@ fn project(conn: &Connection, prefix: &str) -> ProjectId {
         name: "Shop".to_owned(),
         key_prefix: prefix.parse().unwrap(),
         description: None,
-        status: ProjectStatus::Backlog,
         lead_agent_id: None,
         next_task_no: 1,
         archived_at: None,

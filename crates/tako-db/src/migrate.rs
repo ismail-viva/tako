@@ -109,6 +109,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "builtin_agents_and_project_delivery",
         sql: include_str!("../migrations/0017_builtin_agents_and_project_delivery.sql"),
     },
+    Migration {
+        version: 18,
+        name: "drop_unused_fields",
+        sql: include_str!("../migrations/0018_drop_unused_fields.sql"),
+    },
 ];
 
 /// The current time in unix ms, as SQL.

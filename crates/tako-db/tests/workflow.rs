@@ -9,9 +9,7 @@ use rusqlite::{Connection, params};
 use tako_core::ids::{
     ProjectId, SettingId, TaskTypeId, WorkflowDefinitionId, WorkflowMappingId, WorkflowVersionId,
 };
-use tako_core::status::{
-    ProjectStatus, SettingScope, WorkflowMappingLevel, WorkflowScope, WorkflowVersionStatus,
-};
+use tako_core::status::{SettingScope, WorkflowMappingLevel, WorkflowScope, WorkflowVersionStatus};
 use tako_core::workflow::{WorkflowGraph, templates};
 use tako_core::{UnixMs, status, task_type};
 use tako_db::repo::project::Project;
@@ -71,7 +69,6 @@ fn project(conn: &Connection, prefix: &str) -> ProjectId {
         name: "Shop".to_owned(),
         key_prefix: prefix.parse().unwrap(),
         description: None,
-        status: ProjectStatus::Backlog,
         lead_agent_id: None,
         next_task_no: 1,
         archived_at: None,

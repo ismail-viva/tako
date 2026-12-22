@@ -3,7 +3,7 @@
 use futures::channel::mpsc::unbounded;
 use gpui::TestAppContext;
 use serde_json::json;
-use tako_proto::setup::{IdParams, UpdateParams};
+use tako_proto::setup::IdParams;
 
 use super::model::{Field, FormKind};
 use crate::app::TakoApp;
@@ -14,7 +14,7 @@ use crate::store::{Setup, Update};
 fn setup(dir: &std::path::Path) -> Setup {
     Setup {
         projects: vec![json!({"id": "p1", "name": "Shop", "key_prefix": "SHOP",
-                              "status": "backlog", "description": ""})],
+                              "description": ""})],
         workspaces: vec![json!({"id": "w1", "project_id": "p1", "name": "Backend",
                                 "short_code": "be", "path": dir.to_string_lossy(),
                                 "default_branch": "main", "status": "active"})],
@@ -55,30 +55,20 @@ fn projects_are_set_up_from_the_keys(cx: &mut TestAppContext) {
     view.update(cx, |app, cx| app.go(Destination::Projects, cx));
     cx.run_until_parked();
 
-    // s steps the status; + raises tasks at once.
-    cx.simulate_keystrokes("s");
-    let mut fields = serde_json::Map::new();
-    fields.insert("status".into(), json!("planned"));
-    assert_eq!(
-        asked.try_recv().unwrap(),
-        Request::Setup(SetupCall::UpdateProject(UpdateParams {
-            id: "p1".into(),
-            fields,
-        }))
-    );
+    // + raises tasks at once.
     cx.simulate_keystrokes("+");
     let Request::Setup(SetupCall::UpdateProject(p)) = asked.try_recv().unwrap() else {
         panic!("not an update");
     };
     assert_eq!(p.fields["max_parallel_tasks"], 3);
 
-    // r picks the planner row; 1 adds its first agent (the planner) as a default.
+    // r picks the developer row; 1 adds its first agent as a default.
     cx.simulate_keystrokes("r 1");
     let Request::Setup(SetupCall::SetRole(p)) = asked.try_recv().unwrap() else {
         panic!("not a role default");
     };
-    assert_eq!(p.fields["role"], "planner");
-    assert_eq!(p.fields["agent_id"], "a2");
+    assert_eq!(p.fields["role"], "developer");
+    assert_eq!(p.fields["agent_id"], "a1");
 
     // w opens the workspace form; a bad path is refused before takod is asked.
     cx.simulate_keystrokes("w");

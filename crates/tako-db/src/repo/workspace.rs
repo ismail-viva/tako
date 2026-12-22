@@ -23,8 +23,6 @@ table_row! {
         path: String,
         /// Default branch.
         default_branch: String,
-        /// Remote URL.
-        remote_url: Option<String>,
         /// Whether the folder is in use.
         status: WorkspaceStatus,
     }

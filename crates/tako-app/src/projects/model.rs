@@ -12,18 +12,8 @@ use tako_proto::setup::{
 use crate::connection::SetupCall;
 use crate::store::Setup;
 
-/// Project statuses in the order `s` steps through them, with their labels.
-pub(crate) const STATUSES: [(&str, &str); 5] = [
-    ("backlog", "Backlog"),
-    ("planned", "Planned"),
-    ("in_progress", "In progress"),
-    ("completed", "Completed"),
-    ("cancelled", "Cancelled"),
-];
-
 /// The roles a project picks default agents for (the lead is the project's own column).
-pub(crate) const ROLES: [(&str, &str); 4] = [
-    ("planner", "Planner"),
+pub(crate) const ROLES: [(&str, &str); 3] = [
     ("developer", "Developer"),
     ("tester", "Tester"),
     ("reviewer", "Reviewer"),
@@ -72,10 +62,6 @@ pub(crate) struct ListRow {
     pub(crate) key: String,
     /// How many workspaces it has.
     pub(crate) workspaces: usize,
-    /// Its status label.
-    pub(crate) status: &'static str,
-    /// Its status code.
-    pub(crate) status_code: String,
 }
 
 /// The projects that aren't archived, in takod's order.
@@ -86,29 +72,18 @@ pub(crate) fn list(setup: &Setup) -> Vec<ListRow> {
         .filter(|p| live(p))
         .map(|p| {
             let id = text(p, "id");
-            let status_code = text(p, "status");
             ListRow {
                 workspaces: setup
                     .workspaces
                     .iter()
                     .filter(|w| text(w, "project_id") == id && text(w, "status") != "archived")
                     .count(),
-                status: status_label(&status_code),
                 name: text(p, "name"),
                 key: text(p, "key_prefix"),
-                status_code,
                 id,
             }
         })
         .collect()
-}
-
-/// A status code's label.
-pub(crate) fn status_label(code: &str) -> &'static str {
-    STATUSES
-        .iter()
-        .find(|(c, _)| *c == code)
-        .map_or("Backlog", |(_, l)| l)
 }
 
 /// An agent a project can pick.
@@ -145,7 +120,7 @@ pub(crate) struct WorkspaceCard {
     pub(crate) verify: String,
     /// Whether the workspace sets its own verify command.
     pub(crate) verify_own: bool,
-    /// What the planner reads.
+    /// What the Writer reads.
     pub(crate) about: String,
     /// `active`, `missing` or `archived`.
     pub(crate) status: String,
@@ -158,11 +133,10 @@ pub(crate) struct WorkspaceCard {
 
 /// The workspace sheet's flow settings: field and setting key (takod's schema defaults are all
 /// empty text).
-pub(crate) const EXTRA: [(Field, &str); 4] = [
+pub(crate) const EXTRA: [(Field, &str); 3] = [
     (Field::TargetBranch, "delivery.target_branch"),
     (Field::Health, "delivery.health_command"),
     (Field::Deploy, "delivery.deploy_command"),
-    (Field::DeployEnv, "delivery.deploy_env"),
 ];
 
 /// A setting value as the sheet shows it: text, or a list joined with commas.
@@ -202,8 +176,6 @@ pub(crate) struct Detail {
     pub(crate) key: String,
     /// What agents should know.
     pub(crate) description: String,
-    /// Status code.
-    pub(crate) status: String,
     /// The lead agent's id.
     pub(crate) lead: Option<String>,
     /// Tasks at once.
@@ -224,7 +196,6 @@ impl Detail {
             name: String::new(),
             key: String::new(),
             description: String::new(),
-            status: "backlog".into(),
             lead: None,
             parallel: 1,
             workspaces: vec![],
@@ -393,7 +364,6 @@ pub(crate) fn detail(setup: &Setup, id: &str) -> Option<Detail> {
         name: text(p, "name"),
         key: text(p, "key_prefix"),
         description: text(p, "description"),
-        status: text(p, "status"),
         lead: p
             .get("lead_agent_id")
             .and_then(Value::as_str)
@@ -434,7 +404,7 @@ pub(crate) fn toggle_role(detail: &Detail, role: usize, agent: &str) -> Option<S
     Some(SetupCall::SetRole(CreateParams { fields }))
 }
 
-/// A project field change (`status`, `lead_agent_id`, `max_parallel_tasks`).
+/// A project field change (`lead_agent_id`, `max_parallel_tasks`).
 pub(crate) fn update(id: &str, key: &str, value: Value) -> SetupCall {
     let mut fields = Map::new();
     fields.insert(key.into(), value);
@@ -442,12 +412,6 @@ pub(crate) fn update(id: &str, key: &str, value: Value) -> SetupCall {
         id: id.to_owned(),
         fields,
     })
-}
-
-/// The status after `code`, wrapping.
-pub(crate) fn next_status(code: &str) -> &'static str {
-    let at = STATUSES.iter().position(|(c, _)| *c == code).unwrap_or(0);
-    STATUSES[(at + 1) % STATUSES.len()].0
 }
 
 /// A form field.
@@ -469,7 +433,7 @@ pub(crate) enum Field {
     Branch,
     /// The verify command.
     Verify,
-    /// What the planner reads about the workspace.
+    /// What the Writer reads about the workspace.
     About,
     /// The branch tasks merge into.
     TargetBranch,
@@ -477,8 +441,6 @@ pub(crate) enum Field {
     Health,
     /// The deploy command.
     Deploy,
-    /// The deploy environment.
-    DeployEnv,
 }
 
 impl Field {
@@ -496,7 +458,6 @@ impl Field {
             Self::TargetBranch => "Merges into",
             Self::Health => "Health check",
             Self::Deploy => "Deploy",
-            Self::DeployEnv => "Environment",
         }
     }
 
@@ -505,17 +466,16 @@ impl Field {
         match self {
             Self::Name => "Shop",
             Self::KeyPrefix => "SHOP",
-            Self::Description => "What the planner should know about this project",
+            Self::Description => "What agents should know about this project",
             Self::Path => "Full path to a git checkout, like ~/code/shop-api",
             Self::WorkspaceName => "From the folder name, like Backend",
             Self::ShortCode => "From the name, like be",
             Self::Branch => "The repo's default branch",
             Self::Verify => "Command that must pass before merge, like cargo test",
-            Self::About => "The planner reads this to pick workspaces",
+            Self::About => "The Writer reads this to pick workspaces",
             Self::TargetBranch => "Empty: the branch above",
             Self::Health => "None, e.g. ./scripts/smoke",
             Self::Deploy => "None, e.g. ./scripts/deploy",
-            Self::DeployEnv => "None, e.g. staging",
         }
     }
 
@@ -531,7 +491,6 @@ impl Field {
                 | Self::TargetBranch
                 | Self::Health
                 | Self::Deploy
-                | Self::DeployEnv
         )
     }
 }
@@ -994,7 +953,6 @@ mod tests {
             name: "Shop".into(),
             key: "SHOP".into(),
             description: String::new(),
-            status: "backlog".into(),
             lead: None,
             parallel: 2,
             workspaces: vec![],
@@ -1160,8 +1118,8 @@ mod tests {
         // Several changes go as one batch: the row, then each setting.
         f.focus_on(Field::About);
         f.type_text("Orders API");
-        f.focus_on(Field::DeployEnv);
-        f.type_text("staging");
+        f.focus_on(Field::Deploy);
+        f.type_text("./ship");
         let SetupCall::Batch(calls) = f.validate().unwrap() else {
             panic!("not a batch");
         };
@@ -1169,15 +1127,15 @@ mod tests {
         assert!(matches!(&calls[0], SetupCall::UpdateWorkspace(p)
             if p.fields["description"] == "Orders API"));
         assert!(matches!(&calls[2], SetupCall::SetSetting(p)
-            if p.key == "delivery.deploy_env" && p.value == json!("staging")));
+            if p.key == "delivery.deploy_command" && p.value == json!("./ship")));
     }
 
     fn setup() -> Setup {
         Setup {
             projects: vec![
-                json!({"id": "p1", "name": "Shop", "key_prefix": "SHOP", "status": "planned",
+                json!({"id": "p1", "name": "Shop", "key_prefix": "SHOP",
                        "lead_agent_id": "a2", "description": "Online shop"}),
-                json!({"id": "p2", "name": "Old", "key_prefix": "OLD", "status": "backlog",
+                json!({"id": "p2", "name": "Old", "key_prefix": "OLD",
                        "archived_at": 5}),
             ],
             workspaces: vec![
@@ -1214,7 +1172,6 @@ mod tests {
         let rows = list(&s);
         assert_eq!(rows.len(), 1, "archived projects are left out");
         assert_eq!(rows[0].workspaces, 2);
-        assert_eq!(rows[0].status, "Planned");
         assert!(detail(&s, "p2").is_none());
         let d = detail(&s, "p1").unwrap();
         assert_eq!(d.parallel, 4);
@@ -1223,7 +1180,7 @@ mod tests {
         assert_eq!(d.workspaces[0].verify, DEFAULT_VERIFY);
         assert!(!d.workspaces[0].verify_own);
         assert_eq!(d.workspaces[1].verify, "npm test");
-        let dev = &d.roles[1];
+        let dev = &d.roles[0];
         assert_eq!(dev.role, "developer");
         assert_eq!(
             dev.chosen,
@@ -1232,15 +1189,13 @@ mod tests {
         assert_eq!(dev.offered[0].name, "Nova", "developers are offered first");
         // A chosen agent's chip removes it; another adds it last.
         assert_eq!(
-            toggle_role(&d, 1, "a1"),
+            toggle_role(&d, 0, "a1"),
             Some(SetupCall::RemoveRole(IdParams { id: "r1".into() }))
         );
-        let Some(SetupCall::SetRole(p)) = toggle_role(&d, 0, "a1") else {
+        let Some(SetupCall::SetRole(p)) = toggle_role(&d, 1, "a1") else {
             panic!("not a set");
         };
-        assert_eq!(p.fields["role"], "planner");
+        assert_eq!(p.fields["role"], "tester");
         assert_eq!(p.fields["sort"], 0);
-        assert_eq!(next_status("cancelled"), "backlog");
-        assert_eq!(next_status("planned"), "in_progress");
     }
 }

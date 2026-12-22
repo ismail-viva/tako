@@ -108,7 +108,6 @@ pub(crate) mod tests {
     use std::collections::BTreeSet;
 
     use tako_core::ids::TaskId;
-    use tako_core::status::ProjectStatus;
     use tako_db::repo::project::Project;
     use tako_db::repo::{self, task::Task};
     use tako_proto::methods::topics;
@@ -141,7 +140,6 @@ pub(crate) mod tests {
                 name: "Shop".into(),
                 key_prefix: "SHOP".parse().unwrap(),
                 description: None,
-                status: ProjectStatus::Backlog,
                 lead_agent_id: None,
                 next_task_no: 1,
                 archived_at: None,

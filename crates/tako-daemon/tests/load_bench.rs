@@ -28,8 +28,8 @@ use rusqlite::{Connection, OpenFlags};
 use tako_client::Client;
 use tako_core::ids::{AgentId, ProjectId, SessionId, TaskId, TranscriptEntryId};
 use tako_core::status::{
-    AgentRole, AgentStatus, CloseReason, LifecycleState, ProjectStatus, SessionStatus, StopReason,
-    TranscriptKind, WorktreeMode,
+    AgentRole, AgentStatus, CloseReason, LifecycleState, SessionStatus, StopReason, TranscriptKind,
+    WorktreeMode,
 };
 use tako_core::{TaskKey, UnixMs};
 use tako_db::repo::{
@@ -231,7 +231,6 @@ fn seed(home: &Path) -> Duration {
                 name: format!("Project {p:02} {}", rng.words(1)),
                 key_prefix: format!("PR{p:02}").parse().unwrap(),
                 description: Some(rng.words(12)),
-                status: ProjectStatus::InProgress,
                 lead_agent_id: None,
                 next_task_no: 1,
                 archived_at: None,

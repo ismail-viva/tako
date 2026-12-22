@@ -3,7 +3,6 @@
 use tako_core::KeyPrefix;
 use tako_core::UnixMs;
 use tako_core::ids::{AgentId, ProjectId};
-use tako_core::status::ProjectStatus;
 
 use super::table_row;
 
@@ -16,8 +15,6 @@ table_row! {
         key_prefix: KeyPrefix,
         /// Description.
         description: Option<String>,
-        /// Lifecycle status.
-        status: ProjectStatus,
         /// Lead agent (set null when the agent is deleted).
         lead_agent_id: Option<AgentId>,
         /// Number for the next task key (above 0).

@@ -7,7 +7,7 @@
 //!
 //! Keys (fixed on this screen): t shows the next tab, and [ and ] pick a project on Sources and
 //! Delivery, where j/k move through their rows. On Overview j/k or ↓/↑ pick a project, a adds a project, w adds a
-//! workspace, e edits the name and description, s steps the status, + and - change tasks at
+//! workspace, e edits the name and description, + and - change tasks at
 //! once, [ and ] pick a workspace card and v edits its verify command, r picks the lead or a role
 //! row and 1 to 9 toggle that row's agents, x archives (after a confirmation popup).
 
@@ -395,12 +395,6 @@ impl TakoApp {
             "e" => {
                 if let Some(d) = &detail {
                     self.projects_open(Form::edit_project(d), cx);
-                }
-            }
-            "s" => {
-                if let Some(d) = &detail {
-                    let next = model::next_status(&d.status);
-                    self.projects_send(model::update(&d.id, "status", json!(next)), cx);
                 }
             }
             "+" | "=" | "-" => {

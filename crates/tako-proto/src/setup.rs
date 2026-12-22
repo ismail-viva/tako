@@ -913,10 +913,10 @@ macro_rules! methods {
 methods! {
     /// Every row of a setup table, oldest first.
     SetupList = "setup.list" (ListParams) -> Vec<Value>;
-    /// Creates a project: `name`, `key_prefix` (unique), `description`, `status`,
+    /// Creates a project: `name`, `key_prefix` (unique), `description`,
     /// `lead_agent_id`, and `max_parallel_tasks` (stored as the project's setting).
     ProjectCreate = "project.create" (CreateParams) -> Value;
-    /// Changes a project's `name`, `description`, `status`, `lead_agent_id` or
+    /// Changes a project's `name`, `description`, `lead_agent_id` or
     /// `max_parallel_tasks`. The key prefix never changes.
     ProjectUpdate = "project.update" (UpdateParams) -> Value;
     /// Archives a project (soft delete).
@@ -973,8 +973,8 @@ methods! {
     WorkflowMappingSet = "workflow_mapping.set" (MappingSetParams) -> Value;
     /// Removes a mapping; the level below applies again. Answers whether it existed.
     WorkflowMappingRemove = "workflow_mapping.remove" (IdParams) -> bool;
-    /// Changes a workspace's `name`, `description` (read by intake), `color`,
-    /// `default_branch` or `remote_url`.
+    /// Changes a workspace's `name`, `description` (read by intake), `color` or
+    /// `default_branch`.
     WorkspaceUpdate = "workspace.update" (UpdateParams) -> Value;
     /// The configuration as TOML (keybindings, themes, templates, policy).
     ConfigExport = "config.export" (()) -> String;
