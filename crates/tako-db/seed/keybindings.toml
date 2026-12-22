@@ -35,7 +35,7 @@ vim = [
   { context = "global", keys = "<leader> y", command = "theme.pick" },
   { context = "global", keys = "<leader> B", command = "sidebar.cycle" },
   { context = "global", keys = "<leader> I", command = "inspector.cycle" },
-  { context = "global", keys = "<leader> a", command = "archive.toggle" },
+  { context = "global", keys = "<leader> .", command = "archive.toggle" },
   { context = "global", keys = "<leader> ?", command = "keys.show" },
   { context = "global", keys = "<leader> g d", command = "nav.go", args = { screen = "dashboard" } },
   { context = "global", keys = "<leader> g i", command = "nav.go", args = { screen = "inbox" } },

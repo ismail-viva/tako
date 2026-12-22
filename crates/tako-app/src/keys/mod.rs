@@ -289,6 +289,12 @@ impl TakoApp {
             cx.notify();
             return;
         };
+        let page_key = prefix.is_empty() && self.is_page_key(&key);
+        let key = if prefix.is_empty() {
+            self.leader_root().bound(&key).to_owned()
+        } else {
+            key
+        };
         match key.as_str() {
             "escape" => self.leader = None,
             "backspace" => {
@@ -299,6 +305,15 @@ impl TakoApp {
                 } else {
                     self.leader = None;
                 }
+            }
+            _ if page_key => {
+                // A key the panel lists for this screen: close the panel and let the
+                // screen take it, as if the leader hadn't been pressed.
+                self.leader = None;
+                let ks = ks.clone();
+                window.defer(cx, move |window, cx| {
+                    window.dispatch_keystroke(ks, cx);
+                });
             }
             _ => match leader::step(&self.keymap, LEADER_CONTEXT, &prefix, &key) {
                 Step::Run(c) => {
@@ -312,15 +327,6 @@ impl TakoApp {
                     self.leader_scroll = gpui::ScrollHandle::new();
                 }
                 Step::Nothing if self.scroll_leader(&key) => {}
-                Step::Nothing if prefix.is_empty() && self.is_page_key(&key) => {
-                    // A key the panel lists for this screen: close the panel and let the
-                    // screen take it, as if the leader hadn't been pressed.
-                    self.leader = None;
-                    let ks = ks.clone();
-                    window.defer(cx, move |window, cx| {
-                        window.dispatch_keystroke(ks, cx);
-                    });
-                }
                 Step::Nothing => {
                     self.leader = None;
                     let mut keys = vec![bindings::LEADER.to_owned()];
@@ -486,10 +492,26 @@ impl TakoApp {
         hints
     }
 
+    /// The panel's first level for the screen on show.
+    fn leader_root(&self) -> leader::Root {
+        let mut sections = leader::leader_sections(&self.keymap, LEADER_CONTEXT);
+        // Pane keys only do something on Sessions.
+        if !self.on_terminal() {
+            sections.retain(|s| s.title != "Panes");
+        }
+        for h in sections.iter_mut().flat_map(|s| &mut s.hints) {
+            if h.label == "Show or hide archived" {
+                let does = if self.show_archived { "Hide" } else { "Show" };
+                h.label = format!("{does} archived");
+            }
+        }
+        leader::settle(self.page_hints(), sections)
+    }
+
     /// Whether `key`, pressed in the panel, is one of the screen's own keys it lists.
     fn is_page_key(&self, key: &str) -> bool {
         let shown = self.keymap.show(key);
-        self.page_hints().iter().any(|h| h.key == shown)
+        self.leader_root().page.iter().any(|h| h.key == shown)
     }
 
     /// The panel's blocks: at the first level the screen's keys, then the leader's grouped;
@@ -511,7 +533,7 @@ impl TakoApp {
             }];
         }
         let mut out = Vec::new();
-        let page = self.page_hints();
+        let leader::Root { page, sections, .. } = self.leader_root();
         if !page.is_empty() {
             out.push(leader::Section {
                 title: format!("{} · press directly", self.page_name()),
@@ -519,7 +541,7 @@ impl TakoApp {
                 hints: page,
             });
         }
-        out.extend(leader::leader_sections(&self.keymap, LEADER_CONTEXT));
+        out.extend(sections);
         out
     }
 
@@ -648,7 +670,7 @@ impl TakoApp {
         let prefix = self.leader.as_ref()?;
         let t = &self.theme;
         let root = prefix.is_empty();
-        let has_page = root && !self.page_hints().is_empty();
+        let has_page = root && !self.leader_root().page.is_empty();
         let sections = self.which_key_sections(prefix);
         let lines: Vec<usize> = sections.iter().map(|s| s.hints.len()).collect();
         let fit = leader::fit(
@@ -1039,13 +1061,7 @@ mod tests {
             let titles: Vec<&str> = sections.iter().map(|s| s.title.as_str()).collect();
             assert_eq!(
                 titles,
-                [
-                    "Tasks · press directly",
-                    "Everywhere",
-                    "Go to",
-                    "View",
-                    "Panes"
-                ]
+                ["Tasks · press directly", "Everywhere", "Go to", "View"]
             );
             let page = &sections[0].hints;
             assert!(page.iter().any(|h| h.key == "v"), "{page:?}");
@@ -1057,7 +1073,6 @@ mod tests {
                 );
             }
             assert!(sections[2].hints.iter().any(|h| h.key == "g" && h.group));
-            assert!(sections[4].hints.iter().any(|h| h.key == "w" && h.group));
             app.tasks.view
         });
         cx.simulate_keystrokes("v");
@@ -1072,6 +1087,45 @@ mod tests {
             let sections = app.which_key_sections(&["g".to_owned()]);
             assert_eq!(sections.len(), 1);
             assert_eq!(sections[0].title, "Go to");
+        });
+    }
+
+    /// No key shows twice on any screen, and in Projects a, e and w are the screen's.
+    #[gpui::test]
+    fn which_key_lines_never_clash(cx: &mut TestAppContext) {
+        let (view, cx, _tx) = open(cx);
+        for d in Destination::ALL {
+            view.update(cx, |app, cx| {
+                app.go(d, cx);
+                let sections = app.which_key_sections(&[]);
+                let mut keys: Vec<&str> = sections
+                    .iter()
+                    .flat_map(|s| &s.hints)
+                    .map(|h| h.key.as_str())
+                    .collect();
+                keys.sort_unstable();
+                let all = keys.len();
+                keys.dedup();
+                assert_eq!(keys.len(), all, "{d:?}: {sections:?}");
+            });
+        }
+        view.update(cx, |app, cx| app.go(Destination::Projects, cx));
+        cx.simulate_keystrokes("space a");
+        cx.run_until_parked();
+        view.update(cx, |app, _| {
+            assert!(app.projects_ui.form.take().is_some(), "adds a project");
+            assert!(!app.show_archived);
+        });
+        cx.simulate_keystrokes("space .");
+        view.read_with(cx, |app, _| {
+            assert!(app.show_archived);
+            let sections = app.which_key_sections(&[]);
+            let label = |l: &str| sections.iter().flat_map(|s| &s.hints).any(|h| h.label == l);
+            assert!(label("Hide archived"));
+        });
+        cx.simulate_keystrokes("space E");
+        view.read_with(cx, |app, _| {
+            assert_eq!(app.shell.destination, Destination::Activity);
         });
     }
 

@@ -42,6 +42,13 @@ progress, what is queued and what finished lately. The right panel lists live ag
 and recent activity. Use j and k (or the arrows) to move, Enter to open a task, and A to show
 only active tasks. With a task selected, a approves its waiting approval.
 
+## The which-key panel
+
+With the Vim preset, Space opens a panel of the keys that work next. It follows the screen: the
+screen's own keys come first and do what the panel says, so in Projects Space a adds a project. An
+app-wide key that the screen also uses moves to its capital there (in Projects e edits and E opens
+Activity), and the Panes keys show only on Sessions.
+
 ## Selecting and copying text
 
 Drag the mouse over any text, on any screen, to select it; it is copied as soon as you let go
@@ -67,7 +74,7 @@ or Space n) opens the New task form in place of the current screen; Ctrl+Enter c
 ### Archived items
 
 Archived tasks, projects, agents, workflows, task types, agent CLIs and prompt templates are
-hidden. Space a (Shift+Cmd+A on a Mac) shows or hides them all; they are hidden again when Tako
+hidden. Space . or Ctrl+Shift+A (Shift+Cmd+A on a Mac) shows or hides them all; they are hidden again when Tako
 restarts. Press x on a selected item to archive it (asks first: Enter confirms, Esc cancels), or on
 an archived one to bring it back at once. On the Mac preset, tasks use Cmd+Backspace instead of x;
 on a task's own screen the Vim preset uses D.

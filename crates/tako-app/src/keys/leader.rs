@@ -343,6 +343,62 @@ pub(crate) fn leader_sections(map: &Keymap, context: &str) -> Vec<Section> {
     .collect()
 }
 
+/// The panel's first level, where each key does one thing.
+#[derive(Debug, Default)]
+pub(crate) struct Root {
+    /// The screen's own keys.
+    pub(crate) page: Vec<Hint>,
+    /// The leader's keys, grouped.
+    pub(crate) sections: Vec<Section>,
+    /// Leader keys the screen's keys pushed aside: the key to press, then the bound one.
+    moved: Vec<(String, String)>,
+}
+
+impl Root {
+    /// The leader key bound under what is pressed here.
+    pub(crate) fn bound<'a>(&'a self, key: &'a str) -> &'a str {
+        self.moved
+            .iter()
+            .find(|(to, _)| to == key)
+            .map_or(key, |(_, from)| from)
+    }
+}
+
+/// Settles keys that both the screen and the leader use: the screen keeps its key and the
+/// leader's moves to the capital. When that's taken, for a group, and when both do the same,
+/// the leader keeps it and the screen's line goes.
+#[must_use]
+pub(crate) fn settle(mut page: Vec<Hint>, mut sections: Vec<Section>) -> Root {
+    let mut taken: Vec<String> = page
+        .iter()
+        .chain(sections.iter().flat_map(|s| &s.hints))
+        .map(|h| h.key.clone())
+        .collect();
+    let mut moved = Vec::new();
+    for h in sections.iter_mut().flat_map(|s| &mut s.hints) {
+        let Some(at) = page.iter().position(|p| p.key == h.key) else {
+            continue;
+        };
+        let capital = h.key.to_uppercase();
+        let free = capital != h.key
+            && !taken.contains(&capital)
+            && !taken.contains(&format!("⇧{capital}"));
+        if h.group || !free || page[at].label == h.label {
+            page.remove(at);
+            continue;
+        }
+        moved.push((capital.clone(), std::mem::take(&mut h.press)));
+        taken.push(capital.clone());
+        h.key.clone_from(&capital);
+        h.press = capital;
+    }
+    Root {
+        page,
+        sections,
+        moved,
+    }
+}
+
 /// The panel's title.
 #[must_use]
 pub(crate) fn title(prefix: &[String]) -> String {
@@ -417,6 +473,41 @@ mod tests {
 
         // The mac preset has no leader rows, so no leader blocks.
         assert!(leader_sections(&Keymap::builtin("mac"), "global").is_empty());
+    }
+
+    #[test]
+    fn a_screen_keeps_its_key_and_the_leaders_moves() {
+        let hint = |key: &str, label: &str, group| Hint {
+            key: key.into(),
+            label: label.into(),
+            group,
+            icon: path::COMMAND,
+            press: key.into(),
+        };
+        let keys = |hints: &[Hint]| {
+            hints
+                .iter()
+                .map(|h| h.key.clone())
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let page =
+            ["e", "i", "w", "n", "x"].map(|k| hint(k, if k == "n" { "New" } else { k }, false));
+        let section = Section {
+            title: String::new(),
+            icon: path::COMMAND,
+            hints: vec![
+                hint("e", "Activity", false),
+                hint("i", "Inbox", false),
+                hint("I", "Side panel", false),
+                hint("w", "Panes", true),
+                hint("n", "New", false),
+            ],
+        };
+        let root = settle(page.to_vec(), vec![section]);
+        assert_eq!(keys(&root.page), "e x");
+        assert_eq!(keys(&root.sections[0].hints), "E i I w n");
+        assert_eq!((root.bound("E"), root.bound("i")), ("e", "i"));
     }
 
     #[test]

@@ -124,6 +124,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "archive_clis_and_templates",
         sql: include_str!("../migrations/0020_archive_clis_and_templates.sql"),
     },
+    Migration {
+        version: 21,
+        name: "move_archive_leader_key",
+        sql: include_str!("../migrations/0021_move_archive_leader_key.sql"),
+    },
 ];
 
 /// The current time in unix ms, as SQL.
