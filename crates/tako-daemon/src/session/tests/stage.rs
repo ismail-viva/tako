@@ -3,7 +3,7 @@
 //! retries, fail paths, loop limits, timeouts, reassign, skip and named results.
 
 use rusqlite::{Connection, TransactionBehavior, params};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tako_core::UnixMs;
 use tako_core::ids::{
     AgentId, ExecutionRunId, SessionId, TaskWorkspaceId, WorkflowDefinitionId, WorkflowVersionId,
@@ -20,6 +20,7 @@ use super::super::scope::Scoped;
 use super::{fx, new_session};
 use crate::lifecycle::{now, random_u128};
 use crate::orchestrator::executor::{self, Finish};
+use crate::orchestrator::files;
 
 struct Run {
     f: super::SessionFx,
@@ -772,11 +773,27 @@ fn a_looping_run_shows_attempts_handoffs_and_takes_actions() {
         ["build", "test", "fix"]
     );
     assert!(t.stages[2].optional);
+    let edges: Vec<_> = t
+        .edges
+        .iter()
+        .map(|e| {
+            (
+                e.from.as_str(),
+                e.to.as_str(),
+                e.on.as_str(),
+                e.max_attempts,
+            )
+        })
+        .collect();
     assert_eq!(
-        (t.loops[0].from.as_str(), t.loops[0].to.as_str()),
-        ("fix", "test")
+        edges,
+        [
+            ("build", "test", "pass", None),
+            ("test", "end", "pass", None),
+            ("fix", "test", "pass", Some(2)),
+            ("test", "fix", "fail", None),
+        ]
     );
-    assert_eq!(t.loops[0].max_attempts, Some(2));
     let tries: Vec<_> = t
         .attempts
         .iter()
@@ -956,4 +973,158 @@ fn a_published_edit_does_not_change_a_running_task() {
     .unwrap();
     workflows::discard(&tx, &id(&copy)).unwrap();
     assert!(!workflows::get(&tx, &id(&copy)).unwrap().is_draft);
+}
+
+/// While a stage works its files follow the worktree, and one that ends without saying so keeps
+/// what it left.
+#[test]
+fn a_running_stages_files_follow_its_worktree() {
+    let r = setup_with(&fix_loop(2));
+    let repo = tako_testkit::TempRepo::new().unwrap();
+    let base = repo.head().unwrap();
+    let db = &r.f.db;
+    {
+        let mut conn = db.lock().unwrap();
+        start(&mut conn, &r, "build", r.f.agent, "nova@SHOP-1.be").unwrap();
+        conn.execute(
+            "UPDATE agent_session SET worktree_path = ?1",
+            [repo.path().display().to_string()],
+        )
+        .unwrap();
+        conn.execute("UPDATE stage_execution SET start_commit = ?1", [&base])
+            .unwrap();
+    }
+    let bus = crate::bus::new(64);
+    let files = || -> Vec<(String, String, Option<u32>)> {
+        let conn = db.lock().unwrap();
+        let flow = crate::commands::runs::read(&conn, &r.f.task.to_string()).unwrap();
+        flow.runs[0].tracks[0].attempts[0]
+            .files
+            .iter()
+            .map(|f| (f.path.clone(), f.kind.clone(), f.added))
+            .collect()
+    };
+    let told = || -> i64 {
+        let conn = db.lock().unwrap();
+        conn.query_row(
+            "SELECT count(*) FROM activity_log WHERE action = ?1",
+            [files::CHANGED],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    files::refresh(db, &bus).unwrap();
+    assert!(files().is_empty());
+    assert_eq!(told(), 0);
+
+    repo.write_file("a.rs", "1\n").unwrap();
+    repo.write_file("b.rs", "1\n").unwrap();
+    files::refresh(db, &bus).unwrap();
+    assert_eq!(files().len(), 2);
+    assert_eq!(told(), 1);
+    // More lines in a file it already lists: the count moves, without another event.
+    repo.write_file("a.rs", "1\n2\n").unwrap();
+    files::refresh(db, &bus).unwrap();
+    assert_eq!(files()[0], ("a.rs".into(), "added".into(), Some(2)));
+    assert_eq!(told(), 1);
+
+    // Its session is lost with b.rs gone again: the last look still counts.
+    std::fs::remove_file(repo.path().join("b.rs")).unwrap();
+    db.lock()
+        .unwrap()
+        .execute(
+            "UPDATE stage_execution SET status = 'failed', finished_at = ?1",
+            [now().as_millis()],
+        )
+        .unwrap();
+    files::refresh(db, &bus).unwrap();
+    assert_eq!(files().len(), 1);
+    let end: Option<String> = db
+        .lock()
+        .unwrap()
+        .query_row("SELECT end_commit FROM stage_execution", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(end, Some(base));
+    // Closed: what comes later in the worktree isn't its work.
+    repo.write_file("c.rs", "1\n").unwrap();
+    files::refresh(db, &bus).unwrap();
+    assert_eq!(files().len(), 1);
+}
+
+/// The files an attempt changed since its start are kept with it, and so is the stage a check
+/// ran in.
+#[test]
+fn a_stage_keeps_what_it_changed_and_its_checks() {
+    let r = setup_with(&fix_loop(2));
+    let repo = tako_testkit::TempRepo::new().unwrap();
+    let base = tako_git::branch::resolve(repo.path(), "HEAD").unwrap();
+    let session = {
+        let mut conn = r.f.db.lock().unwrap();
+        let build = start(&mut conn, &r, "build", r.f.agent, "nova@SHOP-1.be").unwrap();
+        let id = build.session.session().id;
+        conn.execute(
+            "UPDATE agent_session SET worktree_path = ?2, token_hash = ?3 WHERE id = ?1",
+            params![
+                id.to_string(),
+                repo.path().display().to_string(),
+                tako_proto::token::hash("nova"),
+            ],
+        )
+        .unwrap();
+        id
+    };
+    assert!(
+        files::work(&r.f.db, session).files.is_empty(),
+        "nothing to compare with yet"
+    );
+    std::fs::write(repo.path().join("new.rs"), "a\nb\n").unwrap();
+    r.f.db
+        .lock()
+        .unwrap()
+        .execute("UPDATE stage_execution SET start_commit = ?1", [&base])
+        .unwrap();
+    let work = files::work(&r.f.db, session);
+
+    let mut conn = r.f.db.lock().unwrap();
+    let tx = conn.transaction().unwrap();
+    let me = crate::auth::identify(&tx, "nova").unwrap().unwrap();
+    let check = tako_proto::approval::CheckParams {
+        kind: "test".into(),
+        passed: true,
+        summary: "green".into(),
+        details: None,
+        criteria: Some(json!([{ "criterion": "it works", "met": true }])),
+    };
+    crate::checks::check(&tx, &me, &check).unwrap();
+    let f = Finish {
+        passed: true,
+        text: "built".into(),
+        work,
+        ..Finish::default()
+    };
+    executor::finish(&tx, session, &f, now()).unwrap();
+    tx.commit().unwrap();
+
+    let d = crate::commands::detail::detail(
+        &conn,
+        &tako_proto::detail::TaskRef {
+            task: r.f.task.to_string(),
+        },
+    )
+    .unwrap();
+    let built = &d.runs[0].tracks[0].attempts[0];
+    assert_eq!(built.start_commit.as_ref(), Some(&base));
+    assert_eq!(built.end_commit.as_ref(), Some(&base));
+    let file = &built.files[0];
+    assert_eq!(
+        (
+            file.path.as_str(),
+            file.kind.as_str(),
+            file.added,
+            file.removed
+        ),
+        ("new.rs", "added", Some(2), Some(0))
+    );
+    assert_eq!(d.checks[0].stage.as_ref(), Some(&built.id));
+    assert!(d.checks[0].criteria_json.is_some());
 }

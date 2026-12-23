@@ -330,6 +330,13 @@ string_enums! {
         TimedOut => "timed_out",
     }
 
+    /// What an attempt of a stage did to a file.
+    FileChangeKind ("file change") ["stage_file.kind"] {
+        Added => "added",
+        Modified => "modified",
+        Deleted => "deleted",
+    }
+
     /// Where a task's delivery stands.
     DeliveryRunStatus ("delivery run status") ["delivery_run.status"] {
         Pending => "pending",
@@ -774,6 +781,7 @@ mod tests {
             "stage_execution.status",
             "pending, running, waiting, passed, failed, skipped, cancelled, timed_out",
         ),
+        ("stage_file.kind", "added, modified, deleted"),
         (
             "delivery_run.status",
             "pending, running, awaiting_approval, done, failed, cancelled",

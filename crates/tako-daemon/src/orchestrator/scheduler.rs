@@ -677,8 +677,18 @@ fn launch(registry: &Arc<Registry>, layout: &Layout, p: &Pick) -> Result<bool> {
             new
         }
     };
+    // Where the stage starts from, so its end can say which files it changed.
+    let head = tako_git::branch::resolve(Path::new(&new.worktree_path), "HEAD").ok();
     let claimed = command::run(registry.db(), registry.events(), &DAEMON, |c| {
-        claim(c, p, &new, now())
+        let (claimed, changes) = claim(c, p, &new, now())?;
+        if claimed {
+            c.execute(
+                "UPDATE stage_execution SET start_commit = ?3
+                 WHERE workspace_execution_id = ?1 AND stage_key = ?2 AND status = 'running'",
+                params![p.track.to_string(), p.stage, head],
+            )?;
+        }
+        Ok((claimed, changes))
     });
     // A session nobody has a job for must not sit there with an empty prompt.
     if !matches!(claimed, Ok(true))

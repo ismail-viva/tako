@@ -8,11 +8,12 @@
 use tako_core::UnixMs;
 use tako_core::ids::{
     AgentHandoffId, AgentId, DeliveryRunId, DeliveryStepId, ExecutionRunId, SessionId,
-    StageExecutionId, TaskId, TaskWorkspaceId, WorkflowVersionId, WorkspaceExecutionId,
+    StageExecutionId, StageFileId, TaskId, TaskWorkspaceId, WorkflowVersionId,
+    WorkspaceExecutionId,
 };
 use tako_core::status::{
-    DeliveryRunStatus, DeliveryStepKind, DeliveryStepStatus, ResolutionLevel, RunStatus,
-    StageStatus, TrackStatus,
+    DeliveryRunStatus, DeliveryStepKind, DeliveryStepStatus, FileChangeKind, ResolutionLevel,
+    RunStatus, StageStatus, TrackStatus,
 };
 
 use super::table_row;
@@ -92,6 +93,26 @@ table_row! {
         deadline_at: Option<UnixMs>,
         /// The handoff it was given, as it read it.
         received: String,
+        /// The commit its worktree was on when it started.
+        start_commit: Option<String>,
+        /// The commit its worktree was on when it ended.
+        end_commit: Option<String>,
+    }
+}
+
+table_row! {
+    /// One file an attempt changed, against the commit it started from.
+    StageFile = "stage_file", id StageFileId {
+        /// The attempt (cascade).
+        stage_execution_id: StageExecutionId,
+        /// From the top of the repo, with `/`.
+        path: String,
+        /// Added, modified or deleted.
+        kind: FileChangeKind,
+        /// Lines added (none for a binary file).
+        added: Option<u32>,
+        /// Lines removed (none for a binary file).
+        removed: Option<u32>,
     }
 }
 

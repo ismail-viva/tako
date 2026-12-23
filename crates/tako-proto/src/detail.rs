@@ -89,6 +89,15 @@ pub struct DetailTask {
     pub branch_name: String,
     /// QA iteration, from 1.
     pub iteration: u32,
+    /// Its type's name (`Feature`).
+    #[serde(default)]
+    pub task_type: Option<String>,
+    /// The type's icon name.
+    #[serde(default)]
+    pub type_icon: Option<String>,
+    /// The type's `#RRGGBB`.
+    #[serde(default)]
+    pub type_color: Option<String>,
     /// The parent task's key.
     pub parent: Option<String>,
     /// The agent that made it, when one did.
@@ -249,6 +258,12 @@ pub struct DetailCheck {
     pub summary: String,
     /// The rest.
     pub details: Option<String>,
+    /// JSON array: each acceptance criterion with whether it is met and a note.
+    #[serde(default)]
+    pub criteria_json: Option<String>,
+    /// The stage attempt it ran in.
+    #[serde(default)]
+    pub stage: Option<String>,
     /// Unix ms.
     pub created_at: i64,
 }
@@ -265,12 +280,18 @@ pub struct DetailApproval {
     pub title: String,
     /// More words.
     pub body: Option<String>,
+    /// JSON array of the answers offered.
+    #[serde(default)]
+    pub options_json: Option<String>,
     /// `pending`, `approved`, `denied` and so on.
     pub status: String,
     /// The answer given.
     pub answer: Option<String>,
     /// The note with the decision.
     pub decision_note: Option<String>,
+    /// The stage attempt that waits for it.
+    #[serde(default)]
+    pub stage: Option<String>,
     /// Unix ms asked.
     pub created_at: i64,
     /// Unix ms decided.
@@ -362,9 +383,10 @@ pub struct DetailTrack {
     /// The snapshotted graph's stages, in order.
     #[serde(default)]
     pub stages: Vec<DetailStage>,
-    /// The loop edges of the graph.
+    /// Every edge of the graph, the pass edges that stage order implies included. A loop is one
+    /// that goes back to its own node or an earlier one.
     #[serde(default)]
-    pub loops: Vec<DetailLoop>,
+    pub edges: Vec<DetailEdge>,
     /// Every attempt of every stage, oldest first.
     #[serde(default)]
     pub attempts: Vec<DetailAttempt>,
@@ -394,14 +416,14 @@ pub struct DetailStage {
     pub retries: u32,
 }
 
-/// A loop edge: back from `from` to `to`.
+/// An edge of a track's workflow.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DetailLoop {
+pub struct DetailEdge {
     /// Stage or group key.
     pub from: String,
-    /// Stage or group key it returns to.
+    /// Stage or group key it goes to, or `end`.
     pub to: String,
-    /// When it is taken (`fail`, `pass`, a result name).
+    /// When it is taken (`pass`, `fail`, `result <name>`).
     pub on: String,
     /// How many times it may be taken.
     pub max_attempts: Option<u32>,
@@ -442,6 +464,28 @@ pub struct DetailAttempt {
     /// The handoff it was given, as it read it.
     #[serde(default)]
     pub received: String,
+    /// The commit its worktree was on when it started.
+    #[serde(default)]
+    pub start_commit: Option<String>,
+    /// The commit its worktree was on when it ended.
+    #[serde(default)]
+    pub end_commit: Option<String>,
+    /// The files it changed, by path.
+    #[serde(default)]
+    pub files: Vec<DetailFile>,
+}
+
+/// A file a stage attempt changed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DetailFile {
+    /// From the top of the workspace's repo.
+    pub path: String,
+    /// `added`, `modified`, `deleted`.
+    pub kind: String,
+    /// Lines added; none for a binary file.
+    pub added: Option<u32>,
+    /// Lines removed; none for a binary file.
+    pub removed: Option<u32>,
 }
 
 /// A handoff from one attempt to the next.

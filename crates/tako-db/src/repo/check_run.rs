@@ -1,6 +1,6 @@
 //! `check_run`: one test, review or verification result.
 
-use tako_core::ids::{CheckRunId, SessionId, TaskId, WorkItemId};
+use tako_core::ids::{CheckRunId, SessionId, StageExecutionId, TaskId, WorkItemId};
 use tako_core::status::{CheckKind, CheckStatus};
 
 use super::table_row;
@@ -27,5 +27,7 @@ table_row! {
         /// The session that ran it (set null when the session goes). Null for the daemon's
         /// final verification.
         session_id: Option<SessionId>,
+        /// The stage attempt it ran in (set null).
+        stage_execution_id: Option<StageExecutionId>,
     }
 }

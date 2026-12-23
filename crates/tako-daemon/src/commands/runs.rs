@@ -10,11 +10,11 @@ use tako_core::UnixMs;
 use tako_core::ids::{AssignmentId, StageExecutionId, TaskId, WorkspaceExecutionId};
 use tako_core::machine::lifecycle::{LifecycleEvent, LifecycleState, unblock_event};
 use tako_core::status::{AssignmentRole, EntityType, StageStatus, TransitionActor};
-use tako_core::workflow::WorkflowGraph;
+use tako_core::workflow::{Condition, WorkflowGraph};
 use tako_db::repo::execution::StageExecution;
 use tako_db::repo::{self, task_flow};
 use tako_proto::detail::{
-    DetailDecision, DetailDelivery, DetailLoop, DetailRun, DetailStage, DetailTrack,
+    DetailDecision, DetailDelivery, DetailEdge, DetailFile, DetailRun, DetailStage, DetailTrack,
     DetailTransition, StageActionParams,
 };
 
@@ -74,11 +74,22 @@ pub(crate) fn read(c: &Connection, id: &str) -> Result<Flow> {
                 "SELECT s.id, s.stage_key, s.attempt, a.name AS agent, s.session_id,
                    (SELECT handle FROM agent_session WHERE id = s.session_id) AS session,
                    s.status, s.result, s.inputs_json, s.outputs_json, s.artifacts_json, s.error,
-                   s.started_at, s.finished_at, s.received
+                   s.started_at, s.finished_at, s.received, s.start_commit, s.end_commit
                  FROM stage_execution s LEFT JOIN agent a ON a.id = s.agent_id
                  WHERE s.workspace_execution_id = ?1 ORDER BY s.rowid",
                 &[tid],
             )?;
+            for f in rows::<FileRow>(
+                c,
+                "SELECT f.stage_execution_id AS attempt, f.path, f.kind, f.added, f.removed
+                 FROM stage_file f JOIN stage_execution s ON s.id = f.stage_execution_id
+                 WHERE s.workspace_execution_id = ?1 ORDER BY f.path",
+                &[tid],
+            )? {
+                if let Some(a) = track.attempts.iter_mut().find(|a| a.id == f.attempt) {
+                    a.files.push(f.file);
+                }
+            }
             track.handoffs = rows(
                 c,
                 "SELECT h.from_stage_execution_id AS from_id, h.to_stage_execution_id AS to_id,
@@ -150,8 +161,15 @@ struct TrackRow {
     graph_json: String,
 }
 
-/// Fills a track's stages and loop edges from its snapshotted graph. A loop is an edge that
-/// goes back to its own node or an earlier one.
+/// A changed file with the attempt it belongs to.
+#[derive(serde::Deserialize)]
+struct FileRow {
+    attempt: String,
+    #[serde(flatten)]
+    file: DetailFile,
+}
+
+/// Fills a track's stages and edges from its snapshotted graph.
 fn shape(track: &mut DetailTrack, graph: &WorkflowGraph) {
     track.stages = graph
         .stages
@@ -168,18 +186,30 @@ fn shape(track: &mut DetailTrack, graph: &WorkflowGraph) {
         })
         .collect();
     let nodes = graph.nodes();
-    let at = |k: &str| nodes.iter().position(|n| n == k);
-    track.loops = graph
+    // The pass edges stage order implies count too, so the app can draw the graph as it runs.
+    let passes = nodes.iter().filter_map(|n| {
+        Some(DetailEdge {
+            from: n.clone(),
+            to: graph.next(n, &Condition::Pass)?,
+            on: Condition::Pass.to_string(),
+            max_attempts: graph
+                .transitions
+                .iter()
+                .find(|e| e.from == *n && e.on == Condition::Pass)
+                .and_then(|e| e.max_attempts),
+        })
+    });
+    let others = graph
         .transitions
         .iter()
-        .filter(|e| matches!((at(&e.from), at(&e.to)), (Some(f), Some(t)) if t <= f))
-        .map(|e| DetailLoop {
+        .filter(|e| e.on != Condition::Pass)
+        .map(|e| DetailEdge {
             from: e.from.clone(),
             to: e.to.clone(),
             on: e.on.to_string(),
             max_attempts: e.max_attempts,
-        })
-        .collect();
+        });
+    track.edges = passes.chain(others).collect();
 }
 
 /// `stage.action`: retry, skip, reassign or resume a stage of a running track, or approve or

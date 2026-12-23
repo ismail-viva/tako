@@ -187,6 +187,8 @@ id_types! {
     WorkspaceExecutionId => "workspace_execution";
     /// Id of a `stage_execution` row (one attempt of a stage).
     StageExecutionId => "stage_execution";
+    /// Id of a `stage_file` row (one file an attempt changed).
+    StageFileId => "stage_file";
     /// Id of an `agent_handoff` row.
     AgentHandoffId => "agent_handoff";
     /// Id of a `delivery_run` row.
@@ -204,8 +206,8 @@ mod tests {
     #[test]
     fn one_id_type_per_table() {
         // The data model doc's heading says "Tables (29)"; work_mode and file_claim are gone, and steps 9.3, 9.4 and
-        // 9.5 add 4, 4 and 6.
-        assert_eq!(TABLES.len(), 41);
+        // 9.5 add 4, 4 and 6. Migration 26 adds stage_file.
+        assert_eq!(TABLES.len(), 42);
         let unique: HashSet<_> = TABLES.iter().collect();
         assert_eq!(unique.len(), TABLES.len());
     }

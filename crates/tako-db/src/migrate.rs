@@ -149,6 +149,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "collaboration_template",
         sql: include_str!("../migrations/0025_collaboration_template.sql"),
     },
+    Migration {
+        version: 26,
+        name: "stage_files",
+        sql: include_str!("../migrations/0026_stage_files.sql"),
+    },
 ];
 
 /// The current time in unix ms, as SQL.

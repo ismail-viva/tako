@@ -23,7 +23,7 @@ use crate::auth::Identity;
 use crate::bus::Bus;
 use crate::command::{self, Actor, Change};
 use crate::lifecycle::{now, random_u128};
-use crate::orchestrator::executor;
+use crate::orchestrator::{executor, files};
 use crate::session::lifecycle::{self as session, Step};
 
 /// What a command answers and the activity it records.
@@ -95,7 +95,12 @@ pub(crate) fn call(
         }
         w::Done::NAME => {
             let p: TextParams = parse(params)?;
-            run(&|c| done(c, me, &p.text))
+            let session: SessionId = me
+                .session_id
+                .parse()
+                .map_err(|_| bad("your session id is not valid"))?;
+            let work = files::work(db, session);
+            run(&|c| done(c, me, &p.text, &work))
         }
         w::StageDone::NAME | w::StageFail::NAME => {
             let p: StageFinishParams = parse(params)?;
@@ -109,6 +114,7 @@ pub(crate) fn call(
                 result: p.result,
                 artifacts: p.artifacts,
                 fields: p.fields,
+                work: files::work(db, session),
             };
             run(&|c| executor::finish(c, session, &finish, now()))
         }
@@ -224,13 +230,19 @@ fn status(me: &Identity, text: &str) -> Result<(Value, Vec<Change>)> {
     Ok((changed(format!("{}: {line}", me.handle()))?, vec![change]))
 }
 
-fn done(c: &Connection, me: &Identity, summary: &str) -> Result<(Value, Vec<Change>)> {
+fn done(
+    c: &Connection,
+    me: &Identity,
+    summary: &str,
+    work: &files::Work,
+) -> Result<(Value, Vec<Change>)> {
     let session_id: SessionId = id(&me.session_id)?;
     // Mid-stage, "done" means the stage: ending the session instead would leave it hanging.
     if executor::running_for(c, session_id)?.is_some() {
         let finish = executor::Finish {
             passed: true,
             text: summary.trim_end().to_owned(),
+            work: work.clone(),
             ..executor::Finish::default()
         };
         let (answer, changes) = executor::finish(c, session_id, &finish, now())?;
