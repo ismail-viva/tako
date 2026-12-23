@@ -139,6 +139,8 @@ pub(crate) struct WorkflowsUi {
     pub(crate) mode: Mode,
     /// Where Handoffs mode is.
     pub(crate) hand: crate::workflow_handoffs::HandoffsUi,
+    /// The handoff change to make once your copy of a built-in workflow is open.
+    pub(crate) after: Option<crate::workflow_handoffs::After>,
     /// The focused node in graph mode.
     pub(crate) node: usize,
     /// The focused edge of that node, if any.
@@ -345,7 +347,7 @@ pub(crate) fn remove(g: &mut WorkflowGraph, at: usize) {
 }
 
 impl TakoApp {
-    fn wf_send(&mut self, req: Request, cx: &mut Context<Self>) {
+    pub(crate) fn wf_send(&mut self, req: Request, cx: &mut Context<Self>) {
         if !self.control.as_ref().is_some_and(|c| c.send(req)) {
             self.toast_error("Can't reach takod".into(), cx);
         }
@@ -422,9 +424,13 @@ impl TakoApp {
                 if let Some(i) = self.wf_entries().iter().position(|e| e.id == v.id) {
                     self.workflows.row = i;
                 }
+                let own = !v.is_builtin;
                 self.workflows.graph = graph;
                 self.workflows.open = Some(*v);
                 self.workflows.editing = true;
+                if own && let Some(after) = self.workflows.after.take() {
+                    self.hand_after(after, cx);
+                }
             }
             Err(e) => self.toast_error(format!("Can't read the workflow: {e}"), cx),
         }
@@ -445,6 +451,7 @@ impl TakoApp {
                 self.wf_send(Request::WorkflowGet(id), cx);
             }
             Err(e) => {
+                self.workflows.after = None;
                 self.toast_error(format!("Not saved: {e}"), cx);
                 if let Some(id) = self.workflows.open.as_ref().map(|o| o.id.clone()) {
                     self.wf_send(Request::WorkflowGet(id), cx);

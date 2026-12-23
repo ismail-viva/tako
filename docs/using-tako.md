@@ -602,9 +602,12 @@ a loop's limit. a adds an approval gate after the box and x deletes the picked e
 (Tako asks first). Switching between list and graph never changes the workflow.
 
 Ctrl+Shift+H (Cmd+Shift+H on a Mac), or Handoffs above the stages, shows what each stage receives
-from the one before it, one row for every way into a stage. j and k pick a row, Tab goes to the
+from the one before it, one row for every way into a stage. j and k pick a row, p picks its
+template (Agent Collaboration, the default, then Whole task and Summary only), Tab goes to the
 context list, and Space there switches a piece of context on or off. e edits the template's text
-(Shift+Enter starts a new line, Enter saves, Esc drops it) and r goes back to Tako's own template.
+(`{{` lists the placeholders, the arrows pick one and Tab completes it; Shift+Enter starts a new
+line, Enter saves, Esc drops it) and r goes back to the default. On a built-in workflow the first
+change makes your own copy and is made there.
 The preview shows what the agent reads. See [Handoffs](workflows.md#handoffs).
 
 ## On your desktop

@@ -404,6 +404,36 @@ fn default_templates_are_valid_and_only_the_first_stage_gets_the_whole_task() {
             assert!(!handoff::preview(&g, &r.from, &text).unwrap().is_empty());
         }
     }
+    // The presets: Agent Collaboration is the default, the others give all of the task or none.
+    let g = templates::standard();
+    assert_eq!(
+        handoff::preset_of(&g, "build", "test"),
+        Some(handoff::Preset::Collaboration)
+    );
+    let of = |p| handoff::preset_template(&g, "build", "test", p);
+    assert_eq!(
+        of(handoff::Preset::Collaboration),
+        handoff::default_template(&g, "build", "test")
+    );
+    assert!(of(handoff::Preset::WholeTask).contains("{{task.brief}}"));
+    assert!(!of(handoff::Preset::SummaryOnly).contains("{{task."));
+    assert!(of(handoff::Preset::SummaryOnly).contains("{{from.summary}}"));
+    let mut picked = g.clone();
+    for (template, preset) in [
+        (
+            of(handoff::Preset::WholeTask),
+            Some(handoff::Preset::WholeTask),
+        ),
+        ("Only {{from.summary}}".to_owned(), None),
+    ] {
+        picked.handoffs = vec![Handoff {
+            from: "build".into(),
+            to: "test".into(),
+            template,
+        }];
+        assert_eq!(picked.problems(), []);
+        assert_eq!(handoff::preset_of(&picked, "build", "test"), preset);
+    }
     // An approval in front hands on what it approved; one that comes first, the whole task.
     let mut gate = s("gate", StageType::HumanApproval);
     gate.mode = ExecutionMode::Manual;

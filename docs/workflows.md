@@ -156,9 +156,21 @@ them, Analyze passes on files and must_not_break, Plan steps and tests, Generate
 Build and Fix changes and how_to_test, Test checked, and Review notes, none of them required.
 
 **What the next stage receives.** Open a workflow and pick **Handoffs** (Ctrl+Shift+H). Pick a
-handoff, then switch single pieces of context on or off, or press `e` and write the template
-yourself: typing `{{` lists the placeholders that fit, and Tab completes the first. The preview shows it with sample values. Templates are part of the workflow: they stay
-a draft until you publish, and running tasks keep theirs.
+handoff, then choose its template (`p` goes to the next one, or click it):
+
+| Template | The stage receives |
+| --- | --- |
+| Agent Collaboration (the default) | The goal, the criteria and what the agent before chose to pass on. It asks the other agents for anything else (see [Agent collaboration](#agent-collaboration)) |
+| Whole task | Every field of the task, and what the agent before passed on |
+| Summary only | Only what the agent before passed on |
+
+To go further, switch single pieces of context on or off, or press `e` and write the text
+yourself: typing `{{` lists the placeholders that fit, the arrows pick one and Tab completes it.
+The preview shows the result with sample values. A built-in workflow is read only, so your first
+change makes your own copy of it and is made there. Templates are part of the workflow: they stay
+a draft until you publish (Ctrl+Enter), and running tasks keep theirs. Tasks use your copy once a
+task type, a project or a workspace names it (see
+[How a task picks its workflow](#how-a-task-picks-its-workflow)).
 
 | Placeholder | What it stands for |
 | --- | --- |
@@ -175,7 +187,7 @@ A paragraph whose placeholders are all empty is left out with its heading, so on
 cover a stage that sometimes has nothing to say. A stage that runs together with others in a group
 hands over with them: `{{from.summary}}` then has a line for each.
 
-**Tako's own templates** are used until you change them. They are short on purpose: the agent
+**Agent Collaboration**, the default, is short on purpose: the agent
 that finishes a stage decides what the next one needs and writes it in its summary and fields.
 
 | Stage | Receives |

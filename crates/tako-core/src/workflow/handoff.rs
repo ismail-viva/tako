@@ -350,11 +350,70 @@ fn sources<'g>(g: &'g WorkflowGraph, from: &str, to: &Stage) -> Vec<&'g Stage> {
     out
 }
 
-/// The template a route has until you write your own. Only the first agent of a workflow gets
-/// the whole task; every later stage gets the goal and the criteria it is checked against, what
-/// the stage before chose to pass on, and the earlier stages it names as inputs.
+/// A ready-made template you can pick for a route.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Preset {
+    /// The default: the goal, the criteria and what the agent before chose to pass on. The
+    /// receiving agent asks for anything else.
+    Collaboration,
+    /// Every field of the task, and what the agent before passed on.
+    WholeTask,
+    /// Only what the agent before passed on.
+    SummaryOnly,
+}
+
+impl Preset {
+    /// Every preset, the default first.
+    pub const ALL: [Self; 3] = [Self::Collaboration, Self::WholeTask, Self::SummaryOnly];
+
+    /// Its name in the picker.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Collaboration => "Agent Collaboration",
+            Self::WholeTask => "Whole task",
+            Self::SummaryOnly => "Summary only",
+        }
+    }
+
+    /// One line on what the stage receives.
+    #[must_use]
+    pub fn about(self) -> &'static str {
+        match self {
+            Self::Collaboration => {
+                "The goal, the criteria and what the agent before chose to pass on. The agent \
+                 asks the others for anything else."
+            }
+            Self::WholeTask => "Every field of the task, and what the agent before passed on.",
+            Self::SummaryOnly => "Only what the agent before passed on.",
+        }
+    }
+}
+
+/// The preset a route's template is, or `None` for text of your own.
+#[must_use]
+pub fn preset_of(g: &WorkflowGraph, from: &str, to: &str) -> Option<Preset> {
+    let (text, own) = template(g, from, to);
+    if !own {
+        return Some(Preset::Collaboration);
+    }
+    Preset::ALL
+        .into_iter()
+        .find(|p| preset_template(g, from, to, *p) == text.trim())
+}
+
+/// The template a route has until you pick another or write your own: Agent Collaboration.
+/// Only the first agent of a workflow gets the whole task; every later stage gets the goal and
+/// the criteria it is checked against, what the stage before chose to pass on, and the earlier
+/// stages it names as inputs.
 #[must_use]
 pub fn default_template(g: &WorkflowGraph, from: &str, to: &str) -> String {
+    preset_template(g, from, to, Preset::Collaboration)
+}
+
+/// The template `preset` gives the route from `from` to `to`.
+#[must_use]
+pub fn preset_template(g: &WorkflowGraph, from: &str, to: &str, preset: Preset) -> String {
     let Some(stage) = g.stages.iter().find(|s| s.key == to) else {
         return String::new();
     };
@@ -371,9 +430,9 @@ pub fn default_template(g: &WorkflowGraph, from: &str, to: &str) -> String {
                 .any(|s| s.stage_type != StageType::HumanApproval && place(&s.key) < place(to)));
     let others = "The same task also runs in:\n{{workflow.others}}";
     let mut out: Vec<String> = Vec::new();
-    if gate {
-        // You know the task; the request names it.
-    } else if first {
+    if gate || preset == Preset::SummaryOnly {
+        // A gate is yours and you know the task; the request names it.
+    } else if first || preset == Preset::WholeTask {
         out.push("{{task.brief}}".into());
         out.push(others.into());
     } else {

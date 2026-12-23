@@ -7,9 +7,11 @@
 //! ([`tako_core::workflow::handoff`]), so they are drafted, published and kept by running tasks
 //! with the rest of it.
 //!
-//! Keys: j k move, Tab goes between the rows and the context list, Space or Enter there switches
-//! a piece on or off, e edits the text (Shift+Enter for a new line, Enter saves, Esc drops it),
-//! r goes back to Tako's own template, Esc goes back to the list of workflows.
+//! Keys: j k move, p picks the next ready-made template (Agent Collaboration is the default), Tab
+//! goes between the rows and the context list, Space or Enter there switches a piece on or off,
+//! e edits the text (`{{` lists the placeholders, Shift+Enter for a new line, Enter saves, Esc
+//! drops it), r goes back to the default, Esc goes back to the list of workflows. A built-in
+//! workflow is read only, so the first change makes your own copy and is made there.
 
 use std::sync::Arc;
 
@@ -19,20 +21,21 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use tako_core::placeholder::{self, Piece};
-use tako_core::workflow::handoff::{self, Route, START, Variable};
+use tako_core::workflow::handoff::{self, Preset, Route, START, Variable};
 use tako_core::workflow::{Condition, Handoff, WorkflowGraph};
 
 use crate::agents::{mono_pill, pill};
 use crate::app::TakoApp;
 use crate::components::button::{Button, ButtonKind};
 use crate::components::hsla;
+use crate::connection::Request;
 use crate::keys::TextForm;
 use crate::new_task::text_box;
 use crate::projects::section_title;
 use crate::selection::SelectText as _;
 use crate::settings::code_block;
 use crate::theme::Theme;
-use crate::workflows::Mode;
+use crate::workflows::{Call, Mode};
 
 /// Where Handoffs mode is.
 #[derive(Debug, Default)]
@@ -43,6 +46,22 @@ pub(crate) struct HandoffsUi {
     pub(crate) context: bool,
     /// The row of the context list.
     pub(crate) at: usize,
+}
+
+/// A handoff change asked for on a built-in workflow, made once your copy of it is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum After {
+    /// Edit the template's text.
+    Edit,
+    /// Pick a ready-made template.
+    Preset(Preset),
+    /// Switch a piece of context on or off.
+    Toggle(usize),
+}
+
+/// What a route's template is called: the ready-made one it is, or yours.
+pub(crate) fn template_name(g: &WorkflowGraph, r: &Route) -> &'static str {
+    handoff::preset_of(g, &r.from, &r.to).map_or("Your own text", Preset::name)
 }
 
 /// Text of several lines being typed, for the clipboard keys and the editor.
@@ -146,6 +165,59 @@ impl TakoApp {
         Some((r, text, own))
     }
 
+    /// Whether the open workflow can be changed. A built-in one can't: your own copy of it is
+    /// made, and `after` is done there as soon as it opens.
+    fn hand_own(&mut self, after: After, cx: &mut Context<Self>) -> bool {
+        let Some(open) = self.workflows.open.as_ref().filter(|o| o.is_builtin) else {
+            return true;
+        };
+        let copy = tako_proto::setup::WorkflowDuplicateParams {
+            id: open.id.clone(),
+            name: open.name.clone(),
+            scope: "global".into(),
+            scope_id: String::new(),
+        };
+        self.workflows.after = Some(after);
+        self.wf_send(Request::Workflow(Call::Duplicate(copy)), cx);
+        false
+    }
+
+    /// Makes the change that waited for your copy of a built-in workflow.
+    pub(crate) fn hand_after(&mut self, after: After, cx: &mut Context<Self>) {
+        match after {
+            After::Edit => self.hand_edit(cx),
+            After::Preset(p) => self.hand_preset(p, cx),
+            After::Toggle(i) => self.hand_toggle(i, cx),
+        }
+    }
+
+    /// Gives the picked route the ready-made template `preset`.
+    pub(crate) fn hand_preset(&mut self, preset: Preset, cx: &mut Context<Self>) {
+        self.workflows.editing = true;
+        let Some(r) = self.hand_route() else {
+            return;
+        };
+        if !self.hand_own(After::Preset(preset), cx) {
+            return;
+        }
+        self.workflows.typing = None;
+        self.wf_edit(cx, |g, _| {
+            let text = handoff::preset_template(g, &r.from, &r.to, preset);
+            set_template(g, &r, &text);
+        });
+    }
+
+    /// Picks the ready-made template after the one the route has.
+    fn hand_next_preset(&mut self, cx: &mut Context<Self>) {
+        let now = match (&self.workflows.graph, self.hand_route()) {
+            (Some(g), Some(r)) => handoff::preset_of(g, &r.from, &r.to),
+            _ => return,
+        };
+        let at = now.and_then(|p| Preset::ALL.iter().position(|x| *x == p));
+        let next = Preset::ALL[at.map_or(0, |i| (i + 1) % Preset::ALL.len())];
+        self.hand_preset(next, cx);
+    }
+
     /// Picks route `i`; a template being typed is dropped (as Esc does).
     pub(crate) fn hand_pick(&mut self, i: usize, cx: &mut Context<Self>) {
         self.workflows.editing = true;
@@ -156,12 +228,10 @@ impl TakoApp {
         cx.notify();
     }
 
-    /// Starts typing the picked route's template (a built-in workflow says why it can't).
+    /// Starts typing the picked route's template.
     pub(crate) fn hand_edit(&mut self, cx: &mut Context<Self>) {
         self.workflows.editing = true;
-        if self.workflows.open.as_ref().is_some_and(|o| o.is_builtin) {
-            self.wf_edit(cx, |_, _| {});
-        } else {
+        if self.hand_own(After::Edit, cx) {
             self.workflows.typing = self.hand_template().map(|(_, text, _)| text);
         }
         cx.notify();
@@ -195,6 +265,9 @@ impl TakoApp {
         let Some((r, saved, _)) = self.hand_template() else {
             return;
         };
+        if !self.hand_own(After::Toggle(i), cx) {
+            return;
+        }
         let typed = self.workflows.typing.clone();
         let Some(v) = self
             .workflows
@@ -230,7 +303,7 @@ impl TakoApp {
                 reset_template(g, &r);
             });
         } else {
-            self.toast("This handoff already uses Tako's own template".into(), cx);
+            self.toast("This handoff already uses the default template".into(), cx);
         }
     }
 
@@ -320,6 +393,7 @@ impl TakoApp {
                 self.hand_toggle(i, cx);
             }
             "e" | "enter" => self.hand_edit(cx),
+            "p" => self.hand_next_preset(cx),
             "r" => self.hand_reset(cx),
             "escape" if ui.context => ui.context = false,
             "escape" => {
@@ -389,15 +463,7 @@ impl TakoApp {
                     div()
                         .text_size(px(11.0))
                         .text_color(hsla(if own { c.accent_fg } else { c.fg3 }))
-                        .child(format!(
-                            "{} · {}",
-                            when(&r),
-                            if own {
-                                "your template"
-                            } else {
-                                "Tako's template"
-                            }
-                        )),
+                        .child(format!("{} · {}", when(&r), template_name(g, &r))),
                 )
                 .on_click(cx.listener(move |app, _, _, cx| app.hand_pick(i, cx)))
         });
@@ -413,7 +479,7 @@ impl TakoApp {
                     .text_size(px(11.0))
                     .text_color(hsla(c.fg3))
                     .whitespace_normal()
-                    .child("e edit · tab context · space on or off · r Tako's template"),
+                    .child("p template · e edit text · tab context · space on or off · r default"),
             );
         div()
             .flex()
@@ -460,11 +526,40 @@ impl TakoApp {
                         format!("What {to} receives from {from}")
                     }),
             )
-            .child(if own {
-                pill(t, "Your template", c.accent)
-            } else {
-                pill(t, "Tako's template", c.gray)
-            });
+            .child(pill(
+                t,
+                template_name(g, r),
+                if own { c.accent } else { c.gray },
+            ));
+        // The ready-made templates: the one in use is marked, a click or p picks another.
+        let now = handoff::preset_of(g, &r.from, &r.to);
+        let presets = div().flex().flex_row().flex_wrap().gap(px(6.0)).children(
+            Preset::ALL.into_iter().enumerate().map(|(i, p)| {
+                let on = now == Some(p);
+                div()
+                    .id(("wf-hand-preset", i))
+                    .px(px(10.0))
+                    .py(px(3.0))
+                    .rounded(px(6.0))
+                    .border_1()
+                    .border_color(hsla(if on { c.accent_ring } else { c.line }))
+                    .when(on, |d| d.bg(hsla(c.accent_soft)))
+                    .when(!on, |d| d.hover(|s| s.bg(hsla(c.hover))))
+                    .text_size(px(12.0))
+                    .text_color(hsla(if on { c.accent_fg } else { c.fg2 }))
+                    .cursor_pointer()
+                    .child(p.name())
+                    .on_click(cx.listener(move |app, _, _, cx| app.hand_preset(p, cx)))
+            }),
+        );
+        let about = div()
+            .text_size(px(11.5))
+            .text_color(hsla(c.fg3))
+            .whitespace_normal()
+            .child(now.map_or(
+                "Text of your own. Pick a template to replace it.",
+                Preset::about,
+            ));
         let buttons = if typing.is_some() {
             div()
                 .flex()
@@ -498,7 +593,7 @@ impl TakoApp {
                 )
                 .when(own, |d| {
                     d.child(
-                        Button::new(t, "hand-reset", "Use Tako's template")
+                        Button::new(t, "hand-reset", "Use the default")
                             .kind(ButtonKind::Secondary)
                             .shortcut("r")
                             .on_click(cx.listener(|app, _, _, cx| app.hand_reset(cx))),
@@ -545,9 +640,17 @@ impl TakoApp {
             .flex_col()
             .gap(px(10.0))
             .child(head)
+            .child(section_title(t, "Template", "p picks the next", ""))
+            .child(presets)
+            .child(about)
             .child(buttons)
             .child(self.context_view(t, g, r, text, cx))
-            .child(section_title(t, "Template", "", ""))
+            .child(section_title(
+                t,
+                "Text",
+                "type {{ to list what it can hold",
+                "",
+            ))
             .child(body)
             .child(section_title(
                 t,
@@ -840,5 +943,100 @@ mod tests {
 
         cx.simulate_keystrokes("r");
         assert!(saved(&mut asked).handoffs.is_empty());
+    }
+
+    /// On a built-in workflow the first change makes your copy and is made there: e opens the
+    /// text, `{{` lists what fits, the arrows pick and Tab completes, and p picks a ready-made
+    /// template.
+    #[gpui::test]
+    fn a_built_in_is_copied_and_placeholders_complete(cx: &mut gpui::TestAppContext) {
+        let (tx, rx) = unbounded();
+        let (control, mut asked) = Control::for_test();
+        let (view, cx) = cx.add_window_view(move |window, cx| {
+            let mut app = TakoApp::new(rx, None, window, cx);
+            app.control = Some(control);
+            app
+        });
+        tx.unbounded_send(Update::Setup(Box::<Setup>::default()))
+            .unwrap();
+        cx.run_until_parked();
+        let open = |id: &str, builtin: bool| {
+            Ok(Box::new(WorkflowView {
+                id: id.into(),
+                name: "Standard Development".into(),
+                scope: "global".into(),
+                is_builtin: builtin,
+                current_version: Some(1),
+                graph: serde_json::to_value(templates::standard()).unwrap(),
+                ..WorkflowView::default()
+            }))
+        };
+        view.update(cx, |app, cx| {
+            app.go(Destination::Settings, cx);
+            app.settings_ui.section = crate::settings::model::WORKFLOWS;
+            app.workflow_result(open("w1", true), cx);
+        });
+        let mac = cfg!(target_os = "macos");
+        cx.simulate_keystrokes(if mac { "cmd-shift-h" } else { "ctrl-shift-h" });
+        cx.simulate_keystrokes("j j j j j e");
+        // Nothing is typed into the built-in: a copy is asked for, and the edit waits for it.
+        let copied = loop {
+            match asked.try_recv() {
+                Ok(Request::Workflow(Call::Duplicate(p))) => break p,
+                Ok(_) => {}
+                Err(_) => panic!("no copy was asked for"),
+            }
+        };
+        assert_eq!(
+            (copied.id.as_str(), copied.scope.as_str()),
+            ("w1", "global")
+        );
+        view.update(cx, |app, cx| {
+            assert_eq!(app.workflows.typing, None);
+            app.workflow_result(open("w9", false), cx);
+            assert!(
+                app.workflows.typing.is_some(),
+                "the copy opens ready to type"
+            );
+            app.workflows.typing = Some("Ask ".into());
+        });
+        cx.simulate_input("{{from.");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let names: Vec<String> = view.read_with(cx, |app, _| {
+            let g = app.workflows.graph.as_ref().unwrap();
+            handoff::variables(g, "build")
+                .into_iter()
+                .map(|v| v.name)
+                .filter(|n| n.starts_with("from."))
+                .collect()
+        });
+        cx.simulate_keystrokes("down tab");
+        view.read_with(cx, |app, _| {
+            let typed = app.workflows.typing.clone().unwrap();
+            assert_eq!(typed, format!("Ask {{{{{}}}}}", names[1]));
+        });
+        cx.simulate_keystrokes("escape");
+
+        // p goes through the ready-made templates and back to the default.
+        cx.simulate_keystrokes("p");
+        let g = saved(&mut asked);
+        assert_eq!(
+            handoff::preset_of(&g, "build", "test"),
+            Some(Preset::WholeTask)
+        );
+        view.update(cx, |app, _| app.workflows.graph = Some(g));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.simulate_keystrokes("p");
+        let g = saved(&mut asked);
+        assert_eq!(
+            handoff::preset_of(&g, "build", "test"),
+            Some(Preset::SummaryOnly)
+        );
+        view.update(cx, |app, _| app.workflows.graph = Some(g));
+        cx.simulate_keystrokes("p");
+        assert!(
+            saved(&mut asked).handoffs.is_empty(),
+            "Agent Collaboration is the default"
+        );
     }
 }
