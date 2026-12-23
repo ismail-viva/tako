@@ -63,17 +63,17 @@ fn settings_round_trip_from_the_keys(cx: &mut TestAppContext) {
     view.update(cx, |app, cx| app.go(Destination::Settings, cx));
     cx.run_until_parked();
 
-    // General: the first row is Match the system; space turns it on globally.
+    // General: the first row is the accent; space moves it on globally.
     cx.simulate_keystrokes("space");
     let SetupCall::SetSetting(p) = next_call(&mut asked) else {
         panic!("not setting.set");
     };
     assert_eq!(
         (p.key.as_str(), p.scope.as_str(), p.value),
-        ("ui.follow_system", "global", json!(true))
+        ("ui.accent", "global", json!("indigo"))
     );
     // Open at login comes after the accent, the two glass rows and the three font rows.
-    cx.simulate_keystrokes("j j j j j j j j j j space");
+    cx.simulate_keystrokes("j j j j j j space");
     let SetupCall::SetSetting(p) = next_call(&mut asked) else {
         panic!("not setting.set");
     };
@@ -276,13 +276,18 @@ fn settings_part_two_round_trips(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("f");
     view.update(cx, |app, _| assert_eq!(app.settings_key_rows().len(), 1));
 
-    // Themes: ⏎ uses the focused theme.
+    // Themes: ⏎ uses the focused theme, s follows the system.
     cx.simulate_keystrokes("9 enter");
     let SetupCall::SetSetting(p) = one(&mut asked) else {
         panic!("not setting.set");
     };
     assert_eq!(p.key, "ui.theme");
     assert!(p.value.is_string());
+    cx.simulate_keystrokes("s");
+    let SetupCall::SetSetting(p) = one(&mut asked) else {
+        panic!("not setting.set");
+    };
+    assert_eq!((p.key.as_str(), p.value), ("ui.follow_system", json!(true)));
 
     // Data and daemon: asks takod's status, backs up, restores on the second press, exports.
     cx.simulate_keystrokes("0");
@@ -382,7 +387,7 @@ fn keys_match_takods_schema() {
                 assert_eq!(mine, *theirs, "{}", k.key);
             }
             (Kind::Bool, SettingType::Bool)
-            | (Kind::Theme | Kind::Font, SettingType::Choice(_))
+            | (Kind::Font, SettingType::Choice(_))
             | (Kind::Text, SettingType::Text { .. }) => {}
             (kind, ty) => panic!("{}: {kind:?} vs {ty:?}", k.key),
         }

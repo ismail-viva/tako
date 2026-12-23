@@ -423,8 +423,9 @@ away and applies at once: takod reads a setting each time it uses it, so there i
 
 ![Settings: Automation](screenshots/settings.png)
 
-General picks the theme (or light and dark themes that follow the system) and whether Tako
-opens at login; the daemon keeps running either way. Automation holds the merge switch (merge without your approval) and
+General sets the accent colour, glass effect and fonts, and whether Tako opens at login; the
+daemon keeps running either way. Themes picks the theme, or light and dark themes that follow
+the system. Automation holds the merge switch (merge without your approval) and
 the limits, each with its range: tasks running at once per project and workflow stages running
 at once. Switch the scope between Global and the current project with g; each row says whether
 its value is set globally or for this project. Raising tasks running at once starts a waiting

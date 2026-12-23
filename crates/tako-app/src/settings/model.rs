@@ -22,7 +22,7 @@ pub(crate) struct Section {
 pub(crate) const SECTIONS: [Section; 10] = [
     Section {
         name: "General",
-        desc: "How Tako looks and how it starts.",
+        desc: "Accent, glass, fonts and how Tako starts.",
     },
     Section {
         name: "Automation",
@@ -107,8 +107,6 @@ pub(crate) enum Kind {
         /// How much − and + move it.
         by: i64,
     },
-    /// One of the theme names.
-    Theme,
     /// One of a fixed list (takod's choices), cycled.
     Choice(&'static [&'static str]),
     /// A font installed on the system (or bundled), picked from a list.
@@ -149,35 +147,7 @@ const fn key(
 }
 
 /// General: Appearance.
-pub(crate) const APPEARANCE: [Key; 10] = [
-    key(
-        "ui.follow_system",
-        "Match the system",
-        "Light theme by day, dark theme at night",
-        Kind::Bool,
-        "false",
-    ),
-    key(
-        "ui.theme",
-        "Theme",
-        "Used when the system appearance isn't followed",
-        Kind::Theme,
-        "\"tako-dark\"",
-    ),
-    key(
-        "ui.theme_light",
-        "Light theme",
-        "Used by day when matching the system",
-        Kind::Theme,
-        "\"tako-light\"",
-    ),
-    key(
-        "ui.theme_dark",
-        "Dark theme",
-        "Used at night when matching the system",
-        Kind::Theme,
-        "\"tako-dark\"",
-    ),
+pub(crate) const APPEARANCE: [Key; 6] = [
     key(
         "ui.accent",
         "Accent colour",

@@ -161,11 +161,6 @@ impl TakoApp {
             .cloned()
     }
 
-    /// The theme names Settings offers.
-    fn theme_names(&self) -> Vec<String> {
-        self.themes.all().iter().map(|t| t.name.clone()).collect()
-    }
-
     /// Where `key` is written and read: the scope card's choice for project-level keys.
     fn key_scope(&self, key: &Key) -> Scope {
         if model::scoped(key.key) {
@@ -199,7 +194,7 @@ impl TakoApp {
         }
     }
 
-    /// Space on a row: flips a switch, moves a theme on, adds one to a number.
+    /// Space on a row: flips a switch, moves a choice on, adds one to a number.
     fn settings_poke(&mut self, key: &Key, back: bool, cx: &mut Context<Self>) {
         let (now, _) = self.settings_value(key);
         let to = match key.kind {
@@ -210,15 +205,6 @@ impl TakoApp {
                 now.as_str().unwrap_or_default(),
                 back
             ))),
-            Kind::Theme => {
-                let names = self.theme_names();
-                let refs: Vec<&str> = names.iter().map(String::as_str).collect();
-                Some(json!(model::cycle(
-                    &refs,
-                    now.as_str().unwrap_or_default(),
-                    back
-                )))
-            }
             Kind::Font => {
                 let names = font_choices(key.key, &self.settings_ui.fonts);
                 let refs: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -945,43 +931,6 @@ impl TakoApp {
                     value.as_str().unwrap_or_default(),
                     next,
                 )
-            }
-            Kind::Theme => {
-                let names = self.theme_names();
-                let now = value.as_str().unwrap_or_default().to_owned();
-                let label = self
-                    .themes
-                    .get(&now)
-                    .map_or_else(|| now.clone(), |th| th.display_name.clone());
-                let names_for_click = names.clone();
-                let next = self.settings_click(move |app, cx| {
-                    let refs: Vec<&str> = names_for_click.iter().map(String::as_str).collect();
-                    let to = model::cycle(&refs, &now, false).to_owned();
-                    app.settings_write(&key_copy, json!(to), cx);
-                });
-                div()
-                    .id(("settings-theme", index))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(8.0))
-                    .px(px(10.0))
-                    .py(px(4.0))
-                    .rounded(px(t.radii.input))
-                    .bg(hsla(c.raised2))
-                    .border_1()
-                    .border_color(hsla(c.line))
-                    .hover(|s| s.bg(hsla(c.hover)))
-                    .cursor_pointer()
-                    .on_click(next)
-                    .child(div().text_color(hsla(c.fg)).child(label))
-                    .child(
-                        div()
-                            .text_size(px(10.0))
-                            .text_color(hsla(c.fg3))
-                            .child("⌃⌄"),
-                    )
-                    .into_any_element()
             }
             Kind::Text => self.text_setting_cell(t, k, &value, index),
             Kind::Font => {
