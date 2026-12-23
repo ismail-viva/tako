@@ -18,6 +18,7 @@ mod confirm;
 mod connection;
 mod dashboard;
 mod detail;
+mod editor;
 mod glass;
 mod inbox;
 mod keys;
@@ -76,6 +77,11 @@ fn main() {
                 return;
             }
             "--first-frame" => first_frame = true,
+            // Run by Tako itself, in a terminal window: the editor for a text field.
+            editor::run::HELPER_ARG => {
+                let dir = args.get(i).cloned().unwrap_or_default();
+                std::process::exit(editor::run::help(std::path::Path::new(&dir)));
+            }
             other => {
                 eprintln!("tako-app: unknown argument {other:?}");
                 std::process::exit(2);

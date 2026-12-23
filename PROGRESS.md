@@ -23,6 +23,10 @@ Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
 
+### Text fields open in your editor - 2026-12-23 - see the step report for the commit - no tag
+Verified: cargo xtask ci on Linux; used by hand under Xvfb, dark and light, with Neovim in xterm (save, close the window, `:cq`), a terminal that returns at once and a stand-in for `code --wait`. New tests: tako-app editor/run.rs (the choice of editor and terminal, the text round trip, failures, the terminal helper) and editor/tests.rs (the key in the filter, the palette and a workflow field, Esc, a failure).
+Notes: Ctrl+G is a row in the keybinding table (`field.editor`), so it can be changed. `TakoApp::with_field` finds the text field that has the keys, in the order of `intercept`: a new text field has to be added there. A terminal editor runs through `tako-app --edit-in-terminal <folder>`, because many terminals hand the window to a running process and return at once. Not tested: a real VS Code or Zed, macOS and Windows windows, Hyprland.
+
 ### Twenty more avatars and an avatar picker - 2026-12-22 - see the step report for the commit - no tag
 Verified: cargo xtask ci on Linux; used by hand under Xvfb. New tests: the picker offers every character once, h/l and a click set the icon; the mascot tests cover all 26.
 Notes: additive: no agent's avatar changes until you pick one on Profile. The twenty are 256 px heads in tako-app/assets/builtin, recoloured like the first six. The picker shows them in their drawn colours; an agent without a colour of its own takes its character's.

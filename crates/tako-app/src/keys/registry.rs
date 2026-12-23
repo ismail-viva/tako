@@ -7,11 +7,11 @@ use serde_json::Value;
 
 use crate::shell::actions::{
     About, Approve, ArchiveSelected, AttachAgents, CloseWindow, ColumnNext, ColumnPrev,
-    CycleSidePanel, CycleSidebar, CycleSort, Deny, FilterList, GoActivity, GoAgents, GoBack,
-    GoDashboard, GoForward, GoInbox, GoNeedsYou, GoProjects, GoSessions, GoSettings, GoTasks,
-    GoUsage, Hide, HideOthers, ListNext, ListPrev, Minimize, NewTask, OpenApproval, OpenInEditor,
-    OpenLeader, OpenPalette, OpenShell, OpenTask, PickOption1, PickOption2, PickTheme,
-    PriorityDown, PriorityUp, QueueDown, QueueUp, Quit, RequestChanges, RevealWorktree,
+    CycleSidePanel, CycleSidebar, CycleSort, Deny, EditField, FilterList, GoActivity, GoAgents,
+    GoBack, GoDashboard, GoForward, GoInbox, GoNeedsYou, GoProjects, GoSessions, GoSettings,
+    GoTasks, GoUsage, Hide, HideOthers, ListNext, ListPrev, Minimize, NewTask, OpenApproval,
+    OpenInEditor, OpenLeader, OpenPalette, OpenShell, OpenTask, PickOption1, PickOption2,
+    PickTheme, PriorityDown, PriorityUp, QueueDown, QueueUp, Quit, RequestChanges, RevealWorktree,
     ScrollBottom, ScrollDown, ScrollHalfDown, ScrollHalfUp, ScrollPageDown, ScrollPageUp,
     ScrollTop, ScrollUp, ShowAll, StartDaemon, SwitchProject, ToggleActiveOnly, ToggleArchived,
     ToggleBoardView, WriteNote, Zoom,
@@ -183,6 +183,12 @@ pub(crate) const COMMANDS: &[Command] = &[
     cmd("nav.back", "Go back", "Go to", || Box::new(GoBack)),
     cmd("nav.forward", "Go forward", "Go to", || Box::new(GoForward)),
     cmd("theme.pick", "Pick a theme", "View", || Box::new(PickTheme)),
+    cmd(
+        crate::editor::COMMAND,
+        "Open the text field in your editor",
+        "View",
+        || Box::new(EditField),
+    ),
     cmd(
         "palette.open",
         "Open the command palette",

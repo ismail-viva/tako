@@ -18,6 +18,7 @@ common = [
   { context = "global", keys = "cmd-,", command = "nav.go", args = { screen = "settings" } },
   { context = "global", keys = "cmd-k", command = "palette.open" },
   { context = "global", keys = "cmd-n", command = "task.new" },
+  { context = "global", keys = "ctrl-g", command = "field.editor" },
   { context = "global", keys = "cmd-b", command = "sidebar.cycle" },
   { context = "global", keys = "alt-cmd-b", command = "inspector.cycle" },
   { context = "global", keys = "shift-cmd-a", command = "archive.toggle" },

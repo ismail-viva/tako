@@ -318,21 +318,9 @@ pub(crate) fn editor_argv(
         argv.push(dir);
         return Some(argv);
     }
-    let dirs: Vec<PathBuf> = path_var
-        .map(|p| std::env::split_paths(p).collect())
-        .unwrap_or_default();
-    let exts: &[&str] = if cfg!(windows) {
-        &[".exe", ".cmd"]
-    } else {
-        &[""]
-    };
     EDITORS.iter().find_map(|name| {
-        dirs.iter().find_map(|d| {
-            exts.iter()
-                .map(|x| d.join(format!("{name}{x}")))
-                .find(|p| p.is_file())
-                .map(|p| vec![p.display().to_string(), dir.clone()])
-        })
+        crate::editor::run::find_program(name, path_var)
+            .map(|p| vec![p.display().to_string(), dir.clone()])
     })
 }
 

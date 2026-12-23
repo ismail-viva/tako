@@ -343,6 +343,10 @@ pub(crate) struct TakoApp {
     pub(crate) tasks: crate::tasks::TasksState,
     /// The Inbox screen.
     pub(crate) inbox: crate::inbox::InboxState,
+    /// The text field open in your editor, while it is.
+    pub(crate) field_edit: Option<crate::editor::FieldEdit>,
+    /// How many fields were opened in an editor so far.
+    pub(crate) field_edits: u64,
     /// The task setup sheet, while open.
     pub(crate) inbox_edit: Option<crate::inbox::edit::EditState>,
     /// The Settings Workflows pane (the workflow builder).
@@ -574,6 +578,8 @@ impl TakoApp {
             show_archived: false,
             tasks: crate::tasks::TasksState::new(),
             inbox: crate::inbox::InboxState::default(),
+            field_edit: None,
+            field_edits: 0,
             inbox_edit: None,
             workflows: crate::workflows::WorkflowsUi::default(),
             detail: None,

@@ -45,8 +45,8 @@ pub(crate) struct HandoffsUi {
     pub(crate) at: usize,
 }
 
-/// The template being typed, for the clipboard keys.
-struct Typing<'a>(&'a mut String);
+/// Text of several lines being typed, for the clipboard keys and the editor.
+pub(crate) struct Typing<'a>(pub(crate) &'a mut String);
 
 impl TextForm for Typing<'_> {
     fn type_text(&mut self, text: &str) {

@@ -112,6 +112,11 @@ impl TakoApp {
         self.shell.destination == Destination::Settings && !self.on_detail() && !self.on_watch()
     }
 
+    /// Whether the workflow builder is on show.
+    pub(crate) fn on_workflows(&self) -> bool {
+        self.on_settings() && self.pane() == model::WORKFLOWS
+    }
+
     /// The section on show: a project's tab on Projects, else the one picked in Settings.
     pub(super) fn pane(&self) -> usize {
         match self.projects_ui.tab {
@@ -393,7 +398,7 @@ impl TakoApp {
     }
 
     /// Asks takod for a preview when the body on show changed.
-    fn settings_ask_preview(&mut self) {
+    pub(crate) fn settings_ask_preview(&mut self) {
         let Some(body) = self.preview_body() else {
             return;
         };
@@ -1471,7 +1476,7 @@ impl TakoApp {
                             .flex_1()
                             .text_size(px(12.0))
                             .text_color(hsla(c.fg3))
-                            .child("Tab moves between fields · ⇧⏎ new line"),
+                            .child("Tab moves between fields · ⇧⏎ new line · ⌃G your editor"),
                     )
                     .child(
                         Button::new(t, "settings-form-cancel", "Cancel")

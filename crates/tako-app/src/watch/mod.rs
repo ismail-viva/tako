@@ -572,7 +572,7 @@ impl TakoApp {
     }
 
     /// Changes the filters or tab with `f` and asks takod again.
-    fn watch_change(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut WatchState)) {
+    pub(crate) fn watch_change(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut WatchState)) {
         let Some(w) = self.watch.as_mut() else {
             return;
         };

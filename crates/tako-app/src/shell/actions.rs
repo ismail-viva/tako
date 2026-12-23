@@ -121,6 +121,8 @@ actions!(
         RevealWorktree,
         /// Task detail: open the task's worktree in an editor (e).
         OpenInEditor,
+        /// Open the text field that has the keys in your editor (Ctrl+G).
+        EditField,
         /// Needs you and the Dashboard: approve, allow, answer or acknowledge (a).
         Approve,
         /// Needs you and the Dashboard: ask for changes (c).

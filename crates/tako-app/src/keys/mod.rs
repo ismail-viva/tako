@@ -187,11 +187,19 @@ impl TakoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.field_edit.is_some() {
+            return self.field_edit_key(ks, cx);
+        }
         if self.confirm.is_some() {
             return self.confirm_key(ks, cx);
         }
         if self.picker.is_some() {
             return self.picker_key(ks, cx);
+        }
+        // Before the fields: some end the typing at a key with Ctrl.
+        if self.is_field_editor_key(ks) {
+            self.field_edit_open(cx);
+            return true;
         }
         if self.inbox_edit.is_some() && self.on_inbox() {
             return self.edit_key(ks, cx);

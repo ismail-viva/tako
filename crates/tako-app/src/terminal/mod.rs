@@ -976,6 +976,14 @@ impl TakoApp {
         }
     }
 
+    /// The search box's text was replaced: goes to its first hit.
+    pub(crate) fn term_search_again(&mut self) {
+        if let Some(p) = self.sessions.cur_mut() {
+            p.hit = 0;
+        }
+        self.term_jump_to_hit(0);
+    }
+
     fn term_search_key(&mut self, ks: &Keystroke, cx: &mut Context<Self>) -> bool {
         let Some(p) = self.sessions.cur_mut() else {
             return false;

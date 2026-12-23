@@ -238,7 +238,7 @@ impl TakoApp {
         cx.notify();
     }
 
-    fn reset_selection(&mut self) {
+    pub(crate) fn reset_selection(&mut self) {
         self.tasks.row = 0;
         self.tasks.line = 0;
     }
