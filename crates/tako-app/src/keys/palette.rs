@@ -163,6 +163,8 @@ pub(crate) fn command_icon(c: &Command) -> Glyph {
         "terminal.scroll" => Some(path::UPDOWN),
         "terminal.search" | "watch.search" => Some(path::SEARCH),
         "watch.toggle_fold" => Some(path::LAYERS),
+        "watch.next_failed" => Some(path::ALERT),
+        "watch.answer" => Some(path::MESSAGE),
         "worktree.editor" => Some(path::EDIT),
         "worktree.reveal" => Some(path::FOLDER_OPEN),
         _ => None,

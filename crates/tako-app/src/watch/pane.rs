@@ -3,10 +3,10 @@
 //! they were. `w` again brings the terminals back, and each page stays as it was left: its
 //! view, its filters and where it was scrolled to.
 //!
-//! Keys while the focused pane is a page: j/k move through the entries, G goes to the newest,
-//! enter opens or folds one, y copies it, m switches between the minimal view and everything,
-//! f follows or pauses, / searches, e goes to the next failure (E shows only failures), a
-//! answers the agent. Every other key is the Sessions screen's.
+//! While the focused pane is a page it takes the Watch keys of Settings, Keybindings, the ones
+//! the transcript screen has too ([`PAGE_KEYS`]): moving through the entries, opening or
+//! folding one, copying it, the view, following, searching, the next failure, answering the
+//! agent. Every other key is the Sessions screen's.
 
 use std::sync::Arc;
 
@@ -182,7 +182,7 @@ impl TakoApp {
                                 .bg(gpui::black().opacity(0.28))
                                 .font(t.fonts.mono.clone())
                                 .text_size(px(10.5))
-                                .child("G"),
+                                .child(self.page_hint("list.last", "$")),
                         ),
                 )
         });
@@ -289,7 +289,7 @@ impl TakoApp {
             .border_color(hsla(c.line))
             .bg(hsla(c.raised))
             .child(view)
-            .child(Kbd::new(t, "m"));
+            .child(Kbd::new(t, self.page_hint("watch.toggle_view", "m")));
         // The kinds are the detail view's: the minimal one stays quiet until something failed.
         if !minimal {
             for (group, label, color) in kinds {
@@ -315,7 +315,7 @@ impl TakoApp {
                     .child(Icon::new(path::CLOSE, c.red).size(11.0))
                     .child(div().text_color(hsla(c.red)).child("Failed"))
                     .child(count(w.counts.errors))
-                    .child(Kbd::new(t, "e")),
+                    .child(Kbd::new(t, self.page_hint("watch.next_failed", "e"))),
             );
         }
         let searching = w.typing || !w.filters.search.is_empty();
@@ -336,7 +336,8 @@ impl TakoApp {
                             }),
                     )
                 } else {
-                    d.child("Search").child(Kbd::new(t, "/"))
+                    d.child("Search")
+                        .child(Kbd::new(t, self.page_hint("watch.search", "/")))
                 }
             });
         let following = w.follow;
@@ -353,7 +354,7 @@ impl TakoApp {
                     .border_color(hsla(c.fg3))
             })
             .child(if following { "Follow" } else { "Paused" })
-            .child(Kbd::new(t, "f"));
+            .child(Kbd::new(t, self.page_hint("watch.follow_live", "F")));
         bar.child(div().flex_1()).child(search).child(follow)
     }
 
@@ -517,23 +518,46 @@ impl TakoApp {
             }
             return true;
         }
-        let Some(key) = crate::keys::plain_key(ks) else {
+        // The Watch keys of Settings, Keybindings: the ones the transcript screen has too.
+        let Some(run) = PAGE_KEYS
+            .iter()
+            .find(|(command, _)| self.keymap.is_bound(ks, "watch", command))
+            .map(|(_, run)| *run)
+        else {
             return false;
         };
-        match key.as_str() {
-            "j" | "down" => self.watch_move(1, cx),
-            "k" | "up" => self.watch_move(-1, cx),
-            "G" => self.watch_latest(cx),
-            "enter" => self.watch_fold(cx),
-            "y" => self.watch_copy(cx),
-            "m" => self.watch_toggle_view(cx),
-            "f" => self.watch_toggle_follow(cx),
-            "/" => self.watch_search(cx),
-            "e" => self.watch_next_failed(cx),
-            "E" => self.watch_only_failed(cx),
-            "a" => self.pane_answer(cx),
-            _ => return false,
-        }
+        run(self, cx);
         true
+    }
+}
+
+/// What a key runs on the page.
+type Run = fn(&mut TakoApp, &mut Context<TakoApp>);
+
+/// What a pane's page does for each Watch command, by the command's name. A command bound to
+/// a sequence of keys (`z a`) works on the transcript screen only: here one key at a time is
+/// read, so the Sessions screen's own keys still work around the page.
+const PAGE_KEYS: [(&str, Run); 13] = [
+    ("list.next", |a, cx| a.watch_move(1, cx)),
+    ("list.prev", |a, cx| a.watch_move(-1, cx)),
+    ("list.first", |a, cx| a.watch_move(crate::keys::FIRST, cx)),
+    ("list.last", |a, cx| a.watch_latest(cx)),
+    ("watch.toggle_fold", |a, cx| a.watch_fold(cx)),
+    ("watch.copy_entry", |a, cx| a.watch_copy(cx)),
+    ("watch.toggle_view", |a, cx| a.watch_toggle_view(cx)),
+    ("watch.follow_live", |a, cx| a.watch_toggle_follow(cx)),
+    ("watch.search", |a, cx| a.watch_search(cx)),
+    ("watch.pick_kinds", |a, cx| {
+        a.watch_change(cx, |w| w.filters.cycle_group());
+    }),
+    ("watch.next_failed", |a, cx| a.watch_next_failed(cx)),
+    ("watch.only_failed", |a, cx| a.watch_only_failed(cx)),
+    ("watch.answer", |a, cx| a.pane_answer(cx)),
+];
+
+impl TakoApp {
+    /// The key that runs Watch command `command`, as Settings has it, or `or`.
+    pub(crate) fn page_hint(&self, command: &str, or: &str) -> String {
+        self.hint_or(&format!("{command}@watch"), or)
     }
 }

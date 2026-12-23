@@ -17,8 +17,9 @@ use crate::shell::actions::{
     ToggleArchived, ToggleBoardView, WriteNote, Zoom,
 };
 use crate::shell::actions::{
-    GoWatch, PaneReadOnly, WatchAttach, WatchCopy, WatchFold, WatchFollow, WatchKinds,
-    WatchNextTab, WatchOpenFile, WatchPath, WatchPrevTab, WatchSearch, WatchToggleView, WatchTool,
+    GoWatch, PaneReadOnly, WatchAnswer, WatchAttach, WatchCopy, WatchFold, WatchFollow, WatchKinds,
+    WatchNextFailed, WatchNextTab, WatchOnlyFailed, WatchOpenFile, WatchPath, WatchPrevTab,
+    WatchSearch, WatchToggleView, WatchTool,
 };
 use crate::shell::actions::{
     LayoutCycle, PaneDetach, PaneDown, PaneEarlier, PaneLater, PaneLeft, PaneRight, PaneUp,
@@ -681,6 +682,15 @@ pub(crate) const COMMANDS: &[Command] = &[
     }),
     on("watch", "session.attach", "Back to the terminals", || {
         Box::new(WatchAttach)
+    }),
+    on("watch", "watch.next_failed", "Next failed entry", || {
+        Box::new(WatchNextFailed)
+    }),
+    on("watch", "watch.only_failed", "Only what failed", || {
+        Box::new(WatchOnlyFailed)
+    }),
+    on("watch", "watch.answer", "Answer the agent", || {
+        Box::new(WatchAnswer)
     }),
     on("watch", "list.next", "Scroll down", || Box::new(ListNext)),
     on("watch", "list.prev", "Scroll up", || Box::new(ListPrev)),

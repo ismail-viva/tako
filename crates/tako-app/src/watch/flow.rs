@@ -158,7 +158,7 @@ pub(super) fn row(
             ))
             .child(blocks(t, &c.blocks, 14.0))
             .children(more)
-            .children(answer_button(t, p, cx)),
+            .children(answer_button(t, p, app.page_hint("watch.answer", "a"), cx)),
         Look::Thinking => thinking(t, c).children(more),
         Look::Tool => tool(t, r, c)
             // A picture the agent read or made shows under its call.
@@ -944,6 +944,7 @@ fn chip(t: &Arc<Theme>, r: &Row, c: &Content) -> Div {
 fn answer_button(
     t: &Arc<Theme>,
     p: &Place,
+    key: String,
     cx: &mut Context<TakoApp>,
 ) -> Option<gpui::Stateful<Div>> {
     let pane = p.pane.clone()?;
@@ -977,7 +978,7 @@ fn answer_button(
                     .bg(gpui::black().opacity(0.28))
                     .font(t.fonts.mono.clone())
                     .text_size(px(10.5))
-                    .child("a"),
+                    .child(key),
             ),
     )
 }

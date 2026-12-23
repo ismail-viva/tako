@@ -1593,8 +1593,12 @@ impl TakoApp {
         } else if p.page && !p.shell() {
             Some((
                 format!(
-                    "WATCH · reading {}: y copy, m view, f follow, e next failure",
-                    p.handle
+                    "WATCH · reading {}: {} copy, {} view, {} follow, {} next failure",
+                    p.handle,
+                    self.page_hint("watch.copy_entry", "y"),
+                    self.page_hint("watch.toggle_view", "m"),
+                    self.page_hint("watch.follow_live", "F"),
+                    self.page_hint("watch.next_failed", "e"),
                 ),
                 c.fg3,
             ))
@@ -3022,7 +3026,7 @@ mod tests {
             assert!(!w.follow);
             assert_eq!((w.unseen, w.sel), (1, 1));
         });
-        cx.simulate_keystrokes("G");
+        cx.simulate_keystrokes("$");
         view.read_with(cx, |app, _| {
             let w = app.wref().unwrap();
             assert!(w.follow);
@@ -3064,8 +3068,31 @@ mod tests {
             assert_eq!(w.filters.view, View::Everything);
             assert_eq!(w.rows().len(), 6);
         });
-        // A shell has no page: W there only makes it read-only.
         assert_eq!(pane_queries(&mut asked).map(|q| q.len()), Some(2));
+
+        // The page's keys are the Watch keys of Settings: bound to another key, the command
+        // moves there, and the old key is the Sessions screen's again.
+        view.update(cx, |app, cx| {
+            let rows: Vec<_> = app
+                .keymap
+                .bindings()
+                .iter()
+                .cloned()
+                .map(|mut b| {
+                    if b.context == "watch" && b.command == "watch.next_failed" {
+                        b.keys = "n".into();
+                    }
+                    b
+                })
+                .collect();
+            app.set_keymap(crate::keys::bindings::Keymap::load(rows, "space"), cx);
+            app.wmut().unwrap().sel = 0;
+        });
+        cx.simulate_keystrokes("e");
+        assert_eq!(view.read_with(cx, |app, _| app.wref().unwrap().sel), 0);
+        cx.simulate_keystrokes("n");
+        assert_eq!(view.read_with(cx, |app, _| app.wref().unwrap().sel), 2);
+        draw(cx);
     }
 
     /// The pane's screen and a stream whose program asked for `modes`.
