@@ -173,6 +173,21 @@ pub struct Preview {
     /// Every variable a template can use.
     #[serde(default)]
     pub known: Vec<String>,
+    /// What each of them stands for, in the order of `known`.
+    #[serde(default)]
+    pub about: Vec<Variable>,
+}
+
+/// A template variable as the editor explains it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Variable {
+    /// Its name, e.g. `task.key`.
+    pub name: String,
+    /// The value the preview fills in.
+    pub sample: String,
+    /// One line on what it is.
+    pub help: String,
 }
 
 /// [`SourcePreview`]'s parameters: a source as the form holds it, saved or not.

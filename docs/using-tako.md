@@ -582,16 +582,30 @@ at once. Switch the scope between Global and the current project with g; each ro
 its value is set globally or for this project. Raising tasks running at once starts a waiting
 task straight away.
 
-![Settings: editing a prompt template](screenshots/settings-templates.png)
+![Settings: prompt templates by moment](screenshots/settings-templates.png)
 
-Prompt templates lists the three kinds Tako sends agents, Launch (a new session), Recap (one that
-picks up again) and Agent Collaboration (how agents ask and answer each other, in every stage's
-prompt), with the active one of each marked. The right
-side shows the body, the variables it uses and a preview filled with sample values. In the edit
-form the preview follows as you type, and an unknown variable is named before you save. Type
-`{{` in the body to list the variables that fit; keep typing to narrow the list and press Tab to
-complete the first. A workflow's handoff templates do the same. Making a
-template active sets `template.<kind>`, and the next agent launch uses it.
+Prompt templates is laid out by moment: when Tako sends a template. The moments run down the
+left under their headings: Launch (a new session), Recap (one that picks up again) and Agent
+Collaboration (how agents ask and answer each other, in every stage's prompt). Each row names the
+template in use, with a dot when that one is an edited built-in or one of yours. `j` and `k` move
+between moments and `f` finds one by name. In a narrow window the list folds into a picker with
+arrows.
+
+A moment's templates are tabs over the body; `h` and `l` move between them. Each tab says whether
+the template is in use, built-in or yours, and edited. The actions sit right under the tabs: Use
+for this moment (`a`), Edit (`e`), Duplicate (`d`), Reset (`⇧R`, once a built-in was edited),
+Archive (`x`) and New (`n`). Using a template sets `template.<kind>`, and the next agent launch
+sends it.
+
+The body shows each variable in its group's colour. Beside it, the preview is the text the agent
+reads, with the sample values underlined, and the variables panel lists the ones the body uses
+with their sample values and the rest by group. `/` finds a variable; a click (or Enter in the
+find box) copies it, or types it at the caret while you edit.
+
+In the edit form the preview follows as you type. Type `{{` in the body to list the variables
+that fit; keep typing to narrow the list and press Tab to complete the first. A mistyped
+variable is marked in red and can't be saved: Tako names the one you most likely meant, and
+`⌥⏎` writes it. A workflow's handoff templates complete variables the same way.
 
 ![Settings: Agent CLIs](screenshots/settings-clis.png)
 

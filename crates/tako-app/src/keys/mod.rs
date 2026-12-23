@@ -258,6 +258,10 @@ impl TakoApp {
         if self.agents_ui.form.is_some() && self.on_agents() {
             return self.agents_form_key(ks, cx);
         }
+        // A find box on Prompt templates takes the keys, over an open form too.
+        if self.templates_finding() {
+            return self.templates_find_key(ks, cx);
+        }
         // Only the form on show takes keys: one left open in another section stays hidden
         // and must not swallow this section's keys.
         if (self.on_settings() || self.on_projects()) && self.pane_form().is_some() {

@@ -11,7 +11,7 @@ use tako_db::repo::{Record, prompt_template::PromptTemplate};
 use tako_db::seed::{self, Builtin};
 use tako_proto::setup::{
     CreateParams, Fields, Preview, TemplateDuplicateParams, TemplatePreviewParams,
-    TemplateResetParams, UpdateParams,
+    TemplateResetParams, UpdateParams, Variable,
 };
 
 use super::{change, done, insert, read_back, to_value, update as update_row};
@@ -44,6 +44,28 @@ pub(super) fn update(c: &Connection, p: UpdateParams) -> Result<(Value, Vec<Chan
     done(&r, entry(&r, "template.updated"))
 }
 
+/// The setup rows of `prompt_template`, each built-in marked `edited` when its body is no longer
+/// the one Tako ships.
+pub(super) fn list(rows: Value) -> Result<Value> {
+    let shipped = seed::shipped_prompt_templates()?;
+    let Value::Array(mut rows) = rows else {
+        return Ok(rows);
+    };
+    for row in &mut rows {
+        let text = |key: &str| row.get(key).and_then(Value::as_str).unwrap_or("");
+        let builtin = row
+            .get("is_builtin")
+            .is_some_and(|b| b.as_bool().unwrap_or_else(|| b.as_i64() == Some(1)));
+        let edited = builtin
+            && shipped
+                .iter()
+                .find(|t| t.kind.to_string() == text("kind") && t.name == text("name"))
+                .is_some_and(|t| t.body != text("body"));
+        row["edited"] = json!(edited);
+    }
+    Ok(Value::Array(rows))
+}
+
 pub(super) fn preview(p: &TemplatePreviewParams) -> Result<(Value, Vec<Change>)> {
     let (text, used) = template::preview(&p.body)?;
     let out = Preview {
@@ -52,6 +74,14 @@ pub(super) fn preview(p: &TemplatePreviewParams) -> Result<(Value, Vec<Change>)>
         known: template::VARIABLES
             .iter()
             .map(|v| (*v).to_owned())
+            .collect(),
+        about: template::VARIABLES
+            .iter()
+            .map(|v| Variable {
+                name: (*v).to_owned(),
+                sample: template::sample(v).to_owned(),
+                help: template::help(v).unwrap_or_default().to_owned(),
+            })
             .collect(),
     };
     Ok((to_value(out)?, vec![]))

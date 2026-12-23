@@ -908,7 +908,7 @@ impl Render for TakoApp {
                 self.projects_view(window, cx)
             }
             Screen::Counts(_) | Screen::Empty if to == Destination::Settings => {
-                self.settings_view(cx)
+                self.settings_view(window, cx)
             }
             Screen::Counts(_) | Screen::Empty if to == Destination::Agents => self.agents_view(cx),
             Screen::Counts(_) | Screen::Empty if to == Destination::NeedsYou => self.needs_view(cx),

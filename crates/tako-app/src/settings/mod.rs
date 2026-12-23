@@ -13,6 +13,7 @@ mod clis;
 pub(crate) mod flow;
 pub(crate) mod model;
 mod panes;
+mod templates;
 #[cfg(test)]
 mod tests;
 
@@ -28,7 +29,7 @@ use tako_core::placeholder;
 use tako_proto::setup::Preview;
 
 use self::model::{Form, FormKind, Key, Kind, SECTIONS, Scope, Template};
-use crate::agents::{OnClick, mono_pill, pill, setcard, srow, stepper};
+use crate::agents::{OnClick, setcard, srow, stepper};
 use crate::app::TakoApp;
 use crate::components::badge::Kbd;
 use crate::components::button::{Button, ButtonKind};
@@ -48,6 +49,11 @@ use crate::shell::actions::key;
 use crate::shell::nav::Destination;
 use crate::store::ProjectInfo;
 use crate::theme::Theme;
+
+/// The width of the screen's list of sections.
+const NAV_WIDTH: f32 = 210.0;
+/// The padding left and right of a section.
+const PAD: f32 = 28.0;
 
 /// What the Settings screen remembers between frames.
 #[derive(Debug, Default)]
@@ -89,6 +95,18 @@ pub(crate) struct SettingsState {
     /// Every variable a template can use, from the last preview that rendered: a body with a
     /// placeholder still open has none.
     known: Vec<String>,
+    /// What each of them stands for, from the same preview.
+    about: Vec<tako_proto::setup::Variable>,
+    /// The find box over the moments on Prompt templates.
+    pub(crate) moment_find: templates::Find,
+    /// The find box over the variables there.
+    pub(crate) var_find: templates::Find,
+    /// The group of variables unfolded there.
+    pub(crate) var_group: Option<String>,
+    /// A narrow window's list of moments is open.
+    pub(crate) moments_open: bool,
+    /// The width the section on show has, in pixels.
+    pub(crate) room: f32,
     /// The row picked in the list of placeholders that fit an open `{{` (here and in a
     /// workflow's handoffs); back to the first whenever the text changes.
     pub(crate) hint: usize,
@@ -406,6 +424,7 @@ impl TakoApp {
         if self.settings_ui.asked.as_deref() == Some(body.as_str()) {
             if let Ok(p) = &result {
                 self.settings_ui.known.clone_from(&p.known);
+                self.settings_ui.about.clone_from(&p.about);
             }
             self.settings_ui.preview = Some((body, result));
             cx.notify();
@@ -462,6 +481,10 @@ impl TakoApp {
             return true;
         }
         let hint = std::mem::take(&mut self.settings_ui.hint);
+        // ⌥⏎ writes the variable a mistyped one stands for.
+        if k == "enter" && m.alt && self.templates_apply_fix(cx) {
+            return true;
+        }
         if k == "enter" && !(m.shift && multi) {
             self.settings_submit(cx);
             return true;
@@ -544,6 +567,10 @@ impl TakoApp {
             "[" => self.settings_go(section.saturating_sub(1)),
             "l" | "right" if section == model::THEMES => self.settings_move(1),
             "h" | "left" if section == model::THEMES => self.settings_move(-1),
+            "l" | "right" if section == model::TEMPLATES => self.templates_move_variant(1),
+            "h" | "left" if section == model::TEMPLATES => self.templates_move_variant(-1),
+            "f" if section == model::TEMPLATES => self.templates_find_moment(),
+            "/" if section == model::TEMPLATES => self.templates_find_variable(),
             "t" if section == model::CLIS => self.settings_test_adapter(cx),
             "/" if section == model::CLIS => {
                 self.settings_ui.cli_filtering = true;
@@ -616,14 +643,7 @@ impl TakoApp {
         match self.pane() {
             model::TYPES => self.types_move(by),
             model::SOURCES => self.sources_move(by),
-            model::TEMPLATES => {
-                let all = self.settings_templates();
-                let at = self
-                    .chosen_template()
-                    .and_then(|t| all.iter().position(|x| x.id == t.id))
-                    .unwrap_or(0);
-                self.settings_ui.template = all.get(step(at, all.len())).map(|t| t.id.clone());
-            }
+            model::TEMPLATES => self.templates_move_moment(by),
             model::CLIS => {
                 let all = self.settings_adapters();
                 let at = self
@@ -673,6 +693,8 @@ impl TakoApp {
         self.settings_ui.row = 0;
         self.settings_ui.reveal.top();
         self.settings_ui.recording = None;
+        self.settings_ui.moment_find.on = false;
+        self.settings_ui.var_find.on = false;
         self.workflows.typing = None;
         if at == model::DATA {
             self.settings_ui.daemon_asked = false;
@@ -702,7 +724,11 @@ impl TakoApp {
     }
 
     /// The Settings screen.
-    pub(crate) fn settings_view(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn settings_view(
+        &mut self,
+        window: &gpui::Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         self.settings_ui.weak = Some(cx.entity().downgrade());
         if self.settings_ui.fonts.is_empty() {
             let mut names = cx.text_system().all_font_names();
@@ -715,6 +741,10 @@ impl TakoApp {
         let c = &t.c;
         let at = self.settings_ui.section.min(SECTIONS.len() - 1);
         let section = SECTIONS[at];
+        // What the window leaves the section: all but the sidebar, this screen's list and the
+        // padding.
+        self.settings_ui.room =
+            f32::from(window.viewport_size().width) - self.sidebar_width() - NAV_WIDTH - 2.0 * PAD;
         if at == model::DATA {
             self.settings_ask_daemon();
         }
@@ -762,12 +792,12 @@ impl TakoApp {
                         .flex()
                         .flex_col()
                         .gap(px(14.0))
-                        .max_w(px(if at == model::WORKFLOWS {
-                            1120.0
-                        } else {
-                            860.0
+                        .max_w(px(match at {
+                            model::WORKFLOWS => 1120.0,
+                            model::TEMPLATES => 1280.0,
+                            _ => 860.0,
                         }))
-                        .px(px(28.0))
+                        .px(px(PAD))
                         .py(px(22.0))
                         .child(header)
                         .children(scope)
@@ -838,7 +868,7 @@ impl TakoApp {
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(210.0))
+            .w(px(NAV_WIDTH))
             .h_full()
             .bg(t.glass.pane(c.win))
             .border_r_1()
@@ -1129,197 +1159,6 @@ impl TakoApp {
             .into_any_element()
     }
 
-    fn settings_templates_view(&self, t: &Arc<Theme>) -> AnyElement {
-        let c = &t.c;
-        let all = self.settings_templates();
-        let fresh = self.settings_fresh();
-        let Some(tpl) = self.chosen_template() else {
-            return StateView::empty(t, "No templates", "Press n to add one.").into_any_element();
-        };
-        let mut list = div().flex().flex_col().gap(px(2.0)).p(px(6.0));
-        let mut kind = String::new();
-        for (i, x) in all.iter().enumerate() {
-            if x.kind != kind {
-                kind.clone_from(&x.kind);
-                list = list.child(
-                    div()
-                        .px(px(10.0))
-                        .pt(px(if i == 0 { 4.0 } else { 10.0 }))
-                        .pb(px(2.0))
-                        .text_size(px(11.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(hsla(c.fg3))
-                        .child(model::kind_label(&x.kind).to_uppercase()),
-                );
-            }
-            let id = x.id.clone();
-            let pick =
-                self.settings_click(move |app, _| app.settings_ui.template = Some(id.clone()));
-            let badge = x.active.then(|| pill(t, "Active", c.green));
-            let on = x.id == tpl.id;
-            let row = list_row(
-                t,
-                ("settings-template", i),
-                x.name.clone(),
-                match (x.archived, x.builtin) {
-                    (true, _) => "Archived",
-                    (_, true) => "Built-in",
-                    _ => "Yours",
-                }
-                .to_owned(),
-                badge,
-                on,
-                pick,
-            );
-            list = list.child(div().child(row).children(self.settings_ui.reveal.mark(on)));
-        }
-        let activate = self.settings_click(|app, cx| app.settings_activate(cx));
-        let weak = self.settings_ui.weak.clone();
-        let active_row = srow(
-            t,
-            "Active for this kind",
-            &format!("Sets template.{} for every agent", tpl.kind),
-            "a",
-            if fresh {
-                div().text_color(hsla(c.fg3)).child("—").into_any_element()
-            } else {
-                Toggle::new(t, "settings-active", tpl.active)
-                    .disabled(tpl.active)
-                    .on_toggle(move |_, w, cx| {
-                        if weak.is_some() {
-                            activate(&gpui::ClickEvent::default(), w, cx);
-                        }
-                    })
-                    .into_any_element()
-            },
-            true,
-        );
-        let (name, _) = self.settings_head(&tpl.name, "");
-        let head = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(8.0))
-            .child(
-                div()
-                    .text_size(px(16.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(hsla(c.fg))
-                    .child(name),
-            )
-            .child(mono_pill(t, &model::kind_label(&tpl.kind)))
-            .when(tpl.builtin && !fresh, |d| {
-                d.child(pill(t, "Built-in", c.blue))
-            });
-        div()
-            .flex()
-            .flex_row()
-            .items_start()
-            .gap(px(14.0))
-            .child(setcard(t).w(px(230.0)).flex_none().px(px(0.0)).child(list))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(10.0))
-                    .child(head)
-                    .children(self.settings_hint(t))
-                    .child(
-                        setcard(t)
-                            .children(self.settings_id_rows(t))
-                            .child(active_row),
-                    )
-                    .child(section_title(t, "Body", "", ""))
-                    .child(self.settings_cell(t, model::Field::Body, code_block(t, &tpl.body)))
-                    .children(self.pane_form().and_then(|f| {
-                        let known = self.settings_ui.known.iter().map(|n| (n.as_str(), ""));
-                        let part = placeholder::typing(f.typing()?)?;
-                        placeholder_hints(t, part, known, self.settings_ui.hint)
-                    }))
-                    .child(self.preview_view(t))
-                    .child(self.settings_footer(t, || {
-                        self.settings_buttons(t, tpl.builtin, tpl.archived, None)
-                    })),
-            )
-            .into_any_element()
-    }
-
-    /// Variables and the sample rendering of the body on show.
-    fn preview_view(&self, t: &Arc<Theme>) -> AnyElement {
-        let c = &t.c;
-        let mut out = div().flex().flex_col().gap(px(6.0));
-        match &self.settings_ui.preview {
-            None => {
-                out = out.child(
-                    div()
-                        .text_size(px(t.sizes.small))
-                        .text_color(hsla(c.fg3))
-                        .child("Rendering a preview…"),
-                );
-            }
-            Some((_, Err(message))) => {
-                out = out.child(section_title(t, "Preview", "", "")).child(
-                    div()
-                        .px(px(10.0))
-                        .py(px(8.0))
-                        .rounded(px(t.radii.input))
-                        .bg(crate::components::wash(c.red, 0.10))
-                        .text_color(hsla(c.red))
-                        .child(message.clone()),
-                );
-            }
-            Some((_, Ok(p))) => {
-                let mut used = div().flex().flex_row().flex_wrap().gap(px(6.0));
-                if p.variables.is_empty() {
-                    used = used.child(div().text_color(hsla(c.fg3)).child("None yet"));
-                }
-                for v in &p.variables {
-                    used = used.child(mono_pill(t, &format!("{{{{{v}}}}}")));
-                }
-                let known = p
-                    .known
-                    .iter()
-                    .filter(|k| !p.variables.contains(k))
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .join("  ");
-                out = out
-                    .child(section_title(
-                        t,
-                        "Variables",
-                        "sample values in the preview",
-                        "",
-                    ))
-                    .child(used)
-                    .when(!known.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .text_size(px(11.5))
-                                .font(t.fonts.mono.clone())
-                                .text_color(hsla(c.fg3))
-                                .child(format!("Also available: {known}")),
-                        )
-                    })
-                    .child(section_title(t, "Preview", "", ""))
-                    .child(
-                        div()
-                            .w_full()
-                            .px(px(12.0))
-                            .py(px(10.0))
-                            .rounded(px(t.radii.input))
-                            .bg(hsla(c.raised))
-                            .border_1()
-                            .border_color(hsla(c.line))
-                            .text_color(hsla(c.fg))
-                            .child(p.text.clone()),
-                    );
-            }
-        }
-        out.into_any_element()
-    }
-
     /// Picks a file for `field`: the CLI's program (the launch command's first word) or the
     /// transcript file.
     fn settings_browse(&mut self, field: model::Field, cx: &mut Context<Self>) {
@@ -1605,55 +1444,6 @@ impl TakoApp {
             )
             .into_any_element()
     }
-}
-
-/// A row of the template list.
-fn list_row(
-    t: &Arc<Theme>,
-    id: (&'static str, usize),
-    title: String,
-    sub: String,
-    badge: Option<AnyElement>,
-    on: bool,
-    pick: OnClick,
-) -> AnyElement {
-    let c = &t.c;
-    div()
-        .id(id)
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(8.0))
-        .min_h(px(42.0))
-        .px(px(10.0))
-        .rounded(px(t.radii.control))
-        .when(on, |d| d.bg(hsla(c.accent_soft)))
-        .when(!on, |d| d.hover(|s| s.bg(hsla(c.hover))))
-        .cursor_pointer()
-        .on_click(pick)
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .child(
-                    div()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(hsla(if on { c.accent_fg } else { c.fg }))
-                        .truncate()
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .text_size(px(t.sizes.small))
-                        .text_color(hsla(c.fg2))
-                        .truncate()
-                        .child(sub),
-                ),
-        )
-        .children(badge)
-        .into_any_element()
 }
 
 /// A setting row: the title with where its value comes from, the help line, the control.
