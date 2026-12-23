@@ -25,9 +25,10 @@ use tako_client::paths::Paths;
 use self::actions::{
     About, AttachAgents, CloseWindow, ColumnNext, ColumnPrev, CycleSidePanel, CycleSidebar,
     CycleSort, Dismiss, FilterList, FocusNext, FocusPrev, GoActivity, GoAgents, GoDashboard,
-    GoInbox, GoNeedsYou, GoProjects, GoSessions, GoSettings, GoTasks, GoUsage, ListNext, ListPrev,
-    Minimize, NewTask, OpenLeader, OpenPalette, OpenShell, OpenTask, PriorityDown, PriorityUp,
-    QueueDown, QueueUp, StartDaemon, SwitchProject, ToggleActiveOnly, ToggleBoardView, Zoom,
+    GoInbox, GoNeedsYou, GoProjects, GoSessions, GoSettings, GoTasks, GoUsage, ListFirst, ListLast,
+    ListNext, ListPrev, Minimize, NewTask, OpenLeader, OpenPalette, OpenShell, OpenTask,
+    PriorityDown, PriorityUp, QueueDown, QueueUp, StartDaemon, SwitchProject, ToggleActiveOnly,
+    ToggleBoardView, Zoom,
 };
 use self::actions::{
     Approve, Deny, OpenApproval, PaneDetach, PaneReadOnly, PickOption1, PickOption2,
@@ -46,6 +47,7 @@ use crate::components::hsla;
 use crate::components::icon::Icon;
 use crate::components::menu::{Menu, MenuItem};
 use crate::components::toast::{Toast, ToastKind};
+use crate::keys::{FIRST, LAST};
 use crate::needs::model::Act;
 use crate::selection::SelectText as _;
 use crate::store::ProjectInfo;
@@ -60,6 +62,25 @@ pub(crate) fn state_file(paths: &Paths) -> PathBuf {
 }
 
 impl TakoApp {
+    /// Moves the selection of the screen on show (j, k, 0 and $).
+    fn list_move(&mut self, by: isize, cx: &mut Context<Self>) {
+        if self.on_watch() {
+            self.watch_move(by, cx);
+        } else if self.on_needs() {
+            self.needs_move(by, cx);
+        } else if self.on_tasks() {
+            self.tasks_move(by, cx);
+        } else if self.on_terminal() {
+            // The cards sit side by side: h and l step through them.
+            match by {
+                FIRST | LAST => self.sessions_move(by, cx),
+                _ => self.sessions_jump(cx),
+            }
+        } else {
+            self.dashboard_move(by, cx);
+        }
+    }
+
     /// The project on show: the saved one, else the first.
     #[must_use]
     pub(crate) fn current_project(&self) -> Option<&ProjectInfo> {
@@ -345,32 +366,10 @@ impl TakoApp {
             .on_action(cx.listener(|app, _: &About, _, cx| {
                 app.toast(format!("Tako {}", env!("CARGO_PKG_VERSION")), cx);
             }))
-            .on_action(cx.listener(|app, _: &ListNext, _, cx| {
-                if app.on_watch() {
-                    app.watch_move(1, cx);
-                } else if app.on_needs() {
-                    app.needs_move(1, cx);
-                } else if app.on_tasks() {
-                    app.tasks_move(1, cx);
-                } else if app.on_terminal() {
-                    app.sessions_jump(cx);
-                } else {
-                    app.dashboard_move(1, cx);
-                }
-            }))
-            .on_action(cx.listener(|app, _: &ListPrev, _, cx| {
-                if app.on_watch() {
-                    app.watch_move(-1, cx);
-                } else if app.on_needs() {
-                    app.needs_move(-1, cx);
-                } else if app.on_tasks() {
-                    app.tasks_move(-1, cx);
-                } else if app.on_terminal() {
-                    app.sessions_jump(cx);
-                } else {
-                    app.dashboard_move(-1, cx);
-                }
-            }))
+            .on_action(cx.listener(|app, _: &ListNext, _, cx| app.list_move(1, cx)))
+            .on_action(cx.listener(|app, _: &ListPrev, _, cx| app.list_move(-1, cx)))
+            .on_action(cx.listener(|app, _: &ListFirst, _, cx| app.list_move(FIRST, cx)))
+            .on_action(cx.listener(|app, _: &ListLast, _, cx| app.list_move(LAST, cx)))
             .on_action(cx.listener(|app, _: &OpenTask, _, cx| {
                 if app.on_needs() {
                     app.needs_open_task(cx);

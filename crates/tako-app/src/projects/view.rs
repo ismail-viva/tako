@@ -110,7 +110,8 @@ impl TakoApp {
                                 ),
                         )
                         .children((!r.archived).then(|| self.progress_dot(t, &r.id, i)))
-                    }),
+                    })
+                    .children(self.projects_ui.reveal.mark(on)),
             );
         }
         let add = div()
@@ -183,6 +184,7 @@ impl TakoApp {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .track_scroll(self.projects_ui.reveal.handle())
                     .child(list)
                     .child(add),
             )
@@ -236,6 +238,7 @@ impl TakoApp {
             .id("project-pane")
             .size_full()
             .overflow_y_scroll()
+            .track_scroll(self.settings_ui.reveal.handle())
             .child(
                 page()
                     .child(self.projects_tabs(t))

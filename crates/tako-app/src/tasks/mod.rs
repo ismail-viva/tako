@@ -4,7 +4,8 @@
 //! changes their priority through takod's `task.queue_move` and `task.set_priority`, so a
 //! move here is a move of the real queue.
 //!
-//! Keys (the `task_list` context): j/k move, h/l change column, v board or list, / filter,
+//! Keys (the `task_list` context): j/k move, 0 and $ go to the first and last task, h/l go to
+//! the next column with tasks, v board or list, / filter,
 //! o sort, A active only, J/K move down/up the queue, = and - raise or lower the priority,
 //! Enter opens, x archives or un-archives. Archived tasks and their column are hidden until the
 //! archive key shows them. Dragging a queued card onto another queued card moves it there.
@@ -18,9 +19,9 @@ use std::sync::Arc;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, FontWeight, InteractiveElement as _,
-    IntoElement, Keystroke, Pixels, Point, Render, ScrollStrategy, SharedString,
+    IntoElement, Keystroke, Pixels, Point, Render, ScrollHandle, ScrollStrategy, SharedString,
     StatefulInteractiveElement as _, Styled as _, UniformListScrollHandle, Window, anchored,
-    deferred, div, px, uniform_list,
+    deferred, div, point, px, uniform_list,
 };
 use tako_proto::setup::{TaskPriorityParams, TaskQueueMoveParams};
 
@@ -33,6 +34,7 @@ use crate::components::icon::{Glyph, Icon, path};
 use crate::components::menu::{Menu, MenuItem};
 use crate::components::{hsla, wash};
 use crate::connection::Request;
+use crate::keys::{FIRST, LAST};
 use crate::selection::SelectText as _;
 use crate::theme::Theme;
 
@@ -51,6 +53,9 @@ const LIST_NOTE: f32 = 190.0;
 const LIST_AGE: f32 = 34.0;
 /// A board column's width.
 pub(crate) const COLUMN_W: f32 = 262.0;
+/// The gap between the board's columns, and the room at its sides.
+const COLUMN_GAP: f32 = 10.0;
+const BOARD_PAD: f32 = 20.0;
 
 /// The screen's state: what is shown and what is selected.
 #[derive(Debug, Default)]
@@ -73,6 +78,8 @@ pub(crate) struct TasksState {
     pub(crate) line: usize,
     list_scroll: UniformListScrollHandle,
     column_scroll: Vec<UniformListScrollHandle>,
+    /// The board's sideways scroll.
+    board_scroll: ScrollHandle,
     /// The last model built and what it was built from, so a frame builds it at most once.
     cache: std::cell::RefCell<Option<(CacheKey, Rc<Model>)>>,
 }
@@ -197,14 +204,24 @@ impl TakoApp {
         cx.notify();
     }
 
-    /// Moves to the column on the left or right (h/l), on the board.
+    /// Moves to the next column with tasks on the left or right (h/l), on the board.
     pub(crate) fn tasks_column(&mut self, by: isize, cx: &mut Context<Self>) {
         if self.tasks.view != View::Board {
             return;
         }
-        let n = self.tasks_model().map_or(0, |m| m.columns.len());
-        self.tasks.col = crate::keys::wrap(self.tasks.col, by, n);
+        let Some(m) = self.tasks_model() else {
+            return;
+        };
+        let filled: Vec<bool> = m.columns.iter().map(|c| !c.cards.is_empty()).collect();
+        let Some(col) = next_filled(&filled, self.tasks.col, by) else {
+            return;
+        };
+        self.tasks.col = col;
         self.tasks.row = 0;
+        self.tasks.show_column(col);
+        if let Some(s) = self.tasks.column_scroll.get(col) {
+            s.scroll_to_item(0, ScrollStrategy::Nearest);
+        }
         cx.notify();
     }
 
@@ -693,11 +710,12 @@ impl TakoApp {
             .id("tasks-board")
             .size_full()
             .overflow_x_scroll()
+            .track_scroll(&self.tasks.board_scroll)
             .flex()
             .flex_row()
-            .gap(px(10.0))
+            .gap(px(COLUMN_GAP))
             .pt(px(14.0))
-            .px(px(20.0))
+            .px(px(BOARD_PAD))
             .pb(px(16.0));
         for (ci, col) in m.columns.iter().enumerate() {
             let scroll = self
@@ -762,10 +780,15 @@ impl TakoApp {
                 .flex()
                 .flex_col()
                 .rounded(px(11.0))
-                .bg(wash(t.c.raised2, 0.55))
                 .border_1()
-                .border_color(hsla(if current { t.c.line2 } else { t.c.line }))
-                .child(column_head(t, col.id, col.label, n))
+                .map(|d| {
+                    if current {
+                        d.bg(wash(t.c.accent, 0.1)).border_color(hsla(t.c.accent))
+                    } else {
+                        d.bg(wash(t.c.raised2, 0.55)).border_color(hsla(t.c.line))
+                    }
+                })
+                .child(column_head(t, col.id, col.label, n, current))
                 .child(div().flex_1().min_h_0().flex().flex_col().child(cards));
             if queue {
                 let wash = t.c.accent_soft;
@@ -854,6 +877,29 @@ impl TasksState {
             ..Self::default()
         }
     }
+
+    /// Scrolls the board sideways just enough to show column `col` with the room beside it.
+    fn show_column(&self, col: usize) {
+        let left = col as f32 * (COLUMN_W + COLUMN_GAP);
+        let right = left + COLUMN_W + 2.0 * BOARD_PAD;
+        let room = f32::from(self.board_scroll.bounds().size.width);
+        let at = self.board_scroll.offset();
+        let x = (-f32::from(at.x)).max(right - room).min(left);
+        self.board_scroll.set_offset(point(px(-x), at.y));
+    }
+}
+
+/// The next column with tasks from `at`, one way (`by` 1 or -1), going round; `None` when no
+/// other column has any.
+fn next_filled(filled: &[bool], at: usize, by: isize) -> Option<usize> {
+    let mut col = at;
+    for _ in 1..filled.len() {
+        col = crate::keys::wrap(col, by, filled.len());
+        if filled.get(col) == Some(&true) {
+            return Some(col);
+        }
+    }
+    None
 }
 
 /// The next row line from `at` by `by` steps, skipping headings.
@@ -867,7 +913,7 @@ fn next_row(items: &[Item], at: usize, by: isize) -> Option<usize> {
     let last = rows.len().checked_sub(1)?;
     let here = rows.iter().position(|&i| i >= at).unwrap_or(last);
     // From a heading (or past the end) the first step lands on the row it points at.
-    let pos = if rows.get(here) == Some(&at) {
+    let pos = if rows.get(here) == Some(&at) || matches!(by, FIRST | LAST) {
         crate::keys::wrap(here, by, rows.len())
     } else {
         here
@@ -942,8 +988,15 @@ fn heading(t: &Theme, ci: usize, n: usize) -> impl IntoElement {
         )
 }
 
-/// A board column's heading (the design's `.khead`): status dot, name and count.
-fn column_head(t: &Theme, id: &str, label: &'static str, n: usize) -> impl IntoElement {
+/// A board column's heading (the design's `.khead`): status dot, name and count. The `current`
+/// column's name is in the accent colour, with its count on a pill.
+fn column_head(
+    t: &Theme,
+    id: &str,
+    label: &'static str,
+    n: usize,
+    current: bool,
+) -> impl IntoElement {
     div()
         .flex()
         .flex_row()
@@ -961,11 +1014,23 @@ fn column_head(t: &Theme, id: &str, label: &'static str, n: usize) -> impl IntoE
                 .rounded_full()
                 .bg(hsla(t.lifecycle_color(id))),
         )
-        .child(label)
         .child(
             div()
+                .when(current, |d| d.text_color(hsla(t.c.accent_fg)))
+                .child(label),
+        )
+        .child(
+            div()
+                .px(px(6.0))
+                .rounded_full()
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(hsla(t.c.fg3))
+                .map(|d| {
+                    if current {
+                        d.bg(hsla(t.c.accent_soft)).text_color(hsla(t.c.accent_fg))
+                    } else {
+                        d.text_color(hsla(t.c.fg3))
+                    }
+                })
                 .child(n.to_string()),
         )
 }
@@ -1225,6 +1290,85 @@ pub(crate) mod tests {
             let m = app.tasks_model().unwrap();
             app.tasks_selected(&m).unwrap()
         })
+    }
+
+    #[test]
+    fn the_next_column_is_one_with_tasks() {
+        let filled = [true, false, false, true, false];
+        assert_eq!(next_filled(&filled, 0, 1), Some(3));
+        assert_eq!(next_filled(&filled, 3, 1), Some(0), "round the end");
+        assert_eq!(next_filled(&filled, 0, -1), Some(3));
+        // From an empty one, to the nearest that way.
+        assert_eq!(next_filled(&filled, 1, 1), Some(3));
+        assert_eq!(next_filled(&filled, 1, -1), Some(0));
+        // Nowhere to go.
+        assert_eq!(next_filled(&[false, true, false], 1, 1), None);
+        assert_eq!(next_filled(&[false; 3], 1, 1), None);
+        assert_eq!(next_filled(&[], 0, 1), None);
+    }
+
+    /// h and l skip the empty columns, both ways, and stay put when only one has tasks; 0 and $
+    /// go to the first and last card of the column, and of the list.
+    #[gpui::test]
+    fn h_and_l_skip_empty_columns_and_0_and_dollar_go_to_the_ends(cx: &mut TestAppContext) {
+        let (view, cx, _asked) = open(60, cx);
+        let keep = |view: &Entity<TakoApp>, cx: &mut VisualTestContext, stages: &[&str]| {
+            view.update(cx, |app, cx| {
+                let mut board = model::tests::seeded(60);
+                board.seq += stages.len() as i64;
+                board
+                    .tasks
+                    .retain(|t| stages.contains(&t.lifecycle.as_str()));
+                app.store.board = Some(board);
+                app.tasks.col = 0;
+                cx.notify();
+            });
+            cx.run_until_parked();
+        };
+        keep(&view, cx, &["inbox", "in_progress"]);
+        cx.simulate_keystrokes("l");
+        assert_eq!(selected(&view, cx).lifecycle, "in_progress");
+        cx.simulate_keystrokes("l");
+        assert_eq!(selected(&view, cx).lifecycle, "inbox", "round to the first");
+        cx.simulate_keystrokes("h");
+        assert_eq!(selected(&view, cx).lifecycle, "in_progress");
+
+        let cards = |view: &Entity<TakoApp>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |app, _| {
+                let m = app.tasks_model().unwrap();
+                let ids = m.columns[app.tasks.col].cards.iter().map(|c| c.id.clone());
+                ids.collect::<Vec<_>>()
+            })
+        };
+        let all = cards(&view, cx);
+        assert!(all.len() > 1);
+        cx.simulate_keystrokes("$");
+        assert_eq!(Some(&selected(&view, cx).id), all.last());
+        cx.simulate_keystrokes("0");
+        assert_eq!(Some(&selected(&view, cx).id), all.first());
+
+        // Nothing else to go to: the selection stays where it is.
+        keep(&view, cx, &["inbox"]);
+        cx.simulate_keystrokes("$");
+        let last = selected(&view, cx).id;
+        cx.simulate_keystrokes("l h");
+        assert_eq!(selected(&view, cx).id, last);
+
+        // The list, from a row or from the heading above the first.
+        cx.simulate_keystrokes("v $");
+        let rows = view.read_with(cx, |app, _| app.tasks_model().unwrap().rows.clone());
+        assert_eq!(
+            Some(selected(&view, cx).id),
+            rows.last().map(|c| c.id.clone())
+        );
+        cx.simulate_keystrokes("0");
+        assert_eq!(
+            Some(selected(&view, cx).id),
+            rows.first().map(|c| c.id.clone())
+        );
+        // Typed into the filter, they are text.
+        cx.simulate_keystrokes("/ 0 $");
+        view.read_with(cx, |app, _| assert_eq!(app.tasks.filters.query, "0$"));
     }
 
     /// Keys move around the board and list, filter, and send queue moves and priority

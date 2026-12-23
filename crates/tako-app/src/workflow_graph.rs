@@ -27,6 +27,7 @@ use crate::components::badge::status_label;
 use crate::components::icon::{Icon, path};
 use crate::components::{hsla, wash};
 use crate::confirm::{Confirm, ConfirmAction};
+use crate::keys::{FIRST, LAST, list_step};
 use crate::selection::SelectText as _;
 use crate::theme::Theme;
 use crate::workflows::Mode;
@@ -396,6 +397,14 @@ impl TakoApp {
         let edges = list.get(node).map(|n| n.edges.clone()).unwrap_or_default();
         let edge = self.workflows.edge.and_then(|e| edges.get(e).copied());
         let k = ks.key.as_str();
+        if let Some(by @ (FIRST | LAST)) = list_step(ks) {
+            // To the first or last box, off the edges.
+            self.workflows.edge = None;
+            self.workflows.node = crate::keys::wrap(node, by, list.len());
+            self.settings_ui.reveal.follow(by);
+            cx.notify();
+            return true;
+        }
         match (k, ks.modifiers.shift) {
             ("escape", _) if self.workflows.edge.is_some() => self.workflows.edge = None,
             ("escape", _) => {
@@ -610,6 +619,7 @@ impl TakoApp {
             row = row.child(
                 div()
                     .id(("wf-node", i))
+                    .children(self.settings_ui.reveal.mark(on))
                     .w(px(140.0))
                     .flex_none()
                     .flex()

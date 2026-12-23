@@ -5,7 +5,7 @@
 //!
 //! Keys (fixed on this screen; the data model has no `activity` keybinding context yet): j/k or
 //! ↓/↑ move, Enter opens, f picks the next kind, p, t and a cycle the project, task and agent
-//! filters, 0 clears them (Escape too, while any is set), 2 is the Messages tab (later).
+//! filters, Escape clears them, 2 is the Messages tab (later).
 
 pub(crate) mod model;
 #[cfg(test)]
@@ -27,7 +27,7 @@ use crate::components::icon::{Icon, path};
 use crate::components::segmented::Segmented;
 use crate::components::{hsla, wash};
 use crate::connection::Request;
-use crate::keys::plain_key;
+use crate::keys::{list_step, plain_key};
 use crate::selection::SelectText as _;
 use crate::shell::nav::Destination;
 use crate::theme::Theme;
@@ -238,9 +238,11 @@ impl TakoApp {
         let Some(key) = plain_key(ks) else {
             return false;
         };
+        if let Some(by) = list_step(ks) {
+            self.activity_move(by, cx);
+            return true;
+        }
         match key.as_str() {
-            "j" | "down" => self.activity_move(1, cx),
-            "k" | "up" => self.activity_move(-1, cx),
             "enter" => self.activity_open(cx),
             "f" => {
                 self.activity.filters.next_kind();
@@ -249,7 +251,6 @@ impl TakoApp {
             "p" => self.activity_cycle('p', cx),
             "t" => self.activity_cycle('t', cx),
             "a" => self.activity_cycle('a', cx),
-            "0" => self.activity_clear(cx),
             "escape" if self.activity.filters.any() => self.activity_clear(cx),
             "1" => {}
             "2" => self.toast("Messages come in a later step".into(), cx),

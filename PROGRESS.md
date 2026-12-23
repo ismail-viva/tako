@@ -23,6 +23,10 @@ Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
 
+### 0 and $ in every list, and a board that skips empty stages - 2026-12-23 - see the step report for the commit - no tag
+Verified: cargo xtask ci on Linux; used by hand under Xvfb, dark and light: the board, the task list, Dashboard, Sessions, Activity, Agents, Projects and Settings. New tests: keys (the ends of a list, `$` as Shift+4), tasks (h/l over empty columns, 0/$ on the board and list, typed in the filter), components/reveal.rs.
+Notes: `keys::list_step` reads j, k, 0, $, Home and End for the screens with keys of their own, and `keys::wrap` takes FIRST and LAST; the others have `list.first` and `list.last` in the keybinding table (0 and $ in Vim, Home and End in the Mac preset, where a terminal keeps them for scrolling). `components::reveal::Reveal` scrolls the selected row into view on the lists that didn't. Two keys gave way: 0 on Activity cleared the filters (Escape still does), and 0 in Settings opened Data and daemon (now `]` from Themes, or a click).
+
 ### Text fields open in your editor - 2026-12-23 - see the step report for the commit - no tag
 Verified: cargo xtask ci on Linux; used by hand under Xvfb, dark and light, with Neovim (save and quit, Close with unsaved text, `:cq`) and a stand-in for `code --wait`. New tests: tako-app editor/run.rs (the choice of editor, the text round trip, failures) and editor/tests.rs (the key in the filter, the palette and a workflow field, Esc, a failure, a real program in the panel).
 Notes: Ctrl+G is a row in the keybinding table (`field.editor`), so it can be changed. `TakoApp::with_field` finds the text field that has the keys, in the order of `intercept`: a new text field has to be added there. Ismail asked for the editor inside Tako: a terminal editor runs on a PTY of the app's own (terminal/embed.rs), not takod's, and dies with the app. Text from an editor with its own window that no longer fits its field goes to the clipboard, again when Tako's window is in front, because Wayland takes it only then. Not tested: a real VS Code or Zed, macOS and Windows windows, Hyprland.

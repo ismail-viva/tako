@@ -35,6 +35,7 @@ use crate::components::badge::{Kbd, StatusBadge};
 use crate::components::feedback::StateView;
 use crate::components::hsla;
 use crate::connection::{Request, WatchQuery};
+use crate::keys::{FIRST, LAST};
 use crate::refs::with_app;
 use crate::selection::SelectText as _;
 use crate::session_tabs;
@@ -775,6 +776,14 @@ impl TakoApp {
             return;
         };
         if w.rows.is_empty() {
+            return;
+        }
+        if matches!(by, FIRST | LAST) {
+            // Going round from the last entry shows the first, and the other way about.
+            if by == FIRST || !w.follow {
+                w.go_round(by == FIRST);
+            }
+            cx.notify();
             return;
         }
         // Moving up reads back, so it pauses following.

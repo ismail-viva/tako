@@ -14,6 +14,7 @@ pub(crate) mod look;
 pub(crate) mod mascot;
 pub(crate) mod menu;
 pub(crate) mod origin;
+pub(crate) mod reveal;
 pub(crate) mod segmented;
 pub(crate) mod toast;
 pub(crate) mod toggle;

@@ -99,6 +99,8 @@ pub(crate) fn fit(lines: &[usize], headed: bool, width: f32, height: f32) -> Fit
 const MOVING_COMMANDS: &[&str] = &[
     "list.next",
     "list.prev",
+    "list.first",
+    "list.last",
     "board.column_prev",
     "board.column_next",
     "session.prev",

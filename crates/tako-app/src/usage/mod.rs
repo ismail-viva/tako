@@ -32,7 +32,7 @@ use crate::components::icon::{Glyph, Icon, path};
 use crate::components::segmented::Segmented;
 use crate::components::{hsla, wash};
 use crate::connection::Request;
-use crate::keys::plain_key;
+use crate::keys::{list_step, plain_key};
 use crate::refs::Ref;
 use crate::selection::SelectText as _;
 use crate::shell::nav::Destination;
@@ -220,6 +220,10 @@ impl TakoApp {
         let Some(key) = plain_key(ks) else {
             return false;
         };
+        if let Some(by) = list_step(ks) {
+            self.usage_move(by, cx);
+            return true;
+        }
         let shift = ks.modifiers.shift;
         match key.as_str() {
             "1" => {
@@ -233,8 +237,6 @@ impl TakoApp {
             "R" => self.usage_range(self.usage.range.step(-1), cx),
             "r" => self.usage_range(self.usage.range.step(if shift { -1 } else { 1 }), cx),
             "b" => self.usage_group(next_group(self.usage.group), cx),
-            "j" | "down" => self.usage_move(1, cx),
-            "k" | "up" => self.usage_move(-1, cx),
             "enter" => self.usage_drill(cx),
             "x" => self.usage_clear(cx),
             "escape" if self.usage.filter.is_some() => self.usage_clear(cx),

@@ -33,10 +33,11 @@ use crate::components::button::{Button, ButtonKind};
 use crate::components::feedback::StateView;
 use crate::components::hsla;
 use crate::components::icon::{Glyph, Icon, path};
+use crate::components::reveal::Reveal;
 use crate::components::segmented::Segmented;
 use crate::components::toggle::Toggle;
 use crate::connection::Request;
-use crate::keys::plain_key;
+use crate::keys::{list_step, plain_key};
 use crate::new_task::{chips, text_box};
 use crate::projects::{Tab, section_title};
 use crate::selection::SelectText as _;
@@ -52,6 +53,8 @@ pub(crate) struct SettingsState {
     pub(crate) section: usize,
     /// The focused row of a settings section.
     pub(crate) row: usize,
+    /// Keeps the focused row in view.
+    pub(crate) reveal: Reveal,
     /// Automation writes to the current project instead of globally.
     pub(crate) for_project: bool,
     /// The chosen template's id.
@@ -477,21 +480,20 @@ impl TakoApp {
             return false;
         };
         let section = self.pane();
+        if let Some(by) = list_step(ks) {
+            self.settings_move(by);
+            self.settings_ask_preview();
+            cx.notify();
+            return true;
+        }
         match key.as_str() {
-            n if n.len() == 1 && n.chars().all(|c| c.is_ascii_digit()) => {
-                let n = n.parse::<usize>().unwrap_or(1);
-                self.settings_go(if n == 0 { 9 } else { n - 1 });
+            n if n.len() == 1 && ("1"..="9").contains(&n) => {
+                self.settings_go(n.parse::<usize>().unwrap_or(1) - 1);
             }
             "]" => self.settings_go(section + 1),
             "[" => self.settings_go(section.saturating_sub(1)),
-            "j" | "down" | "k" | "up" => {
-                let down = matches!(key.as_str(), "j" | "down");
-                self.settings_move(down);
-            }
-            "h" | "left" | "l" | "right" if section == model::THEMES => {
-                let down = matches!(key.as_str(), "l" | "right");
-                self.settings_move(down);
-            }
+            "l" | "right" if section == model::THEMES => self.settings_move(1),
+            "h" | "left" if section == model::THEMES => self.settings_move(-1),
             "t" if section == model::CLIS => self.settings_test_adapter(cx),
             "enter" | "c" if section == model::KEYS => self.settings_change_key(),
             "x" if section == model::KEYS => self.settings_toggle_key(cx),
@@ -548,11 +550,12 @@ impl TakoApp {
         true
     }
 
-    fn settings_move(&mut self, down: bool) {
-        let step = |at: usize, n: usize| crate::keys::wrap(at, if down { 1 } else { -1 }, n);
+    fn settings_move(&mut self, by: isize) {
+        self.settings_ui.reveal.follow(by);
+        let step = |at: usize, n: usize| crate::keys::wrap(at, by, n);
         match self.pane() {
-            model::TYPES => self.types_move(down),
-            model::SOURCES => self.sources_move(down),
+            model::TYPES => self.types_move(by),
+            model::SOURCES => self.sources_move(by),
             model::TEMPLATES => {
                 let all = self.settings_templates();
                 let at = self
@@ -598,6 +601,7 @@ impl TakoApp {
     fn settings_go(&mut self, at: usize) {
         self.settings_ui.section = at.min(SECTIONS.len() - 1);
         self.settings_ui.row = 0;
+        self.settings_ui.reveal.top();
         self.settings_ui.recording = None;
         self.workflows.typing = None;
         if at == model::DATA {
@@ -682,6 +686,7 @@ impl TakoApp {
                 .id("settings-main")
                 .size_full()
                 .overflow_y_scroll()
+                .track_scroll(self.settings_ui.reveal.handle())
                 .child(
                     div()
                         .flex()
@@ -716,9 +721,8 @@ impl TakoApp {
         for (i, s) in SECTIONS.iter().enumerate() {
             let on = i == at;
             let pick = self.settings_click(move |app, _| app.settings_go(i));
-            list =
-                list.child(
-                    div()
+            list = list.child(
+                div()
                         .id(("settings-section", i))
                         .flex()
                         .flex_row()
@@ -746,14 +750,16 @@ impl TakoApp {
                                 .text_color(hsla(if on { c.accent_fg } else { c.fg }))
                                 .child(s.name),
                         )
-                        .child(div().text_size(px(11.0)).text_color(hsla(c.fg3)).child(
-                            if i < 10 {
-                                ((i + 1) % 10).to_string()
-                            } else {
-                                String::new()
-                            },
-                        )),
-                );
+                        // 0 goes to the first item, so the tenth has no key of its own.
+                        .when(i < 9, |d| {
+                            d.child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(hsla(c.fg3))
+                                    .child((i + 1).to_string()),
+                            )
+                        }),
+            );
         }
         div()
             .flex()
@@ -992,6 +998,7 @@ impl TakoApp {
             })
             .child(key_row(t, k, note, control, last))
             .children(picker)
+            .children(self.settings_ui.reveal.mark(focused))
             .into_any_element()
     }
 
@@ -1076,7 +1083,8 @@ impl TakoApp {
             let pick =
                 self.settings_click(move |app, _| app.settings_ui.template = Some(id.clone()));
             let badge = x.active.then(|| pill(t, "Active", c.green));
-            list = list.child(list_row(
+            let on = x.id == tpl.id;
+            let row = list_row(
                 t,
                 ("settings-template", i),
                 x.name.clone(),
@@ -1087,9 +1095,10 @@ impl TakoApp {
                 }
                 .to_owned(),
                 badge,
-                x.id == tpl.id,
+                on,
                 pick,
-            ));
+            );
+            list = list.child(div().child(row).children(self.settings_ui.reveal.mark(on)));
         }
         let activate = self.settings_click(|app, cx| app.settings_activate(cx));
         let weak = self.settings_ui.weak.clone();

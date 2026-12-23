@@ -335,6 +335,8 @@ pub(crate) struct TakoApp {
     pub(crate) new_task: Option<crate::new_task::model::NewTaskForm>,
     /// The Dashboard's selected task row.
     pub(crate) dash_sel: usize,
+    /// Keeps that row in view.
+    pub(crate) dash_reveal: crate::components::reveal::Reveal,
     /// The Dashboard shows only active tasks (A).
     pub(crate) active_only: bool,
     /// Archived items show too, on every screen; off at each start.
@@ -584,6 +586,7 @@ impl TakoApp {
             leader_scroll: gpui::ScrollHandle::new(),
             new_task: None,
             dash_sel: 0,
+            dash_reveal: crate::components::reveal::Reveal::default(),
             active_only: false,
             show_archived: false,
             tasks: crate::tasks::TasksState::new(),

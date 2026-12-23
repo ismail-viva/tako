@@ -13,8 +13,8 @@ use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ScrollHandle,
-    StatefulInteractiveElement as _, Styled as _, div, px,
+    AnyElement, Context, InteractiveElement as _, IntoElement, StatefulInteractiveElement as _,
+    Styled as _, div, px,
 };
 
 use self::model::Model;
@@ -22,6 +22,7 @@ use crate::app::TakoApp;
 use crate::components::button::{Button, ButtonKind};
 use crate::components::feedback::StateView;
 use crate::components::icon::path;
+use crate::components::reveal::Reveal;
 use crate::connection::Request;
 use crate::selection::SelectText as _;
 use crate::shell::nav::Destination;
@@ -33,7 +34,8 @@ pub(crate) struct DetailState {
     pub(crate) task: String,
     /// The screen it opened over; it shows while that screen is the destination.
     pub(crate) from: Destination,
-    scroll: ScrollHandle,
+    /// The page's scroll, which keeps the focused stage in view.
+    reveal: Reveal,
     /// The tab on show.
     pub(crate) tab: runs::Tab,
     /// The run chosen on the Runs tab (0 = newest).
@@ -51,7 +53,7 @@ impl TakoApp {
         self.detail = Some(DetailState {
             task: task.clone(),
             from: self.shell.destination,
-            scroll: ScrollHandle::new(),
+            reveal: Reveal::default(),
             tab: runs::Tab::default(),
             run: 0,
             focus: 0,
@@ -258,7 +260,7 @@ impl TakoApp {
                     .min_w_0()
                     .h_full()
                     .overflow_y_scroll()
-                    .track_scroll(&state.scroll)
+                    .track_scroll(state.reveal.handle())
                     .child(
                         div()
                             .flex()

@@ -55,6 +55,11 @@ In every list, row, board and tab strip, h, j, k and l go round: after the last 
 first, and before the first comes the last. In Watch mode j and k scroll, and go round from the
 last entry to the first.
 
+0 goes to the first item and $ to the last, on every screen with a list; on the Mac preset, Home and
+End do. In Watch mode they are the first and last entry, in Sessions the first and last session, and
+on the task board the first and last card of the column. In a text field, and in Insert mode, they
+are typed as usual.
+
 ## Opening what you see
 
 Every task, agent and session named on a screen can be opened from there: a card, a row, an avatar,
@@ -102,7 +107,8 @@ Awaiting Approval, Blocked and Done. An eighth, Archived, shows when you turn ar
 never become columns: each card shows its type icon, one chip per workspace with that
 workspace's stage and a progress line, the overall progress bar, and flags for AI decisions (AI),
 a task it waits for (lock) and a question for you (?). The Filters menu narrows by type,
-workspace, priority, label, source and agent. Switch between Board and List with v, filter with
+workspace, priority, label, source and agent. The current column is outlined, with its name in
+the accent colour; h and l go to the next column that has tasks, past the empty ones. Switch between Board and List with v, filter with
 /, and drag queued cards in Ready (or use the queue keys) to change what starts next. Ctrl+N (Cmd+N on a Mac,
 or Space n) opens the New task form in place of the current screen; Ctrl+Enter creates the task.
 

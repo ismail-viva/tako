@@ -290,7 +290,7 @@ fn settings_part_two_round_trips(cx: &mut TestAppContext) {
     assert_eq!((p.key.as_str(), p.value), ("ui.follow_system", json!(true)));
 
     // Data and daemon: asks takod's status, backs up, restores on the second press, exports.
-    cx.simulate_keystrokes("0");
+    cx.simulate_keystrokes("9 ]");
     cx.run_until_parked();
     assert_eq!(calls(&mut asked).1, 1, "daemon.status asked once");
     tx.unbounded_send(Update::Daemon(Ok(Box::new(

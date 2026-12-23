@@ -29,6 +29,7 @@ use crate::components::button::{Button, ButtonKind};
 use crate::components::feedback::StateView;
 use crate::components::icon::{Icon, path, type_glyph};
 use crate::components::origin::OriginChip;
+use crate::components::reveal::Reveal;
 use crate::components::{hsla, wash};
 use crate::confirm::{Confirm, ConfirmAction};
 use crate::connection::Request;
@@ -42,6 +43,10 @@ use crate::theme::Theme;
 pub(crate) struct InboxState {
     /// The selected task, by id; the first row when it is gone.
     pub(crate) selected: Option<String>,
+    /// Keeps that row in view.
+    reveal: Reveal,
+    /// Keeps the edit sheet's focused row in view.
+    edit_reveal: Reveal,
     /// The last intake read: the id asked for and takod's answer.
     pub(crate) intake: Option<(String, Result<Box<IntakeView>, String>)>,
 }
@@ -114,6 +119,7 @@ impl TakoApp {
         let at = self.inbox_selected().map_or(0, |(i, _)| i);
         let to = crate::keys::wrap(at, by, rows.len());
         self.inbox_select(rows.get(to).map(|r| r.id.clone()), cx);
+        self.inbox.reveal.follow(by);
     }
 
     /// Sends a move for the selected task.
@@ -185,9 +191,11 @@ impl TakoApp {
         if ks.modifiers.platform || ks.modifiers.control || ks.modifiers.alt {
             return false;
         }
+        if let Some(by) = crate::keys::list_step(ks) {
+            self.inbox_move(by, cx);
+            return true;
+        }
         match ks.key.as_str() {
-            "j" | "down" => self.inbox_move(1, cx),
-            "k" | "up" => self.inbox_move(-1, cx),
             "w" if ks.modifiers.shift => self.rewrite_open(cx),
             "a" => self.inbox_decide("approve", cx),
             "b" => self.inbox_decide("backlog", cx),
@@ -226,6 +234,7 @@ impl TakoApp {
             .flex_none()
             .h_full()
             .overflow_y_scroll()
+            .track_scroll(self.inbox.reveal.handle())
             .flex()
             .flex_col()
             .gap(px(4.0))
@@ -234,7 +243,8 @@ impl TakoApp {
             .border_color(hsla(t.c.line))
             .bg(t.glass.pane(t.c.win));
         for (i, item) in rows.iter().enumerate() {
-            list = list.child(list_row(&t, item, i == at, cx));
+            let row = list_row(&t, item, i == at, cx);
+            list = list.child(row.children(self.inbox.reveal.mark(i == at)));
         }
         let card = match (&self.inbox.intake, rows.get(at)) {
             (Some((id, Ok(v))), Some(item)) if *id == item.id => {
@@ -568,7 +578,12 @@ impl TakoApp {
 }
 
 /// One Inbox row: type icon, key, title, source and intake status.
-fn list_row(t: &Arc<Theme>, item: &Item, picked: bool, cx: &mut Context<TakoApp>) -> AnyElement {
+fn list_row(
+    t: &Arc<Theme>,
+    item: &Item,
+    picked: bool,
+    cx: &mut Context<TakoApp>,
+) -> gpui::Stateful<gpui::Div> {
     let c = &t.c;
     let tone = match item.status {
         Status::Analysing => c.fg3,
@@ -663,7 +678,6 @@ fn list_row(t: &Arc<Theme>, item: &Item, picked: bool, cx: &mut Context<TakoApp>
                 .child(Icon::new(path::PULL, c.fg3).size(11.0))
                 .child(s.clone())
         }))
-        .into_any_element()
 }
 
 #[cfg(test)]

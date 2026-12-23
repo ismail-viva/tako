@@ -34,11 +34,12 @@ use crate::components::button::{Button, ButtonKind};
 use crate::components::feedback::StateView;
 use crate::components::icon::{Icon, path};
 use crate::components::mascot;
+use crate::components::reveal::Reveal;
 use crate::components::toggle::Toggle;
 use crate::components::{hsla, wash};
 use crate::confirm::{Confirm, ConfirmAction};
 use crate::connection::SetupCall;
-use crate::keys::plain_key;
+use crate::keys::{list_step, plain_key};
 use crate::new_task::{chips, text_box};
 use crate::refs::{Ref, with_app};
 use crate::selection::SelectText as _;
@@ -53,6 +54,8 @@ const HISTORY: usize = 12;
 pub(crate) struct AgentsState {
     /// The chosen agent's id.
     pub(crate) selected: Option<String>,
+    /// Keeps that agent's row in view.
+    reveal: Reveal,
     /// A new agent's code name: chosen once takod's list has it.
     pub(crate) select_code: Option<String>,
     /// The tab on show (index into [`model::TABS`]).
@@ -348,18 +351,19 @@ impl TakoApp {
         };
         let rows = self.roster_rows();
         let detail = self.agents_detail();
-        match key.as_str() {
-            "j" | "down" | "k" | "up" => {
-                let at = detail
-                    .as_ref()
-                    .and_then(|d| rows.iter().position(|r| r.id == d.id))
-                    .unwrap_or(0);
-                let down = matches!(key.as_str(), "j" | "down");
-                let to = crate::keys::wrap(at, if down { 1 } else { -1 }, rows.len());
-                if let Some(r) = rows.get(to) {
-                    self.agents_ui.selected = Some(r.id.clone());
-                }
+        if let Some(by) = list_step(ks) {
+            let at = detail
+                .as_ref()
+                .and_then(|d| rows.iter().position(|r| r.id == d.id))
+                .unwrap_or(0);
+            if let Some(r) = rows.get(crate::keys::wrap(at, by, rows.len())) {
+                self.agents_ui.selected = Some(r.id.clone());
+                self.agents_ui.reveal.follow(by);
             }
+            cx.notify();
+            return true;
+        }
+        match key.as_str() {
             "n" => self.agents_new(cx),
             n @ ("1" | "2" | "3" | "4" | "5") => {
                 self.agents_ui.tab = n.parse::<usize>().unwrap_or(1) - 1;
@@ -648,7 +652,8 @@ impl TakoApp {
                                     .child(r.sub.clone()),
                             ),
                     )
-                    .children(right),
+                    .children(right)
+                    .children(self.agents_ui.reveal.mark(on)),
             );
         }
         div()
@@ -719,6 +724,7 @@ impl TakoApp {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .track_scroll(self.agents_ui.reveal.handle())
                     .child(list)
                     .child(self.agents_new_row(t)),
             )

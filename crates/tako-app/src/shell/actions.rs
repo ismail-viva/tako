@@ -85,6 +85,10 @@ actions!(
         ListNext,
         /// The previous row in a list (k).
         ListPrev,
+        /// The first row in a list (0).
+        ListFirst,
+        /// The last row in a list ($).
+        ListLast,
         /// Opens the selected task (Enter).
         OpenTask,
         /// Shows only active tasks, or every task again (A).

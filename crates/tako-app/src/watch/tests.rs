@@ -292,6 +292,11 @@ fn j_and_k_scroll_the_page(cx: &mut TestAppContext) {
     // From the first entry k goes to the last.
     cx.simulate_keystrokes("k");
     assert_eq!(at(&view, cx), last);
+    // 0 and $ go straight to either end.
+    cx.simulate_keystrokes("0");
+    assert_eq!(at(&view, cx), (0, (0, 0.0)));
+    cx.simulate_keystrokes("$");
+    assert_eq!(at(&view, cx), last);
 
     // F follows again: the next entry shows. The wheel then pauses it, as k does.
     cx.simulate_keystrokes("shift-f");

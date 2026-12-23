@@ -16,6 +16,7 @@ pub(crate) mod model;
 mod tests;
 mod view;
 
+use crate::components::reveal::Reveal;
 use crate::confirm::{Confirm, ConfirmAction};
 use crate::selection::SelectText as _;
 use std::sync::Arc;
@@ -32,7 +33,7 @@ use crate::components::button::{Button, ButtonKind};
 use crate::components::feedback::StateView;
 use crate::components::hsla;
 use crate::connection::{Request, SetupCall};
-use crate::keys::plain_key;
+use crate::keys::{list_step, plain_key};
 use crate::shell::nav::Destination;
 use crate::store::Link;
 use crate::theme::Theme;
@@ -68,6 +69,8 @@ impl Tab {
 pub(crate) struct ProjectsState {
     /// The chosen project's id.
     pub(crate) selected: Option<String>,
+    /// Keeps that project's row in view.
+    reveal: Reveal,
     /// A new project's key: chosen once takod's list has it.
     pub(crate) select_key: Option<String>,
     /// The tab on show.
@@ -369,6 +372,26 @@ impl TakoApp {
         let rows = self.project_rows();
         let detail = self.projects_detail();
         let overview = self.projects_ui.tab == Tab::Overview;
+        // On the other tabs the list keys move in the tab's own list.
+        let step = match key.as_str() {
+            _ if overview => list_step(ks),
+            "]" => Some(1),
+            "[" => Some(-1),
+            _ => None,
+        };
+        if let Some(by) = step {
+            let at = detail
+                .as_ref()
+                .and_then(|d| rows.iter().position(|r| r.id == d.id))
+                .unwrap_or(0);
+            if let Some(r) = rows.get(crate::keys::wrap(at, by, rows.len())) {
+                let id = r.id.clone();
+                self.projects_pick(&id);
+                self.projects_ui.reveal.follow(by);
+            }
+            cx.notify();
+            return true;
+        }
         match key.as_str() {
             "t" => {
                 let at = Tab::ALL.iter().position(|t| *t == self.projects_ui.tab);
@@ -377,23 +400,10 @@ impl TakoApp {
                     self.projects_tab(next, cx);
                 }
             }
-            "j" | "down" | "k" | "up" | "[" | "]"
-                if overview != matches!(key.as_str(), "[" | "]") =>
-            {
-                let at = detail
-                    .as_ref()
-                    .and_then(|d| rows.iter().position(|r| r.id == d.id))
-                    .unwrap_or(0);
-                let down = matches!(key.as_str(), "j" | "down" | "]");
-                let to = crate::keys::wrap(at, if down { 1 } else { -1 }, rows.len());
-                if let Some(r) = rows.get(to) {
-                    let id = r.id.clone();
-                    self.projects_pick(&id);
-                }
-            }
-            // The digits pick a section in Settings; here they do nothing.
+            // The digits pick a section in Settings; here only 0 does something.
             n if !overview => {
-                return !n.chars().all(|c| c.is_ascii_digit()) && self.settings_key(ks, cx);
+                let section = n != "0" && n.chars().all(|c| c.is_ascii_digit());
+                return !section && self.settings_key(ks, cx);
             }
             "a" => self.projects_open(Form::new_project(), cx),
             "w" => {

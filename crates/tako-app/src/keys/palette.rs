@@ -114,10 +114,11 @@ pub(crate) fn command_icon(c: &Command) -> Glyph {
     let by_id = match c.command {
         "task.new" => Some(path::PLUS),
         "task.open" | "approval.open" | "watch.open_file" => Some(path::ARROW_RIGHT),
-        "task.priority_up" | "task.queue_up" | "list.prev" | "board.column_prev" => Some(path::UP),
-        "task.priority_down" | "task.queue_down" | "list.next" | "board.column_next" => {
-            Some(path::DOWN)
+        "task.priority_up" | "task.queue_up" | "list.prev" | "list.first" | "board.column_prev" => {
+            Some(path::UP)
         }
+        "task.priority_down" | "task.queue_down" | "list.next" | "list.last"
+        | "board.column_next" => Some(path::DOWN),
         "approval.approve" => Some(path::CHECK),
         "approval.deny" => Some(path::CLOSE),
         "approval.request_changes" | "approval.note" => Some(path::EDIT),

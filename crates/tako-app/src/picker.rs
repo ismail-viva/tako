@@ -351,11 +351,14 @@ impl TakoApp {
         if m.platform || m.control || m.alt {
             return true;
         }
+        if let Some(by) = crate::keys::list_step(ks) {
+            p.step(by);
+            cx.notify();
+            return true;
+        }
         match ks.key.as_str() {
             "escape" => self.picker = None,
             "enter" => self.picker_open(cx),
-            "j" | "down" => p.step(1),
-            "k" | "up" => p.step(-1),
             "tab" => p.step(if m.shift { -1 } else { 1 }),
             "space" | "x" => p.toggle(p.cursor),
             "a" => p.toggle_all(),

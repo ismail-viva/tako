@@ -52,6 +52,7 @@ impl TakoApp {
             return;
         }
         self.dash_sel = crate::keys::wrap(self.dash_sel, by, n);
+        self.dash_reveal.follow(by);
         cx.notify();
     }
 
@@ -125,6 +126,7 @@ impl TakoApp {
             .id("dashboard")
             .size_full()
             .overflow_y_scroll()
+            .track_scroll(self.dash_reveal.handle())
             .flex()
             .flex_col()
             .pt(px(20.0))
@@ -180,6 +182,7 @@ impl TakoApp {
                     app.dashboard_open(cx);
                 }
             }))
+            .children(self.dash_reveal.mark(selected))
             .child(
                 div()
                     .size(px(8.0))
@@ -464,6 +467,10 @@ mod tests {
         assert_eq!(selected(cx), "SHOP-7", "before the first comes the last");
         cx.simulate_keystrokes("j");
         assert_eq!(selected(cx), "SHOP-1", "after the last comes the first");
+        cx.simulate_keystrokes("$");
+        assert_eq!(selected(cx), "SHOP-7");
+        cx.simulate_keystrokes("0");
+        assert_eq!(selected(cx), "SHOP-1");
 
         cx.simulate_keystrokes("shift-a");
         view.read_with(cx, |app, _| {

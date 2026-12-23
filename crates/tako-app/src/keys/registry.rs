@@ -9,12 +9,12 @@ use crate::shell::actions::{
     About, Approve, ArchiveSelected, AttachAgents, CloseWindow, ColumnNext, ColumnPrev,
     CycleSidePanel, CycleSidebar, CycleSort, Deny, EditField, FilterList, GoActivity, GoAgents,
     GoBack, GoDashboard, GoForward, GoInbox, GoNeedsYou, GoProjects, GoSessions, GoSettings,
-    GoTasks, GoUsage, Hide, HideOthers, ListNext, ListPrev, Minimize, NewTask, OpenApproval,
-    OpenInEditor, OpenLeader, OpenPalette, OpenShell, OpenTask, PickOption1, PickOption2,
-    PickTheme, PriorityDown, PriorityUp, QueueDown, QueueUp, Quit, RequestChanges, RevealWorktree,
-    ScrollBottom, ScrollDown, ScrollHalfDown, ScrollHalfUp, ScrollPageDown, ScrollPageUp,
-    ScrollTop, ScrollUp, ShowAll, StartDaemon, SwitchProject, ToggleActiveOnly, ToggleArchived,
-    ToggleBoardView, WriteNote, Zoom,
+    GoTasks, GoUsage, Hide, HideOthers, ListFirst, ListLast, ListNext, ListPrev, Minimize, NewTask,
+    OpenApproval, OpenInEditor, OpenLeader, OpenPalette, OpenShell, OpenTask, PickOption1,
+    PickOption2, PickTheme, PriorityDown, PriorityUp, QueueDown, QueueUp, Quit, RequestChanges,
+    RevealWorktree, ScrollBottom, ScrollDown, ScrollHalfDown, ScrollHalfUp, ScrollPageDown,
+    ScrollPageUp, ScrollTop, ScrollUp, ShowAll, StartDaemon, SwitchProject, ToggleActiveOnly,
+    ToggleArchived, ToggleBoardView, WriteNote, Zoom,
 };
 use crate::shell::actions::{
     GoWatch, PaneReadOnly, WatchAttach, WatchCopy, WatchFold, WatchFollow, WatchKinds,
@@ -242,6 +242,10 @@ pub(crate) const COMMANDS: &[Command] = &[
     on("dashboard", "list.prev", "Previous task", || {
         Box::new(ListPrev)
     }),
+    on("dashboard", "list.first", "First task", || {
+        Box::new(ListFirst)
+    }),
+    on("dashboard", "list.last", "Last task", || Box::new(ListLast)),
     on("dashboard", "task.open", "Open the selected task", || {
         Box::new(OpenTask)
     }),
@@ -255,6 +259,10 @@ pub(crate) const COMMANDS: &[Command] = &[
     on("task_list", "list.prev", "Previous task", || {
         Box::new(ListPrev)
     }),
+    on("task_list", "list.first", "First task", || {
+        Box::new(ListFirst)
+    }),
+    on("task_list", "list.last", "Last task", || Box::new(ListLast)),
     on("task_list", "task.open", "Open the selected task", || {
         Box::new(OpenTask)
     }),
@@ -380,6 +388,12 @@ pub(crate) const COMMANDS: &[Command] = &[
     }),
     on("approval", "list.prev", "Previous approval", || {
         Box::new(ListPrev)
+    }),
+    on("approval", "list.first", "First approval", || {
+        Box::new(ListFirst)
+    }),
+    on("approval", "list.last", "Last approval", || {
+        Box::new(ListLast)
     }),
     on("approval", "approval.approve", "Approve", || {
         Box::new(Approve)
@@ -515,6 +529,12 @@ pub(crate) const COMMANDS: &[Command] = &[
         "Back between the sessions and Attach, Watch, Terminal",
         || Box::new(ListPrev),
     ),
+    on("terminal", "list.first", "First session", || {
+        Box::new(ListFirst)
+    }),
+    on("terminal", "list.last", "Last session", || {
+        Box::new(ListLast)
+    }),
     on("terminal", "session.next", "Next session", || {
         Box::new(SessionNext)
     }),
@@ -658,6 +678,8 @@ pub(crate) const COMMANDS: &[Command] = &[
     }),
     on("watch", "list.next", "Scroll down", || Box::new(ListNext)),
     on("watch", "list.prev", "Scroll up", || Box::new(ListPrev)),
+    on("watch", "list.first", "First entry", || Box::new(ListFirst)),
+    on("watch", "list.last", "Last entry", || Box::new(ListLast)),
 ];
 
 /// The registry entry a keybinding row names, if the app has that command yet.

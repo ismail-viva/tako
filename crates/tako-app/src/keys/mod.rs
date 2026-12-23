@@ -145,13 +145,36 @@ pub(crate) fn form_clipboard(form: &mut impl TextForm, ks: &Keystroke, cx: &mut 
     true
 }
 
+/// A step to a list's first item, wherever the selection is (`0`).
+pub(crate) const FIRST: isize = isize::MIN;
+/// A step to a list's last item, wherever the selection is (`$`).
+pub(crate) const LAST: isize = isize::MAX;
+
+/// How far a key moves in a list, for [`wrap`]: one item with j, k and the arrows, to an end
+/// with `0`, `$`, Home and End.
+#[must_use]
+pub(crate) fn list_step(ks: &Keystroke) -> Option<isize> {
+    match plain_key(ks)?.as_str() {
+        "j" | "down" => Some(1),
+        "k" | "up" => Some(-1),
+        "0" | "home" => Some(FIRST),
+        "$" | "end" => Some(LAST),
+        _ => None,
+    }
+}
+
 /// The place `by` steps from `at` in a list of `n`, going on from the other end: after the last
-/// comes the first, and before the first the last.
+/// comes the first, and before the first the last. [`FIRST`] and [`LAST`] go to the ends.
 #[must_use]
 pub(crate) fn wrap(at: usize, by: isize, n: usize) -> usize {
     let (Some(last), Ok(len)) = (n.checked_sub(1), isize::try_from(n)) else {
         return 0;
     };
+    match by {
+        FIRST => return 0,
+        LAST => return last,
+        _ => {}
+    }
     let by = usize::try_from(by.rem_euclid(len.max(1))).unwrap_or(0);
     (at.min(last) + by) % n
 }
@@ -1055,6 +1078,25 @@ mod tests {
         assert_eq!(wrap(9, -1, 3), 1);
         assert_eq!((wrap(0, 1, 1), wrap(0, -1, 1)), (0, 0));
         assert_eq!(wrap(4, 1, 0), 0);
+        // To an end, wherever it is.
+        assert_eq!((wrap(1, FIRST, 3), wrap(1, LAST, 3)), (0, 2));
+        assert_eq!((wrap(9, FIRST, 0), wrap(9, LAST, 0)), (0, 0));
+    }
+
+    #[test]
+    fn zero_and_dollar_go_to_the_ends_of_a_list() {
+        let step = |k: &'static str| list_step(&Keystroke::parse(k).unwrap().with_simulated_ime());
+        assert_eq!((step("0"), step("$")), (Some(FIRST), Some(LAST)));
+        assert_eq!((step("home"), step("end")), (Some(FIRST), Some(LAST)));
+        assert_eq!((step("j"), step("k")), (Some(1), Some(-1)));
+        // Shift with the digit, as a keyboard sends it.
+        let typed = Keystroke {
+            modifiers: gpui::Modifiers::shift(),
+            key: "4".into(),
+            key_char: Some("$".into()),
+        };
+        assert_eq!(list_step(&typed), Some(LAST));
+        assert_eq!((step("ctrl-0"), step("4")), (None, None));
     }
 
     /// Space g t opens Tasks through the which-key panel; Backspace steps back, Escape closes.

@@ -26,6 +26,7 @@ use crate::components::badge::{Kbd, StatusBadge};
 use crate::components::button::{Button, ButtonKind};
 use crate::components::feedback::StateView;
 use crate::components::icon::{Glyph, Icon, path};
+use crate::components::reveal::Reveal;
 use crate::components::{hsla, wash};
 use crate::connection::Request;
 use crate::dashboard::model::{age, approval_status};
@@ -39,6 +40,8 @@ use crate::theme::Theme;
 pub(crate) struct NeedsState {
     /// The selected approval, by id; the first row when it is gone.
     pub(crate) selected: Option<String>,
+    /// Keeps that row in view.
+    reveal: Reveal,
     /// The note typed for the selected approval.
     pub(crate) note: String,
     /// Keys go to the note.
@@ -90,6 +93,7 @@ impl TakoApp {
         let to = crate::keys::wrap(at, by, rows.len());
         let id = rows.get(to).map(|r| r.id.clone());
         self.needs_select(id, cx);
+        self.needs.reveal.follow(by);
     }
 
     /// Opens Needs you on `task`'s oldest approval (r on a task, or a dashboard decision that
@@ -292,6 +296,7 @@ impl TakoApp {
                 .flex_none()
                 .h_full()
                 .overflow_y_scroll()
+                .track_scroll(self.needs.reveal.handle())
                 .p(px(10.0))
                 .bg(t.glass.pane(t.c.win))
                 .border_r_1()
@@ -317,14 +322,16 @@ impl TakoApp {
                 } else {
                     String::new()
                 };
-                list.child(need_row(&t, i, r, i == at, &meta).on_click(cx.listener(
-                    move |app, e: &gpui::ClickEvent, _, cx| {
-                        app.needs_select(Some(id.clone()), cx);
-                        if e.click_count() > 1 {
-                            app.needs_open_task(cx);
-                        }
-                    },
-                )))
+                list.child(
+                    need_row(&t, i, r, i == at, &meta)
+                        .children(self.needs.reveal.mark(i == at))
+                        .on_click(cx.listener(move |app, e: &gpui::ClickEvent, _, cx| {
+                            app.needs_select(Some(id.clone()), cx);
+                            if e.click_count() > 1 {
+                                app.needs_open_task(cx);
+                            }
+                        })),
+                )
             },
         );
         let detail = selected.map(|(_, r)| self.needs_detail(&t, r, cx));

@@ -695,10 +695,12 @@ impl TakoApp {
         // The agent picker takes every key while open.
         if let Some(i) = state.picker {
             let agents = self.active_agents();
+            if let Some(by) = crate::keys::list_step(ks) {
+                self.set_picker(Some(crate::keys::wrap(i, by, agents.len())), cx);
+                return true;
+            }
             match key {
                 "escape" => self.set_picker(None, cx),
-                "j" | "down" => self.set_picker(Some(crate::keys::wrap(i, 1, agents.len())), cx),
-                "k" | "up" => self.set_picker(Some(crate::keys::wrap(i, -1, agents.len())), cx),
                 "enter" => {
                     self.set_picker(None, cx);
                     if let Some((code, name)) = agents.get(i).cloned() {
@@ -709,14 +711,20 @@ impl TakoApp {
             }
             return true;
         }
+        if let Some(by) = crate::keys::list_step(ks)
+            && state.tab == Tab::Runs
+        {
+            self.detail_focus(by, cx);
+            return true;
+        }
         match (key, shift) {
             ("1", false) => self.detail_tab(Tab::Overview, cx),
             ("2", false) => self.detail_tab(Tab::Runs, cx),
             ("3", false) | ("d", false) => self.detail_tab(Tab::Delivery, cx),
             ("w", true) => self.rewrite_open(cx),
             _ if state.tab != Tab::Runs => return false,
-            ("j" | "down" | "l" | "right", false) => self.detail_focus(1, cx),
-            ("k" | "up" | "h" | "left", false) => self.detail_focus(-1, cx),
+            ("l" | "right", false) => self.detail_focus(1, cx),
+            ("h" | "left", false) => self.detail_focus(-1, cx),
             ("[", false) => self.detail_run(-1, cx),
             ("]", false) => self.detail_run(1, cx),
             ("r", false) => self.stage_action("retry", cx),
@@ -771,6 +779,7 @@ impl TakoApp {
             && stops > 0
         {
             d.focus = crate::keys::wrap(d.focus, by, stops);
+            d.reveal.follow(by);
         }
         cx.notify();
     }
@@ -1131,6 +1140,7 @@ impl TakoApp {
         }
         div()
             .id(("stage", focus))
+            .children(self.detail.as_ref().and_then(|d| d.reveal.mark(focused)))
             .flex()
             .flex_row()
             .items_center()

@@ -279,9 +279,13 @@ impl TakoApp {
         } else {
             (&mut ui.row, routes)
         };
+        let step = crate::keys::list_step(ks);
+        if let Some(by) = step {
+            *at = crate::keys::wrap(*at, by, n);
+            self.settings_ui.reveal.follow(by);
+        }
         match ks.key.as_str() {
-            "j" | "down" => *at = crate::keys::wrap(*at, 1, n),
-            "k" | "up" => *at = crate::keys::wrap(*at, -1, n),
+            _ if step.is_some() => {}
             "tab" => {
                 ui.context = !ui.context;
                 ui.at = ui.at.min(pieces.saturating_sub(1));
@@ -333,6 +337,7 @@ impl TakoApp {
             let (_, own) = handoff::template(g, &r.from, &r.to);
             div()
                 .id(("wf-hand", i))
+                .children(self.settings_ui.reveal.mark(on && !ui.context))
                 .flex()
                 .flex_col()
                 .px(px(10.0))
@@ -552,6 +557,7 @@ impl TakoApp {
             let here = self.workflows.editing && ui.context && ui.at == i;
             let chip = div()
                 .id(("wf-hand-var", i))
+                .children(self.settings_ui.reveal.mark(here))
                 .flex()
                 .items_center()
                 .h(px(22.0))

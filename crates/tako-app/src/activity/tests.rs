@@ -76,6 +76,12 @@ fn the_feed_filters_groups_and_opens(cx: &mut TestAppContext) {
     assert_eq!(selected(&view, cx), Some(4));
     cx.simulate_keystrokes("k");
     assert_eq!(selected(&view, cx), Some(5));
+    // $ goes to the oldest, 0 to the newest.
+    let oldest = view.read_with(cx, |app, _| app.activity_rows().last().map(|r| r.seq));
+    cx.simulate_keystrokes("$");
+    assert_eq!(selected(&view, cx), oldest);
+    cx.simulate_keystrokes("0");
+    assert_eq!(selected(&view, cx), Some(5));
 
     // f picks Tasks; the old answer arriving late is dropped.
     cx.simulate_keystrokes("f");
@@ -85,10 +91,10 @@ fn the_feed_filters_groups_and_opens(cx: &mut TestAppContext) {
     answer(&view, cx, &first, feed());
     assert!(view.read_with(cx, |app, _| app.activity.feed.is_none()));
 
-    // p cycles the project: none after the only one; 0 clears the rest.
+    // p cycles the project: none after the only one; Escape clears the rest.
     cx.simulate_keystrokes("p");
     assert_eq!(last(&mut asked).project_id, None);
-    cx.simulate_keystrokes("0");
+    cx.simulate_keystrokes("escape");
     let all = last(&mut asked);
     assert_eq!(all, FeedParams::default());
     answer(&view, cx, &all, feed());

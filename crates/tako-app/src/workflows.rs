@@ -606,10 +606,14 @@ impl TakoApp {
             return false;
         }
         if !self.workflows.editing {
-            let n = self.wf_entries().len();
+            if let Some(by) = crate::keys::list_step(ks) {
+                let n = self.wf_entries().len();
+                self.workflows.row = crate::keys::wrap(self.workflows.row, by, n);
+                self.settings_ui.reveal.follow(by);
+                cx.notify();
+                return true;
+            }
             match k {
-                "j" | "down" => self.workflows.row = crate::keys::wrap(self.workflows.row, 1, n),
-                "k" | "up" => self.workflows.row = crate::keys::wrap(self.workflows.row, -1, n),
                 "enter" | "l" | "right" => self.wf_open(cx),
                 "u" => self.wf_use_template(false, cx),
                 "U" => self.wf_use_template(true, cx),
@@ -632,6 +636,12 @@ impl TakoApp {
             }
         }
         let stages = self.workflows.graph.as_ref().map_or(0, |g| g.stages.len());
+        if let Some(by) = crate::keys::list_step(ks) {
+            self.workflows.stage = crate::keys::wrap(self.workflows.stage, by, stages);
+            self.settings_ui.reveal.follow(by);
+            cx.notify();
+            return true;
+        }
         let field = Field::ALL[self.workflows.field];
         match (k, m.alt, m.shift) {
             ("escape", _, _) => {
@@ -640,12 +650,6 @@ impl TakoApp {
             }
             ("up", true, _) => self.wf_edit(cx, |g, at| *at = reorder(g, *at, true)),
             ("down", true, _) => self.wf_edit(cx, |g, at| *at = reorder(g, *at, false)),
-            ("j" | "down", false, _) => {
-                self.workflows.stage = crate::keys::wrap(self.workflows.stage, 1, stages);
-            }
-            ("k" | "up", false, _) => {
-                self.workflows.stage = crate::keys::wrap(self.workflows.stage, -1, stages);
-            }
             ("tab", _, false) => {
                 self.workflows.field = (self.workflows.field + 1) % Field::ALL.len()
             }
@@ -804,6 +808,7 @@ impl TakoApp {
             let on = i == self.workflows.row;
             div()
                 .id(("wf", i))
+                .children(self.settings_ui.reveal.mark(on && focused_list))
                 .flex()
                 .flex_row()
                 .items_center()
@@ -1069,6 +1074,7 @@ impl TakoApp {
                 }
                 div()
                     .id(("wf-stage", i))
+                    .children(self.settings_ui.reveal.mark(on && self.workflows.editing))
                     .flex()
                     .flex_row()
                     .items_center()

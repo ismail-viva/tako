@@ -900,24 +900,24 @@ impl TakoApp {
             .cloned()
     }
 
-    pub(super) fn types_move(&mut self, down: bool) {
+    pub(super) fn types_move(&mut self, by: isize) {
         let all = self.types_now();
         let at = self
             .chosen_type()
             .and_then(|t| all.iter().position(|x| x.id == t.id))
             .unwrap_or(0);
-        let to = crate::keys::wrap(at, if down { 1 } else { -1 }, all.len());
+        let to = crate::keys::wrap(at, by, all.len());
         self.settings_ui.task_type = all.get(to).map(|t| t.id.clone());
         self.settings_ui.level_pick = None;
     }
 
-    pub(super) fn sources_move(&mut self, down: bool) {
+    pub(super) fn sources_move(&mut self, by: isize) {
         let all = self.sources_now();
         let at = self
             .chosen_source()
             .and_then(|s| all.iter().position(|x| x.id == s.id))
             .unwrap_or(0);
-        let to = crate::keys::wrap(at, if down { 1 } else { -1 }, all.len());
+        let to = crate::keys::wrap(at, by, all.len());
         self.settings_ui.source = all.get(to).map(|s| s.id.clone());
     }
 
@@ -1259,6 +1259,7 @@ impl TakoApp {
                     .when(row.archived, |d| d.opacity(0.55))
                     .cursor_pointer()
                     .on_click(pick)
+                    .children(self.settings_ui.reveal.mark(on))
                     .child(
                         div()
                             .flex_none()
@@ -1632,6 +1633,7 @@ impl TakoApp {
                     .when(row.archived, |d| d.opacity(0.55))
                     .cursor_pointer()
                     .on_click(pick)
+                    .children(self.settings_ui.reveal.mark(on))
                     .child(
                         div()
                             .flex_none()
