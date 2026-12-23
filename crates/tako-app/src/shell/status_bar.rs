@@ -11,6 +11,7 @@ use crate::components::badge::Kbd;
 use crate::components::hsla;
 use crate::components::icon::{Icon, path};
 use crate::store::Link;
+use crate::terminal::sessions::Zone;
 
 /// The bar's height.
 pub(crate) const HEIGHT: f32 = 28.0;
@@ -115,7 +116,7 @@ pub(crate) fn hints(app: &TakoApp) -> &'static [(&'static str, &'static str)] {
         ],
         Destination::Sessions if app.on_watch() => &[
             ("j k", "scroll"),
-            ("g t", "next tab"),
+            ("h l", "tab"),
             ("/", "search"),
             ("w", "terminals"),
             ("esc", "back"),
@@ -127,10 +128,18 @@ pub(crate) fn hints(app: &TakoApp) -> &'static [(&'static str, &'static str)] {
                 &[("⌃␣", "Normal mode"), ("⌃⇧C ⌃⇧V", "copy, paste")]
             }
         }
+        Destination::Sessions if app.sessions.zone == Zone::Modes => &[
+            ("h l", "button"),
+            ("j k", "sessions"),
+            ("⏎", "open"),
+            ("i", "insert"),
+            ("⌃U ⌃D", "scroll"),
+        ],
         Destination::Sessions => &[
             ("i", "insert"),
             ("⌃U ⌃D", "scroll"),
-            ("j k", "session"),
+            ("h l", "session"),
+            ("j k", "buttons"),
             ("⏎", "attach or detach"),
             ("o", "only this"),
             ("/", "find"),

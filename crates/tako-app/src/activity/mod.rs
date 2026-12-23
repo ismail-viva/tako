@@ -144,7 +144,7 @@ impl TakoApp {
             return;
         }
         let at = self.activity_selected().map_or(0, |(i, _)| i);
-        let to = at.saturating_add_signed(by).min(rows.len() - 1);
+        let to = crate::keys::wrap(at, by, rows.len());
         self.activity.selected = rows.get(to).map(|r| r.seq);
         // The list's children are group headings and rows, in order.
         let item = self

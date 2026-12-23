@@ -289,7 +289,6 @@ impl TakoApp {
         let Some(e) = self.inbox_edit.as_mut() else {
             return false;
         };
-        let last = rows.len().saturating_sub(1);
         let key = if ks.modifiers.shift {
             ks.key.to_uppercase()
         } else {
@@ -297,8 +296,8 @@ impl TakoApp {
         };
         match key.as_str() {
             "escape" | "e" | "E" => self.inbox_edit = None,
-            "j" | "down" | "tab" => e.focus = (e.focus + 1).min(last),
-            "k" | "up" => e.focus = e.focus.saturating_sub(1),
+            "j" | "down" | "tab" => e.focus = crate::keys::wrap(e.focus, 1, rows.len()),
+            "k" | "up" => e.focus = crate::keys::wrap(e.focus, -1, rows.len()),
             "t" | "T" => e.focus = 0,
             "w" | "W" => e.focus = rows.iter().position(|r| r.workspace.is_some()).unwrap_or(0),
             "h" | "left" | "l" | "right" => {

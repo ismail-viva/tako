@@ -51,8 +51,7 @@ impl TakoApp {
         if n == 0 {
             return;
         }
-        let at = self.dash_sel.min(n - 1);
-        self.dash_sel = at.saturating_add_signed(by).min(n - 1);
+        self.dash_sel = crate::keys::wrap(self.dash_sel, by, n);
         cx.notify();
     }
 
@@ -459,10 +458,12 @@ mod tests {
         assert_eq!(selected(cx), "SHOP-4");
         cx.simulate_keystrokes("k");
         assert_eq!(selected(cx), "SHOP-2");
-        for _ in 0..10 {
-            cx.simulate_keystrokes("j");
-        }
-        assert_eq!(selected(cx), "SHOP-7", "stops at the last row");
+        cx.simulate_keystrokes("k k");
+        assert_eq!(selected(cx), "SHOP-1");
+        cx.simulate_keystrokes("k");
+        assert_eq!(selected(cx), "SHOP-7", "before the first comes the last");
+        cx.simulate_keystrokes("j");
+        assert_eq!(selected(cx), "SHOP-1", "after the last comes the first");
 
         cx.simulate_keystrokes("shift-a");
         view.read_with(cx, |app, _| {

@@ -354,11 +354,8 @@ impl TakoApp {
                     .as_ref()
                     .and_then(|d| rows.iter().position(|r| r.id == d.id))
                     .unwrap_or(0);
-                let to = if matches!(key.as_str(), "j" | "down") {
-                    (at + 1).min(rows.len().saturating_sub(1))
-                } else {
-                    at.saturating_sub(1)
-                };
+                let down = matches!(key.as_str(), "j" | "down");
+                let to = crate::keys::wrap(at, if down { 1 } else { -1 }, rows.len());
                 if let Some(r) = rows.get(to) {
                     self.agents_ui.selected = Some(r.id.clone());
                 }

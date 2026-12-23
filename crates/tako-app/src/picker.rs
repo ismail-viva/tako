@@ -143,8 +143,7 @@ impl AgentPicker {
     }
 
     fn step(&mut self, by: isize) {
-        let last = self.picks.len().saturating_sub(1);
-        self.cursor = self.cursor.saturating_add_signed(by).min(last);
+        self.cursor = crate::keys::wrap(self.cursor, by, self.picks.len());
         self.scroll.scroll_to_item(self.cursor);
     }
 
@@ -257,7 +256,12 @@ impl TakoApp {
 
     /// Terminal on a task: your shell in its workspaces.
     pub(crate) fn terminal_key_task(&mut self, cx: &mut Context<Self>) {
-        let Some(task) = self.current_task() else {
+        self.open_shells(self.current_task(), cx);
+    }
+
+    /// Asks takod for `task`'s workspaces, to open your shells there.
+    pub(crate) fn open_shells(&mut self, task: Option<String>, cx: &mut Context<Self>) {
+        let Some(task) = task else {
             self.toast("Pick a task to open its terminals".into(), cx);
             return;
         };
@@ -285,7 +289,8 @@ impl TakoApp {
             }
         };
         // Answered after you went on to something else.
-        if self.current_task().as_deref() != Some(task) || self.picker.is_some() {
+        let here = [self.current_task(), self.mode_task()];
+        if !here.iter().flatten().any(|t| t == task) || self.picker.is_some() {
             return;
         }
         match shells.as_slice() {

@@ -544,13 +544,7 @@ impl TakoApp {
     }
 
     fn settings_move(&mut self, down: bool) {
-        let step = |at: usize, n: usize| {
-            if down {
-                (at + 1).min(n.saturating_sub(1))
-            } else {
-                at.saturating_sub(1)
-            }
-        };
+        let step = |at: usize, n: usize| crate::keys::wrap(at, if down { 1 } else { -1 }, n);
         match self.pane() {
             model::TYPES => self.types_move(down),
             model::SOURCES => self.sources_move(down),

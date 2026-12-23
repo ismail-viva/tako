@@ -145,6 +145,17 @@ pub(crate) fn form_clipboard(form: &mut impl TextForm, ks: &Keystroke, cx: &mut 
     true
 }
 
+/// The place `by` steps from `at` in a list of `n`, going on from the other end: after the last
+/// comes the first, and before the first the last.
+#[must_use]
+pub(crate) fn wrap(at: usize, by: isize, n: usize) -> usize {
+    let (Some(last), Ok(len)) = (n.checked_sub(1), isize::try_from(n)) else {
+        return 0;
+    };
+    let by = usize::try_from(by.rem_euclid(len.max(1))).unwrap_or(0);
+    (at.min(last) + by) % n
+}
+
 impl TakoApp {
     /// Uses `map` from now on, and says if any of its rows were refused.
     pub(crate) fn set_keymap(&mut self, map: Keymap, cx: &mut Context<Self>) {
@@ -398,9 +409,9 @@ impl TakoApp {
                 self.run_palette_row(pick, window, cx);
             }
             ("down", false) | ("n", true) => {
-                state.selected = (state.selected + 1).min(count.saturating_sub(1));
+                state.selected = wrap(state.selected, 1, count);
             }
-            ("up", false) | ("p", true) => state.selected = state.selected.saturating_sub(1),
+            ("up", false) | ("p", true) => state.selected = wrap(state.selected, -1, count),
             ("backspace", false) => {
                 state.query.pop();
                 state.selected = 0;
@@ -1025,6 +1036,17 @@ mod tests {
         let (tx, rx) = unbounded();
         let (view, cx) = cx.add_window_view(move |window, cx| TakoApp::new(rx, None, window, cx));
         (view, cx, tx)
+    }
+
+    #[test]
+    fn a_step_past_either_end_goes_on_from_the_other() {
+        assert_eq!(wrap(0, 1, 3), 1);
+        assert_eq!(wrap(2, 1, 3), 0);
+        assert_eq!(wrap(0, -1, 3), 2);
+        // A list that got shorter starts from its last row.
+        assert_eq!(wrap(9, -1, 3), 1);
+        assert_eq!((wrap(0, 1, 1), wrap(0, -1, 1)), (0, 0));
+        assert_eq!(wrap(4, 1, 0), 0);
     }
 
     /// Space g t opens Tasks through the which-key panel; Backspace steps back, Escape closes.

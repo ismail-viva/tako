@@ -280,8 +280,8 @@ impl TakoApp {
             (&mut ui.row, routes)
         };
         match ks.key.as_str() {
-            "j" | "down" => *at = (*at + 1).min(n.saturating_sub(1)),
-            "k" | "up" => *at = at.saturating_sub(1),
+            "j" | "down" => *at = crate::keys::wrap(*at, 1, n),
+            "k" | "up" => *at = crate::keys::wrap(*at, -1, n),
             "tab" => {
                 ui.context = !ui.context;
                 ui.at = ui.at.min(pieces.saturating_sub(1));

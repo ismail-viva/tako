@@ -169,10 +169,43 @@ pub(crate) enum Direction {
 }
 
 /// The pane nearest `from` in `direction`, if any: the closest centre on that side, preferring
-/// panes that overlap it across the move.
+/// panes that overlap it across the move. With none on that side, the farthest one the other way.
 #[must_use]
 pub(crate) fn neighbor(rects: &[Rect], from: usize, direction: Direction) -> Option<usize> {
     let at = *rects.get(from)?;
+    nearest(rects, from, at, direction, false).or_else(|| {
+        // Nothing on that side: go on from the other edge, in the same row or column.
+        let past = match direction {
+            Direction::Left => Rect {
+                x: at.x + 1.0,
+                ..at
+            },
+            Direction::Right => Rect {
+                x: at.x - 1.0,
+                ..at
+            },
+            Direction::Up => Rect {
+                y: at.y + 1.0,
+                ..at
+            },
+            Direction::Down => Rect {
+                y: at.y - 1.0,
+                ..at
+            },
+        };
+        nearest(rects, from, past, direction, true)
+    })
+}
+
+/// The pane nearest `at` in `direction` besides `from`; with `aligned` only one that overlaps it
+/// across the move.
+fn nearest(
+    rects: &[Rect],
+    from: usize,
+    at: Rect,
+    direction: Direction,
+    aligned: bool,
+) -> Option<usize> {
     let (cx, cy) = at.center();
     rects
         .iter()
@@ -186,7 +219,7 @@ pub(crate) fn neighbor(rects: &[Rect], from: usize, direction: Direction) -> Opt
                 Direction::Up => (cy - y, x - cx, r.x < at.x + at.w && at.x < r.x + r.w),
                 Direction::Down => (y - cy, x - cx, r.x < at.x + at.w && at.x < r.x + r.w),
             };
-            (ahead > 1e-4).then_some((i, !overlap, ahead + across.abs()))
+            (ahead > 1e-4 && (overlap || !aligned)).then_some((i, !overlap, ahead + across.abs()))
         })
         .min_by(|a, b| {
             (a.1, a.2)
@@ -377,8 +410,15 @@ mod tests {
         assert_eq!(neighbor(&rs, 0, Direction::Down), Some(2));
         assert_eq!(neighbor(&rs, 3, Direction::Left), Some(2));
         assert_eq!(neighbor(&rs, 3, Direction::Up), Some(1));
-        assert_eq!(neighbor(&rs, 0, Direction::Left), None);
-        assert_eq!(neighbor(&rs, 0, Direction::Up), None);
+        // Past the edge it goes on from the other side of the same row or column.
+        assert_eq!(neighbor(&rs, 0, Direction::Left), Some(1));
+        assert_eq!(neighbor(&rs, 0, Direction::Up), Some(2));
+        assert_eq!(neighbor(&rs, 3, Direction::Right), Some(2));
+        assert_eq!(neighbor(&rs, 3, Direction::Down), Some(1));
+        let row = rects(4, Layout::Columns, false);
+        assert_eq!(neighbor(&row, 3, Direction::Right), Some(0));
+        assert_eq!(neighbor(&row, 0, Direction::Left), Some(3));
+        assert_eq!(neighbor(&row, 0, Direction::Down), None);
         // Main: from the big pane right goes to the top of the stack.
         let rs = rects(3, Layout::Main, false);
         assert_eq!(neighbor(&rs, 0, Direction::Right), Some(1));

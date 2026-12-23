@@ -49,6 +49,12 @@ screen's own keys come first and do what the panel says, so in Projects Space a 
 app-wide key that the screen also uses moves to its capital there (in Projects e edits and E opens
 Activity), and the Panes keys show only on Sessions.
 
+## Moving around
+
+In every list, row, board and tab strip, h, j, k and l go round: after the last item comes the
+first, and before the first comes the last. In Watch mode j and k scroll, and go round from the
+last entry to the first.
+
 ## Opening what you see
 
 Every task, agent and session named on a screen can be opened from there: a card, a row, an avatar,
@@ -224,7 +230,8 @@ takod stops, and when a finished task's worktrees are removed. a goes back to th
 | Key | Does |
 | --- | --- |
 | a, t | The task's agents, or its terminals |
-| j, k | Move through the session list (Up and Down on the Mac preset) |
+| h, l | Previous or next session card (Left and Right on the Mac preset) |
+| j, k | Jump between the session cards and the Attach, Watch and Terminal buttons, where h and l pick a button and Enter opens it for the selected session (Up and Down on the Mac preset) |
 | Enter | Open the selected session's pane, or close it (Cmd+O on the Mac preset) |
 | o | Show only the selected session |
 | f | Next status filter: All, Running, Needs you, Stopped |
@@ -285,7 +292,7 @@ transcript, so finished sessions stay readable after their worktrees are gone.
 | F | Follow new entries live, or pause |
 | o | Open the entry's file (or filter by it when the path is relative) |
 | y | Copy the entry |
-| g t | Next session tab (or click one) |
+| h, l | Previous or next session tab (or click one; g t is also next; Left and Right on the Mac preset) |
 | w | Attach to the session's terminal |
 | Esc | Back to where you were |
 

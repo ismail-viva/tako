@@ -175,6 +175,13 @@ fn a_finished_sessions_transcript_is_browsable(cx: &mut TestAppContext) {
     assert_eq!(q.params.search, None);
     view.read_with(cx, |app, _| assert!(!app.watch.as_ref().unwrap().typing));
 
+    // l and h go round the session tabs, as g t does.
+    for (key, id) in [("l", "s1"), ("l", "s2"), ("h", "s1"), ("h", "s2")] {
+        cx.simulate_keystrokes(key);
+        cx.run_until_parked();
+        let q = sent(&mut asked);
+        assert_eq!(q.params.session.as_deref(), Some(id), "{key}");
+    }
     // g t: the other session's tab.
     cx.simulate_keystrokes("g t");
     cx.run_until_parked();
@@ -270,14 +277,20 @@ fn j_and_k_scroll_the_page(cx: &mut TestAppContext) {
         (sel + 1, top.0 + 1, top.1),
         (paused.0, paused.1.0, paused.1.1)
     );
-    // j comes back down, to the last entry and no further.
+    // j comes back down to the last entry, then goes to the first, at the top.
+    let mut last = at(&view, cx);
     for _ in 0..80 {
         cx.simulate_keystrokes("j");
-        at(&view, cx);
+        let now = at(&view, cx);
+        if now.0 < last.0 {
+            assert_eq!(now, (0, (0, 0.0)));
+            break;
+        }
+        last = now;
     }
-    let last = at(&view, cx);
     assert_eq!(last.0, 59);
-    cx.simulate_keystrokes("j");
+    // From the first entry k goes to the last.
+    cx.simulate_keystrokes("k");
     assert_eq!(at(&view, cx), last);
 
     // F follows again: the next entry shows. The wheel then pauses it, as k does.

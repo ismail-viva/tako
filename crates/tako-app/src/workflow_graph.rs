@@ -403,10 +403,10 @@ impl TakoApp {
                 self.workflows.dry = None;
             }
             ("left" | "h", false) if edge.is_none() => {
-                self.workflows.node = node.saturating_sub(1);
+                self.workflows.node = crate::keys::wrap(node, -1, list.len());
             }
             ("right" | "l", false) if edge.is_none() => {
-                self.workflows.node = (node + 1).min(list.len().saturating_sub(1));
+                self.workflows.node = crate::keys::wrap(node, 1, list.len());
             }
             ("left" | "right" | "h" | "l", false) => {
                 let back = matches!(k, "left" | "h");
@@ -414,18 +414,11 @@ impl TakoApp {
                     self.wf_edit(cx, |g, _| edge_target(g, i, back));
                 }
             }
-            ("down" | "j", _) => {
-                self.workflows.edge = match self.workflows.edge {
-                    None if !edges.is_empty() => Some(0),
-                    Some(e) => Some((e + 1).min(edges.len().saturating_sub(1))),
-                    None => None,
-                };
-            }
-            ("up" | "k", _) => {
-                self.workflows.edge = match self.workflows.edge {
-                    Some(0) | None => None,
-                    Some(e) => Some(e - 1),
-                };
+            ("down" | "j" | "up" | "k", _) => {
+                // The box itself, then its edges.
+                let at = self.workflows.edge.map_or(0, |e| e + 1);
+                let by = if matches!(k, "down" | "j") { 1 } else { -1 };
+                self.workflows.edge = crate::keys::wrap(at, by, edges.len() + 1).checked_sub(1);
             }
             ("c", false) => {
                 if let Some(i) = edge {

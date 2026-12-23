@@ -351,7 +351,7 @@ impl TakoApp {
                 } else if app.on_tasks() {
                     app.tasks_move(1, cx);
                 } else if app.on_terminal() {
-                    app.sessions_move(1, cx);
+                    app.sessions_jump(cx);
                 } else {
                     app.dashboard_move(1, cx);
                 }
@@ -364,7 +364,7 @@ impl TakoApp {
                 } else if app.on_tasks() {
                     app.tasks_move(-1, cx);
                 } else if app.on_terminal() {
-                    app.sessions_move(-1, cx);
+                    app.sessions_jump(cx);
                 } else {
                     app.dashboard_move(-1, cx);
                 }

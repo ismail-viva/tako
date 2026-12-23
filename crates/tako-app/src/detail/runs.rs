@@ -697,10 +697,8 @@ impl TakoApp {
             let agents = self.active_agents();
             match key {
                 "escape" => self.set_picker(None, cx),
-                "j" | "down" => {
-                    self.set_picker(Some((i + 1).min(agents.len().saturating_sub(1))), cx)
-                }
-                "k" | "up" => self.set_picker(Some(i.saturating_sub(1)), cx),
+                "j" | "down" => self.set_picker(Some(crate::keys::wrap(i, 1, agents.len())), cx),
+                "k" | "up" => self.set_picker(Some(crate::keys::wrap(i, -1, agents.len())), cx),
                 "enter" => {
                     self.set_picker(None, cx);
                     if let Some((code, name)) = agents.get(i).cloned() {
@@ -772,7 +770,7 @@ impl TakoApp {
         if let Some(d) = self.detail.as_mut()
             && stops > 0
         {
-            d.focus = d.focus.saturating_add_signed(by).min(stops - 1);
+            d.focus = crate::keys::wrap(d.focus, by, stops);
         }
         cx.notify();
     }

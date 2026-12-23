@@ -906,11 +906,7 @@ impl TakoApp {
             .chosen_type()
             .and_then(|t| all.iter().position(|x| x.id == t.id))
             .unwrap_or(0);
-        let to = if down {
-            (at + 1).min(all.len().saturating_sub(1))
-        } else {
-            at.saturating_sub(1)
-        };
+        let to = crate::keys::wrap(at, if down { 1 } else { -1 }, all.len());
         self.settings_ui.task_type = all.get(to).map(|t| t.id.clone());
         self.settings_ui.level_pick = None;
     }
@@ -921,11 +917,7 @@ impl TakoApp {
             .chosen_source()
             .and_then(|s| all.iter().position(|x| x.id == s.id))
             .unwrap_or(0);
-        let to = if down {
-            (at + 1).min(all.len().saturating_sub(1))
-        } else {
-            at.saturating_sub(1)
-        };
+        let to = crate::keys::wrap(at, if down { 1 } else { -1 }, all.len());
         self.settings_ui.source = all.get(to).map(|s| s.id.clone());
     }
 

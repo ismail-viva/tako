@@ -18,13 +18,13 @@ use crate::shell::actions::{
 };
 use crate::shell::actions::{
     GoWatch, PaneReadOnly, WatchAttach, WatchCopy, WatchFold, WatchFollow, WatchKinds,
-    WatchNextTab, WatchOpenFile, WatchPath, WatchSearch, WatchToggleView, WatchTool,
+    WatchNextTab, WatchOpenFile, WatchPath, WatchPrevTab, WatchSearch, WatchToggleView, WatchTool,
 };
 use crate::shell::actions::{
     LayoutCycle, PaneDetach, PaneDown, PaneEarlier, PaneLater, PaneLeft, PaneRight, PaneUp,
-    PaneZoom, RestartSession, ResumeSession, SessionFilter, SessionOnly, SessionToggle,
-    SessionWatch, StopSession, TerminalCopy, TerminalInsert, TerminalLeave, TerminalPaste,
-    TerminalSearch,
+    PaneZoom, RestartSession, ResumeSession, SessionFilter, SessionNext, SessionOnly, SessionPrev,
+    SessionToggle, SessionWatch, StopSession, TerminalCopy, TerminalInsert, TerminalLeave,
+    TerminalPaste, TerminalSearch,
 };
 use crate::shell::nav::Destination;
 
@@ -497,11 +497,23 @@ pub(crate) const COMMANDS: &[Command] = &[
         "Paste into the session",
         || Box::new(TerminalPaste),
     ),
-    on("terminal", "list.next", "Next session", || {
-        Box::new(ListNext)
+    on(
+        "terminal",
+        "list.next",
+        "Between the sessions and Attach, Watch, Terminal",
+        || Box::new(ListNext),
+    ),
+    on(
+        "terminal",
+        "list.prev",
+        "Back between the sessions and Attach, Watch, Terminal",
+        || Box::new(ListPrev),
+    ),
+    on("terminal", "session.next", "Next session", || {
+        Box::new(SessionNext)
     }),
-    on("terminal", "list.prev", "Previous session", || {
-        Box::new(ListPrev)
+    on("terminal", "session.prev", "Previous session", || {
+        Box::new(SessionPrev)
     }),
     on(
         "terminal",
@@ -604,6 +616,9 @@ pub(crate) const COMMANDS: &[Command] = &[
     ),
     on("watch", "watch.next_tab", "Next session tab", || {
         Box::new(WatchNextTab)
+    }),
+    on("watch", "watch.prev_tab", "Previous session tab", || {
+        Box::new(WatchPrevTab)
     }),
     on(
         "watch",

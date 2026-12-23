@@ -179,8 +179,7 @@ impl TakoApp {
                 if n == 0 {
                     return;
                 }
-                let at = self.tasks.row.min(n - 1);
-                self.tasks.row = at.saturating_add_signed(by).min(n - 1);
+                self.tasks.row = crate::keys::wrap(self.tasks.row, by, n);
                 if let Some(s) = self.tasks.column_scroll.get(self.tasks.col) {
                     s.scroll_to_item(self.tasks.row, ScrollStrategy::Nearest);
                 }
@@ -203,10 +202,8 @@ impl TakoApp {
         if self.tasks.view != View::Board {
             return;
         }
-        let last = self
-            .tasks_model()
-            .map_or(0, |m| m.columns.len().saturating_sub(1));
-        self.tasks.col = self.tasks.col.saturating_add_signed(by).min(last);
+        let n = self.tasks_model().map_or(0, |m| m.columns.len());
+        self.tasks.col = crate::keys::wrap(self.tasks.col, by, n);
         self.tasks.row = 0;
         cx.notify();
     }
@@ -871,7 +868,7 @@ fn next_row(items: &[Item], at: usize, by: isize) -> Option<usize> {
     let here = rows.iter().position(|&i| i >= at).unwrap_or(last);
     // From a heading (or past the end) the first step lands on the row it points at.
     let pos = if rows.get(here) == Some(&at) {
-        here.saturating_add_signed(by).min(last)
+        crate::keys::wrap(here, by, rows.len())
     } else {
         here
     };

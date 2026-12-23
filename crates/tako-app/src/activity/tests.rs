@@ -74,7 +74,7 @@ fn the_feed_filters_groups_and_opens(cx: &mut TestAppContext) {
 
     cx.simulate_keystrokes("j");
     assert_eq!(selected(&view, cx), Some(4));
-    cx.simulate_keystrokes("k k");
+    cx.simulate_keystrokes("k");
     assert_eq!(selected(&view, cx), Some(5));
 
     // f picks Tasks; the old answer arriving late is dropped.

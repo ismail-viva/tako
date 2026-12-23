@@ -87,7 +87,7 @@ impl TakoApp {
             return;
         }
         let at = self.needs_selected().map_or(0, |(i, _)| i);
-        let to = at.saturating_add_signed(by).min(rows.len() - 1);
+        let to = crate::keys::wrap(at, by, rows.len());
         let id = rows.get(to).map(|r| r.id.clone());
         self.needs_select(id, cx);
     }

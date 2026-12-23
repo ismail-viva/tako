@@ -243,6 +243,11 @@ impl WatchState {
         } else {
             place(0).is_none_or(|(top, _)| top < -1.0)
         };
+        let last_row = self.rows.len().saturating_sub(1);
+        if !room && self.sel == if down { last_row } else { 0 } {
+            self.go_round(down);
+            return;
+        }
         let go = if room {
             STEP.copysign(if down { 1.0 } else { -1.0 })
         } else {
@@ -278,6 +283,18 @@ impl WatchState {
                 (left + go).clamp(-height.max(STEP), height.max(STEP)),
                 last_frame,
             ));
+        }
+    }
+
+    /// From the last entry to the first (`down`), or from the first to the last.
+    fn go_round(&mut self, down: bool) {
+        self.set_follow(false);
+        if down {
+            self.sel = 0;
+            self.list.scroll_to(ListOffset::default());
+        } else {
+            self.sel = self.rows.len().saturating_sub(1);
+            self.list.scroll_to_end();
         }
     }
 
@@ -583,6 +600,17 @@ impl TakoApp {
         });
     }
 
+    /// l and h: the next or previous session tab.
+    fn watch_tab_step(&mut self, by: isize, cx: &mut Context<Self>) {
+        let (at, n) = self
+            .watch
+            .as_ref()
+            .map_or((0, 0), |w| (w.tab, w.sessions.len()));
+        if n > 1 {
+            self.watch_tab(crate::keys::wrap(at, by, n), cx);
+        }
+    }
+
     /// A click on `s`'s tab: its transcript, or its terminal when Watch opened from there and
     /// `s` is the current session.
     fn watch_pick(&mut self, s: &SessionInfo, cx: &mut Context<Self>) {
@@ -869,7 +897,7 @@ impl TakoApp {
     ) -> gpui::Stateful<gpui::Div> {
         use crate::shell::actions::{
             GoWatch, WatchAttach, WatchCopy, WatchFold, WatchFollow, WatchKinds, WatchNextTab,
-            WatchOpenFile, WatchPath, WatchSearch, WatchToggleView, WatchTool,
+            WatchOpenFile, WatchPath, WatchPrevTab, WatchSearch, WatchToggleView, WatchTool,
         };
         macro_rules! act {
             ($root:expr, $action:ty, $run:expr) => {
@@ -889,10 +917,8 @@ impl TakoApp {
             };
             w.filters.group = None;
         }));
-        let root = act!(root, WatchNextTab, |a, cx| {
-            let next = a.watch.as_ref().map_or(0, |w| w.tab + 1);
-            a.watch_tab(next, cx);
-        });
+        let root = act!(root, WatchNextTab, |a, cx| a.watch_tab_step(1, cx));
+        let root = act!(root, WatchPrevTab, |a, cx| a.watch_tab_step(-1, cx));
         let root = act!(root, WatchFold, |a, cx| a.watch_fold(cx));
         let root = act!(root, WatchFollow, |a, cx| {
             let follow = a.watch.as_mut().map(|w| {

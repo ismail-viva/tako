@@ -16,7 +16,7 @@ use gpui::{
 use super::TermPane;
 use super::layout::Layout;
 use super::model;
-use super::sessions::Filter;
+use super::sessions::{Filter, Mode, Zone};
 use crate::app::TakoApp;
 use crate::components::badge::{Kbd, StatusBadge};
 use crate::components::hsla;
@@ -358,6 +358,10 @@ impl TakoApp {
             .bg(hsla(c.raised))
             .hover(|s| s.bg(hsla(c.hover)))
             .map(|d| match (on, open) {
+                // Still the one Attach, Watch and Terminal act on, with the keys over there.
+                (true, _) if self.sessions.zone == Zone::Modes => {
+                    d.border(px(2.0)).border_color(alpha(c.accent, 0.5))
+                }
                 (true, _) => d.border(px(2.0)).border_color(hsla(c.accent)),
                 (false, true) => d.border(px(1.0)).border_color(alpha(ws, 0.55)),
                 (false, false) => d.border(px(0.5)).border_color(hsla(c.line2)),
@@ -369,6 +373,7 @@ impl TakoApp {
                 MouseButton::Left,
                 cx.listener(move |app, e: &gpui::MouseDownEvent, _, cx| {
                     app.sessions.cursor = i;
+                    app.sessions.zone = Zone::Strip;
                     if let Some((id, _)) = app.selected_row()
                         && let Some(at) = app.sessions.find(&id)
                     {
@@ -421,6 +426,7 @@ impl TakoApp {
                                 cx.listener(move |app, _, _, cx| {
                                     cx.stop_propagation();
                                     app.sessions.cursor = i;
+                                    app.sessions.zone = Zone::Strip;
                                     app.session_toggle(cx);
                                 }),
                             )
@@ -438,11 +444,16 @@ impl TakoApp {
         let current = self.sessions.layout;
         let zoom = self.sessions.zoom;
         let n = self.sessions.panes.len();
-        let watching = self
-            .sessions
-            .cur()
-            .is_some_and(|p| p.watch && p.subscription.is_some());
-        let shell = self.sessions.cur().is_some_and(TermPane::shell);
+        let now = self.pane_mode();
+        // The button the keys are on has a ring; its room is always there.
+        let keyed = (self.sessions.zone == Zone::Modes).then_some(self.sessions.mode);
+        let ring = |m: Mode| {
+            if keyed == Some(m) {
+                hsla(c.accent)
+            } else {
+                gpui::transparent_black()
+            }
+        };
         let tip = |what: &str, id: &str, or: &str| {
             Tooltip::text(&t, format!("{what} ({})", self.hint_or(id, or)))
         };
@@ -451,10 +462,12 @@ impl TakoApp {
                 seg_option(
                     &t,
                     "mode-attach",
-                    !watching && !shell,
+                    now == Mode::Attach,
                     Some(path::ATTACH),
                     "Attach",
                 )
+                .border_1()
+                .border_color(ring(Mode::Attach))
                 .tooltip(tip("The task's agents", "session.attach@terminal", "a"))
                 .on_click(cx.listener(|app, _, _, cx| {
                     if app.sessions.cur().is_some_and(TermPane::shell) {
@@ -469,20 +482,30 @@ impl TakoApp {
                 seg_option(
                     &t,
                     "mode-watch",
-                    watching && !shell,
+                    now == Mode::Watch,
                     Some(path::WATCH),
                     "Watch",
                 )
+                .border_1()
+                .border_color(ring(Mode::Watch))
                 .on_click(cx.listener(|app, _, _, cx| app.go_watch(cx))),
             )
             .child(
-                seg_option(&t, "mode-terminal", shell, Some(path::SESSIONS), "Terminal")
-                    .tooltip(tip(
-                        "Your shell in its workspaces",
-                        "session.shell@terminal",
-                        "t",
-                    ))
-                    .on_click(cx.listener(|app, _, _, cx| app.terminal_key_task(cx))),
+                seg_option(
+                    &t,
+                    "mode-terminal",
+                    now == Mode::Terminal,
+                    Some(path::SESSIONS),
+                    "Terminal",
+                )
+                .border_1()
+                .border_color(ring(Mode::Terminal))
+                .tooltip(tip(
+                    "Your shell in its workspaces",
+                    "session.shell@terminal",
+                    "t",
+                ))
+                .on_click(cx.listener(|app, _, _, cx| app.terminal_key_task(cx))),
             );
         let layouts = seg_track(&t).children(Layout::ALL.iter().map(|l| {
             let l = *l;

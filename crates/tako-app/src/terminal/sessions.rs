@@ -23,8 +23,8 @@ use crate::selection::SelectText as _;
 use crate::shell::actions::{
     LayoutCycle, PaneDown, PaneEarlier, PaneLater, PaneLeft, PaneRight, PaneUp, PaneZoom,
     RestartSession, ResumeSession, ScrollBottom, ScrollDown, ScrollHalfDown, ScrollHalfUp,
-    ScrollPageDown, ScrollPageUp, ScrollTop, ScrollUp, SessionFilter, SessionOnly, SessionToggle,
-    StopSession,
+    ScrollPageDown, ScrollPageUp, ScrollTop, ScrollUp, SessionFilter, SessionNext, SessionOnly,
+    SessionPrev, SessionToggle, StopSession,
 };
 use crate::store::SessionRow;
 
@@ -82,6 +82,33 @@ impl Filter {
     }
 }
 
+/// The part of the Sessions screen h and l move in; j and k go from one to the other.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Zone {
+    /// The strip of session cards.
+    #[default]
+    Strip,
+    /// Attach, Watch and Terminal, over the panes.
+    Modes,
+}
+
+/// What Enter opens for the selected session, from the buttons over the panes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Mode {
+    /// Its terminal.
+    #[default]
+    Attach,
+    /// Its transcript.
+    Watch,
+    /// Your shell in its task's workspaces.
+    Terminal,
+}
+
+impl Mode {
+    /// Every mode, left to right.
+    pub(crate) const ALL: [Self; 3] = [Self::Attach, Self::Watch, Self::Terminal];
+}
+
 /// The Sessions screen's state.
 #[derive(Debug, Default)]
 pub(crate) struct Sessions {
@@ -95,6 +122,10 @@ pub(crate) struct Sessions {
     pub(crate) tall: bool,
     /// The focused pane fills the screen.
     pub(crate) zoom: bool,
+    /// Where h and l move.
+    pub(crate) zone: Zone,
+    /// The button h and l are on, in [`Zone::Modes`].
+    pub(crate) mode: Mode,
     /// The strip's selected row (of the filtered rows).
     pub(crate) cursor: usize,
     /// The strip's status filter.
@@ -346,6 +377,7 @@ impl TakoApp {
 
     /// Selects `id`'s card in the strip, when the filter shows it.
     pub(crate) fn session_select(&mut self, id: &str) {
+        self.sessions.zone = Zone::Strip;
         if let Some(i) = self.session_rows().iter().position(|r| r.id == id) {
             self.sessions.cursor = i;
             self.sessions.strip.scroll_to_item(i);
@@ -542,16 +574,83 @@ impl TakoApp {
             .into_any_element()
     }
 
-    /// j/k: moves the strip's selection.
+    /// h/l: the card, or the button, to the left or right.
     pub(crate) fn sessions_move(&mut self, step: isize, cx: &mut Context<Self>) {
+        if self.sessions.zone == Zone::Modes {
+            let at = Mode::ALL
+                .iter()
+                .position(|m| *m == self.sessions.mode)
+                .unwrap_or(0);
+            self.sessions.mode = Mode::ALL[crate::keys::wrap(at, step, Mode::ALL.len())];
+            cx.notify();
+            return;
+        }
         let n = self.session_rows().len();
         if n == 0 {
             return;
         }
-        let at = self.sessions.cursor.min(n - 1);
-        self.sessions.cursor = at.saturating_add_signed(step).min(n - 1);
+        self.sessions.cursor = crate::keys::wrap(self.sessions.cursor, step, n);
         self.sessions.strip.scroll_to_item(self.sessions.cursor);
         cx.notify();
+    }
+
+    /// j/k: from the cards to Attach, Watch and Terminal, or back. There are only the two, so
+    /// both keys do the same.
+    pub(crate) fn sessions_jump(&mut self, cx: &mut Context<Self>) {
+        self.sessions.zone = match self.sessions.zone {
+            Zone::Strip => {
+                self.sessions.mode = self.pane_mode();
+                Zone::Modes
+            }
+            Zone::Modes => Zone::Strip,
+        };
+        cx.notify();
+    }
+
+    /// The mode the focused pane is in; Attach with none open.
+    pub(crate) fn pane_mode(&self) -> Mode {
+        match self.sessions.cur() {
+            Some(p) if p.shell() => Mode::Terminal,
+            Some(p) if p.watch && p.subscription.is_some() => Mode::Watch,
+            _ => Mode::Attach,
+        }
+    }
+
+    /// The selected session's task, by key, while the keys are on Attach, Watch and Terminal.
+    pub(crate) fn mode_task(&self) -> Option<String> {
+        if !self.on_terminal() || self.sessions.zone != Zone::Modes {
+            return None;
+        }
+        let (id, _) = self.selected_row()?;
+        let row = self.store.finder.rows.iter().find(|r| r.id == id)?;
+        Some(row.task_key.clone())
+    }
+
+    /// Enter on Attach, Watch or Terminal: opens it for the selected session.
+    pub(crate) fn session_mode_open(&mut self, cx: &mut Context<Self>) {
+        let picked = self.selected_row();
+        match (self.sessions.mode, picked) {
+            (_, None) => self.toast("Pick a session first".into(), cx),
+            (Mode::Attach, Some((id, handle))) => {
+                self.open_pane(id, handle, false);
+                // Open read-only: attaching takes the keys and the size again.
+                if self
+                    .sessions
+                    .cur()
+                    .is_some_and(|p| p.watch && !p.watch_only && p.subscription.is_some())
+                {
+                    self.term_toggle_watch(cx);
+                }
+                cx.notify();
+            }
+            (Mode::Watch, Some((id, handle))) => {
+                self.open_watch(crate::watch::Target::Session { id, handle }, Vec::new(), cx);
+            }
+            (Mode::Terminal, Some(_)) => {
+                let task = self.mode_task();
+                self.open_shells(task, cx);
+            }
+        }
     }
 
     /// enter: opens the selected session's pane, or closes it when open.
@@ -752,6 +851,8 @@ impl TakoApp {
             };
         }
         let root = act!(root, SessionToggle, |a, cx| a.session_toggle(cx));
+        let root = act!(root, SessionPrev, |a, cx| a.sessions_move(-1, cx));
+        let root = act!(root, SessionNext, |a, cx| a.sessions_move(1, cx));
         let root = act!(root, SessionOnly, |a, cx| a.session_only(cx));
         let root = act!(root, SessionFilter, |a, cx| a.session_filter(cx));
         let root = act!(root, LayoutCycle, |a, cx| a.layout_cycle(cx));

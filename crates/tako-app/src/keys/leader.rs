@@ -101,6 +101,9 @@ const MOVING_COMMANDS: &[&str] = &[
     "list.prev",
     "board.column_prev",
     "board.column_next",
+    "session.prev",
+    "session.next",
+    "watch.prev_tab",
     // Only of use in Insert mode, where the panel never opens.
     "terminal.leave",
 ];

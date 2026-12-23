@@ -157,6 +157,10 @@ actions!(
         TerminalCopy,
         /// Terminal: paste into the session.
         TerminalPaste,
+        /// Sessions: the card, or button, to the left (h).
+        SessionPrev,
+        /// Sessions: the card, or button, to the right (l).
+        SessionNext,
         /// Sessions: open or close the selected session's pane (enter).
         SessionToggle,
         /// Sessions: show only the selected session (o).
@@ -191,8 +195,10 @@ actions!(
         GoWatch,
         /// Watch: minimal or everything (m).
         WatchToggleView,
-        /// Watch: the next session tab (g t).
+        /// Watch: the next session tab (l, g t).
         WatchNextTab,
+        /// Watch: the previous session tab (h).
+        WatchPrevTab,
         /// Watch: show or fold the selected entry's body (z a, enter).
         WatchFold,
         /// Watch: follow live entries or pause (F).

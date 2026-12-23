@@ -165,7 +165,7 @@ impl TakoApp {
         if n == 0 {
             return;
         }
-        let to = self.usage.selected.saturating_add_signed(by).min(n - 1);
+        let to = crate::keys::wrap(self.usage.selected, by, n);
         self.usage.selected = to;
         self.usage.scroll.scroll_to_item(to);
         cx.notify();

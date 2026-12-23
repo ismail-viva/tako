@@ -1030,6 +1030,11 @@ impl TakoApp {
         }
         let m = ks.modifiers;
         let key = ks.key.as_str();
+        // On the buttons Enter is theirs, whatever the preset binds it to.
+        if key == "enter" && !m.modified() && self.sessions.zone == sessions::Zone::Modes {
+            self.session_mode_open(cx);
+            return true;
+        }
         if clipboard(ks, "a") {
             self.term_select_all(cx);
             return true;
@@ -1324,13 +1329,15 @@ impl TakoApp {
         let fit = chrome::Fit::of(room.width.into(), room.height.into());
         self.sessions.tall = f32::from(room.height) > f32::from(room.width) * 1.1;
         let strip = self.session_strip(fit, cx);
-        let bar = (!fit.tiny).then(|| self.sessions_toolbar(fit, cx));
+        let bar = (!fit.tiny || self.sessions.zone == sessions::Zone::Modes)
+            .then(|| self.sessions_toolbar(fit, cx));
         let Some(p) = self.sessions.cur() else {
             return div()
                 .flex()
                 .flex_col()
                 .size_full()
                 .child(strip)
+                .children(bar)
                 .child(div().flex_1().min_h_0().child(
                     crate::components::feedback::StateView::empty(
                         &t,
@@ -2296,7 +2303,7 @@ mod tests {
             app.go(Destination::Sessions, cx);
         });
         vcx.run_until_parked();
-        vcx.simulate_keystrokes("enter j enter j enter j enter");
+        vcx.simulate_keystrokes("enter l enter l enter l enter");
         let attaches: Vec<_> = (1..=4)
             .map(|i| TermRequest::Attach(format!("s{i}")))
             .collect();
@@ -2418,6 +2425,88 @@ mod tests {
             assert_eq!(app.sessions.layout, Layout::Columns);
             assert_eq!(app.sessions.focus, 3);
             assert!(!app.sessions.zoom);
+        });
+    }
+
+    /// h and l go round the session cards, j and k go to Attach, Watch and Terminal and back, and
+    /// Enter there opens the button for the selected session.
+    #[gpui::test]
+    fn h_and_l_pick_a_session_and_j_and_k_jump_to_its_buttons(cx: &mut TestAppContext) {
+        use super::sessions::{Mode, Zone};
+        use crate::shell::nav::Destination;
+
+        let (view, cx, mut asked) = crate::tasks::tests::open(1, cx);
+        view.update(cx, |app, cx| {
+            app.store.finder.rows = (1..=3).map(row).collect();
+            app.store.finder.rows[2].task_key = "SHOP-2".into();
+            app.go(Destination::Sessions, cx);
+        });
+        cx.run_until_parked();
+        let at = |cx: &mut VisualTestContext| {
+            view.read_with(cx, |app, _| {
+                (app.sessions.zone, app.sessions.cursor, app.sessions.mode)
+            })
+        };
+        cx.simulate_keystrokes("l l");
+        assert_eq!(at(cx).1, 2);
+        cx.simulate_keystrokes("l");
+        assert_eq!(at(cx).1, 0, "after the last card comes the first");
+        cx.simulate_keystrokes("h");
+        assert_eq!(at(cx).1, 2, "before the first card comes the last");
+
+        // j goes to the buttons and on to the cards again, and so does k.
+        for keys in ["j", "k"] {
+            cx.simulate_keystrokes(keys);
+            assert_eq!(at(cx), (Zone::Modes, 2, Mode::Attach));
+            cx.simulate_keystrokes(keys);
+            assert_eq!(at(cx).0, Zone::Strip);
+        }
+        cx.simulate_keystrokes("j h");
+        assert_eq!(at(cx), (Zone::Modes, 2, Mode::Terminal));
+        cx.simulate_keystrokes("l");
+        assert_eq!(at(cx).2, Mode::Attach);
+
+        // Enter attaches to the selected session, and a second time leaves it attached.
+        cx.simulate_keystrokes("enter");
+        assert_eq!(calls(&mut asked), [TermRequest::Attach("s3".into())]);
+        attach_live(&view, cx, 3);
+        cx.simulate_keystrokes("enter");
+        assert!(view.read_with(cx, |app, _| {
+            app.sessions.panes.len() == 1 && app.sessions.panes[0].attached()
+        }));
+        // Read-only, it takes the keys again.
+        cx.simulate_keystrokes("W enter");
+        assert!(view.read_with(cx, |app, _| app.sessions.panes[0].attached()));
+
+        // Terminal is for the selected card's task, not the open pane's.
+        cx.simulate_keystrokes("k h j h enter");
+        assert_eq!(at(cx), (Zone::Modes, 1, Mode::Terminal));
+        let mut shells = Vec::new();
+        while let Ok(r) = asked.try_recv() {
+            if let Request::Shells(task) = r {
+                shells.push(task);
+            }
+        }
+        assert_eq!(shells, ["SHOP-1"]);
+        let shell = |code: &str| tako_proto::session::ShellInfo {
+            session: format!("{SHELL_PREFIX}SHOP-1:{code}"),
+            handle: format!("terminal@SHOP-1.{code}"),
+            workspace: code.into(),
+            path: "/shop".into(),
+            worktree: false,
+            running: false,
+        };
+        view.update(cx, |app, cx| {
+            app.shells_listed("SHOP-1", Ok(vec![shell("be"), shell("fe")]), cx);
+            assert!(app.picker.take().is_some());
+        });
+
+        // Watch opens its transcript.
+        cx.simulate_keystrokes("h enter");
+        view.read_with(cx, |app, _| {
+            assert!(app.on_watch());
+            let w = app.watch.as_ref().unwrap();
+            assert_eq!(w.session().unwrap().id, "s2");
         });
     }
 

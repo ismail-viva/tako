@@ -112,7 +112,7 @@ impl TakoApp {
             return;
         }
         let at = self.inbox_selected().map_or(0, |(i, _)| i);
-        let to = at.saturating_add_signed(by).min(rows.len() - 1);
+        let to = crate::keys::wrap(at, by, rows.len());
         self.inbox_select(rows.get(to).map(|r| r.id.clone()), cx);
     }
 

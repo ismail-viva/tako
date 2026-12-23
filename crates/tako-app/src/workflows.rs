@@ -608,10 +608,8 @@ impl TakoApp {
         if !self.workflows.editing {
             let n = self.wf_entries().len();
             match k {
-                "j" | "down" => {
-                    self.workflows.row = (self.workflows.row + 1).min(n.saturating_sub(1))
-                }
-                "k" | "up" => self.workflows.row = self.workflows.row.saturating_sub(1),
+                "j" | "down" => self.workflows.row = crate::keys::wrap(self.workflows.row, 1, n),
+                "k" | "up" => self.workflows.row = crate::keys::wrap(self.workflows.row, -1, n),
                 "enter" | "l" | "right" => self.wf_open(cx),
                 "u" => self.wf_use_template(false, cx),
                 "U" => self.wf_use_template(true, cx),
@@ -643,9 +641,11 @@ impl TakoApp {
             ("up", true, _) => self.wf_edit(cx, |g, at| *at = reorder(g, *at, true)),
             ("down", true, _) => self.wf_edit(cx, |g, at| *at = reorder(g, *at, false)),
             ("j" | "down", false, _) => {
-                self.workflows.stage = (self.workflows.stage + 1).min(stages.saturating_sub(1));
+                self.workflows.stage = crate::keys::wrap(self.workflows.stage, 1, stages);
             }
-            ("k" | "up", false, _) => self.workflows.stage = self.workflows.stage.saturating_sub(1),
+            ("k" | "up", false, _) => {
+                self.workflows.stage = crate::keys::wrap(self.workflows.stage, -1, stages);
+            }
             ("tab", _, false) => {
                 self.workflows.field = (self.workflows.field + 1) % Field::ALL.len()
             }
