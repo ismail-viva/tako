@@ -45,6 +45,8 @@ pub(crate) struct NeedsState {
     reveal: Reveal,
     /// The note typed for the selected approval.
     pub(crate) note: String,
+    /// The caret and selection in the note.
+    caret: crate::textedit::Caret,
     /// Keys go to the note.
     pub(crate) typing: bool,
 }
@@ -197,6 +199,7 @@ impl TakoApp {
     pub(crate) fn needs_start_note(&mut self, cx: &mut Context<Self>) {
         if self.needs_selected().is_some() {
             self.needs.typing = true;
+            self.needs.caret.reset();
             cx.notify();
         }
     }
@@ -245,25 +248,27 @@ impl TakoApp {
         let m = ks.modifiers;
         let command = m.platform || m.control;
         let k = ks.key.as_str();
+        let needs = &mut self.needs;
+        // The caret's keys first: the arrows, Home and End, word keys, Shift to select.
+        if needs.caret.key(&mut needs.note, ks, true).is_some() {
+            cx.notify();
+            return true;
+        }
         match k {
             "enter" if command => {
                 self.needs_decide(Act::Approve, cx);
                 return true;
             }
-            "enter" | "escape" => self.needs.typing = false,
-            "backspace" => {
-                self.needs.note.pop();
-            }
-            "space" => self.needs.note.push(' '),
+            "enter" | "escape" => needs.typing = false,
+            "space" => needs.caret.insert(&mut needs.note, " ", None),
             _ if crate::keys::clip_key(ks) == Some(crate::keys::Clip::Paste) => {
                 if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
-                    self.needs
-                        .note
-                        .push_str(&crate::keys::paste_text(&text, true));
+                    let text = crate::keys::paste_text(&text, true);
+                    needs.caret.insert(&mut needs.note, &text, None);
                 }
             }
             _ => match crate::keys::typed(ks) {
-                Some(c) => self.needs.note.push_str(c),
+                Some(c) => needs.caret.insert(&mut needs.note, c, None),
                 None if command || m.alt => return matches!(k, "q" | "w"),
                 None => {}
             },
@@ -474,12 +479,34 @@ impl TakoApp {
             } else {
                 t.c.fg
             }))
-            .child(if self.needs.note.is_empty() {
-                SharedString::from(b.note_hint)
+            .child(if self.needs.typing && !self.needs.note.is_empty() {
+                let edit = crate::new_task::Editing::of(
+                    self.needs.caret,
+                    Some(cx.entity().downgrade()),
+                    |app, at, extend| {
+                        let needs = &mut app.needs;
+                        needs.caret.place(&needs.note, at, extend);
+                    },
+                );
+                crate::new_task::edited_text(t, &self.needs.note, edit)
+            } else if self.needs.note.is_empty() {
+                let caret = div().w(px(1.5)).h(px(15.0)).bg(hsla(t.c.accent_fg));
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .when(self.needs.typing, |d| d.child(caret))
+                    .child(SharedString::from(b.note_hint))
+                    .into_any_element()
             } else {
-                SharedString::from(self.needs.note.clone())
+                SharedString::from(self.needs.note.clone()).into_any_element()
             })
-            .on_click(cx.listener(|app, _, _, cx| app.needs_start_note(cx)));
+            .on_click(cx.listener(|app, _, _, cx| {
+                // A click in the note being typed places the caret; it doesn't move it back.
+                if !app.needs.typing {
+                    app.needs_start_note(cx);
+                }
+            }));
         let row = || div().flex().flex_row().items_center().gap(px(10.0));
         let footer = div()
             .flex_none()

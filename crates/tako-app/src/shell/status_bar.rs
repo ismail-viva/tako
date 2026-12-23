@@ -35,6 +35,9 @@ fn mode(app: &TakoApp) -> (&'static str, Option<u32>) {
     }
 }
 
+/// The height of the hints' one line.
+const HINT_LINE: f32 = 20.0;
+
 /// The keys that work where the person is, as the design lists them.
 pub(crate) fn hints(app: &TakoApp) -> &'static [(&'static str, &'static str)] {
     if app.embedded().is_some() {
@@ -259,16 +262,20 @@ impl TakoApp {
             row = row.children(self.leader_button("status-leader", cx));
         }
         let mac = cfg!(target_os = "macos");
-        // The hints take the room that is left and are cut off at its end: in a narrow window
-        // they pushed the daemon's state and the session count off the edge.
+        // The hints take the room that is left: in a narrow window they pushed the daemon's
+        // state and the session count off the edge. One that doesn't fit whole wraps to a
+        // second line, which is out of sight, so no hint is ever cut in half.
         let mut shown = div()
             .flex_1()
             .min_w_0()
+            .h(px(HINT_LINE))
             .overflow_hidden()
             .flex()
             .flex_row()
+            .flex_wrap()
             .items_center()
-            .gap(px(12.0));
+            .gap_x(px(12.0))
+            .gap_y(px(HINT_LINE));
         for (keys, what) in hints(self) {
             let keys = if mac {
                 (*keys).to_owned()
@@ -282,6 +289,7 @@ impl TakoApp {
                     .items_center()
                     .gap(px(5.0))
                     .flex_none()
+                    .h(px(HINT_LINE))
                     .child(Kbd::new(t, keys))
                     .child(*what),
             );
