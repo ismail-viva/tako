@@ -264,6 +264,16 @@ impl Model {
             Item::Heading(..) => None,
         }
     }
+
+    /// The list line that is selected when the list is at `line`: that line when it is a row,
+    /// else the next row down (a heading selects its first task), else the last row.
+    #[must_use]
+    pub(crate) fn row_line(&self, line: usize) -> Option<usize> {
+        let is_row = |i: &usize| matches!(self.items.get(*i), Some(Item::Row(_)));
+        (line..self.items.len())
+            .find(is_row)
+            .or_else(|| (0..line.min(self.items.len())).rev().find(is_row))
+    }
 }
 
 fn line(t: &SummaryTask, queued: bool) -> String {

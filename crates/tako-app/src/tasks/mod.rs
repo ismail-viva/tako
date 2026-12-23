@@ -164,7 +164,7 @@ impl TakoApp {
                     .then(|| col.cards.get(self.tasks.row.min(n - 1)).cloned())
                     .flatten()
             }
-            View::List => m.row_at(self.tasks.line).cloned(),
+            View::List => m.row_at(m.row_line(self.tasks.line)?).cloned(),
         }
     }
 
@@ -186,7 +186,11 @@ impl TakoApp {
                 }
             }
             View::List => {
-                let Some(line) = next_row(&m.items, self.tasks.line, by) else {
+                // From the row on show as selected: on a heading that is its first task.
+                let Some(at) = m.row_line(self.tasks.line) else {
+                    return;
+                };
+                let Some(line) = next_row(&m.items, at, by) else {
                     return;
                 };
                 self.tasks.line = line;
@@ -1348,6 +1352,25 @@ pub(crate) mod tests {
             }
         }
         best
+    }
+
+    /// The list opens with its first task selected, so Enter works before any j, and j goes on
+    /// from there.
+    #[gpui::test]
+    fn the_list_opens_with_its_first_task_selected(cx: &mut TestAppContext) {
+        let (view, cx, _asked) = open(20, cx);
+        cx.simulate_keystrokes("v");
+        let first = selected(&view, cx);
+        cx.simulate_keystrokes("j");
+        assert_ne!(
+            selected(&view, cx).id,
+            first.id,
+            "j moves on to the second task"
+        );
+        cx.simulate_keystrokes("k enter");
+        view.read_with(cx, |app, _| {
+            assert_eq!(app.detail.as_ref().map(|d| d.task.clone()), Some(first.key));
+        });
     }
 
     /// 500 tasks scroll within a 60 fps frame (16 ms) in a release build, and 5,000 cost about
