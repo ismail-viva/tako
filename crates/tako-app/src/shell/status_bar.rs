@@ -239,12 +239,7 @@ impl TakoApp {
             .finder
             .rows
             .iter()
-            .filter(|r| {
-                matches!(
-                    r.status.as_str(),
-                    "starting" | "running" | "idle" | "waiting"
-                )
-            })
+            .filter(|r| crate::store::session_is_live(&r.status))
             .count();
         row.child(div().flex_1().min_w_0())
             .child(

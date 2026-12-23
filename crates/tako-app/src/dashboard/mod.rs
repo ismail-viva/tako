@@ -258,7 +258,7 @@ fn tone(t: &Theme, tone: Tone) -> gpui::Rgba {
     }
 }
 
-/// The icon of each stat card, in order: Needs you, Active tasks, Live sessions, Queued.
+/// The icon of each stat card, in order: Needs you, Active tasks, Open sessions, Queued.
 fn stat_icon(i: usize) -> Glyph {
     match i {
         0 => path::INBOX,

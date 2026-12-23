@@ -199,13 +199,7 @@ impl TakoApp {
                 .finder
                 .rows
                 .iter()
-                .filter(|r| {
-                    r.handle.ends_with(&tail)
-                        && matches!(
-                            r.status.as_str(),
-                            "starting" | "running" | "idle" | "waiting"
-                        )
-                })
+                .filter(|r| r.handle.ends_with(&tail) && crate::store::session_is_live(&r.status))
                 .count();
             list = list.child(
                 div()

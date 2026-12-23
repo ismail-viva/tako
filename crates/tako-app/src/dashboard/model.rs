@@ -136,13 +136,13 @@ pub(crate) struct ActivityRow {
 /// Everything the Dashboard shows.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct Model {
-    /// Needs you, Active tasks, Live sessions, Queued.
+    /// Needs you, Active tasks, Open sessions, Queued.
     pub(crate) stats: [Stat; 4],
     /// The task groups that have rows.
     pub(crate) groups: Vec<Group>,
     /// Approvals waiting for you.
     pub(crate) needs: Vec<NeedRow>,
-    /// Live sessions.
+    /// Open sessions.
     pub(crate) sessions: Vec<SessionRow>,
     /// Recent activity.
     pub(crate) activity: Vec<ActivityRow>,
@@ -427,7 +427,7 @@ pub(crate) fn build(s: &Summary, project: Option<&str>, active_only: bool) -> Mo
             tone: Tone::Blue,
         },
         Stat {
-            label: "Live sessions",
+            label: "Open sessions",
             value: sessions.len(),
             sub: sessions_sub,
             tone: Tone::Plain,

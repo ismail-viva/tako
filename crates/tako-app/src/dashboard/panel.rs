@@ -1,5 +1,5 @@
 //! The Dashboard's side panel: a header with the collapse and hide buttons, then Needs you
-//! (cards with the asker, options and decision buttons), Live sessions (plain rows) and
+//! (cards with the asker, options and decision buttons), Open sessions (plain rows) and
 //! Activity; collapsed, a rail of icons with counts.
 
 use std::sync::Arc;
@@ -46,7 +46,7 @@ fn cycle_panel(n: usize) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'stati
 }
 
 impl TakoApp {
-    /// The side panel: Needs you, Live sessions and Activity; an icon rail when collapsed.
+    /// The side panel: Needs you, Open sessions and Activity; an icon rail when collapsed.
     pub(crate) fn dashboard_panel(&self, full: bool) -> AnyElement {
         let t = Arc::clone(&self.theme);
         let m = self.dashboard_model().unwrap_or_default();
@@ -83,7 +83,7 @@ impl TakoApp {
                 &t,
                 Head {
                     icon: path::SESSIONS,
-                    name: "Live sessions",
+                    name: "Open sessions",
                     n: m.sessions.len(),
                     more: Some((
                         "dash-all-sessions",
@@ -474,7 +474,7 @@ fn option(t: &Arc<Theme>, id: &str, i: usize, text: &str) -> impl IntoElement {
         .child(div().min_w_0().truncate().child(text.to_owned()))
 }
 
-/// The collapsed panel: expand, then Needs you, Live sessions and Activity with counts.
+/// The collapsed panel: expand, then Needs you, Open sessions and Activity with counts.
 fn rail(t: &Arc<Theme>, needs: usize, sessions: usize, activity: usize) -> AnyElement {
     let side_key = crate::shell::actions::key("⌥⌘B", "Alt+⌃B");
     let items = [
@@ -488,7 +488,7 @@ fn rail(t: &Arc<Theme>, needs: usize, sessions: usize, activity: usize) -> AnyEl
         (
             "rail-sessions",
             path::SESSIONS,
-            "Live sessions",
+            "Open sessions",
             sessions,
             Destination::Sessions,
         ),

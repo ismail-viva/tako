@@ -149,7 +149,7 @@ fn cli_code(setup: &Setup, id: &str) -> String {
 
 /// Whether a session status counts as live.
 fn is_live(status: &str) -> bool {
-    matches!(status, "starting" | "running" | "idle" | "waiting")
+    crate::store::session_is_live(status)
 }
 
 /// The agents in takod's order; archived (retired) ones only when asked for.

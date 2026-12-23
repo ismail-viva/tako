@@ -486,6 +486,13 @@ impl Store {
     }
 }
 
+/// Whether a session with `status` has a running program: the one meaning of "live" for the
+/// status bar, the sidebar and the Agents screen, and the same as takod's own count.
+#[must_use]
+pub(crate) fn session_is_live(status: &str) -> bool {
+    matches!(status, "starting" | "running" | "idle" | "waiting_approval")
+}
+
 /// Whether an activity entry about `entity_type` can change what the palette finds.
 #[must_use]
 pub(crate) fn affects_finder(entity_type: &str) -> bool {
@@ -648,6 +655,23 @@ mod tests {
         }
         for e in ["message", "setting", "work_item", "check_run"] {
             assert!(!affects_counts(e), "{e}");
+        }
+    }
+
+    #[test]
+    fn a_session_waiting_on_you_is_live_and_a_failed_one_is_not() {
+        for live in ["starting", "running", "idle", "waiting_approval"] {
+            assert!(session_is_live(live), "{live}");
+        }
+        for not in [
+            "interrupted",
+            "stopped",
+            "completed",
+            "closed",
+            "failed",
+            "waiting",
+        ] {
+            assert!(!session_is_live(not), "{not}");
         }
     }
 }
