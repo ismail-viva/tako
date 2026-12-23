@@ -102,6 +102,24 @@ impl TakoApp {
             .or_else(|| projects.first())
     }
 
+    /// Tells the connection whether a screen that reads the dashboard's summary is on show
+    /// (called after every move): the Dashboard, Projects (its sessions) and Needs you (its
+    /// clock). Off them takod isn't asked for it after every event.
+    pub(crate) fn summary_sync(&mut self) {
+        let off = !matches!(
+            self.shell.destination,
+            Destination::Dashboard | Destination::Projects | Destination::NeedsYou
+        );
+        if off != self.summary_off
+            && self
+                .control
+                .as_ref()
+                .is_some_and(|c| c.send(crate::connection::Request::ShowSummary(!off)))
+        {
+            self.summary_off = off;
+        }
+    }
+
     /// Goes to `to`.
     pub(crate) fn go(&mut self, to: Destination, cx: &mut Context<Self>) {
         self.switcher_open = false;
@@ -115,6 +133,7 @@ impl TakoApp {
         }
         self.activity_sync();
         self.usage_sync();
+        self.summary_sync();
         self.inbox_refresh(cx);
         cx.notify();
     }
@@ -148,6 +167,7 @@ impl TakoApp {
             self.save_shell();
             self.activity_sync();
             self.usage_sync();
+            self.summary_sync();
             cx.notify();
         }
     }
@@ -754,6 +774,23 @@ mod tests {
         view.read_with(cx, |app, _| assert!(app.on_watch()));
         cx.simulate_keystrokes(&destination_key(Destination::Sessions));
         view.read_with(cx, |app, _| assert!(app.on_terminal() && !app.on_watch()));
+    }
+
+    /// The connection hears when the screens that read the dashboard's summary go and come.
+    #[gpui::test]
+    fn the_summary_is_asked_for_only_where_it_shows(cx: &mut TestAppContext) {
+        let (view, cx, _asked) = crate::tasks::tests::open(1, cx);
+        for (to, off) in [
+            (Destination::Sessions, true),
+            (Destination::Tasks, true),
+            (Destination::NeedsYou, false),
+            (Destination::Projects, false),
+            (Destination::Settings, true),
+            (Destination::Dashboard, false),
+        ] {
+            view.update(cx, |app, cx| app.go(to, cx));
+            view.read_with(cx, |app, _| assert_eq!(app.summary_off, off, "{to:?}"));
+        }
     }
 
     /// What went wrong stays to be read: a later note shows with it, time doesn't clear it,

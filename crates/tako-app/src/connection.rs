@@ -109,6 +109,10 @@ pub(crate) enum Request {
     /// The Usage screen's `usage.report` (sent now and after every event), or stop. Answered
     /// with [`Update::Usage`].
     Usage(Option<ReportParams>),
+    /// Whether a screen that reads the dashboard's summary is on show. Off it, events don't
+    /// re-read the summary; it is read when such a screen comes back. Answered with
+    /// [`Update::Summary`] when the one the app has is out of date.
+    ShowSummary(bool),
     /// A Projects screen change; answered with [`Update::SetupDone`].
     Setup(SetupCall),
     /// Settings' `template.preview` of a body; answered with [`Update::Preview`].
@@ -230,6 +234,9 @@ impl Control {
     pub(crate) fn send(&self, request: Request) -> bool {
         match (request, &self.terminals) {
             (Request::Term(call), Some(terminals)) => terminals.unbounded_send(call).is_ok(),
+            // A hint about what is on show, not something a test's screen asked for: tests
+            // read the requests a key or a click sent, in order.
+            (Request::ShowSummary(_), None) => true,
             (request, _) => self.requests.unbounded_send(request).is_ok(),
         }
     }
@@ -314,6 +321,7 @@ fn run(
         let mut transcript = None;
         let mut feed = None;
         let mut usage = None;
+        let mut summary = true;
         loop {
             if tx.unbounded_send(Update::Connecting).is_err() {
                 return;
@@ -328,6 +336,7 @@ fn run(
                 &mut transcript,
                 &mut feed,
                 &mut usage,
+                &mut summary,
             )
             .await;
             if was_live {
@@ -394,6 +403,7 @@ async fn session(
     transcript: &mut Option<WatchQuery>,
     feed: &mut Option<FeedParams>,
     usage: &mut Option<ReportParams>,
+    summary: &mut bool,
 ) -> (bool, String) {
     let (client, hello) = match launcher.connect_or_start(paths, CLIENT).await {
         Ok(ok) => ok,
@@ -406,7 +416,7 @@ async fn session(
         Err(e) => return (false, e.to_string()),
     };
     tokio::select! {
-        ended = serve(client, hello, tx, asked, watched, transcript, feed, usage) => ended,
+        ended = serve(client, hello, tx, asked, watched, transcript, feed, usage, summary) => ended,
         error = serve_terminals(terminals, tx, calls) => (true, error),
     }
 }
@@ -452,6 +462,7 @@ async fn serve(
     transcript: &mut Option<WatchQuery>,
     feed: &mut Option<FeedParams>,
     usage: &mut Option<ReportParams>,
+    summary: &mut bool,
 ) -> (bool, String) {
     // Requests are answered one at a time, so one call takod never answers would hold every
     // later click and key behind it until the app restarts. Past the limit it is that
@@ -487,11 +498,16 @@ async fn serve(
     if tx.unbounded_send(connected).is_err() {
         return (true, "the window closed".into());
     }
+    // The task, session and agent rows the finder is built from, each read again only when an
+    // event is about it.
+    let mut lists = Lists::default();
+    // The app's summary is older than the last event (no screen showed it then).
+    let mut summary_stale = false;
     if !send_summary(&mut client, tx).await
         || !send_board(&mut client, tx).await
         || !send_look(&mut client, tx).await
         || !send_projects(&mut client, tx).await
-        || !send_finder(&mut client, tx).await
+        || !send_finder(&mut client, tx, &mut lists, Lists::ALL).await
         || !send_keys(&mut client, tx).await
         || !send_approvals(&mut client, tx).await
         || !send_detail(&mut client, tx, watched.as_deref()).await
@@ -526,6 +542,15 @@ async fn serve(
                 if let Request::Usage(params) = request {
                     *usage = params;
                     if !send_usage(&mut client, tx, usage.as_ref()).await {
+                        return (true, "the window closed".into());
+                    }
+                    continue;
+                }
+                if let Request::ShowSummary(shown) = request {
+                    *summary = shown;
+                    if shown && std::mem::take(&mut summary_stale)
+                        && !send_summary(&mut client, tx).await
+                    {
                         return (true, "the window closed".into());
                     }
                     continue;
@@ -569,15 +594,19 @@ async fn serve(
         if dirty.projects && !send_projects(&mut client, tx).await {
             return (true, "the window closed".into());
         }
-        if dirty.finder && !send_finder(&mut client, tx).await {
+        if dirty.lists != Lists::NONE
+            && !send_finder(&mut client, tx, &mut lists, dirty.lists).await
+        {
             return (true, "the window closed".into());
         }
         if dirty.keys && !send_keys(&mut client, tx).await {
             return (true, "the window closed".into());
         }
         // Every entry shows in the dashboard's activity list, so any event re-reads it.
+        // The summary is read for the screens that show it; off them it waits for one.
+        summary_stale |= dirty.activity && !*summary;
         if dirty.activity
-            && (!send_summary(&mut client, tx).await
+            && ((*summary && !send_summary(&mut client, tx).await)
                 || !send_board(&mut client, tx).await
                 || !send_approvals(&mut client, tx).await
                 || !send_detail(&mut client, tx, watched.as_deref()).await
@@ -615,7 +644,8 @@ struct Dirty {
     activity: bool,
     look: bool,
     projects: bool,
-    finder: bool,
+    /// Which of the finder's lists changed: tasks, sessions, agents.
+    lists: [bool; 3],
     keys: bool,
     counts: bool,
     /// Watch mode's session got entries while it follows.
@@ -638,7 +668,18 @@ impl Dirty {
         self.activity = true;
         self.look |= changes_look(&event.data);
         self.projects |= changes_projects(&event.data);
-        self.finder |= changes(&event.data, affects_finder);
+        let about = event.data.get("entity_type").and_then(Value::as_str);
+        if event.data.get("lagged").is_some() {
+            self.lists = Lists::ALL;
+        }
+        if let Some(about) = about.filter(|a| affects_finder(a)) {
+            let list = match about {
+                "task" => 0,
+                "agent" => 2,
+                _ => 1,
+            };
+            self.lists[list] = true;
+        }
         self.keys |= changes(&event.data, affects_keys);
         self.counts |= needs_recount(&event.data);
     }
@@ -848,7 +889,8 @@ async fn answer(client: &mut Client, request: Request, tx: &UnboundedSender<Upda
         | Request::OpenDetail(_)
         | Request::Watch(_)
         | Request::Feed(_)
-        | Request::Usage(_) => {
+        | Request::Usage(_)
+        | Request::ShowSummary(_) => {
             return true;
         }
     };
@@ -1324,19 +1366,34 @@ fn project_infos(projects: &[Value], workspaces: &[Value]) -> Vec<ProjectInfo> {
 
 /// Reads tasks, sessions and agents for the palette and sends them; false once the window has
 /// gone. A failed read keeps what the app has.
-async fn send_finder(client: &mut Client, tx: &UnboundedSender<Update>) -> bool {
+async fn send_finder(
+    client: &mut Client,
+    tx: &UnboundedSender<Update>,
+    lists: &mut Lists,
+    which: [bool; 3],
+) -> bool {
     let read = async {
         let list = |table: &str| ListParams {
             table: table.into(),
         };
-        let tasks = client.call::<SetupList>(&list("task")).await?;
-        let sessions = client.call::<SetupList>(&list("session")).await?;
-        let agents = client.call::<SetupList>(&list("agent")).await?;
-        let f = finder(&tasks, &sessions, &agents);
-        Ok::<_, ClientError>((f, WorkRows { sessions, tasks }))
+        if which[0] {
+            lists.tasks = client.call::<SetupList>(&list("task")).await?;
+        }
+        if which[1] {
+            lists.sessions = client.call::<SetupList>(&list("session")).await?;
+        }
+        if which[2] {
+            lists.agents = client.call::<SetupList>(&list("agent")).await?;
+        }
+        Ok::<_, ClientError>(())
     };
     match read.await {
-        Ok((f, work)) => {
+        Ok(()) => {
+            let f = finder(&lists.tasks, &lists.sessions, &lists.agents);
+            let work = WorkRows {
+                sessions: lists.sessions.clone(),
+                tasks: lists.tasks.clone(),
+            };
             tx.unbounded_send(Update::Finder(f)).is_ok()
                 && tx.unbounded_send(Update::Work(Box::new(work))).is_ok()
         }
@@ -1345,6 +1402,20 @@ async fn send_finder(client: &mut Client, tx: &UnboundedSender<Update>) -> bool 
             true
         }
     }
+}
+
+/// The rows the finder is built from, as last read.
+#[derive(Debug, Default)]
+struct Lists {
+    tasks: Vec<Value>,
+    sessions: Vec<Value>,
+    agents: Vec<Value>,
+}
+
+impl Lists {
+    /// Which lists to read: tasks, sessions, agents.
+    const ALL: [bool; 3] = [true; 3];
+    const NONE: [bool; 3] = [false; 3];
 }
 
 fn text(v: &Value, k: &str) -> String {
@@ -1760,7 +1831,7 @@ mod tests {
                 activity: true,
                 look: true,
                 projects: true,
-                finder: true,
+                lists: [true, false, false],
                 keys: true,
                 counts: true,
                 transcript: true,
