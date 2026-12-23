@@ -66,6 +66,11 @@ pub(crate) fn valid_repo(repo: &str) -> Result<()> {
     }
 }
 
+/// The request for a preview's issues.
+fn preview_path(repo: &str) -> String {
+    format!("repos/{repo}/issues?state=open&sort=updated&direction=desc&per_page=100")
+}
+
 fn gh(args: &[String], input: Option<&str>) -> Result<String> {
     super::cli::run("gh", "install the GitHub CLI and sign in", args, input)
 }
@@ -94,6 +99,17 @@ impl Adapter for GhCli {
         for page in pages {
             items.extend(parse_issues(&page.to_string())?);
         }
+        Ok(items)
+    }
+
+    /// One page of open issues, newest first: a preview shows 50, and paging through every
+    /// issue a large repository ever had took minutes.
+    fn preview(&self, config: &Value) -> Result<Vec<Item>> {
+        let repo = repo(config);
+        valid_repo(repo)?;
+        let out = gh(&["api".into(), preview_path(repo)], None)?;
+        let mut items = parse_issues(&out)?;
+        items.retain(|i| i.open);
         Ok(items)
     }
 

@@ -100,6 +100,18 @@ pub(crate) trait Adapter {
     ///
     /// The service or its CLI failed.
     fn fetch(&self, config: &Value, since: Option<&str>) -> Result<Vec<Item>>;
+    /// The open items to show before a source is saved, newest first. Everything is fetched
+    /// unless the adapter can ask for less.
+    ///
+    /// # Errors
+    ///
+    /// The service or its CLI failed.
+    fn preview(&self, config: &Value) -> Result<Vec<Item>> {
+        let mut items = self.fetch(config, None)?;
+        items.retain(|i| i.open);
+        items.reverse();
+        Ok(items)
+    }
     /// Writes back once on Done: `comment` on item `external_id`, then closes it.
     ///
     /// # Errors

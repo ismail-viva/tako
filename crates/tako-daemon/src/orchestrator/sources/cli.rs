@@ -1,17 +1,34 @@
 //! Runs a source's CLI (`gh`, `glab`, `curl`) with argv, never a shell.
 
-use std::io::Write as _;
+use std::io::{Read as _, Write as _};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow, bail};
+
+/// How long a source's CLI may take. A sync pages through every changed issue, so the limit is
+/// generous; without one a `gh` or `curl` that hangs (no network, a prompt) would hold its
+/// caller for good.
+const LIMIT: Duration = Duration::from_secs(120);
 
 /// Runs `program` with `args`, writing `input` to its standard input, and answers its output.
 /// `hint` says how to install it when it can't be run.
 ///
 /// # Errors
 ///
-/// The program can't be run or exits with an error (its stderr, never its input, is quoted).
+/// The program can't be run, exits with an error (its stderr, never its input, is quoted) or
+/// takes too long (it is killed).
 pub(super) fn run(
+    program: &str,
+    hint: &str,
+    args: &[String],
+    input: Option<&str>,
+) -> Result<String> {
+    run_within(LIMIT, program, hint, args, input)
+}
+
+fn run_within(
+    limit: Duration,
     program: &str,
     hint: &str,
     args: &[String],
@@ -31,15 +48,44 @@ pub(super) fn run(
     if let (Some(text), Some(mut stdin)) = (input, child.stdin.take()) {
         stdin.write_all(text.as_bytes())?;
     }
-    let out = child.wait_with_output()?;
-    if !out.status.success() {
+    // Both pipes are read as they fill, so a long answer can't block the program.
+    let reader = |pipe: Option<Box<dyn std::io::Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut out = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ended = pipe.read_to_end(&mut out);
+            }
+            out
+        })
+    };
+    let stdout = reader(child.stdout.take().map(|p| Box::new(p) as _));
+    let stderr = reader(child.stderr.take().map(|p| Box::new(p) as _));
+    let deadline = Instant::now() + limit;
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _gone = child.kill();
+            let _reaped = child.wait();
+            bail!(
+                "{program} {} took more than {} s and was stopped",
+                args.first().map_or("", String::as_str),
+                limit.as_secs()
+            );
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let stdout = stdout.join().unwrap_or_default();
+    let stderr = stderr.join().unwrap_or_default();
+    if !status.success() {
         bail!(
             "{program} {} failed: {}",
             args.first().map_or("", String::as_str),
-            String::from_utf8_lossy(&out.stderr).trim()
+            String::from_utf8_lossy(&stderr).trim()
         );
     }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    Ok(String::from_utf8_lossy(&stdout).into_owned())
 }
 
 /// A token from the environment variable `config.token_env` (default `default`), which must
@@ -142,6 +188,27 @@ pub(super) fn encode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A program that hangs is killed at the limit, and one that answers in time is read.
+    #[cfg(unix)]
+    #[test]
+    fn a_hung_program_is_stopped_at_the_limit() {
+        let started = Instant::now();
+        let hung = run_within(
+            Duration::from_millis(200),
+            "sleep",
+            "",
+            &["30".into()],
+            None,
+        );
+        let said = hung.unwrap_err().to_string();
+        assert!(said.contains("took more than"), "{said}");
+        assert!(started.elapsed() < Duration::from_secs(10));
+        let echoed = run_within(Duration::from_secs(10), "cat", "", &[], Some("hello"));
+        assert_eq!(echoed.unwrap(), "hello");
+        let failed = run_within(Duration::from_secs(10), "false", "", &[], None);
+        assert!(failed.unwrap_err().to_string().contains("failed"));
+    }
 
     #[test]
     fn config_fields_are_quoted_and_control_characters_refused() {

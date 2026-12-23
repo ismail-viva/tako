@@ -178,9 +178,7 @@ pub(super) fn preview(
         return Ok(SourcePreviewResult::default());
     };
     adapter.check(&p.config)?;
-    let mut items = adapter.fetch(&p.config, None)?;
-    items.retain(|i| i.open);
-    items.reverse();
+    let mut items = adapter.preview(&p.config)?;
     let before = items.len();
     items.retain(|i| sources::passes(&p.filters, i));
     let skipped = before - items.len();
