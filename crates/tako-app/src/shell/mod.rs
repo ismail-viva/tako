@@ -353,7 +353,9 @@ impl TakoApp {
             .on_action(cx.listener(|app, _: &NewTask, _, cx| app.open_new_task(cx)))
             .on_action(cx.listener(|app, _: &RevealWorktree, _, cx| app.detail_reveal(cx)))
             .on_action(cx.listener(|app, _: &OpenInEditor, _, cx| app.detail_editor(cx)))
-            .on_action(cx.listener(|app, _: &EditField, _, cx| app.field_edit_open(cx)))
+            .on_action(cx.listener(|app, _: &EditField, window, cx| {
+                app.field_edit_open(window, cx);
+            }))
             .on_action(cx.listener(|app, _: &OpenLeader, _, cx| app.open_leader(cx)))
             .on_action(cx.listener(|app, _: &StartDaemon, _, cx| {
                 if let Some(control) = &app.control {

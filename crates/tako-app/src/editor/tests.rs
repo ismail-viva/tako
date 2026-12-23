@@ -105,14 +105,18 @@ fn a_terminal_editor_runs_in_a_panel(cx: &mut TestAppContext) {
     };
     let shows = |app: &TakoApp, text: &str| app.embedded().is_some_and(|e| e.text().contains(text));
     for close in [false, true] {
-        view.update(cx, |app, cx| {
+        view.update_in(cx, |app, window, cx| {
             app.go_main(Destination::Tasks, cx);
             app.tasks.filters.query = "a".into();
             app.tasks_start_filter(cx);
             let ed = stand_in(SCRIPT, false);
-            app.field_edit_start(&ed, Place::TaskFilter, "a".into(), false, cx);
+            app.field_edit_start(&ed, (Place::TaskFilter, "a".into(), false), window, cx);
         });
         until(cx, "ready", &|app| shows(app, "ready"));
+        view.read_with(cx, |app, _| {
+            let resized = app.embedded().is_some_and(|e| e.resized());
+            assert!(!resized, "it starts at the size it gets");
+        });
         cx.simulate_keystrokes("x escape ctrl-g y");
         until(cx, "saved", &|app| shows(app, "saved"));
         if close {

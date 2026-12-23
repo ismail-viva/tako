@@ -221,7 +221,7 @@ impl TakoApp {
         }
         // Before the fields: some end the typing at a key with Ctrl.
         if self.is_field_editor_key(ks) {
-            self.field_edit_open(cx);
+            self.field_edit_open(window, cx);
             return true;
         }
         if self.inbox_edit.is_some() && self.on_inbox() {

@@ -10,7 +10,7 @@ pub(crate) mod run;
 use futures::channel::oneshot;
 use gpui::{
     AnyElement, ClipboardItem, Context, FontWeight, Hsla, InteractiveElement as _,
-    IntoElement as _, Keystroke, SharedString, Styled as _, Window, div, px,
+    IntoElement as _, Keystroke, Pixels, SharedString, Size, Styled as _, Window, div, px, size,
 };
 
 use crate::app::TakoApp;
@@ -20,13 +20,25 @@ use crate::components::{hsla, pop_shadow, wash};
 use crate::confirm::{Confirm, ConfirmAction};
 use crate::keys::TextForm;
 use crate::selection::SelectText as _;
-use crate::terminal::embed::{Embedded, Listener, News};
+use crate::terminal::embed::{Embedded, Listener, News, size_in};
 use crate::workflow_handoffs::Typing;
 use run::{Draft, Editor, Env, Outcome};
 
 /// The panel's size where the window has the room, and the least space around it.
 const PANEL: (f32, f32) = (1080.0, 760.0);
 const PANEL_MARGIN: f32 = 36.0;
+/// Its top line's height.
+const PANEL_HEAD: f32 = 40.0;
+
+/// The panel's size in `window`, border included.
+fn panel_size(window: &Window) -> Size<Pixels> {
+    let room = window.viewport_size();
+    let margin = px(2.0 * PANEL_MARGIN);
+    size(
+        px(PANEL.0).min(room.width - margin),
+        px(PANEL.1).min(room.height - margin),
+    )
+}
 
 /// The command's name in the keybinding table.
 pub(crate) const COMMAND: &str = "field.editor";
@@ -191,7 +203,7 @@ impl TakoApp {
     }
 
     /// Ctrl+G: opens the field's text in the editor.
-    pub(crate) fn field_edit_open(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn field_edit_open(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some((place, text, multiline)) = self.field_now() else {
             self.toast(
                 "Go to a text field first, then open it in your editor".into(),
@@ -205,7 +217,10 @@ impl TakoApp {
             return;
         }
         match run::choose(&Env::read()) {
-            Ok(editor) => self.field_edit_start(&editor, place, text, multiline, cx),
+            Ok(editor) => {
+                let field = (place, text, multiline);
+                self.field_edit_start(&editor, field, window, cx);
+            }
             Err(why) => self.toast(why, cx),
         }
     }
@@ -233,13 +248,12 @@ impl TakoApp {
         self.field_edits
     }
 
-    /// Opens `text`, the text of the field at `place`, in `editor`.
+    /// Opens the text of the field at `place` in `editor`.
     fn field_edit_start(
         &mut self,
         editor: &Editor,
-        place: Place,
-        text: String,
-        multiline: bool,
+        (place, text, multiline): (Place, String, bool),
+        window: &Window,
         cx: &mut Context<Self>,
     ) {
         let file = format!("{}.{}", place.file(), if multiline { "md" } else { "txt" });
@@ -256,7 +270,11 @@ impl TakoApp {
             wait_for_window(id, editor.clone(), draft, cx);
             return;
         }
-        match Embedded::start(&draft.command(editor)) {
+        // Its real size from the start: laid out once, the editor opens sooner.
+        let panel = panel_size(window);
+        let room = size(panel.width - px(2.0), panel.height - px(PANEL_HEAD + 2.0));
+        let grid = size_in(room, &self.theme, window);
+        match Embedded::start(&draft.command(editor), grid) {
             Ok((panel, listener)) => {
                 let id = self.field_edit_wait(place, text, name.clone(), Some(panel), cx);
                 wait_for_panel(id, name, draft, listener, cx);
@@ -449,11 +467,11 @@ impl TakoApp {
     ) -> AnyElement {
         let t = &self.theme;
         let c = &t.c;
-        let room = window.viewport_size();
+        let panel = panel_size(window);
         div()
             .id("field-edit-panel")
-            .w(px(PANEL.0).min(room.width - px(2.0 * PANEL_MARGIN)))
-            .h(px(PANEL.1).min(room.height - px(2.0 * PANEL_MARGIN)))
+            .w(panel.width)
+            .h(panel.height)
             .flex()
             .flex_col()
             .rounded(px(12.0))
@@ -465,7 +483,7 @@ impl TakoApp {
             .child(
                 div()
                     .flex_none()
-                    .h(px(40.0))
+                    .h(px(PANEL_HEAD))
                     .pl(px(14.0))
                     .pr(px(8.0))
                     .flex()

@@ -7,9 +7,9 @@ use std::sync::Arc;
 
 use futures::future::{Either, select};
 use gpui::{
-    AnyElement, ClipboardItem, Context, ElementInputHandler, InteractiveElement as _,
+    AnyElement, ClipboardItem, Context, ElementInputHandler, Font, InteractiveElement as _,
     IntoElement as _, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement as _, Pixels, Point, ScrollEvent, Styled as _, Window, canvas, div, px,
+    ParentElement as _, Pixels, Point, ScrollEvent, Size, Styled as _, Window, canvas, div, px,
 };
 use tako_pty::{Exit, Pty, PtyError, SpawnSpec, Update};
 use tokio::sync::broadcast::Receiver;
@@ -21,16 +21,37 @@ use super::{
     clipboard, installed, wheel_lines,
 };
 use crate::app::TakoApp;
+use crate::theme::Theme;
 
 /// The stream's number: there is only one.
 const STREAM: u64 = 0;
-/// The size before the first frame says how much room there is.
-const FIRST_SIZE: (u16, u16) = (100, 30);
+
+/// The size of a terminal that fills `room`, its padding included: columns and rows.
+pub(crate) fn size_in(room: Size<Pixels>, theme: &Theme, window: &Window) -> (u16, u16) {
+    let (_, cell, line) = cell_size(theme, window);
+    let fit =
+        |long: Pixels, each: f32| ((f32::from(long) - 2.0 * PAD) / each).floor().max(1.0) as u16;
+    (fit(room.width, cell), fit(room.height, line))
+}
+
+/// The font as installed, and a cell's width and height.
+fn cell_size(theme: &Theme, window: &Window) -> (Font, f32, f32) {
+    let mono = installed(&theme.fonts.mono, window);
+    let font_id = window.text_system().resolve_font(&mono);
+    let cell = window
+        .text_system()
+        .advance(font_id, px(theme.sizes.mono), 'm')
+        .map_or(theme.sizes.mono * 0.6, |a| f32::from(a.width));
+    (mono, cell, (theme.sizes.mono * LINE_HEIGHT).round())
+}
 
 /// The program and its pane.
 pub(crate) struct Embedded {
     pty: Arc<Pty>,
     pane: TermPane,
+    /// The size it started with.
+    #[cfg(all(test, unix))]
+    first: (u16, u16),
 }
 
 impl std::fmt::Debug for Embedded {
@@ -80,12 +101,15 @@ impl Listener {
 }
 
 impl Embedded {
-    /// Starts `argv`.
+    /// Starts `argv` in a terminal of `cols` by `rows`.
     ///
     /// # Errors
     ///
     /// [`PtyError`] when it can't start.
-    pub(crate) fn start(argv: &[String]) -> Result<(Self, Listener), PtyError> {
+    pub(crate) fn start(
+        argv: &[String],
+        (cols, rows): (u16, u16),
+    ) -> Result<(Self, Listener), PtyError> {
         let cwd = std::env::current_dir()
             .ok()
             .or_else(dirs::home_dir)
@@ -94,16 +118,19 @@ impl Embedded {
             argv: argv.iter().map(Into::into).collect(),
             env: Vec::new(),
             cwd,
-            cols: FIRST_SIZE.0,
-            rows: FIRST_SIZE.1,
+            cols,
+            rows,
             scrollback: 0,
         })?);
         let mut own = Self {
             pane: TermPane::new(String::new(), String::new(), false),
             pty: Arc::clone(&pty),
+            #[cfg(all(test, unix))]
+            first: (cols, rows),
         };
         let updates = own.catch_up();
         own.pane.insert = true;
+        own.pane.sent.set((cols, rows));
         Ok((own, Listener { pty, updates }))
     }
 
@@ -158,6 +185,12 @@ impl Embedded {
 
     pub(super) fn pane_mut(&mut self) -> &mut TermPane {
         &mut self.pane
+    }
+
+    /// Whether the first frames gave it another size than it started with.
+    #[cfg(all(test, unix))]
+    pub(crate) fn resized(&self) -> bool {
+        self.pane.sent.get() != self.first
     }
 
     /// The visible text.
@@ -361,14 +394,8 @@ impl TakoApp {
             window.focus(&self.focus, cx);
         }
         let t = &self.theme;
-        let mono = installed(&t.fonts.mono, window);
         let font_size = px(t.sizes.mono);
-        let font_id = window.text_system().resolve_font(&mono);
-        let cell = window
-            .text_system()
-            .advance(font_id, font_size, 'm')
-            .map_or(t.sizes.mono * 0.6, |a| f32::from(a.width));
-        let line = (t.sizes.mono * LINE_HEIGHT).round();
+        let (mono, cell, line) = cell_size(t, window);
         let frame = Frame::new(&e.pane, &t.terminal);
         let geom = Rc::clone(&e.pane.geom);
         let sent = Rc::clone(&e.pane.sent);
