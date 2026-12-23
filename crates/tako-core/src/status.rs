@@ -208,6 +208,8 @@ string_enums! {
     PromptTemplateKind ("prompt template kind") ["prompt_template.kind"] {
         Launch => "launch",
         Recap => "recap",
+        /// How agents work together: part of every stage's prompt.
+        Collaboration => "collaboration",
     }
 
     /// Where a task stands with you: one board column per state (step 9.4). The machine is
@@ -653,7 +655,7 @@ mod tests {
             "project_role_default.role",
             "lead, developer, tester, reviewer",
         ),
-        ("prompt_template.kind", "launch, recap"),
+        ("prompt_template.kind", "launch, recap, collaboration"),
         ("task_note.kind", "note, decision, feedback"),
         ("task_workspace.worktree_mode", "own, shared, shared_aware"),
         (

@@ -188,10 +188,11 @@ fn build_then_test_with_one_agent_finishes_in_one_session() {
     let session = build.session.session().id;
     assert_eq!(track(&conn, &r).current_stage_key.as_deref(), Some("build"));
     for part in [
-        "You are Nova, the developer agent on SHOP-1.",
+        "You are Nova (developer, nova@SHOP-1.be) on SHOP-1",
         "# What you receive\nSHOP-1:",
-        "The workflow:\n1. Build (lead, nova) <- you are here",
-        "2. Test (lead)",
+        // Nobody had the work before: the lead is who to ask.
+        "# Working with other agents",
+        "`tako ask @lead \"question\"`",
         "Stage: Build (Build)",
         "tako stage done",
         "Tako then starts Test",
@@ -366,23 +367,24 @@ fn each_stage_receives_only_what_its_route_hands_over() {
             assert!(!got[i].contains(x), "{i} has {x:?}:\n{}", got[i]);
         }
     };
-    // Only the first stage reads the whole task and the workflow.
-    has(0, &["DESC", "DOD", "RISKS", "The workflow:"], &[]);
+    // Only the first stage reads the whole task. Later ones get the goal, the criteria and
+    // what the stage before (and the stages they name as inputs) chose to pass on.
+    has(0, &["DESC", "SCOPE", "DOD", "RISKS"], &[]);
     has(
         1,
-        &["DESC", "RISKS", "<analyze said>", "src/login.rs"],
-        &["DOD", "The workflow:"],
+        &["GOAL", "CRITERIA", "<analyze said>", "src/login.rs"],
+        &["DESC", "SCOPE", "DOD", "RISKS"],
     );
     has(
         2,
         &[
-            "SCOPE",
+            "GOAL",
             "CRITERIA",
             "<analyze said>",
             "<plan said>",
             "1. add the route",
         ],
-        &["DOD", "RISKS", "The workflow:"],
+        &["DESC", "SCOPE", "DOD", "RISKS"],
     );
     has(
         3,
@@ -399,18 +401,24 @@ fn each_stage_receives_only_what_its_route_hands_over() {
     has(
         4,
         &[
-            "SCOPE",
+            "GOAL",
             "CRITERIA",
-            "<build said>",
             "<test said>",
             "The work is on b, since commit abc.",
         ],
-        &["DESC", "DOD", "<analyze said>", "<plan said>"],
+        &[
+            "DESC",
+            "SCOPE",
+            "DOD",
+            "RISKS",
+            "<build said>",
+            "<plan said>",
+        ],
     );
     has(
         5,
-        &["CRITERIA", "DOD", "<build said>", "<review said>"],
-        &["DESC", "SCOPE", "RISKS", "<test said>", "<plan said>"],
+        &["CRITERIA", "DOD", "<review said>"],
+        &["DESC", "SCOPE", "RISKS", "<build said>", "<test said>"],
     );
 }
 
@@ -450,6 +458,13 @@ fn your_own_handoff_is_all_a_stage_gets_and_required_fields_hold_the_stage() {
     assert_eq!(
         test.stage.data.received,
         "Check SHOP-1 on b:\nrun {{task.brief}}"
+    );
+    // Another agent had the work before: it is who to ask, and asking moves no stage.
+    assert!(
+        test.prompt
+            .contains("`tako ask nova@SHOP-1.be \"question\"`"),
+        "{}",
+        test.prompt
     );
     for leak in ["GOAL", "CRITERIA", "Built"] {
         assert!(!test.prompt.contains(leak), "{leak} in:\n{}", test.prompt);

@@ -3,17 +3,18 @@
 //!
 //! [`stage`] builds the prompt from the database alone, so the same text can be sent when the
 //! stage starts, when its session is relaunched without its conversation, and after you clear
-//! it. It has four parts:
+//! it. It has five parts:
 //! 1. the `launch` template: who the agent is, where it works and its own rules;
 //! 2. the stage: what this kind of stage means ([`guidance`]), its own instructions and success
 //!    criteria;
 //! 3. what it receives ([`received`]): the handoff template of the route into the stage
 //!    ([`tako_core::workflow::handoff`]), filled in. Nothing else about the task or the other
 //!    stages goes in;
-//! 4. how to work with the team, what to pass on and how to finish ([`team_rules`]).
+//! 4. the `collaboration` template: how to ask and answer the other agents;
+//! 5. what to pass on and how to finish ([`finish_rules`]).
 
 use anyhow::{Result, anyhow};
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension as _};
 use serde_json::Value;
 use tako_config::lookup::{self, Context};
 use tako_core::ids::{SessionId, StageExecutionId, TaskId, WorkspaceExecutionId};
@@ -175,42 +176,38 @@ pub(crate) fn role_name(role: &str) -> &str {
 fn guidance(kind: StageType) -> &'static str {
     match kind {
         StageType::Analyze => {
-            "Read the task and the code it touches. Work out what has to change, what could go \
-             wrong and what is still unclear. Settle open points yourself where the code answers \
-             them. Don't change code. Your summary is what the next agents work from: name the \
-             files, the approach and anything they must not break."
+            "Read the task and the code it touches. Work out what must change and what could \
+             break, and settle open points from the code. Don't change code."
         }
         StageType::Plan => {
-            "Turn the analysis into a short, ordered plan the developer can follow without \
-             asking you: the steps, the files, the tests that prove each acceptance criterion. \
-             Don't change code. Put the whole plan in your summary."
+            "Write a short, ordered plan the developer can follow without asking: the steps, the \
+             files and the test that proves each acceptance criterion. Don't change code."
         }
         StageType::GenerateTests => {
-            "Write the tests that prove the acceptance criteria before the code exists. They \
-             should fail now for the right reason. Commit them."
+            "Write tests that prove the acceptance criteria and fail now for the right reason. \
+             Commit them."
         }
         StageType::Build => {
-            "Make the change in small steps, following the plan and the repository's own \
-             conventions. Add or update tests with it, run them, and commit your work."
+            "Make the change in small steps, by the plan and the repository's conventions. Add \
+             or update tests, run them and commit."
         }
         StageType::Test => {
-            "Check the work against every acceptance criterion. Run the test suite and try the \
-             change the way a user would. Don't fix what you find: fail the stage and say \
-             exactly what is wrong and how to see it."
+            "Check every acceptance criterion: run the tests and try the change as a user would. \
+             Don't fix what you find: fail the stage with what is wrong and how to see it."
         }
         StageType::Fix => {
             "Fix what the failed check found, and only that. Add a test that would have caught \
              it, run the tests and commit."
         }
         StageType::Review => {
-            "Read the diff of the task branch as a careful reviewer: correctness, edge cases, \
-             security, clarity and tests. Don't change code. Fail the stage when something must \
-             change, with each point and where it is; pass it when it is ready to merge."
+            "Review the task branch's diff: correctness, edge cases, security and tests. Don't \
+             change code. Fail the stage with each point and where it is when something must \
+             change; pass it when it can merge."
         }
         StageType::Validate => {
-            "Do the last check before delivery: every acceptance criterion and every point of \
-             the definition of done holds on the committed work, across all the task's \
-             workspaces. Fail the stage and name what doesn't."
+            "The last check before delivery: every acceptance criterion and every point of the \
+             definition of done holds on the committed work, in every workspace of the task. \
+             Fail the stage and name what doesn't."
         }
         StageType::HumanApproval | StageType::Custom => {
             "Do what the stage's name and instructions say, for this task only."
@@ -542,8 +539,24 @@ pub(crate) fn received(
     Ok(out.trim().to_owned())
 }
 
-/// Part 4: how agents talk, ask, what this stage passes on and how it finishes.
-fn team_rules(c: &Connection, tw: &str, stage: &Stage, graph: &WorkflowGraph) -> Result<String> {
+/// Who `row`'s agent asks first: the newest other open session that finished a stage on the
+/// track, else the lead.
+fn previous(c: &Connection, row: &StageExecution, session: SessionId) -> Result<String> {
+    let handle: Option<String> = c
+        .query_row(
+            "SELECT s.handle FROM stage_execution se JOIN agent_session s ON s.id = se.session_id
+             WHERE se.workspace_execution_id = ?1 AND se.session_id <> ?2
+               AND se.finished_at IS NOT NULL AND s.closed_at IS NULL
+             ORDER BY se.finished_at DESC LIMIT 1",
+            [row.workspace_execution_id.to_string(), session.to_string()],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(handle.unwrap_or_else(|| "@lead".to_owned()))
+}
+
+/// Part 5: what this stage passes on and how it finishes.
+fn finish_rules(c: &Connection, tw: &str, stage: &Stage, graph: &WorkflowGraph) -> Result<String> {
     let node = graph
         .group_of(&stage.key)
         .map_or(stage.key.as_str(), |g| g.key.as_str());
@@ -553,40 +566,27 @@ fn team_rules(c: &Connection, tw: &str, stage: &Stage, graph: &WorkflowGraph) ->
         .and_then(|n| graph.stages.iter().find(|s| s.key == n));
     let after = match next {
         Some(s) => format!(
-            "Tako then starts {} ({}) with what you pass on.",
+            "Tako then starts {} ({}), who gets only what you pass on: write what they need to \
+             act (decisions, files, commands, risks) and nothing else.",
             s.name,
             who(c, tw, s)?
         ),
         None => "It is the last stage here; Tako then takes the work to delivery.".to_owned(),
     };
-    let outputs = handoff::passes(stage);
     let mut passes = String::new();
-    if !outputs.is_empty() {
-        passes.push_str(
-            "# What you pass on\nAfter the summary, add each of these that you have something for:\n",
-        );
-        for o in outputs.iter() {
-            let must = if o.required { " (required)" } else { "" };
-            passes.push_str(&format!("- `--pass {}=\"...\"` {}{must}\n", o.key, o.about));
-        }
-        passes.push('\n');
+    for o in handoff::passes(stage).iter() {
+        let must = if o.required { " (required)" } else { "" };
+        passes.push_str(&format!("- `--pass {}=\"...\"` {}{must}\n", o.key, o.about));
+    }
+    if !passes.is_empty() {
+        passes = format!(" Add each of these you have something for:\n{passes}");
     }
     Ok(format!(
-        "# Working with the team\n\
-         - You get only what this stage needs. If something is missing, ask the agent who had \
-         the work before you, or @lead.\n\
-         - Do this stage only. Don't start other stages or other agents; Tako does the handoffs.\n\
-         - Commit what you change on the task branch, in this folder. Don't push or merge.\n\
-         - `tako status \"...\"` says what you are doing. `tako who` lists the team.\n\
-         - `tako send @lead \"...\"`, or `@task` or a handle, reaches an agent; `tako inbox` \
-         shows what they sent you.\n\
-         - `tako approval clarify \"question\"` asks the user something only they can answer; \
-         `tako approval blocker \"why\"` says you are stuck. The answer comes back here.\n\
-         - Never stop and wait without one of these commands: nobody is watching this terminal.\n\n\
-         {passes}# When you finish\n\
-         Run `tako stage done \"summary\"`. {after} Write the summary for whoever comes next: \
-         what you did, what you decided and what to watch out for. If the stage can't pass, run \
-         `tako stage fail \"what is wrong and where\"`.\n"
+        "# When you finish\n\
+         Commit your changes in this folder; don't push or merge. Then run \
+         `tako stage done \"summary\"`.{passes}{sep}{after} If the stage can't pass, run \
+         `tako stage fail \"what is wrong and where\"`.\n",
+        sep = if passes.is_empty() { " " } else { "" },
     ))
 }
 
@@ -623,7 +623,8 @@ pub(crate) fn stage(c: &Connection, id: StageExecutionId) -> Result<String> {
     for part in [
         stage_text(&row.data, stage),
         given,
-        team_rules(c, &tw, stage, &graph)?,
+        launch::collaboration(c, &s.data, &previous(c, &row.data, session)?)?,
+        finish_rules(c, &tw, stage, &graph)?,
     ] {
         if !part.is_empty() {
             out.push_str("\n\n");

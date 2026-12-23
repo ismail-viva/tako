@@ -24,6 +24,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use serde_json::{Value, json};
+use tako_core::placeholder;
 use tako_proto::setup::Preview;
 
 use self::model::{Form, FormKind, Key, Kind, SECTIONS, Scope, Template};
@@ -85,6 +86,12 @@ pub(crate) struct SettingsState {
     asked: Option<String>,
     /// takod's preview of [`Self::asked`].
     preview: Option<(String, Result<Preview, String>)>,
+    /// Every variable a template can use, from the last preview that rendered: a body with a
+    /// placeholder still open has none.
+    known: Vec<String>,
+    /// The row picked in the list of placeholders that fit an open `{{` (here and in a
+    /// workflow's handoffs); back to the first whenever the text changes.
+    pub(crate) hint: usize,
     /// The window's app, for click handlers.
     pub(crate) weak: Option<gpui::WeakEntity<TakoApp>>,
     /// The font setting whose list is open.
@@ -397,6 +404,9 @@ impl TakoApp {
         cx: &mut Context<Self>,
     ) {
         if self.settings_ui.asked.as_deref() == Some(body.as_str()) {
+            if let Ok(p) = &result {
+                self.settings_ui.known.clone_from(&p.known);
+            }
             self.settings_ui.preview = Some((body, result));
             cx.notify();
         }
@@ -438,6 +448,20 @@ impl TakoApp {
             .form
             .as_ref()
             .is_some_and(|f| f.focused().multiline());
+        // While placeholders are listed for an open `{{`, the arrows pick one for Tab.
+        let fits = self.settings_ui.form.as_ref().map_or(0, |f| {
+            let names = self.settings_ui.known.iter().map(String::as_str);
+            f.typing()
+                .map_or(0, |b| placeholder::fitting(b, names).len())
+        });
+        if fits > 0 && matches!(k, "up" | "down") && !m.modified() {
+            let by = if k == "up" { -1 } else { 1 };
+            let at = self.settings_ui.hint.min(fits - 1);
+            self.settings_ui.hint = crate::keys::wrap(at, by, fits);
+            cx.notify();
+            return true;
+        }
+        let hint = std::mem::take(&mut self.settings_ui.hint);
         if k == "enter" && !(m.shift && multi) {
             self.settings_submit(cx);
             return true;
@@ -472,8 +496,15 @@ impl TakoApp {
             return true;
         }
         let typed = crate::keys::typed(ks);
+        let names = self.settings_ui.known.iter().map(String::as_str);
         match k {
-            "tab" => form.tab(m.shift),
+            "tab" => match form
+                .typing()
+                .and_then(|b| placeholder::complete(b, names, hint))
+            {
+                Some(rest) => form.type_text(&rest),
+                None => form.tab(m.shift),
+            },
             "left" => form.step(true),
             "right" => form.step(false),
             "space" if form.focused().choice() => form.step(false),
@@ -1202,6 +1233,11 @@ impl TakoApp {
                     )
                     .child(section_title(t, "Body", "", ""))
                     .child(self.settings_cell(t, model::Field::Body, code_block(t, &tpl.body)))
+                    .children(self.pane_form().and_then(|f| {
+                        let known = self.settings_ui.known.iter().map(|n| (n.as_str(), ""));
+                        let part = placeholder::typing(f.typing()?)?;
+                        placeholder_hints(t, part, known, self.settings_ui.hint)
+                    }))
                     .child(self.preview_view(t))
                     .child(self.settings_footer(t, || {
                         self.settings_buttons(t, tpl.builtin, tpl.archived, None)
@@ -1667,6 +1703,70 @@ fn key_row(t: &Arc<Theme>, k: &Key, note: &str, control: AnyElement, last: bool)
         )
         .child(div().flex_none().child(control))
         .into_any_element()
+}
+
+/// The placeholders that fit what is typed after an open `{{` (`part`), as (name, help), with
+/// the `at`-th picked: the one Tab completes. `None` when nothing fits.
+pub(crate) fn placeholder_hints<'a>(
+    t: &Arc<Theme>,
+    part: &str,
+    names: impl Iterator<Item = (&'a str, &'a str)>,
+    at: usize,
+) -> Option<AnyElement> {
+    const SHOWN: usize = 6;
+    let c = &t.c;
+    let fits: Vec<(&str, &str)> = names.filter(|(n, _)| n.starts_with(part)).collect();
+    let at = at.min(fits.len().saturating_sub(1));
+    let more = fits.len().saturating_sub(SHOWN);
+    // The rows scroll so the picked one stays on show.
+    let rows = fits
+        .iter()
+        .enumerate()
+        .skip(at.saturating_sub(SHOWN - 1))
+        .take(SHOWN)
+        .map(|(row, (name, help))| {
+            let i = usize::from(row != at);
+            div()
+                .flex()
+                .flex_row()
+                .gap(px(10.0))
+                .px(px(8.0))
+                .py(px(2.0))
+                .rounded(px(4.0))
+                .when(i == 0, |d| d.bg(hsla(c.sel)))
+                .child(
+                    div()
+                        .font(t.fonts.mono.clone())
+                        .text_color(hsla(if i == 0 { c.fg } else { c.fg2 }))
+                        .child(format!("{{{{{name}}}}}")),
+                )
+                .child(div().text_color(hsla(c.fg3)).child((*help).to_owned()))
+        });
+    (!fits.is_empty()).then(|| {
+        div()
+            .flex()
+            .flex_col()
+            .p(px(4.0))
+            .rounded(px(t.radii.input))
+            .border_1()
+            .border_color(hsla(c.line))
+            .bg(hsla(c.raised))
+            .text_size(px(12.0))
+            .children(rows)
+            .child(
+                div()
+                    .px(px(8.0))
+                    .pt(px(2.0))
+                    .text_size(px(11.0))
+                    .text_color(hsla(c.fg3))
+                    .child(if more > 0 {
+                        format!("↑ ↓ pick · ⇥ completes · {more} more")
+                    } else {
+                        "↑ ↓ pick · ⇥ completes".to_owned()
+                    }),
+            )
+            .into_any_element()
+    })
 }
 
 /// A template body as code.

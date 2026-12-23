@@ -63,7 +63,8 @@ Approve a task and nothing else needs a click, except the approvals the workflow
    your own workflows, the first stage goes to the role you gave it.
 2. Each stage's agent gets its job typed into its session: its own rules, the stage's
    instructions and success criteria, what this stage receives (see
-   [Handoffs](#handoffs)), and how to talk to the team, what to pass on and how to finish.
+   [Handoffs](#handoffs)), how to work with the other agents (see
+   [Agent collaboration](#agent-collaboration)), and what to pass on and how to finish.
 3. `tako stage done` passes its summary and named fields on, and Tako starts the next stage's
    agent.
 
@@ -156,7 +157,7 @@ Build and Fix changes and how_to_test, Test checked, and Review notes, none of t
 
 **What the next stage receives.** Open a workflow and pick **Handoffs** (Ctrl+Shift+H). Pick a
 handoff, then switch single pieces of context on or off, or press `e` and write the template
-yourself. The preview shows it with sample values. Templates are part of the workflow: they stay
+yourself: typing `{{` lists the placeholders that fit, and Tab completes the first. The preview shows it with sample values. Templates are part of the workflow: they stay
 a draft until you publish, and running tasks keep theirs.
 
 | Placeholder | What it stands for |
@@ -174,25 +175,45 @@ A paragraph whose placeholders are all empty is left out with its heading, so on
 cover a stage that sometimes has nothing to say. A stage that runs together with others in a group
 hands over with them: `{{from.summary}}` then has a line for each.
 
-**Tako's own templates** are used until you change them:
+**Tako's own templates** are used until you change them. They are short on purpose: the agent
+that finishes a stage decides what the next one needs and writes it in its summary and fields.
 
 | Stage | Receives |
 | --- | --- |
-| The first one | The whole task, the workflow and the other workspaces |
-| Analyze (later), Plan, Build | Title, description, goals, scope and criteria; Plan also the risks |
-| Test, Generate Tests, Fix, Custom | Title, goal and criteria |
-| Review | Title, goal, scope, criteria, risks and the branch to read |
-| Validate | Title, goal, criteria and definition of done |
+| The first one | The whole task and its other workspaces |
+| Every later one | Title, goal, acceptance criteria and pinned notes |
+| Review | Also the branch to read |
+| Validate | Also the definition of done and the other workspaces |
 | Human Approval | No task fields, only what the stages passed on |
 
-Every later stage also gets the task's pinned notes, what the stage before it passed on (or why it
-failed), and what the stages it takes input from passed on: Build gets the plan, Review and
-Validate what Build did. A stage that is retried gets the same handoff again and why it failed.
+Every later stage also gets what the stage before it passed on (or why it failed), and what the
+stages named in its **inputs** passed on: in the built-in workflows Build names Analyze and Plan.
+A stage that is retried gets the same handoff again and why it failed. Anything else an agent
+needs, it asks for.
 
 The Runs tab shows what each stage **Received**, word for word.
 
 The Launch prompt template no longer holds the task. If you made your own Launch template with
 `{{task.brief}}` in it, every stage still gets the whole task until you take that out.
+
+### Agent collaboration
+
+Every stage's prompt, in every workflow, holds the **Agent Collaboration** template (Settings ›
+Prompt templates). It tells the agent how to work with the others:
+
+- Either agent can start: `tako ask <handle> "question"` or `tako send`, to the agent who had the
+  work before (`{{team.previous}}`), `@lead`, or anyone `tako who` lists.
+- Nothing waits: the question is typed into the other agent's session at its next idle prompt,
+  and the answer comes back the same way. `tako reply m12 "..."` goes on for as many rounds as it
+  takes.
+- Each agent keeps its own stage and context. An answer is the fact asked for, never a
+  conversation's history.
+- A message never starts, passes or fails a stage. Only `tako stage done` and `tako stage fail`
+  move the workflow.
+
+An agent whose stage is done keeps its session until the task is delivered, so it can still
+answer. Write your own template of this kind and make it active to change how your agents talk;
+`template.collaboration` picks one per project or per agent.
 
 ### How a task picks its workflow
 

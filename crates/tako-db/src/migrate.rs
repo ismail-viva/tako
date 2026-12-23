@@ -141,6 +141,11 @@ pub const MIGRATIONS: &[Migration] = &[
     },
     Migration {
         version: 24,
+        name: "collaboration_template",
+        sql: include_str!("../migrations/0024_collaboration_template.sql"),
+    },
+    Migration {
+        version: 24,
         name: "cli_logo",
         sql: include_str!("../migrations/0024_cli_logo.sql"),
     },

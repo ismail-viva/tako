@@ -505,10 +505,13 @@ fn is_archived(v: &Value) -> bool {
 }
 
 /// The template kinds, in order; others follow by name.
-pub(crate) const KINDS: [&str; 2] = ["launch", "recap"];
+pub(crate) const KINDS: [&str; 3] = ["launch", "recap", "collaboration"];
 
 /// A kind as a heading says it.
 pub(crate) fn kind_label(kind: &str) -> String {
+    if kind == "collaboration" {
+        return "Agent Collaboration".to_owned();
+    }
     let mut s = kind.replace('_', " ");
     if let Some(first) = s.get(..1).map(str::to_uppercase) {
         s.replace_range(..1, &first);
@@ -1033,6 +1036,14 @@ impl Form {
     /// Picks `option` for choice field `field`.
     pub(crate) fn pick(&mut self, field: Field, option: &str) {
         self.set(field, option.to_owned());
+    }
+
+    /// The placeholder name being typed at the caret in a template's body, and the text before
+    /// the caret; `None` when no `{{` is open there.
+    pub(crate) fn typing(&self) -> Option<&str> {
+        let (f, text) = self.fields.get(self.focus)?;
+        let before = text.get(..self.caret.at(text))?;
+        (*f == Field::Body && tako_core::placeholder::typing(before).is_some()).then_some(before)
     }
 
     /// The body a template form previews.
@@ -1588,6 +1599,24 @@ mod tests {
             ]
         );
         assert_eq!(kind_label("review_summary"), "Review summary");
+    }
+
+    /// An open `{{` in a template's body is completed at the caret, and nowhere else.
+    #[test]
+    fn an_open_placeholder_in_the_body_is_completed() {
+        let s = setup();
+        let mut te = Form::edit_template(&templates(&s)[0]);
+        assert_eq!(te.typing(), None, "every placeholder is closed");
+        te.type_text(" {{ta");
+        let rest = te
+            .typing()
+            .and_then(|b| tako_core::placeholder::complete(b, ["agent.name", "task.key"], 0));
+        assert_eq!(rest.as_deref(), Some("sk.key}}"));
+        te.type_text(&rest.unwrap());
+        assert_eq!(te.body(), Some("You are {{agent.name}} {{task.key}}"));
+        te.focus_on(Field::Name);
+        te.type_text("{{ta");
+        assert_eq!(te.typing(), None, "only the body takes placeholders");
     }
 
     /// The template forms send what takod's template calls take, and catch bad input before it

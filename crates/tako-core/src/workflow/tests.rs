@@ -395,6 +395,12 @@ fn default_templates_are_valid_and_only_the_first_stage_gets_the_whole_task() {
                 "{} {r:?}",
                 t.code
             );
+            // A later stage gets the goal and the criteria; the rest is the stage before's choice.
+            assert!(
+                r.from == START || !used.contains(&"task.description"),
+                "{} {r:?}",
+                t.code
+            );
             assert!(!handoff::preview(&g, &r.from, &text).unwrap().is_empty());
         }
     }

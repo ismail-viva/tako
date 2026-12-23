@@ -513,10 +513,13 @@ task straight away.
 
 ![Settings: editing a prompt template](screenshots/settings-templates.png)
 
-Prompt templates lists the two kinds Tako sends agents, Launch (a new session) and Recap (one that
-picks up again), with the active one of each marked. The right
+Prompt templates lists the three kinds Tako sends agents, Launch (a new session), Recap (one that
+picks up again) and Agent Collaboration (how agents ask and answer each other, in every stage's
+prompt), with the active one of each marked. The right
 side shows the body, the variables it uses and a preview filled with sample values. In the edit
-form the preview follows as you type, and an unknown variable is named before you save. Making a
+form the preview follows as you type, and an unknown variable is named before you save. Type
+`{{` in the body to list the variables that fit; keep typing to narrow the list and press Tab to
+complete the first. A workflow's handoff templates do the same. Making a
 template active sets `template.<kind>`, and the next agent launch uses it.
 
 ![Settings: Agent CLIs](screenshots/settings-clis.png)

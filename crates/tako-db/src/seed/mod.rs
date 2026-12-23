@@ -61,6 +61,7 @@ pub const TEMPLATE_VARIABLES: &[&str] = &[
     "task.risks",
     "task.status",
     "task.title",
+    "team.previous",
     "workspace.name",
     "workspace.path",
 ];
@@ -130,6 +131,9 @@ const SUPERSEDED: &[Shipped] = &[
     ("prompt_template", "recap/default", 7495025469339881579),
     // The task left the launch prompt: each stage gets it through its workflow's handoff.
     ("prompt_template", "launch/default", 4084755645944264010),
+    // Shorter prompts: every word of them is in every agent's context.
+    ("prompt_template", "launch/default", 11949364899642465206),
+    ("prompt_template", "recap/default", 16343843144871635064),
     ("cli_adapter", "claude", 9948504719771329083),
     ("cli_adapter", "codex", 5831082322099122304),
     ("cli_adapter", "gemini", 6638669106119831127),

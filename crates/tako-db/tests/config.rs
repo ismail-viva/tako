@@ -1170,6 +1170,59 @@ fn migration_18_drops_the_unused_fields_and_keeps_who_leads() {
     assert_eq!(settings, ["\"a\"", "\"./ship\""]);
 }
 
+/// 0024: the rebuilt template table keeps your rows, takes the collaboration kind, and still
+/// has its unique key and its `updated_at` trigger.
+#[test]
+fn migration_24_keeps_templates_and_takes_the_collaboration_kind() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tako.db");
+    {
+        let mut conn = Connection::open(&path).unwrap();
+        tako_db::conn::configure(&conn).unwrap();
+        for m in &migrate::MIGRATIONS[..23] {
+            let tx = conn.transaction().unwrap();
+            tx.execute_batch(&migrate::expand(m).unwrap()).unwrap();
+            tx.pragma_update(None, "user_version", m.version).unwrap();
+            tx.commit().unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO prompt_template (id, kind, name, body, is_builtin, archived_at) VALUES
+                 ('01HZZZZZZZZZZZZZZZZZZZZZT1', 'launch', 'mine', 'Hi {{agent.name}}', 0, 7),
+                 ('01HZZZZZZZZZZZZZZZZZZZZZT2', 'recap', 'default', 'Back', 1, NULL);",
+        )
+        .unwrap();
+    }
+    let c = tako_db::open(&path).unwrap();
+    let kept: Vec<(String, String, Option<i64>)> = c
+        .prepare("SELECT kind, body, archived_at FROM prompt_template ORDER BY rowid")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(
+        kept,
+        [
+            ("launch".to_owned(), "Hi {{agent.name}}".to_owned(), Some(7)),
+            ("recap".to_owned(), "Back".to_owned(), None),
+        ]
+    );
+    let mut own = template_data(None, "mine");
+    own.kind = PromptTemplateKind::Collaboration;
+    let row = repo::insert(&c, new_id!(PromptTemplateId), &own).unwrap();
+    assert_eq!(
+        constraint(repo::insert(&c, new_id!(PromptTemplateId), &own)),
+        Constraint::Unique
+    );
+    c.execute(
+        "UPDATE prompt_template SET body = 'x' WHERE kind = 'collaboration'",
+        [],
+    )
+    .unwrap();
+    let after = repo::get::<PromptTemplate>(&c, row.id).unwrap().unwrap();
+    assert!(after.updated_at > row.updated_at, "the trigger is back");
+}
+
 /// 0019: what nothing read goes from an existing database, and everything else stays.
 #[test]
 fn migration_19_drops_what_nothing_read_and_keeps_the_rest() {

@@ -1,14 +1,12 @@
 # Built-in prompt templates, one per kind, all named "default". Variables are written
 # {{name}}; the template variable registry (step 1.7) declares them, and every one used here is
-# listed in seed::TEMPLATE_VARIABLES.
+# listed in seed::TEMPLATE_VARIABLES. Every word here is in every agent's context: keep them few.
 
 [[template]]
 kind = "launch"
 name = "default"
 body = """
-You are {{agent.name}}, the {{agent.role}} agent on {{task.key}}.
-You work in the {{workspace.name}} workspace: {{workspace.path}}
-Your handle is {{session.handle}}.
+You are {{agent.name}} ({{agent.role}}, {{session.handle}}) on {{task.key}}, working in {{workspace.path}}.
 
 # Your rules
 {{agent.instructions}}
@@ -18,15 +16,27 @@ Your handle is {{session.handle}}.
 kind = "recap"
 name = "default"
 body = """
-You are resuming work on {{task.key}}: {{task.title}}, as {{agent.name}} in {{workspace.name}}.
-
-Task status: {{task.status}}
+You are resuming {{task.key}}: {{task.title}} ({{task.status}}). Check `git status` and `git log`, then carry on where you stopped.
 
 Pinned notes:
 {{task.pinned_notes}}
 
 Unread messages:
 {{session.unread_messages}}
+"""
 
-Look at what is already done (`git log`, `git status`, `tako inbox`) and carry on from where you stopped.
+# Agent Collaboration: part of every stage's prompt, in every workflow.
+[[template]]
+kind = "collaboration"
+name = "default"
+body = """
+# Working with other agents
+You got only what this stage needs, and you own this stage alone. When something is missing, ask; don't guess.
+- `tako ask {{team.previous}} "question"` asks who had the work before you. `@lead` owns the approach; `tako who` lists everyone.
+- Ask for the one thing you need. Keep working: the answer arrives here as `[tako m12 from ...]`.
+- `tako reply m12 "..."` answers a message, yours or theirs, as often as it takes to settle it.
+- When asked, reply with what they need to act: the decision, the file and line, the command. Never your whole history. Then go back to your own work.
+- Messages never start, pass or fail a stage. Don't do another agent's work, and don't hand yours over.
+- `tako approval clarify "question"` asks the user what only they can answer; `tako approval blocker "why"` says you are stuck.
+- `tako status "..."` says what you are doing. Never wait silently: nobody watches this terminal.
 """

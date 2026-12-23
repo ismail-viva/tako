@@ -120,7 +120,7 @@ action = "wait_input"
 [[step]]
 action = "goto"
 to = "pass"
-if_input_contains = "Run `tako stage done"
+if_input_contains = "run `tako stage fail"
 
 [[step]]
 action = "goto"
@@ -149,7 +149,7 @@ action = "wait_input"
 [[step]]
 action = "goto"
 to = "commit"
-if_input_contains = "Run `tako stage done"
+if_input_contains = "run `tako stage fail"
 
 [[step]]
 action = "goto"

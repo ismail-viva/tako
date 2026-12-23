@@ -325,44 +325,15 @@ pub fn variables(g: &WorkflowGraph, from: &str) -> Vec<Variable> {
 }
 
 /// The stages whose words the default template adds to the one before: the stage's own
-/// `inputs`, or what its type works from.
+/// `inputs`. Anything else it needs, the stage before chooses to pass on.
 fn sources<'g>(g: &'g WorkflowGraph, from: &str, to: &Stage) -> Vec<&'g Stage> {
     let nodes = g.nodes();
     let place = |k: &str| nodes.iter().position(|n| n == node_of(g, k));
-    let earlier: Vec<&Stage> = g
+    let mut out: Vec<&Stage> = g
         .stages
         .iter()
-        .filter(|s| place(&s.key) < place(&to.key))
+        .filter(|s| to.inputs.contains(&s.key))
         .collect();
-    let nearest = |types: &[StageType]| -> Vec<&'g Stage> {
-        g.stages
-            .iter()
-            .rfind(|s| types.contains(&s.stage_type) && earlier.iter().any(|e| e.key == s.key))
-            .into_iter()
-            .collect()
-    };
-    let mut out: Vec<&Stage> = if to.inputs.is_empty() {
-        match to.stage_type {
-            StageType::Build | StageType::Fix | StageType::GenerateTests => {
-                nearest(&[StageType::Analyze, StageType::Plan])
-            }
-            // Every one: a Fix that never ran says nothing and is left out.
-            StageType::Review | StageType::Validate => g
-                .stages
-                .iter()
-                .filter(|s| {
-                    matches!(s.stage_type, StageType::Build | StageType::Fix)
-                        && earlier.iter().any(|e| e.key == s.key)
-                })
-                .collect(),
-            _ => Vec::new(),
-        }
-    } else {
-        g.stages
-            .iter()
-            .filter(|s| to.inputs.contains(&s.key))
-            .collect()
-    };
     // An approval only says yes or no: what it approved comes along.
     if members(g, from)
         .iter()
@@ -380,8 +351,8 @@ fn sources<'g>(g: &'g WorkflowGraph, from: &str, to: &Stage) -> Vec<&'g Stage> {
 }
 
 /// The template a route has until you write your own. Only the first agent of a workflow gets
-/// the whole task; every later stage gets the fields its type works from, what the stage before
-/// passed on, and the earlier stages it takes input from.
+/// the whole task; every later stage gets the goal and the criteria it is checked against, what
+/// the stage before chose to pass on, and the earlier stages it names as inputs.
 #[must_use]
 pub fn default_template(g: &WorkflowGraph, from: &str, to: &str) -> String {
     let Some(stage) = g.stages.iter().find(|s| s.key == to) else {
@@ -398,43 +369,17 @@ pub fn default_template(g: &WorkflowGraph, from: &str, to: &str) -> String {
                 .stages
                 .iter()
                 .any(|s| s.stage_type != StageType::HumanApproval && place(&s.key) < place(to)));
+    let others = "The same task also runs in:\n{{workflow.others}}";
     let mut out: Vec<String> = Vec::new();
     if gate {
         // You know the task; the request names it.
     } else if first {
         out.push("{{task.brief}}".into());
-        out.push("The workflow:\n{{workflow.stages}}".into());
-        out.push("The same task also runs in:\n{{workflow.others}}".into());
+        out.push(others.into());
     } else {
         out.push("{{task.key}}: {{task.title}}".into());
-        let fields: &[(&str, &str)] = match stage.stage_type {
-            StageType::Analyze | StageType::Plan | StageType::Build => &[
-                ("Description", "task.description"),
-                ("Goals", "task.goal"),
-                ("Scope", "task.scope"),
-                ("Acceptance criteria", "task.acceptance_criteria"),
-            ],
-            StageType::Review => &[
-                ("Goal", "task.ask"),
-                ("Scope", "task.scope"),
-                ("Acceptance criteria", "task.acceptance_criteria"),
-            ],
-            StageType::Validate => &[
-                ("Goal", "task.ask"),
-                ("Acceptance criteria", "task.acceptance_criteria"),
-                ("Definition of done", "task.definition_of_done"),
-            ],
-            _ => &[
-                ("Goal", "task.ask"),
-                ("Acceptance criteria", "task.acceptance_criteria"),
-            ],
-        };
-        for (heading, name) in fields {
-            out.push(format!("{heading}:\n{{{{{name}}}}}"));
-        }
-        if matches!(stage.stage_type, StageType::Plan | StageType::Review) {
-            out.push("Risks:\n{{task.risks}}".into());
-        }
+        out.push("Goal:\n{{task.ask}}".into());
+        out.push("Acceptance criteria:\n{{task.acceptance_criteria}}".into());
         out.push("Pinned notes:\n{{task.pinned_notes}}".into());
         match stage.stage_type {
             StageType::Review => {
@@ -442,8 +387,9 @@ pub fn default_template(g: &WorkflowGraph, from: &str, to: &str) -> String {
                     "The work is on {{workspace.branch}}, since commit {{workspace.base}}.".into(),
                 );
             }
-            StageType::Plan | StageType::Validate => {
-                out.push("The same task also runs in:\n{{workflow.others}}".into());
+            StageType::Validate => {
+                out.push("Definition of done:\n{{task.definition_of_done}}".into());
+                out.push(others.into());
             }
             _ => {}
         }

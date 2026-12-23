@@ -201,20 +201,20 @@ wait = """SELECT w.short_code, group_concat(s.stage_key || ':' || ifnull(s.code_
 equals = "be analyze:lead:passed approval:you:passed build:developer:passed test:tester:passed review:reviewer:passed validate:tester:passed\nfe analyze:lead:passed approval:you:passed build:developer:passed test:tester:passed review:reviewer:passed validate:tester:passed"
 
 # Ten agent stages, ten prompts, all delivered, each with the agent's own rules, what it receives
-# and how to finish. Only the two Leads read the whole task and the workflow: the description goes
-# to them and Build, the definition of done to them and Validate, and the criteria to all but
-# Test, whose own template hands it just what Build passed on.
+# how to ask the other agents and how to finish. Only the two Leads read the whole task: the
+# description goes to them alone, the definition of done to them and Validate, and the criteria to
+# all but Test, whose own template hands it just what Build passed on.
 [[step]]
 wait = """SELECT count(*), sum(d.state IN ('delivered', 'read')),
             sum(m.body LIKE '%SHOP-1%' AND m.body LIKE '%# What you receive%' AND m.body LIKE '%Own rule of the%'
-                AND m.body LIKE '%# Working with the team%' AND m.body LIKE '%tako stage done%'),
-            sum(m.body LIKE '%Keep the old export working%'), sum(m.body LIKE '%<- you are here%'),
+                AND m.body LIKE '%# Working with other agents%' AND m.body LIKE '%tako stage done%'),
+            sum(m.body LIKE '%Keep the old export working%'), sum(m.body LIKE '%tako ask%'),
             sum(m.body LIKE '%Reports can only be read on screen.%'), sum(m.body LIKE '%Export is covered by a test%'),
             sum(m.body LIKE '%The file has a header row%'), sum(m.body LIKE '%Check SHOP-1 this way: open export.txt%')
           FROM message m JOIN delivery d ON d.message_id = m.id
           JOIN agent_session s ON s.id = d.recipient_session_id
           WHERE m.kind = 'prompt' AND s.task_workspace_id IS NOT NULL"""
-equals = "10 10 10 2 2 4 4 8 2"
+equals = "10 10 10 2 10 2 4 8 2"
 
 # No one was asked for help and no nudge was needed.
 [[step]]

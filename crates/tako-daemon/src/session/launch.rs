@@ -139,6 +139,33 @@ pub(crate) fn intro(conn: &Connection, session: &AgentSession) -> Result<String>
     )
 }
 
+/// The `collaboration` template rendered for a stage's session: how it asks and answers the
+/// other agents. `previous` is who it asks first.
+///
+/// # Errors
+///
+/// As [`intro`].
+pub(crate) fn collaboration(
+    conn: &Connection,
+    session: &AgentSession,
+    previous: &str,
+) -> Result<String> {
+    let task = session
+        .task_id
+        .ok_or_else(|| anyhow!("{} has no task", session.handle))?;
+    let agent = need::<Agent>(conn, session.agent_id, "agent")?.data;
+    let task = need::<Task>(conn, task, "task")?;
+    render_template(
+        conn,
+        "collaboration",
+        session,
+        &agent,
+        &task,
+        None,
+        &[("team.previous", previous.to_owned())],
+    )
+}
+
 /// What a session relaunched without its conversation is told (step 3.5): the recap template,
 /// then its running stage's whole prompt, or for a session that writes a task that prompt.
 /// `None` for a session with no task, or one whose task is already written: it has nothing to
@@ -172,7 +199,7 @@ pub(crate) fn recap(conn: &Connection, id: SessionId) -> Result<Option<String>> 
         &agent,
         &task,
         workspace.as_ref(),
-        &unread(conn, id)?,
+        &[("session.unread_messages", unread(conn, id)?.join("\n"))],
     )?;
     if let Some(job) = crate::orchestrator::brief::again(conn, id)? {
         text = format!("{}\n\n{job}", text.trim_end());
@@ -211,7 +238,7 @@ fn render_template(
     agent: &Agent,
     task: &Record<Task>,
     workspace: Option<&Workspace>,
-    unread: &[String],
+    extra: &[(&'static str, String)],
 ) -> Result<String> {
     let project = need::<Project>(conn, session.project_id, "project")?.data;
     // `template.<kind>` names the active template (agent, project, then global): the
@@ -267,7 +294,6 @@ fn render_template(
         ("project.name", project.name),
         ("project.workspaces", workspaces.join("\n")),
         ("session.handle", session.handle.clone()),
-        ("session.unread_messages", unread.join("\n")),
         ("task.acceptance_criteria", opt(&t.acceptance_criteria)),
         (
             "task.brief",
@@ -286,7 +312,10 @@ fn render_template(
             workspace.map(|w| w.name.clone()).unwrap_or_default(),
         ),
         ("workspace.path", session.worktree_path.clone()),
-    ] {
+    ]
+    .into_iter()
+    .chain(extra.iter().cloned())
+    {
         values.insert(k, v);
     }
     Ok(tako_config::template::render(&template, &values)?)

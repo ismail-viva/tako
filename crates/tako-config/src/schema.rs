@@ -236,4 +236,5 @@ defs! {
     "keys.preset", Choice(&["vim", "mac"]), r#""vim""#, Global, "Keybinding preset the keybindings come from";
     "template.launch", Choice(ANY_NAME), r#""default""#, Agent, "Launch template name";
     "template.recap", Choice(ANY_NAME), r#""default""#, Agent, "Recap template name";
+    "template.collaboration", Choice(ANY_NAME), r#""default""#, Agent, "Agent collaboration template name";
 }

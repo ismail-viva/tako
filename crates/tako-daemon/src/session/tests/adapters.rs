@@ -389,11 +389,10 @@ fn launch_renders_argv_environment_and_instructions() {
     );
     let text = super::super::launch::intro(&conn, &session).unwrap();
     assert!(
-        text.contains("You are Nova, the developer agent on SHOP-1."),
+        text.contains("You are Nova (developer, nova@SHOP-1) on SHOP-1"),
         "{text}"
     );
     assert!(text.contains("Keep diffs small."));
-    assert!(text.contains("Your handle is nova@SHOP-1."));
 
     let p = super::super::launch::prepare(&conn, &session, true, 100).unwrap();
     assert_eq!(p.which, Which::Resume);

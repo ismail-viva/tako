@@ -249,6 +249,31 @@ impl TakoApp {
         if command && ks.key != "enter" && crate::keys::typed(ks).is_none() {
             return false;
         }
+        // The placeholders listed for an open `{{`: the arrows pick one, Tab completes it.
+        let hint = std::mem::take(&mut self.settings_ui.hint);
+        if matches!(ks.key.as_str(), "up" | "down" | "tab") {
+            let vars = match (&self.workflows.graph, self.hand_route()) {
+                (Some(g), Some(r)) => handoff::variables(g, &r.from),
+                _ => Vec::new(),
+            };
+            let names = || vars.iter().map(|v| v.name.as_str());
+            if let Some(text) = self.workflows.typing.as_mut() {
+                let fits = placeholder::fitting(text, names()).len();
+                if ks.key == "tab" {
+                    if let Some(rest) = placeholder::complete(text, names(), hint) {
+                        text.push_str(&rest);
+                    }
+                } else if fits > 0 {
+                    let by = if ks.key == "up" { -1 } else { 1 };
+                    self.settings_ui.hint = crate::keys::wrap(hint.min(fits - 1), by, fits);
+                }
+            }
+            cx.notify();
+            return true;
+        }
+        let Some(text) = self.workflows.typing.as_mut() else {
+            return false;
+        };
         match ks.key.as_str() {
             "escape" => self.workflows.typing = None,
             "enter" if m.shift => text.push('\n'),
@@ -481,9 +506,23 @@ impl TakoApp {
                 })
         };
         let body = if typing.is_some() {
+            let vars = handoff::variables(g, &r.from);
+            let hints = placeholder::typing(text).and_then(|part| {
+                let all = vars.iter().map(|v| (v.name.as_str(), v.help.as_str()));
+                crate::settings::placeholder_hints(t, part, all, self.settings_ui.hint)
+            });
             div()
-                .font(t.fonts.mono.clone())
-                .child(text_box(t, text, "Empty hands over nothing", true, true))
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(div().font(t.fonts.mono.clone()).child(text_box(
+                    t,
+                    text,
+                    "Empty hands over nothing",
+                    true,
+                    true,
+                )))
+                .children(hints)
                 .into_any_element()
         } else {
             code_block(t, if text.is_empty() { "(nothing)" } else { text })

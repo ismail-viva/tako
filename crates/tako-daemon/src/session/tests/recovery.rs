@@ -410,7 +410,7 @@ async fn no_token_relaunches_and_pastes_the_recap() {
         )
         .unwrap();
         let recap = launch::recap(&conn, id).unwrap().unwrap();
-        assert!(recap.contains("You are resuming work on SHOP-1"), "{recap}");
+        assert!(recap.contains("You are resuming SHOP-1"), "{recap}");
         assert!(recap.contains("Keep the CSV columns stable"), "{recap}");
         assert!(recap.contains("you: Use semicolons"), "{recap}");
     }
