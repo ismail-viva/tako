@@ -23,6 +23,10 @@ Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
 
+### Twenty more avatars and an avatar picker - 2026-12-22 - see the step report for the commit - no tag
+Verified: cargo xtask ci on Linux; used by hand under Xvfb. New tests: the picker offers every character once, h/l and a click set the icon; the mascot tests cover all 26.
+Notes: additive: no agent's avatar changes until you pick one on Profile. The twenty are 256 px heads in tako-app/assets/builtin, recoloured like the first six. The picker shows them in their drawn colours; an agent without a colour of its own takes its character's.
+
 ### Watch mode as a page to read - 2026-12-22 - see the step report for the commit - no tag
 Verified: cargo xtask ci on Linux; used by hand under Xvfb, dark and light, with a made-up transcript of every kind of entry. New tests: watch/text.rs (Markdown, diffs, commands, folding), watch/model.rs (turns, joined output, the selection) and j_and_k_scroll_the_page.
 Notes: each kind has its own style (watch/flow.rs). GPUI's `list` draws only the rows near what shows, so 1,000 entries scroll like 20. j and k scroll three lines and settle over a few frames (at once with reduced motion). A reply that closes a turn is shown as a summary, because the CLIs store few summaries of their own. `pulldown-cmark` (parser only) reads the Markdown; links are shown, not opened.

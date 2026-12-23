@@ -384,7 +384,9 @@ in: Lead, Writer, Analyst, Developer, Tester and Reviewer. Your own go first for
 a new reviewer made here is the one Tako sends reviews to.
 
 Each built-in agent has its own character (the Analyst's is the one with the planner's notepad).
-Your own agents wear their role's outfit, placeholder art until the final characters land. An
+Your own agents start in their role's outfit, placeholder art until the final characters land.
+Avatar on Profile gives any agent another character: the built-in agents' six, twenty more (Fox,
+Panda, Wizard, Ghost and others) or the ones that dress for the role. An
 agent's colour can be one of the named ones or any other: Custom on Profile, or `C`, opens a
 chart of colours and a field for a hex like `#FFB01F`. The avatar tries each colour on as you
 pick, and Enter saves it.
@@ -398,6 +400,7 @@ pick, and Enter saves it.
 | n | Add an agent (name, code name, role and CLI) |
 | e | Edit the name, title, model and extra arguments; on Rules, edit the rules |
 | r, R | Next or previous role |
+| h, l | Previous or next avatar |
 | c | Next colour |
 | C | Pick any colour |
 | i | Next CLI |

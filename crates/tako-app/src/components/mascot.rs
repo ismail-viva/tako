@@ -1,4 +1,5 @@
-//! The built-in agents' avatars: six drawn characters whose own colour can be any colour.
+//! The drawn avatars: the built-in agents' six characters and twenty more any agent can have,
+//! each in any colour.
 //!
 //! `assets/builtin/<name>.png` is the artwork over a clear background, and
 //! `<name>.tint.png` says how much of each pixel follows the agent's colour (white all of it,
@@ -36,13 +37,36 @@ macro_rules! mascot {
     };
 }
 
-static MASCOTS: [Mascot; 6] = [
+/// These are heads: a small avatar shows nearly all of the picture.
+const HEAD: (f32, f32, f32) = (0.5, 0.5, 0.47);
+
+static MASCOTS: [Mascot; 26] = [
     mascot!("lead", "#FFB01F", (0.535, 0.385, 0.3)),
     mascot!("developer", "#2E93FF", (0.49, 0.37, 0.3)),
     mascot!("tester", "#7FDB35", (0.46, 0.375, 0.3)),
     mascot!("reviewer", "#FF9A2A", (0.515, 0.385, 0.3)),
     mascot!("planner", "#43DDF5", (0.455, 0.37, 0.3)),
     mascot!("writer", "#A55CF2", (0.475, 0.36, 0.3)),
+    mascot!("octopus", "#B05CF0", HEAD),
+    mascot!("robot", "#5E9BF2", HEAD),
+    mascot!("alien", "#9BE03A", HEAD),
+    mascot!("ninja", "#6C4FC0", HEAD),
+    mascot!("cat", "#F7941E", HEAD),
+    mascot!("penguin", "#FFB21E", HEAD),
+    mascot!("fox", "#FA8A1E", HEAD),
+    mascot!("ghost", "#7DBBFA", HEAD),
+    mascot!("dragon", "#8A4FE0", HEAD),
+    mascot!("slime", "#6FDB3C", HEAD),
+    mascot!("panda", "#3E8BEF", HEAD),
+    mascot!("bunny", "#6CA8F5", HEAD),
+    mascot!("bear", "#D9731F", HEAD),
+    mascot!("hedgehog", "#8A4E36", HEAD),
+    mascot!("bee", "#FFC01E", HEAD),
+    mascot!("astronaut", "#FF9A2A", HEAD),
+    mascot!("wizard", "#7440D8", HEAD),
+    mascot!("detective", "#8C5A3A", HEAD),
+    mascot!("samurai", "#E0261F", HEAD),
+    mascot!("sprout", "#6CCB2E", HEAD),
 ];
 
 /// What the characters stand on: the artwork's own night blue, on every theme.
@@ -50,7 +74,7 @@ const GROUND: [u8; 3] = [8, 11, 22];
 /// Avatars up to this many pixels show the face alone; the whole figure is unreadable there.
 const FACE_UP_TO: f32 = 40.0;
 /// Pictures kept. Trying colours makes new ones, so the cache starts over when it is full.
-const KEEP: usize = 128;
+const KEEP: usize = 256;
 
 /// The character a built-in agent (its `builtin` code) is drawn as.
 #[must_use]
@@ -72,7 +96,18 @@ fn find(name: &str) -> Option<&'static Mascot> {
     MASCOTS.iter().find(|m| m.name == name)
 }
 
-/// Whether `name` is one of the built-in agents' characters.
+/// Every drawn character, the built-in agents' first.
+pub(crate) fn names() -> impl Iterator<Item = &'static str> {
+    MASCOTS.iter().map(|m| m.name)
+}
+
+/// The colour `name` was drawn in.
+#[must_use]
+pub(crate) fn drawn_in(name: &str) -> Option<&'static str> {
+    find(name).map(|m| m.source)
+}
+
+/// Whether `name` is one of the drawn characters.
 #[must_use]
 pub(crate) fn is(name: &str) -> bool {
     find(name).is_some()
@@ -134,7 +169,7 @@ fn coloured(m: &'static Mascot, hex: &str) -> Option<Arc<RgbImage>> {
         }
     };
     let mut map = full.lock().unwrap_or_else(PoisonError::into_inner);
-    if map.len() >= KEEP / 8 {
+    if map.len() >= KEEP / 4 {
         map.clear();
     }
     map.insert(key, Arc::clone(&painted));
@@ -168,6 +203,8 @@ fn fit(full: &RgbImage, face: Option<(f32, f32, f32)>, side: u32) -> RgbaImage {
 fn paint(m: &Mascot, hex: &str) -> Result<RgbImage, image::ImageError> {
     let art: RgbaImage = image::load_from_memory(m.art)?.into_rgba8();
     let tint: GrayImage = image::load_from_memory(m.tint)?.into_luma8();
+    // The drawn colour needs no work, and the avatar picker shows every character in it.
+    let as_drawn = hex.eq_ignore_ascii_case(m.source);
     let recolour = Recolour::new(rgb(m.source), rgb(hex));
     let ground = GROUND.map(f32::from);
     Ok(RgbImage::from_fn(art.width(), art.height(), |x, y| {
@@ -177,7 +214,7 @@ fn paint(m: &Mascot, hex: &str) -> Result<RgbImage, image::ImageError> {
         }
         let follows = tint.get_pixel_checked(x, y).map_or(0, |p| p.0[0]);
         let drawn = [r, g, b].map(f32::from);
-        let new = if follows == 0 {
+        let new = if follows == 0 || as_drawn {
             drawn
         } else {
             mix(drawn, recolour.apply([r, g, b]), f32::from(follows) / 255.0)
@@ -366,8 +403,17 @@ mod tests {
     #[test]
     fn its_own_colour_is_the_artwork_as_drawn() {
         for m in &MASCOTS {
-            let off = apart(&paint(m, m.source).unwrap(), &untinted(m));
-            assert!(off <= 2, "{} is {off} off its artwork", m.name);
+            assert_eq!(apart(&paint(m, m.source).unwrap(), &untinted(m)), 0);
+            // The recolouring itself agrees, without the shortcut for the drawn colour.
+            let same = Recolour::new(rgb(m.source), rgb(m.source));
+            let art = image::load_from_memory(m.art).unwrap().into_rgba8();
+            for p in art.pixels().filter(|p| p.0[3] > 0).step_by(7) {
+                let [r, g, b, _] = p.0;
+                let got = same.apply([r, g, b]).map(byte);
+                for (g, want) in got.iter().zip([r, g, b]) {
+                    assert!(g.abs_diff(want) <= 2, "{} {p:?} gave {got:?}", m.name);
+                }
+            }
         }
     }
 

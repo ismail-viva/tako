@@ -416,3 +416,27 @@ fn built_in_agents_take_their_avatars_colours() {
     assert_eq!(color("lead"), shipped);
     assert_eq!(color("tester"), "pink");
 }
+
+/// Resetting a built-in agent also gives it back its own avatar and colour.
+#[test]
+fn reset_gives_a_built_in_agent_its_avatar_back() {
+    let db = seeded();
+    let c = &db.conn;
+    c.execute(
+        "UPDATE agent SET icon = 'tako-fox', color = 'pink' WHERE builtin = 'lead'",
+        [],
+    )
+    .unwrap();
+    let id: String = c
+        .query_row("SELECT id FROM agent WHERE builtin = 'lead'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert!(seed::agents::reset(c, id.parse().unwrap()).unwrap());
+    let (icon, color): (Option<String>, String) = c
+        .query_row("SELECT icon, color FROM agent WHERE id = ?1", [id], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap();
+    assert_eq!((icon, color.as_str()), (None, "#FFB01F"));
+}

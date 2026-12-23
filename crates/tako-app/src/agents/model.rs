@@ -93,10 +93,32 @@ pub(crate) fn character(icon: &str, builtin: &str, code_name: &str) -> String {
     pool[sum % pool.len()].clone()
 }
 
-/// The avatar colour: the agent's own, else one picked from its code name.
-pub(crate) fn color(own: &str, code_name: &str) -> String {
+/// Every character an agent can have, in the picker's order: the drawn ones, then the ones that
+/// dress for the role.
+pub(crate) fn characters() -> Vec<&'static str> {
+    let dressed = avatar::characters().iter().map(String::as_str);
+    mascot::names()
+        .chain(dressed.filter(|c| *c != "human"))
+        .collect()
+}
+
+/// A character's name as the picker shows it.
+pub(crate) fn character_label(character: &str) -> String {
+    let name = character.strip_prefix("tako-").unwrap_or(character);
+    let mut letters = name.chars();
+    letters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(letters).collect()
+    })
+}
+
+/// The avatar colour: the agent's own, else the one its character was drawn in, else one picked
+/// from its code name.
+pub(crate) fn color(own: &str, character: &str, code_name: &str) -> String {
     if !own.is_empty() {
         return own.to_owned();
+    }
+    if let Some(drawn) = mascot::drawn_in(character) {
+        return drawn.to_owned();
     }
     // Gray is left out of the picks: it reads as disabled.
     let picks: Vec<&str> = avatar::COLORS
@@ -178,12 +200,13 @@ pub(crate) fn roster(setup: &Setup, work: Option<&WorkRows>, archived: bool) -> 
                     .filter(|s| text(s, "agent_id") == id && is_live(&text(s, "status")))
                     .count()
             });
+            let look = character(&text(a, "icon"), &text(a, "builtin"), &code);
             Row {
                 sub: format!("{who} · {}", cli_code(setup, &text(a, "cli_adapter_id"))),
                 name: text(a, "name"),
                 status: text(a, "status"),
-                character: character(&text(a, "icon"), &text(a, "builtin"), &code),
-                color: color(&text(a, "color"), &code),
+                color: color(&text(a, "color"), &look, &code),
+                character: look,
                 role,
                 live,
                 id,
@@ -239,14 +262,15 @@ pub(crate) fn detail(setup: &Setup, id: &str) -> Option<Detail> {
     let code = text(a, "code_name");
     let cli_id = text(a, "cli_adapter_id");
     let adapter = setup.cli_adapters.iter().find(|c| text(c, "id") == cli_id);
+    let look = character(&text(a, "icon"), &text(a, "builtin"), &code);
     Some(Detail {
         id: id.to_owned(),
         name: text(a, "name"),
         title: text(a, "title"),
         role: text(a, "role"),
         status: text(a, "status"),
-        character: character(&text(a, "icon"), &text(a, "builtin"), &code),
-        color: color(&text(a, "color"), &code),
+        color: color(&text(a, "color"), &look, &code),
+        character: look,
         rank: int(a, "rank"),
         instructions: text(a, "instructions"),
         permissions: json_col(a, "permissions_json")
@@ -272,7 +296,7 @@ impl Detail {
         Self {
             id: String::new(),
             character: character("", "", &code),
-            color: color("", &code),
+            color: color("", "", &code),
             code_name: code,
             name,
             title: String::new(),

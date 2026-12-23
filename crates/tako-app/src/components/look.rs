@@ -127,14 +127,16 @@ impl TakoApp {
         match self.agent_row(who) {
             Some(a) => {
                 let code_name = text(a, "code_name");
+                let look = crate::agents::model::character(
+                    &text(a, "icon"),
+                    &text(a, "builtin"),
+                    &code_name,
+                );
+                let color = crate::agents::model::color(&text(a, "color"), &look, &code_name);
                 Avatar::new(
-                    &crate::agents::model::character(
-                        &text(a, "icon"),
-                        &text(a, "builtin"),
-                        &code_name,
-                    ),
+                    &look,
                     crate::agents::model::outfit(&text(a, "role")),
-                    &crate::agents::model::color(&text(a, "color"), &code_name),
+                    &color,
                 )
                 .size(size)
                 .ring(true)
