@@ -472,7 +472,11 @@ impl TakoApp {
     }
 
     /// The Projects screen.
-    pub(crate) fn projects_view(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn projects_view(
+        &mut self,
+        window: &gpui::Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         self.projects_ui.weak = Some(cx.entity().downgrade());
         self.settings_ui.weak = Some(cx.entity().downgrade());
         let t = Arc::clone(&self.theme);
@@ -485,7 +489,8 @@ impl TakoApp {
             .as_ref()
             .filter(|f| f.kind == FormKind::NewProject);
         let picked = detail.as_ref().filter(|_| new_project.is_none());
-        let nav = self.projects_nav(&t, &rows, picked);
+        let small = window.viewport_size().width < px(view::NAV_ROOM);
+        let nav = self.projects_nav(&t, &rows, picked, small);
         let main = match (&self.store.setup, &detail, new_project) {
             (None, _, _) => StateView::loading(&t, "Reading projects…").into_any_element(),
             (Some(_), _, Some(_)) => self.projects_main(&t, &Detail::blank()),
