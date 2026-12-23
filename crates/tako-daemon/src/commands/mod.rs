@@ -286,7 +286,7 @@ fn list(conn: &Connection, table: &str) -> Result<Value> {
         "workspace" => all::<Workspace>(conn),
         "agent" => agents(conn),
         "project_role_default" => all::<ProjectRoleDefault>(conn),
-        "prompt_template" => with_archived::<PromptTemplate>(conn),
+        "prompt_template" => template::list(with_archived::<PromptTemplate>(conn)?),
         "setting" => all::<Setting>(conn),
         "cli_adapter" => adapter::list(conn, with_archived::<CliAdapter>(conn)?),
         "theme" => all::<Theme>(conn),

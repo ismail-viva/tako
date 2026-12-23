@@ -22,8 +22,8 @@ use tako_proto::setup::{
     AgentCreate, AgentRetire, AgentUpdate, CreateParams, IdParams, ListParams, ProjectArchive,
     ProjectCreate, ProjectUpdate, RoleDefaultRemove, RoleDefaultSet, SettingGet, SettingGetParams,
     SettingSet, SettingSetParams, SetupList, TemplateCreate, TemplateDuplicate,
-    TemplateDuplicateParams, TemplateReset, TemplateResetParams, UpdateParams, WorkspaceAdd,
-    WorkspaceAddParams,
+    TemplateDuplicateParams, TemplatePreview, TemplatePreviewParams, TemplateReset,
+    TemplateResetParams, TemplateUpdate, UpdateParams, WorkspaceAdd, WorkspaceAddParams,
 };
 use tako_proto::{PROTOCOL_VERSION, token};
 
@@ -444,6 +444,28 @@ fn every_setup_method_works_over_the_socket() {
             .into_iter()
             .find(|t| t["is_builtin"] == 1 && t["kind"] == "launch")
             .expect("a built-in launch template");
+        // A built-in whose body was changed says so, until it is reset.
+        assert_eq!(builtin["edited"], false);
+        timeout(
+            c.call::<TemplateUpdate>(&UpdateParams {
+                id: id(&builtin),
+                fields: json!({"body": "Hi {{agent.name}}"})
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            }),
+        )
+        .await
+        .unwrap();
+        let edited = |rows: Vec<Value>| {
+            rows.into_iter()
+                .find(|t| t["id"] == builtin["id"])
+                .map(|t| t["edited"].clone())
+        };
+        assert_eq!(
+            edited(list(&mut c, "prompt_template").await),
+            Some(json!(true))
+        );
         let reset = timeout(c.call::<TemplateReset>(&TemplateResetParams {
             kind: "launch".into(),
             name: builtin["name"].as_str().unwrap().into(),
@@ -451,6 +473,23 @@ fn every_setup_method_works_over_the_socket() {
         .await
         .unwrap();
         assert_eq!(reset["body"], builtin["body"]);
+        assert_eq!(
+            edited(list(&mut c, "prompt_template").await),
+            Some(json!(false))
+        );
+        // The preview explains every variable: its sample value and what it is.
+        let shown = timeout(c.call::<TemplatePreview>(&TemplatePreviewParams {
+            body: "Hi {{agent.name}}".into(),
+        }))
+        .await
+        .unwrap();
+        assert_eq!(shown.text, "Hi Nova");
+        assert_eq!(shown.about.len(), shown.known.len());
+        let name = shown.about.iter().find(|v| v.name == "agent.name").unwrap();
+        assert_eq!(
+            (name.sample.as_str(), name.help.as_str()),
+            ("Nova", "The agent's display name")
+        );
 
         // archive, and the lists
         let archived = timeout(c.call::<ProjectArchive>(&IdParams { id: pid.clone() }))

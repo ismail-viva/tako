@@ -87,6 +87,40 @@ pub fn complete<'n>(
     Some(format!("{}}}}}", &name[typing(before)?.len()..]))
 }
 
+/// The name in `names` a mistyped `name` most likely stands for ("did you mean"): the closest by
+/// edits (a letter added, dropped or changed), when it is at most two edits away and closer
+/// than half the name's length. `None` when nothing is that close, or `name` is one of them.
+#[must_use]
+pub fn nearest<'n>(name: &str, names: impl IntoIterator<Item = &'n str>) -> Option<&'n str> {
+    let limit = 2.min(name.len().saturating_sub(1) / 2);
+    let mut best: Option<(usize, &'n str)> = None;
+    for known in names {
+        let d = edits(name.as_bytes(), known.as_bytes());
+        if d == 0 {
+            return None;
+        }
+        if d <= limit && best.is_none_or(|(b, _)| d < b) {
+            best = Some((d, known));
+        }
+    }
+    best.map(|(_, known)| known)
+}
+
+/// The edit distance between `a` and `b`.
+fn edits(a: &[u8], b: &[u8]) -> usize {
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, x) in a.iter().enumerate() {
+        let mut last = row[0];
+        row[0] = i + 1;
+        for (j, y) in b.iter().enumerate() {
+            let swap = last + usize::from(x != y);
+            last = row[j + 1];
+            row[j + 1] = swap.min(last + 1).min(row[j] + 1);
+        }
+    }
+    row[b.len()]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -110,5 +144,16 @@ mod tests {
         assert_eq!(complete("{{task.", names, 1).as_deref(), Some("title}}"));
         assert_eq!(complete("{{task.", names, 9).as_deref(), Some("title}}"));
         assert_eq!(fitting("closed {{task.key}}", names), [""; 0]);
+    }
+    #[test]
+    fn a_mistyped_name_finds_the_one_meant() {
+        let names = ["task.key", "task.title", "agent.name", "team.previous"];
+        assert_eq!(nearest("task.keyy", names), Some("task.key"));
+        assert_eq!(nearest("task.titel", names), Some("task.title"));
+        assert_eq!(nearest("agnt.name", names), Some("agent.name"));
+        assert_eq!(nearest("task.key", names), None, "already a name");
+        assert_eq!(nearest("task.goal", names), None, "too far from any");
+        assert_eq!(nearest("ab", names), None, "too short to guess");
+        assert_eq!(nearest("", names), None);
     }
 }

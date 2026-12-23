@@ -41,8 +41,7 @@ pub(crate) const SECTIONS: [Section; 10] = [
     },
     Section {
         name: "Prompt templates",
-        desc: "What Tako tells an agent when it starts and when it picks up again. One template per \
-               kind is active.",
+        desc: "What Tako tells an agent, and when. Each moment sends one template: the one in use.",
     },
     Section {
         name: "Agent CLIs",
@@ -536,6 +535,8 @@ pub(crate) struct Template {
     pub(crate) active: bool,
     /// Archived.
     pub(crate) archived: bool,
+    /// A built-in whose body is no longer the one Tako ships.
+    pub(crate) edited: bool,
 }
 
 /// The templates, grouped by kind in [`KINDS`] order, each marked when it's the active one.
@@ -556,6 +557,7 @@ pub(crate) fn templates(setup: &Setup) -> Vec<Template> {
                 name,
                 active,
                 archived: is_archived(t),
+                edited: flag(t, "edited").unwrap_or(false),
             }
         })
         .collect();

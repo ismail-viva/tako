@@ -25,6 +25,18 @@ fn setup() -> Setup {
     }
 }
 
+/// What takod says about the two variables the tests know.
+fn about() -> Vec<tako_proto::setup::Variable> {
+    [("agent.name", "Nova"), ("task.key", "SHOP-42")]
+        .into_iter()
+        .map(|(name, sample)| tako_proto::setup::Variable {
+            name: name.into(),
+            sample: sample.into(),
+            help: String::new(),
+        })
+        .collect()
+}
+
 /// The next request that isn't a preview.
 fn next_call(asked: &mut UnboundedReceiver<Request>) -> SetupCall {
     loop {
@@ -121,6 +133,7 @@ fn settings_round_trip_from_the_keys(cx: &mut TestAppContext) {
             text: "You are Nova".into(),
             variables: vec!["agent.name".into()],
             known: vec!["agent.name".into(), "task.key".into()],
+            about: about(),
         }),
     })
     .unwrap();
@@ -129,8 +142,8 @@ fn settings_round_trip_from_the_keys(cx: &mut TestAppContext) {
         let shown = app.settings_ui.preview.as_ref().map(|(_, r)| r.clone());
         assert_eq!(shown.unwrap().unwrap().text, "You are Nova");
     });
-    // j picks strict; a makes it the active launch template.
-    cx.simulate_keystrokes("j a");
+    // l picks strict, the moment's other template; a makes it the one Launch sends.
+    cx.simulate_keystrokes("l a");
     let SetupCall::SetSetting(p) = next_call(&mut asked) else {
         panic!("not setting.set");
     };
@@ -364,6 +377,114 @@ fn template_form_previews_as_you_type(cx: &mut TestAppContext) {
         panic!("not template.update");
     };
     assert_eq!(p.fields["body"], json!("You are {{agent.name}}!"));
+}
+
+/// Prompt templates: j and k walk the moments, h and l a moment's templates; the find boxes
+/// narrow the moments and take a variable; ⌥⏎ writes the variable a mistyped one stands for.
+#[gpui::test]
+fn template_moments_variants_and_variables(cx: &mut TestAppContext) {
+    let (tx, rx) = unbounded();
+    let (control, mut asked) = Control::for_test();
+    let (view, cx) = cx.add_window_view(move |window, cx| {
+        let mut app = TakoApp::new(rx, None, window, cx);
+        app.control = Some(control);
+        app
+    });
+    tx.unbounded_send(Update::Connected {
+        daemon_version: "0.1.0".into(),
+        counts: tako_proto::setup::Counts::default(),
+    })
+    .unwrap();
+    let mut s = setup();
+    s.templates
+        .push(json!({"id": "t3", "kind": "recap", "name": "default",
+                            "body": "Resume {{task.key}}", "is_builtin": 1, "edited": true}));
+    tx.unbounded_send(Update::Setup(Box::new(s))).unwrap();
+    cx.run_until_parked();
+    view.update(cx, |app, cx| app.go(Destination::Settings, cx));
+    cx.simulate_keystrokes("5");
+    cx.run_until_parked();
+    tx.unbounded_send(Update::Preview {
+        body: "You are {{agent.name}}".into(),
+        result: Ok(Preview {
+            text: "You are Nova".into(),
+            variables: vec!["agent.name".into()],
+            known: vec!["agent.name".into(), "task.key".into()],
+            about: about(),
+        }),
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let chosen = |view: &gpui::Entity<TakoApp>, cx: &mut gpui::VisualTestContext| {
+        view.update(cx, |app, _| {
+            let t = app.chosen_template().unwrap();
+            (t.kind, t.name, t.edited)
+        })
+    };
+    let at = |kind: &str, name: &str, edited: bool| (kind.to_owned(), name.to_owned(), edited);
+    assert_eq!(chosen(&view, cx), at("launch", "default", false));
+    // l and h stay inside the moment; j moves on to the next one, and takod marked its
+    // template as edited.
+    cx.simulate_keystrokes("l");
+    assert_eq!(chosen(&view, cx), at("launch", "strict", false));
+    cx.simulate_keystrokes("l");
+    assert_eq!(chosen(&view, cx), at("launch", "default", false), "wraps");
+    cx.simulate_keystrokes("h");
+    assert_eq!(chosen(&view, cx), at("launch", "strict", false));
+    cx.simulate_keystrokes("j");
+    assert_eq!(chosen(&view, cx), at("recap", "default", true));
+    cx.simulate_keystrokes("k");
+    assert_eq!(chosen(&view, cx), at("launch", "default", false));
+    // f types in the moments' find box: the list narrows and the choice follows it; the
+    // section's own keys wait until Enter gives them back. Esc clears the box.
+    cx.simulate_keystrokes("f p i c k s");
+    assert_eq!(chosen(&view, cx), at("recap", "default", true));
+    view.update(cx, |app, _| {
+        assert_eq!(app.settings_ui.moment_find.text, "picks", "k was typed");
+    });
+    cx.simulate_keystrokes("enter f escape k");
+    assert_eq!(chosen(&view, cx), at("launch", "default", false));
+    view.update(cx, |app, _| {
+        assert!(app.settings_ui.moment_find.text.is_empty());
+    });
+    // / finds a variable; outside a form Enter copies the first one found.
+    cx.simulate_keystrokes("/ k e y enter");
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|c| c.text()).as_deref(),
+        Some("{{task.key}}")
+    );
+    // In the form it is typed at the caret, and ⌥⏎ rewrites a mistyped variable.
+    cx.simulate_keystrokes("escape e");
+    view.update(cx, |app, cx| app.templates_use_variable("task.key", cx));
+    cx.simulate_keystrokes("{ { a g e n t . n a m }");
+    cx.simulate_keystrokes("}");
+    let body = |view: &gpui::Entity<TakoApp>, cx: &mut gpui::VisualTestContext| {
+        view.update(cx, |app, _| {
+            let form = app.settings_ui.form.as_ref().unwrap();
+            form.get(model::Field::Body).to_owned()
+        })
+    };
+    assert_eq!(
+        body(&view, cx),
+        "You are {{agent.name}}{{task.key}}{{agent.nam}}"
+    );
+    cx.simulate_keystrokes("alt-enter");
+    assert_eq!(
+        body(&view, cx),
+        "You are {{agent.name}}{{task.key}}{{agent.name}}"
+    );
+    view.update(cx, |app, _| {
+        assert!(app.settings_ui.form.is_some(), "⌥⏎ fixed, it did not save");
+    });
+    // With nothing left to fix, Enter saves as before.
+    cx.simulate_keystrokes("enter");
+    let SetupCall::UpdateTemplate(p) = next_call(&mut asked) else {
+        panic!("not template.update");
+    };
+    assert_eq!(
+        p.fields["body"],
+        json!("You are {{agent.name}}{{task.key}}{{agent.name}}")
+    );
 }
 
 /// The defaults and limits the screen shows are takod's.
