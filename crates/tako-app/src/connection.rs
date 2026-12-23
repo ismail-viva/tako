@@ -849,6 +849,13 @@ async fn answer(client: &mut Client, request: Request, tx: &UnboundedSender<Upda
                     .map(|row| crate::needs::model::decided_text(&row)),
             )
         }
+        Request::Setup(SetupCall::TestAdapter(p)) => Update::AdapterTested {
+            result: client
+                .call::<CliAdapterTest>(&p)
+                .await
+                .map_err(|e| e.to_string()),
+            code: p.code,
+        },
         Request::Setup(call) => Update::SetupDone(setup_call(client, call).await),
         Request::SourcePreview(p) => Update::SourcePreview(
             client
@@ -993,17 +1000,11 @@ async fn one_call(client: &mut Client, call: SetupCall) -> Result<String, String
             .call::<CliAdapterReset>(&p)
             .await
             .map(|r| format!("{} CLI reset", text(&r, "name"))),
-        SetupCall::TestAdapter(p) => {
-            client
-                .call::<CliAdapterTest>(&p)
-                .await
-                .map(|r| match (r.ok, r.path) {
-                    (true, Some(path)) => {
-                        format!("{} started from {path}: {}", r.program, r.output)
-                    }
-                    _ => format!("Test launch failed: {}", r.output),
-                })
-        }
+        // Normally answered with [`Update::AdapterTested`] before it gets here.
+        SetupCall::TestAdapter(p) => client
+            .call::<CliAdapterTest>(&p)
+            .await
+            .map(|r| format!("{}: {}", r.program, r.output)),
         SetupCall::Rebind(p) => client
             .call::<KeybindingRebind>(&p)
             .await

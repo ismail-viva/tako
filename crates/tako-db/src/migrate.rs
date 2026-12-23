@@ -139,6 +139,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "stage_received",
         sql: include_str!("../migrations/0023_stage_received.sql"),
     },
+    Migration {
+        version: 24,
+        name: "cli_logo",
+        sql: include_str!("../migrations/0024_cli_logo.sql"),
+    },
 ];
 
 /// The current time in unix ms, as SQL.

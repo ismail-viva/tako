@@ -121,6 +121,12 @@ impl TakoApp {
         })
     }
 
+    /// The logo of the CLI that the agent `who` (a handle, code name or id) runs on.
+    pub(crate) fn agent_cli_logo(&self, who: &str, size: f32) -> Option<super::cli_logo::CliLogo> {
+        let cli = text(self.agent_row(who)?, "cli_adapter_id");
+        (!cli.is_empty()).then(|| self.cli_logo(&cli).size(size))
+    }
+
     /// The avatar of the agent called `who` (its name, code name, or a handle that starts with
     /// its code name), ringed in its colour; a grey stand-in for anyone else.
     pub(crate) fn agent_avatar(&self, who: &str, size: f32) -> Avatar {

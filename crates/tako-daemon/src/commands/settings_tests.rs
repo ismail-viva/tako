@@ -84,6 +84,36 @@ fn cli_adapters_round_trip_and_test_launch() {
     let t = call(&s, "cli_adapter.test", json!({"code": "mine"})).unwrap();
     assert_eq!(t["ok"], true, "{t}");
     assert_eq!(t["program"], "cargo");
+
+    // The row says where its program is, and a built-in carries what Tako ships for it.
+    let mine = adapter(&s, "mine");
+    assert!(
+        mine["installed_at"]
+            .as_str()
+            .is_some_and(|p| p.contains("cargo"))
+    );
+    assert!(mine.get("shipped").is_none());
+    let claude = adapter(&s, "claude");
+    assert_eq!(claude["shipped"]["idle_pattern"], claude["idle_pattern"]);
+    assert_eq!(claude["logo"], Value::Null);
+
+    // A logo is a file name the app keeps; a path is refused, null and a reset clear it.
+    let set = |logo: Value| {
+        call(
+            &s,
+            "cli_adapter.update",
+            json!({"id": id, "fields": {"logo": logo}}),
+        )
+    };
+    set(json!("claude-1a2b.png")).unwrap();
+    assert_eq!(adapter(&s, "claude")["logo"], "claude-1a2b.png");
+    assert!(set(json!("../../etc/passwd.png")).is_err());
+    assert_eq!(adapter(&s, "claude")["logo"], "claude-1a2b.png");
+    set(Value::Null).unwrap();
+    assert_eq!(adapter(&s, "claude")["logo"], Value::Null);
+    set(json!("claude-1a2b.png")).unwrap();
+    call(&s, "cli_adapter.reset", json!({"code": "claude"})).unwrap();
+    assert_eq!(adapter(&s, "claude")["logo"], Value::Null);
 }
 
 fn key(s: &Shared, ctx: &str, keys: &str) -> Option<Value> {

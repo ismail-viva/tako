@@ -14,8 +14,7 @@ use tako_proto::setup::{
     AdapterCodeParams, DaemonInfo, DisableParams, IdParams, PresetParams, RebindParams,
 };
 
-use super::list_row;
-use super::model::{self, ADAPTER_FIELDS, Adapter, Form, KEY_CONTEXTS, KeyRow, Scope};
+use super::model::{self, Adapter, Form, KEY_CONTEXTS, KeyRow, Scope};
 use crate::agents::{mono_pill, pill, setcard, srow};
 use crate::app::TakoApp;
 use crate::components::badge::Kbd;
@@ -45,6 +44,14 @@ impl TakoApp {
             .map(model::adapters)
             .unwrap_or_default();
         all.retain(|a| self.show_archived || !a.archived);
+        // As the list shows them: Tako's own first, then yours, less what the filter hides.
+        let query = self.settings_ui.cli_filter.trim().to_lowercase();
+        all.retain(|a| {
+            query.is_empty()
+                || a.name.to_lowercase().contains(&query)
+                || a.code.to_lowercase().contains(&query)
+        });
+        all.sort_by_key(|a| !BUILTIN_CLIS.contains(&a.code.as_str()));
         all
     }
 
@@ -289,115 +296,6 @@ impl TakoApp {
             self.settings_ui.daemon_asked = false;
             self.toast("Restarting takod…".into(), cx);
         }
-    }
-
-    /// Agent CLIs: the list on the left, the chosen CLI's fields on the right.
-    pub(super) fn settings_clis_view(&self, t: &Arc<Theme>) -> AnyElement {
-        let c = &t.c;
-        let all = self.settings_adapters();
-        let Some(a) = self.chosen_adapter() else {
-            return StateView::empty(t, "No agent CLIs", "Press n to add one.").into_any_element();
-        };
-        let mut list = div().flex().flex_col().gap(px(2.0)).p(px(6.0));
-        for (i, x) in all.iter().enumerate() {
-            let id = x.id.clone();
-            let pick =
-                self.settings_click(move |app, _| app.settings_ui.adapter = Some(id.clone()));
-            let builtin = BUILTIN_CLIS.contains(&x.code.as_str());
-            let on = x.id == a.id;
-            let row = list_row(
-                t,
-                ("settings-cli", i),
-                x.name.clone(),
-                match (x.archived, builtin) {
-                    (true, _) => "Archived",
-                    (_, true) => "Built-in",
-                    _ => "Your own",
-                }
-                .to_owned(),
-                Some(mono_pill(t, &x.code)),
-                on,
-                pick,
-            );
-            list = list.child(div().child(row).children(self.settings_ui.reveal.mark(on)));
-        }
-        let mut detail = setcard(t).children(self.settings_id_rows(t));
-        for (i, f) in ADAPTER_FIELDS.iter().enumerate() {
-            let value = a.get(*f);
-            let help = match f {
-                model::Field::Launch => "Starts a new session",
-                model::Field::Resume => "Continues an earlier one",
-                model::Field::Strategy => "How the resume token is found",
-                model::Field::ResumePattern => "Reads the token from the screen",
-                model::Field::Idle => "Shows it's waiting for input",
-                model::Field::Permission => "Shows it asks for approval",
-                model::Field::Clear => "Shows a cleared conversation",
-                model::Field::Interrupt => "Stops what it's doing",
-                model::Field::Locator => "Where its transcript is",
-                _ => "How its transcript is read",
-            };
-            detail = detail.child(srow(
-                t,
-                f.label(),
-                help,
-                "",
-                self.settings_cell(t, *f, code_value(t, value)),
-                i + 1 == ADAPTER_FIELDS.len(),
-            ));
-        }
-        let builtin = BUILTIN_CLIS.contains(&a.code.as_str());
-        let (name, code) = self.settings_head(&a.name, &a.code);
-        let fresh = self.settings_fresh();
-        let head = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(8.0))
-            .child(
-                div()
-                    .text_size(px(16.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(hsla(c.fg))
-                    .child(name),
-            )
-            .child(mono_pill(t, &code))
-            .when(builtin && !fresh, |d| d.child(pill(t, "Built-in", c.blue)));
-        let test = self.settings_click(|app, cx| app.settings_test_adapter(cx));
-        let test_button = Button::new(t, "settings-test", "Test launch")
-            .kind(ButtonKind::Secondary)
-            .shortcut("t")
-            .on_click(move |e, w, cx| test(e, w, cx))
-            .into_any_element();
-        div()
-            .flex()
-            .flex_row()
-            .items_start()
-            .gap(px(14.0))
-            .child(setcard(t).w(px(230.0)).flex_none().px(px(0.0)).child(list))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(10.0))
-                    .child(head)
-                    .children(self.settings_hint(t))
-                    .child(detail)
-                    .child(
-                        div()
-                            .text_size(px(t.sizes.small))
-                            .text_color(hsla(c.fg3))
-                            .child(
-                                "Test launch runs the launch command's program with --version, \
-                                 without a shell.",
-                            ),
-                    )
-                    .child(self.settings_footer(t, || {
-                        self.settings_buttons(t, builtin, a.archived, Some(test_button))
-                    })),
-            )
-            .into_any_element()
     }
 
     /// Keybindings: preset, context filter, the table and the recording state.
@@ -1074,23 +972,6 @@ fn small_button(
         .cursor_pointer()
         .on_click(on)
         .child(label)
-        .into_any_element()
-}
-
-fn code_value(t: &Arc<Theme>, value: &str) -> AnyElement {
-    let c = &t.c;
-    div()
-        .flex_1()
-        .min_w_0()
-        .truncate()
-        .font(t.fonts.mono.clone())
-        .text_size(px(12.0))
-        .text_color(hsla(if value.is_empty() { c.fg3 } else { c.fg }))
-        .child(if value.is_empty() {
-            "—".to_owned()
-        } else {
-            value.to_owned()
-        })
         .into_any_element()
 }
 

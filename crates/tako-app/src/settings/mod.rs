@@ -9,6 +9,7 @@
 //! A project's Sources and Delivery are drawn and edited here too ([`TakoApp::pane`]), but show
 //! as tabs on Projects.
 
+mod clis;
 pub(crate) mod flow;
 pub(crate) mod model;
 mod panes;
@@ -62,6 +63,16 @@ pub(crate) struct SettingsState {
     pub(crate) template: Option<String>,
     /// The chosen agent CLI's id.
     pub(crate) adapter: Option<String>,
+    /// What the CLI list is filtered by.
+    pub(crate) cli_filter: String,
+    /// The caret in the CLI filter.
+    pub(crate) cli_caret: crate::textedit::Caret,
+    /// Keys go to the CLI filter.
+    pub(crate) cli_filtering: bool,
+    /// The chosen CLI's screen patterns are folded away.
+    pub(crate) cli_patterns_shut: bool,
+    /// The chosen CLI's transcript section is unfolded.
+    pub(crate) cli_transcript_open: bool,
     /// The keybinding context the table shows; all when `None`.
     pub(crate) key_context: Option<String>,
     /// The keybinding row waiting for its new keys.
@@ -503,6 +514,16 @@ impl TakoApp {
             "l" | "right" if section == model::THEMES => self.settings_move(1),
             "h" | "left" if section == model::THEMES => self.settings_move(-1),
             "t" if section == model::CLIS => self.settings_test_adapter(cx),
+            "/" if section == model::CLIS => {
+                self.settings_ui.cli_filtering = true;
+                self.settings_ui.cli_caret.reset();
+            }
+            "p" if section == model::CLIS => {
+                self.settings_ui.cli_patterns_shut = !self.settings_ui.cli_patterns_shut;
+            }
+            "o" if section == model::CLIS => {
+                self.settings_ui.cli_transcript_open = !self.settings_ui.cli_transcript_open;
+            }
             "enter" | "c" if section == model::KEYS => self.settings_change_key(),
             "x" if section == model::KEYS => self.settings_toggle_key(cx),
             "f" if section == model::KEYS => self.settings_cycle_context(),

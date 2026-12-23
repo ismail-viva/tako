@@ -269,6 +269,9 @@ impl TakoApp {
         if self.tasks.typing && self.on_tasks() {
             return self.tasks_filter_key(ks, cx);
         }
+        if self.settings_ui.cli_filtering && self.on_settings() {
+            return self.cli_filter_key(ks, cx);
+        }
         if self.needs.typing && self.on_needs() {
             return self.needs_note_key(ks, cx);
         }

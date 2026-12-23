@@ -282,7 +282,7 @@ fn list(conn: &Connection, table: &str) -> Result<Value> {
         "project_role_default" => all::<ProjectRoleDefault>(conn),
         "prompt_template" => with_archived::<PromptTemplate>(conn),
         "setting" => all::<Setting>(conn),
-        "cli_adapter" => with_archived::<CliAdapter>(conn),
+        "cli_adapter" => adapter::list(conn, with_archived::<CliAdapter>(conn)?),
         "theme" => all::<Theme>(conn),
         "keybinding" => all::<Keybinding>(conn),
         "task_type" => all::<TaskType>(conn),

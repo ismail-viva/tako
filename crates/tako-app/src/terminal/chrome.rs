@@ -783,6 +783,9 @@ impl TakoApp {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(look::handle(self, &p.handle)),
             )
+            .when(!tight && !p.shell(), |d| {
+                d.children(self.agent_cli_logo(&p.handle, 15.0))
+            })
             .when(!status.is_empty() && !tight, |d| {
                 d.child(StatusBadge::new(&t, status.to_owned()))
             })

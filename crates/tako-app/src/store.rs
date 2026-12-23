@@ -188,6 +188,13 @@ pub(crate) enum Update {
     Setup(Box<Setup>),
     /// The answer to a Projects screen change: what changed, or why takod refused it.
     SetupDone(Result<String, String>),
+    /// A test launch of the CLI `code`: what its program answered, or why it couldn't be asked.
+    AdapterTested {
+        /// The CLI's code.
+        code: String,
+        /// takod's answer.
+        result: Result<tako_proto::setup::AdapterTest, String>,
+    },
     /// Settings' daemon status, or why it can't be read.
     Daemon(Result<Box<tako_proto::setup::DaemonInfo>, String>),
     /// Settings' template preview: the body sent and takod's rendering of it.
@@ -355,6 +362,8 @@ pub(crate) struct Store {
     pub(crate) approvals: Option<Vec<ApprovalRow>>,
     /// Settings' daemon status, once asked for.
     pub(crate) daemon: Option<Result<Box<tako_proto::setup::DaemonInfo>, String>>,
+    /// The last test launch of each CLI, by code.
+    pub(crate) adapter_tests: Vec<(String, tako_proto::setup::AdapterTest)>,
 }
 
 impl Default for Store {
@@ -374,6 +383,7 @@ impl Default for Store {
             detail: None,
             approvals: None,
             daemon: None,
+            adapter_tests: Vec::new(),
         }
     }
 }
@@ -443,6 +453,14 @@ impl Store {
             }
             Update::Approvals(rows) => set(&mut self.approvals, Some(rows)),
             Update::Daemon(daemon) => set(&mut self.daemon, Some(daemon)),
+            Update::AdapterTested { code, result } => {
+                let Ok(test) = result else {
+                    return false;
+                };
+                self.adapter_tests.retain(|(c, _)| *c != code);
+                self.adapter_tests.push((code, test));
+                true
+            }
             // The window handles them; nothing here reads them.
             Update::TaskCreated(_)
             | Update::TaskChanged(_)

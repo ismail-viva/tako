@@ -855,6 +855,9 @@ pub(crate) struct Form {
     pub(crate) submitting: bool,
     /// Choices read from takod's rows (workflows, task types): (field, [(value, label)]).
     pub(crate) dynamic: Vec<(Field, Vec<(String, String)>)>,
+    /// A CLI's logo, once changed in this form: a kept image's file name, or `None` for
+    /// Tako's own icon.
+    pub(crate) logo: Option<Option<String>>,
 }
 
 impl Form {
@@ -872,6 +875,7 @@ impl Form {
             error: None,
             submitting: false,
             dynamic: Vec::new(),
+            logo: None,
         }
     }
 
@@ -1176,6 +1180,9 @@ impl Form {
                 },
             );
         }
+        if let Some(logo) = &self.logo {
+            f.insert("logo".into(), json!(logo));
+        }
         match &self.kind {
             FormKind::EditAdapter { id } => Ok(SetupCall::UpdateAdapter(UpdateParams {
                 id: id.clone(),
@@ -1240,6 +1247,12 @@ pub(crate) struct Adapter {
     pub(crate) locator: String,
     /// The transcript format.
     pub(crate) format: String,
+    /// Your own logo's file name; empty shows Tako's icon for it.
+    pub(crate) logo: String,
+    /// Where its program is on `PATH`; empty when it isn't installed.
+    pub(crate) installed_at: String,
+    /// A built-in's fields as Tako ships them; empty for your own.
+    pub(crate) shipped: Vec<(Field, String)>,
 }
 
 impl Adapter {
@@ -1264,6 +1277,7 @@ impl Adapter {
 }
 
 /// The CLI fields the detail shows, in order.
+#[cfg(test)]
 pub(crate) const ADAPTER_FIELDS: [Field; 10] = [
     Field::Launch,
     Field::Resume,
@@ -1297,6 +1311,14 @@ pub(crate) fn adapters(setup: &Setup) -> Vec<Adapter> {
             locator: text(a, "transcript_locator").to_owned(),
             format: text(a, "transcript_format").to_owned(),
             archived: is_archived(a),
+            logo: text(a, "logo").to_owned(),
+            installed_at: text(a, "installed_at").to_owned(),
+            shipped: a.get("shipped").map_or_else(Vec::new, |s| {
+                std::iter::once((Field::Name, "name"))
+                    .chain(ADAPTER_COLUMNS)
+                    .map(|(field, column)| (field, text(s, column).to_owned()))
+                    .collect()
+            }),
         })
         .collect();
     out.sort_by_key(|a| a.name.to_lowercase());

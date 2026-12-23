@@ -34,20 +34,107 @@ const EDIT: &[&str] = &[
 /// How long the test launch waits for `--version`.
 const TEST_TIMEOUT: Duration = Duration::from_secs(5);
 
-pub(super) fn create(c: &Connection, p: CreateParams) -> Result<(Value, Vec<Change>)> {
+/// The logo column: not part of the row type, so the shipped rows' hashes stay as they are.
+const LOGO: &str = "logo";
+/// The image types a logo can be.
+const LOGO_TYPES: &[&str] = &["png", "jpg", "jpeg", "webp", "svg"];
+
+pub(super) fn create(c: &Connection, mut p: CreateParams) -> Result<(Value, Vec<Change>)> {
+    let logo = p.fields.remove(LOGO);
     let mut allow = vec!["code"];
     allow.extend_from_slice(EDIT);
     let r = checked(insert::<CliAdapter>(c, &p.fields, &allow)?)?;
+    set_logo(c, &r.id.to_string(), logo.as_ref())?;
     done(&r, entry(&r, "cli_adapter.created"))
 }
 
-pub(super) fn update(c: &Connection, p: UpdateParams) -> Result<(Value, Vec<Change>)> {
+pub(super) fn update(c: &Connection, mut p: UpdateParams) -> Result<(Value, Vec<Change>)> {
+    let logo = p.fields.remove(LOGO);
     let r = checked(update_row::<CliAdapter>(c, &p.id, &p.fields, EDIT)?)?;
+    set_logo(c, &r.id.to_string(), logo.as_ref())?;
     done(&r, entry(&r, "cli_adapter.updated"))
+}
+
+/// Stores `logo` when the call names one: null clears it, text must be a plain image file name
+/// (the app keeps the files; a path or anything else is refused).
+fn set_logo(c: &Connection, id: &str, logo: Option<&Value>) -> Result<()> {
+    let name = match logo {
+        None => return Ok(()),
+        Some(Value::Null) => None,
+        Some(Value::String(name)) if logo_name_ok(name) => Some(name.as_str()),
+        Some(other) => return Err(anyhow!("{other} isn't a logo file name")),
+    };
+    c.execute(
+        "UPDATE cli_adapter SET logo = ?2 WHERE id = ?1",
+        rusqlite::params![id, name],
+    )?;
+    Ok(())
+}
+
+/// A file name with nothing of a path in it and an image type.
+fn logo_name_ok(name: &str) -> bool {
+    let plain = !name.is_empty()
+        && name.len() <= 96
+        && !name.starts_with('.')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
+    let kind = name
+        .rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_lowercase());
+    plain && kind.is_some_and(|k| LOGO_TYPES.contains(&k.as_str()))
+}
+
+/// The setup rows of `cli_adapter`, each with its `logo`, where its program is on `PATH`
+/// (`installed_at`) and, for a built-in, the columns as Tako ships them (`shipped`).
+pub(super) fn list(c: &Connection, rows: Value) -> Result<Value> {
+    let mut stmt = c.prepare("SELECT id, logo FROM cli_adapter WHERE logo IS NOT NULL")?;
+    let logos: std::collections::HashMap<String, String> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let shipped = seed::shipped_cli_adapters()?;
+    let Value::Array(mut rows) = rows else {
+        return Ok(rows);
+    };
+    for row in &mut rows {
+        let text = |key: &str| {
+            row.get(key)
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned()
+        };
+        let (id, code, launch) = (text("id"), text("code"), text("launch_cmd"));
+        let program = tako_adapters::render::words(&launch, "launch_cmd")
+            .ok()
+            .and_then(|w| w.into_iter().next());
+        let at = program.as_deref().and_then(find);
+        row[LOGO] = json!(logos.get(&id));
+        row["installed_at"] = json!(at.map(|p| p.display().to_string()));
+        if let Some(s) = shipped.iter().find(|s| s.code == code) {
+            use tako_db::repo::Row as _;
+            let columns = CliAdapter::COLUMNS.iter().zip(s.values());
+            let fields: serde_json::Map<String, Value> = columns
+                .map(|(column, value)| {
+                    let v = match value {
+                        rusqlite::types::Value::Text(t) => json!(t),
+                        rusqlite::types::Value::Integer(i) => json!(i),
+                        _ => Value::Null,
+                    };
+                    ((*column).to_owned(), v)
+                })
+                .collect();
+            row["shipped"] = Value::Object(fields);
+        }
+    }
+    Ok(Value::Array(rows))
 }
 
 pub(super) fn reset(c: &Connection, p: &AdapterCodeParams) -> Result<(Value, Vec<Change>)> {
     seed::reset(c, Builtin::CliAdapter(&p.code))?;
+    c.execute(
+        "UPDATE cli_adapter SET logo = NULL WHERE code = ?1",
+        [&p.code],
+    )?;
     let r = by_code(c, &p.code)?;
     done(&r, entry(&r, "cli_adapter.reset"))
 }
@@ -183,7 +270,26 @@ fn entry(r: &Record<CliAdapter>, action: &'static str) -> Change {
 
 #[cfg(test)]
 mod tests {
-    use super::run_version;
+    use super::{logo_name_ok, run_version};
+
+    #[test]
+    fn a_logo_is_a_plain_image_file_name() {
+        for ok in ["claude-1a2b3c.png", "my_cli.SVG", "a.webp"] {
+            assert!(logo_name_ok(ok), "{ok}");
+        }
+        for bad in [
+            "",
+            "logo",
+            "../x.png",
+            "a/b.png",
+            "C:\\x.png",
+            ".hidden.png",
+            "x.exe",
+            "x .png",
+        ] {
+            assert!(!logo_name_ok(bad), "{bad}");
+        }
+    }
 
     #[test]
     fn a_missing_program_is_reported() {

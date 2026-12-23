@@ -166,6 +166,7 @@ impl TakoApp {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(s.handle.clone()),
             )
+            .children(self.agent_cli_logo(&s.handle, 16.0))
             .when(!s.status.is_empty(), |d| {
                 d.child(StatusBadge::new(t, s.status.clone()))
             })

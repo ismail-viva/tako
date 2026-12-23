@@ -7,6 +7,7 @@ pub(crate) mod avatar;
 pub(crate) mod badge;
 pub(crate) mod button;
 pub(crate) mod card;
+pub(crate) mod cli_logo;
 pub(crate) mod confirm;
 pub(crate) mod feedback;
 pub(crate) mod icon;

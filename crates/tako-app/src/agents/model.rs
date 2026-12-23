@@ -163,6 +163,8 @@ pub(crate) struct Row {
     pub(crate) character: String,
     /// Avatar colour.
     pub(crate) color: String,
+    /// Its CLI's code.
+    pub(crate) cli: String,
 }
 
 fn cli_code(setup: &Setup, id: &str) -> String {
@@ -209,6 +211,7 @@ pub(crate) fn roster(setup: &Setup, work: Option<&WorkRows>, archived: bool) -> 
             let look = character(&text(a, "icon"), &text(a, "builtin"), &code);
             Row {
                 sub: format!("{who} · {}", cli_code(setup, &text(a, "cli_adapter_id"))),
+                cli: cli_code(setup, &text(a, "cli_adapter_id")),
                 name: text(a, "name"),
                 status: text(a, "status"),
                 color: color(&text(a, "color"), &look, &code),

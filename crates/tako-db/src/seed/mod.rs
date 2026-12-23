@@ -213,6 +213,15 @@ pub fn reset(conn: &Connection, builtin: Builtin<'_>) -> Result<(), DbError> {
     })
 }
 
+/// The CLI adapters as Tako ships them, so a row can be compared with its built-in.
+///
+/// # Errors
+///
+/// As [`seed_builtins`].
+pub fn shipped_cli_adapters() -> Result<Vec<CliAdapter>, DbError> {
+    data::cli_adapters()
+}
+
 /// The keybinding presets Tako ships, e.g. `mac` and `vim`.
 ///
 /// # Errors

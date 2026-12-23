@@ -438,6 +438,17 @@ impl TakoApp {
                         app.setup_done(result, cx);
                         return;
                     }
+                    if let Update::AdapterTested { result, .. } = &update {
+                        match result {
+                            Ok(t) if t.ok => {
+                                app.toast(format!("{} answered: {}", t.program, t.output), cx)
+                            }
+                            Ok(t) => {
+                                app.toast_error(format!("Test launch failed: {}", t.output), cx);
+                            }
+                            Err(e) => app.toast_error(format!("Can't test it: {e}"), cx),
+                        }
+                    }
                     if let Update::Preview { body, result } = update {
                         app.settings_preview(body, result, cx);
                         return;

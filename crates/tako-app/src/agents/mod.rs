@@ -758,10 +758,16 @@ impl TakoApp {
                             )
                             .child(
                                 div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(5.0))
                                     .text_size(px(t.sizes.small))
                                     .text_color(hsla(c.fg2))
-                                    .truncate()
-                                    .child(r.sub.clone()),
+                                    .when(!r.cli.is_empty(), |d| {
+                                        d.child(self.cli_logo(&r.cli).size(14.0))
+                                    })
+                                    .child(div().min_w_0().truncate().child(r.sub.clone())),
                             ),
                     )
                     .children(right)
@@ -910,6 +916,9 @@ impl TakoApp {
                                     .child(d.name.clone()),
                             )
                             .child(pill(t, model::role_label(&d.role), c.fg2))
+                            .when(!d.cli.is_empty(), |e| {
+                                e.child(self.cli_logo(&d.cli).size(20.0))
+                            })
                             .child(mono_pill(t, &d.cli))
                             .child(if d.builtin {
                                 pill(t, "Built-in", c.blue)
