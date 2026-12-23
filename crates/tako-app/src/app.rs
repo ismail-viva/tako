@@ -39,6 +39,8 @@ const DEFAULT_SIZE: (f32, f32) = (1280.0, 820.0);
 const MIN_SIZE: f32 = 480.0;
 /// How often the running app looks for links a second launch handed over.
 const LINK_POLL: Duration = Duration::from_millis(400);
+/// How often the ages on show ("2m", "now") move on without an event from takod.
+const TICK: Duration = Duration::from_secs(30);
 /// How long the bounds must stay put before they're written.
 const SAVE_DELAY: Duration = Duration::from_millis(400);
 
@@ -306,6 +308,7 @@ pub(crate) struct TakoApp {
     pub(crate) theme: Arc<Theme>,
     _appearance: gpui::Subscription,
     _updates: Task<()>,
+    _clock: Task<()>,
     _bounds: gpui::Subscription,
     _quit: gpui::Subscription,
     save: Option<Task<()>>,
@@ -491,6 +494,27 @@ impl TakoApp {
                 }
             }
         });
+        let clock = cx.spawn(async move |this, cx| {
+            let mut last = std::time::SystemTime::now();
+            loop {
+                cx.background_executor().timer(TICK).await;
+                // The wall clock, so a computer that slept catches up; never less than a tick.
+                let now = std::time::SystemTime::now();
+                let passed = now.duration_since(last).map_or(TICK, |d| d.max(TICK));
+                last = now;
+                let ms = i64::try_from(passed.as_millis()).unwrap_or(i64::MAX / 2);
+                let alive = this.update(cx, |app, cx| {
+                    app.store.tick(ms);
+                    if let Some(Ok(feed)) = &mut app.activity.feed {
+                        feed.now += ms;
+                    }
+                    cx.notify();
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        });
         let appearance = cx.observe_window_appearance(window, |app, window, cx| {
             app.restyle(window, cx);
             app.refresh_prefs(window, cx);
@@ -541,6 +565,7 @@ impl TakoApp {
             theme,
             _appearance: appearance,
             _updates: pump,
+            _clock: clock,
             _bounds: bounds,
             _quit: quit,
             save: None,
@@ -928,6 +953,24 @@ mod tests {
         cx.run_until_parked();
         let saved = WindowState::load(&path).expect("saved");
         assert_eq!((saved.width, saved.height), (1000.0, 700.0));
+    }
+
+    /// Ages move on without an event: the window's clock moves each read's own.
+    #[gpui::test]
+    fn the_clock_moves_ages_on_between_reads(cx: &mut TestAppContext) {
+        let (tx, rx) = unbounded();
+        let (view, cx) = cx.add_window_view(|window, cx| TakoApp::new(rx, None, window, cx));
+        tx.unbounded_send(Update::Summary(tako_proto::setup::Summary {
+            seq: 1,
+            now: 1_000,
+            ..Default::default()
+        }))
+        .unwrap();
+        cx.run_until_parked();
+        cx.executor().advance_clock(TICK * 2);
+        cx.run_until_parked();
+        let now = view.read_with(cx, |app, _| app.store.summary.as_ref().map(|s| s.now));
+        assert_eq!(now, Some(1_000 + 2 * 30_000));
     }
 
     /// The window shows counts, puts up the banner when the daemon drops (keeping the old

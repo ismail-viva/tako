@@ -459,6 +459,20 @@ impl Store {
         *self != before
     }
 
+    /// Moves every read's clock on by `ms`: ages ("2m", "now") are counted from takod's clock
+    /// at the read, so between reads the app has to move it or they stand still.
+    pub(crate) fn tick(&mut self, ms: i64) {
+        if let Some(s) = &mut self.summary {
+            s.now += ms;
+        }
+        if let Some(b) = &mut self.board {
+            b.now += ms;
+        }
+        if let Some(Ok(d)) = &mut self.detail {
+            d.now += ms;
+        }
+    }
+
     /// What the main area shows.
     #[must_use]
     pub(crate) fn screen(&self) -> Screen<'_> {
@@ -673,5 +687,31 @@ mod tests {
         ] {
             assert!(!session_is_live(not), "{not}");
         }
+    }
+
+    #[test]
+    fn a_tick_moves_the_clock_ages_are_counted_from() {
+        let mut store = Store::default();
+        store.tick(60_000);
+        store.apply(Update::Summary(Summary {
+            seq: 1,
+            now: 1_000,
+            ..Summary::default()
+        }));
+        store.apply(Update::Board(Board {
+            seq: 1,
+            now: 1_000,
+            ..Board::default()
+        }));
+        store.tick(60_000);
+        assert_eq!(store.summary.as_ref().map(|s| s.now), Some(61_000));
+        assert_eq!(store.board.as_ref().map(|b| b.now), Some(61_000));
+        // A fresh read brings takod's own clock back.
+        store.apply(Update::Summary(Summary {
+            seq: 2,
+            now: 70_000,
+            ..Summary::default()
+        }));
+        assert_eq!(store.summary.as_ref().map(|s| s.now), Some(70_000));
     }
 }
