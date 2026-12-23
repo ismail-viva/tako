@@ -268,7 +268,8 @@ impl TakoApp {
         let count = match &self.activity.feed {
             Some(Ok(feed)) => {
                 let more = if feed.more { "+" } else { "" };
-                format!("{shown}{more} events · seq {}", feed.seq)
+                // The count only: the log's sequence number means nothing on screen.
+                format!("{shown}{more} events")
             }
             _ => String::new(),
         };

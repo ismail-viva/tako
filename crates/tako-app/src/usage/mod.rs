@@ -605,7 +605,8 @@ fn stats(
     series: &[Totals],
 ) -> AnyElement {
     let whole = model::measure(sum, u.tab);
-    let top = rows.first().map_or_else(
+    // With nothing measured there is no "most": the first row would show as the top, with 0%.
+    let top = rows.first().filter(|r| r.measure(u.tab) > 0).map_or_else(
         || ("—".to_owned(), String::new()),
         |r| {
             let v = r.measure(u.tab);

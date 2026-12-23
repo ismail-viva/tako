@@ -280,6 +280,13 @@ pub(crate) fn describe(action: &str, task: Option<&str>, data: Option<&str>) -> 
         ),
         ("work_item.created", _) => format!("added a work item to{on}"),
         ("message.sent", _) => "sent a message".into(),
+        // A message's way into an agent's terminal, in words that need no glossary.
+        ("message.pasting", _) => "is typing a message to an agent".into(),
+        ("message.delivered", _) => "delivered a message".into(),
+        ("message.read", _) => "marked a message read".into(),
+        ("message.failed", _) => "couldn't deliver a message".into(),
+        ("message.retry", _) => "is sending a message again".into(),
+        ("message.escalated", _) => "passed a message on to you".into(),
         _ => {
             let words = action.replace(['.', '_'], " ");
             if on.is_empty() {
@@ -713,6 +720,10 @@ pub(crate) mod tests {
         assert_eq!(
             describe("worktree.removed", Some("SHOP-1"), Some("{")),
             "worktree removed · SHOP-1"
+        );
+        assert_eq!(
+            describe("message.pasting", None, None),
+            "is typing a message to an agent"
         );
         assert_eq!(age(10_000, 20_000), "now");
     }
