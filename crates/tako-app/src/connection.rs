@@ -547,47 +547,49 @@ async fn serve(
                 Err(e) => return (true, e.to_string()),
             },
         };
-        // New transcript entries matter only to Watch mode's session, while it follows.
-        if event.topic == topics::TRANSCRIPT {
-            let stored = serde_json::from_value::<Stored>(event.data).ok();
-            let ours = transcript.as_ref().filter(|q| {
-                q.follow
-                    && stored
-                        .as_ref()
-                        .is_some_and(|s| q.params.session.as_deref() == Some(s.session.as_str()))
-            });
-            if ours.is_some() && !send_transcript(&mut client, tx, ours).await {
-                return (true, "the window closed".into());
+        // A burst (ten tasks moved at once, an agent writing its transcript) is read once, not
+        // once per event: each event would otherwise re-read the board and the dashboard.
+        let mut dirty = Dirty::default();
+        dirty.add(event, transcript.as_ref());
+        let burst = tokio::time::Instant::now();
+        while burst.elapsed() < BURST_MAX {
+            // Cancel safe, as above.
+            match tokio::time::timeout(BURST_GAP, client.next_event()).await {
+                Ok(Ok(e)) => dirty.add(e, transcript.as_ref()),
+                Ok(Err(e)) => return (true, e.to_string()),
+                Err(_) => break,
             }
-            // New tokens change Usage.
-            if !send_usage(&mut client, tx, usage.as_ref()).await {
-                return (true, "the window closed".into());
-            }
-            continue;
         }
-        if changes_look(&event.data) && !send_look(&mut client, tx).await {
+        if dirty.transcript && !send_transcript(&mut client, tx, transcript.as_ref()).await {
             return (true, "the window closed".into());
         }
-        if changes_projects(&event.data) && !send_projects(&mut client, tx).await {
+        if dirty.look && !send_look(&mut client, tx).await {
             return (true, "the window closed".into());
         }
-        if changes(&event.data, affects_finder) && !send_finder(&mut client, tx).await {
+        if dirty.projects && !send_projects(&mut client, tx).await {
             return (true, "the window closed".into());
         }
-        if changes(&event.data, affects_keys) && !send_keys(&mut client, tx).await {
+        if dirty.finder && !send_finder(&mut client, tx).await {
+            return (true, "the window closed".into());
+        }
+        if dirty.keys && !send_keys(&mut client, tx).await {
             return (true, "the window closed".into());
         }
         // Every entry shows in the dashboard's activity list, so any event re-reads it.
-        if !send_summary(&mut client, tx).await
-            || !send_board(&mut client, tx).await
-            || !send_approvals(&mut client, tx).await
-            || !send_detail(&mut client, tx, watched.as_deref()).await
-            || !send_feed(&mut client, tx, feed.as_ref()).await
-            || !send_usage(&mut client, tx, usage.as_ref()).await
+        if dirty.activity
+            && (!send_summary(&mut client, tx).await
+                || !send_board(&mut client, tx).await
+                || !send_approvals(&mut client, tx).await
+                || !send_detail(&mut client, tx, watched.as_deref()).await
+                || !send_feed(&mut client, tx, feed.as_ref()).await)
         {
             return (true, "the window closed".into());
         }
-        if !needs_recount(&event.data) {
+        // New tokens change Usage, and so may any event.
+        if !send_usage(&mut client, tx, usage.as_ref()).await {
+            return (true, "the window closed".into());
+        }
+        if !dirty.counts {
             continue;
         }
         match read_counts(&mut client).await {
@@ -598,6 +600,47 @@ async fn serve(
             }
             Err(e) => return (true, e.to_string()),
         }
+    }
+}
+
+/// How long the connection waits for one more event before it reads what a burst changed, and
+/// the longest it puts those reads off while events keep coming.
+const BURST_GAP: Duration = Duration::from_millis(10);
+const BURST_MAX: Duration = Duration::from_millis(60);
+
+/// What a burst of events made stale.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Dirty {
+    /// An activity entry came: the dashboard, the board, approvals, the open task, the feed.
+    activity: bool,
+    look: bool,
+    projects: bool,
+    finder: bool,
+    keys: bool,
+    counts: bool,
+    /// Watch mode's session got entries while it follows.
+    transcript: bool,
+}
+
+impl Dirty {
+    fn add(&mut self, event: tako_proto::methods::EventParams, watching: Option<&WatchQuery>) {
+        // New transcript entries matter only to Watch mode's session, while it follows.
+        if event.topic == topics::TRANSCRIPT {
+            let stored = serde_json::from_value::<Stored>(event.data).ok();
+            self.transcript |= watching.is_some_and(|q| {
+                q.follow
+                    && stored
+                        .as_ref()
+                        .is_some_and(|s| q.params.session.as_deref() == Some(s.session.as_str()))
+            });
+            return;
+        }
+        self.activity = true;
+        self.look |= changes_look(&event.data);
+        self.projects |= changes_projects(&event.data);
+        self.finder |= changes(&event.data, affects_finder);
+        self.keys |= changes(&event.data, affects_keys);
+        self.counts |= needs_recount(&event.data);
     }
 }
 
@@ -1672,6 +1715,65 @@ mod tests {
         assert!(!changes_look(&json!({"entity_type": "task"})));
         assert!(changes_projects(&json!({"entity_type": "workspace"})));
         assert!(!changes_projects(&json!({"entity_type": "task"})));
+    }
+
+    /// A burst of events adds up to one set of reads: what any of them made stale.
+    #[test]
+    fn a_burst_of_events_is_read_once() {
+        let event = |topic: &str, data: Value| tako_proto::methods::EventParams {
+            subscription: tako_proto::methods::SubscriptionId(1),
+            topic: topic.into(),
+            data,
+        };
+        let watching = WatchQuery {
+            params: TranscriptParams {
+                session: Some("s1".into()),
+                ..TranscriptParams::default()
+            },
+            follow: true,
+        };
+        let stored = |session: &str| {
+            event(
+                topics::TRANSCRIPT,
+                json!({"session": session, "entries": 1, "last": "e1"}),
+            )
+        };
+        // Another session's transcript makes nothing stale.
+        let mut dirty = Dirty::default();
+        dirty.add(stored("s2"), Some(&watching));
+        assert_eq!(dirty, Dirty::default());
+        // Ten moved tasks and a changed setting: one of each read.
+        for _ in 0..10 {
+            dirty.add(
+                event(topics::ACTIVITY, json!({"entity_type": "task"})),
+                Some(&watching),
+            );
+        }
+        dirty.add(
+            event(topics::ACTIVITY, json!({"entity_type": "setting"})),
+            Some(&watching),
+        );
+        dirty.add(stored("s1"), Some(&watching));
+        assert_eq!(
+            dirty,
+            Dirty {
+                activity: true,
+                look: true,
+                projects: true,
+                finder: true,
+                keys: true,
+                counts: true,
+                transcript: true,
+            }
+        );
+        // Not followed, the watched session's entries wait for the next look.
+        let mut dirty = Dirty::default();
+        let paused = WatchQuery {
+            follow: false,
+            ..watching
+        };
+        dirty.add(stored("s1"), Some(&paused));
+        assert!(!dirty.transcript);
     }
 
     #[test]
