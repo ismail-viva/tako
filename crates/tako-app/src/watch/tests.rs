@@ -57,7 +57,7 @@ fn a_finished_sessions_transcript_is_browsable(cx: &mut TestAppContext) {
     let (view, cx, mut asked) = crate::tasks::tests::open(60, cx);
     let key = view.read_with(cx, |app, _| {
         let m = app.tasks_model().unwrap();
-        app.tasks_selected(&m).unwrap().key
+        app.tasks_selected(&m).unwrap().key.clone()
     });
     cx.simulate_keystrokes("w");
     cx.run_until_parked();

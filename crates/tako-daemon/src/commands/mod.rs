@@ -28,6 +28,7 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use rusqlite::Connection;
 use rusqlite::types::Value as Sql;
 use serde::Serialize;
+use serde_json::value::RawValue;
 use serde_json::{Map, Value, json};
 use tako_core::ids::ActivityLogId;
 use tako_core::status::{ActivityActor, EntityType};
@@ -43,8 +44,43 @@ use crate::rpc::Shared;
 /// A setup command: params in, its answer and activity entries out.
 type Handler = fn(&Connection, Value) -> Result<(Value, Vec<Change>)>;
 
+/// A setup method's answer.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub(crate) enum Answer {
+    /// Any answer.
+    Json(Value),
+    /// One that grows with the number of tasks, written straight from its type and off the
+    /// database's lock: as a [`Value`] first, 5,000 tasks take longer to pack than to read.
+    Text(Box<RawValue>),
+}
+
 /// Runs a setup method, or `None` when `method` isn't one.
 pub(crate) fn dispatch(
+    shared: &Shared,
+    caller: &Caller,
+    method: &str,
+    params: Option<Value>,
+) -> Option<Result<Answer, ErrorObject>> {
+    if matches!(caller, Caller::User) {
+        match method {
+            m::TaskBoard::NAME => return Some(text(command::read(&shared.db, board::board))),
+            m::DashboardSummary::NAME => {
+                return Some(text(command::read(&shared.db, dashboard::summary)));
+            }
+            _ => {}
+        }
+    }
+    Some(run_method(shared, caller, method, params)?.map(Answer::Json))
+}
+
+/// A typed answer as JSON text, its error as the setup methods' error.
+fn text<T: Serialize>(r: Result<T>) -> Result<Answer, ErrorObject> {
+    r.and_then(|v| Ok(Answer::Text(serde_json::value::to_raw_value(&v)?)))
+        .map_err(|e| ErrorObject::new(ErrorCode::InvalidParams, message(&e)))
+}
+
+fn run_method(
     shared: &Shared,
     caller: &Caller,
     method: &str,
@@ -122,14 +158,12 @@ pub(crate) fn dispatch(
         m::TemplateUpdate::NAME => run(|c, p| template::update(c, parse::<m::TemplateUpdate>(p)?)),
         m::TemplatePreview::NAME => run(|_, p| template::preview(&parse::<m::TemplatePreview>(p)?)),
         m::DashboardCounts::NAME => run(|c, _| Ok((json!(dashboard::counts(c)?), vec![]))),
-        m::DashboardSummary::NAME => run(|c, _| Ok((json!(dashboard::summary(c)?), vec![]))),
         m::ActivityFeed::NAME => run(|c, p| {
             Ok((
                 json!(activity::feed(c, &parse::<m::ActivityFeed>(p)?)?),
                 vec![],
             ))
         }),
-        m::TaskBoard::NAME => run(|c, _| Ok((json!(board::board(c)?), vec![]))),
         m::TaskDetail::NAME => run(|c, p| {
             Ok((
                 json!(detail::detail(c, &parse::<m::TaskDetail>(p)?)?),
@@ -483,6 +517,7 @@ mod tests {
     fn call(s: &Shared, method: &str, params: Value) -> Result<Value, String> {
         dispatch(s, &Caller::User, method, Some(params))
             .unwrap()
+            .map(|a| json!(a))
             .map_err(|e| e.message)
     }
 

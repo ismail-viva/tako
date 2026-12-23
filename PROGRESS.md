@@ -7,8 +7,8 @@ Stack: GPUI app + own Rust daemon (docs/adr/0002-stack.md). What counts is the c
 First release: security pass, performance, installers, release candidate. In this order, one part at a time.
 
 - Security: done (see the log).
-- Performance: next.
-- Installers, release candidate: not started. A licence for the repo, signing certificates for macOS and Windows, and publishing are Ismail's to decide.
+- Performance: done (see the log and docs/perf.md).
+- Installers: next. Release candidate: not started. A licence for the repo, signing certificates for macOS and Windows, and publishing are Ismail's to decide.
 
 Local note: where Rust 1.100 can't be installed, the gate runs on 1.97 with RUSTC_BOOTSTRAP=1, rust-version lowered locally and a rustc wrapper that turns on `trim_prefix_suffix` and `drop_guard` for gpui's crates only (never committed).
 
@@ -20,6 +20,10 @@ Local note: where Rust 1.100 can't be installed, the gate runs on 1.97 with RUST
 Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
+
+### Performance pass - 2026-12-24 - see the step report for the commit - no tag
+Verified: fmt, clippy, nextest and the e2e scenarios on Linux; the load tests before and after with the same data; /security-review for the socket change. New checks: a task page and realistic tasks in the daemon's load test, one frame of the board and the list in `perf`.
+Notes: numbers and causes are in docs/perf.md. `task_rows` (commands/dashboard.rs) reads each table once and joins in memory. `command::read` runs a query on a snapshot with no write lock; the board and the summary use it and are packed off the lock (`commands::Answer::Text`). `Response` is generic over its result; the client keeps a result as text until its type is known. `Keymap` keeps its hints. Left alone: a prefix search of 1M transcript entries takes about 23 ms of its 50 (a prefix index would be a schema change). macOS and Windows aren't timed, only tested.
 
 ### Security pass - 2026-12-24 - see the step report for the commit - no tag
 Verified: fmt, clippy, nextest, the e2e scenarios and cargo deny (no advisories) on Linux; /security-review, and a second read by another reviewer whose findings are fixed too. New tests: pipeline (a commit after the question, a branch nobody could read, only the approved commit), sources (edits after approval, unseen characters, whose words), actor (variables), delivery (the log file), tako-git (a monitor in the repo's config), watch (an SVG by content).

@@ -109,6 +109,21 @@ fn searches_fit_a_frame_per_keystroke() {
     assert!(ms(worst_tasks) < budget, "task filter took {worst_tasks:?}");
 }
 
+/// One frame at 120 Hz.
+const DRAW_MS: f64 = 8.0;
+
+/// The board and the list draw 5,000 tasks within a frame.
+#[gpui::test]
+#[ignore = "times frames; run with `cargo xtask bench`"]
+fn frames_are_drawn_in_time(cx: &mut gpui::TestAppContext) {
+    let budget = DRAW_MS * slack();
+    let [board, list] =
+        crate::tasks::tests::best_frames(5_000, cx).map(|d| d.as_secs_f64() * 1000.0);
+    println!("one frame: board {board:.2} ms, list {list:.2} ms (budget {budget:.1} ms)");
+    assert!(board < budget, "the board took {board:.2} ms");
+    assert!(list < budget, "the list took {list:.2} ms");
+}
+
 const COLD_START_MS: f64 = 400.0;
 
 /// Step 8.3: spawn to first frame of the release app, the median of 5 runs, with a daemon

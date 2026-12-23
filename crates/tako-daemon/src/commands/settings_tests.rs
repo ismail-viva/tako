@@ -31,6 +31,7 @@ fn shared(dir: &std::path::Path) -> Shared {
 fn call(s: &Shared, method: &str, params: Value) -> Result<Value, String> {
     dispatch(s, &Caller::User, method, Some(params))
         .unwrap()
+        .map(|a| json!(a))
         .map_err(|e| e.message)
 }
 

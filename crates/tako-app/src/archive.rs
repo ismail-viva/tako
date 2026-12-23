@@ -94,8 +94,8 @@ impl TakoApp {
                 let c = self.tasks_selected(&m)?;
                 Some(Target {
                     table: "task",
-                    id: c.id,
-                    name: c.key,
+                    id: c.id.clone(),
+                    name: c.key.clone(),
                     archived: c.lifecycle == "archived",
                     body: TASK,
                     refuse: None,

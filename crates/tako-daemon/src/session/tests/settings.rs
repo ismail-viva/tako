@@ -21,6 +21,7 @@ fn shared(l: &Live) -> crate::rpc::Shared {
 pub(super) fn call(s: &crate::rpc::Shared, method: &str, params: Value) -> Value {
     crate::commands::dispatch(s, &Caller::User, method, Some(params))
         .unwrap()
+        .map(|a| json!(a))
         .unwrap_or_else(|e| panic!("{method}: {}", e.message))
 }
 

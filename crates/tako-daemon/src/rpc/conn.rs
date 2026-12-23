@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use interprocess::local_socket::tokio::Stream;
-use serde::Serialize as _;
+use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tako_core::status::EntityType;
@@ -84,7 +84,7 @@ pub(super) async fn handle(stream: Stream, shared: Shared) {
                 Ok(None) => break,
                 Err(e) => {
                     debug!("closing a connection after a bad frame: {e}");
-                    conn.reply(Response::err(
+                    conn.reply(Response::<Value>::err(
                         None,
                         ErrorObject::new(ErrorCode::ParseError, format!("bad frame: {e}")),
                     ))
@@ -165,7 +165,7 @@ impl Conn {
             },
         };
         if let Err(e) = gate(me.is_some(), &request.method) {
-            self.reply(Response::err(Some(id), e)).await;
+            self.answer(id, Err::<Value, _>(e)).await;
             return Next::Continue;
         }
         let result = match request.method.as_str() {
@@ -199,7 +199,7 @@ impl Conn {
                 let caller = self.caller.clone();
                 let method = other.to_owned();
                 let params = request.params;
-                tokio::task::spawn_blocking(move || {
+                let result = tokio::task::spawn_blocking(move || {
                     caller.and_then(|c| crate::commands::dispatch(&shared, &c, &method, params))
                 })
                 .await
@@ -214,15 +214,21 @@ impl Conn {
                         ErrorCode::MethodNotFound,
                         format!("no method {other:?}"),
                     ))
-                })
+                });
+                self.answer(id, result).await;
+                return Next::Continue;
             }
         };
-        let response = match result {
+        self.answer(id, result).await;
+        Next::Continue
+    }
+
+    async fn answer<T: Serialize>(&self, id: Id, result: Result<T, ErrorObject>) {
+        self.reply(match result {
             Ok(value) => Response::ok(Some(id), value),
             Err(error) => Response::err(Some(id), error),
-        };
-        self.reply(response).await;
-        Next::Continue
+        })
+        .await;
     }
 
     async fn hello(&mut self, id: Id, params: Option<Value>) -> Next {
@@ -524,14 +530,14 @@ impl Conn {
         Ok(json!(existed))
     }
 
-    async fn reply(&self, response: Response) {
+    async fn reply<T: Serialize>(&self, response: Response<T>) {
         let Ok(mut bytes) = serde_json::to_vec(&response) else {
             return;
         };
         // An answer too big for one frame becomes an error, so the caller isn't left waiting.
         if bytes.len() > frame::MAX_FRAME {
             warn!(bytes = bytes.len(), "an answer is over the frame limit");
-            let error = Response::err(
+            let error = Response::<Value>::err(
                 response.id,
                 ErrorObject::new(ErrorCode::Internal, "the answer is too large to send"),
             );
@@ -544,7 +550,7 @@ impl Conn {
     }
 
     async fn refuse(&self, id: Option<Id>, code: ErrorCode, message: String) -> Next {
-        self.reply(Response::err(id, ErrorObject::new(code, message)))
+        self.reply(Response::<Value>::err(id, ErrorObject::new(code, message)))
             .await;
         if self.caller.is_some()
             && !matches!(code, ErrorCode::BadToken | ErrorCode::VersionMismatch)

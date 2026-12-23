@@ -54,17 +54,6 @@ fn u32_of(n: i64) -> u32 {
     u32::try_from(n).unwrap_or(0)
 }
 
-/// Splits a `group_concat` with the unit separator.
-fn split(s: Option<String>) -> Vec<String> {
-    s.map(|s| {
-        s.split('\u{1f}')
-            .filter(|p| !p.is_empty())
-            .map(str::to_owned)
-            .collect()
-    })
-    .unwrap_or_default()
-}
-
 /// The dashboard's lists.
 pub(crate) fn summary(c: &Connection) -> Result<Summary> {
     summary_at(c, now().into())
@@ -102,28 +91,14 @@ pub(crate) fn board_tasks(c: &Connection) -> Result<Vec<SummaryTask>> {
 }
 
 /// Task rows of projects that aren't archived, matching `filter` (which takes `?1` = `arg`),
-/// in queue order.
+/// in queue order. What other tables say about them is read a table at a time and joined here:
+/// asked per task, it takes several times longer once there are thousands.
 fn task_rows(c: &Connection, filter: &str, arg: i64) -> Result<Vec<SummaryTask>> {
     let sql = format!(
         "SELECT t.id, t.project_id, t.key, t.title, t.lifecycle_state, t.priority, t.iteration,
-           (SELECT group_concat(w.short_code, char(31)) FROM
-              (SELECT w.short_code FROM task_workspace tw JOIN workspace w ON w.id = tw.workspace_id
-               WHERE tw.task_id = t.id ORDER BY tw.rowid) w),
-           (SELECT group_concat(name, char(31)) FROM
-              (SELECT a.name AS name FROM task_workspace_agent twa
-                 JOIN task_workspace tw ON tw.id = twa.task_workspace_id
-                 JOIN agent a ON a.id = twa.agent_id
-               WHERE tw.task_id = t.id AND twa.unassigned_at IS NULL
-               GROUP BY a.id ORDER BY max(twa.is_lead) DESC, min(twa.rowid))),
-           (SELECT count(*) FROM work_item wi WHERE wi.task_id = t.id AND wi.status = 'done'),
-           (SELECT count(*) FROM work_item wi WHERE wi.task_id = t.id AND wi.status <> 'cancelled'),
-           (SELECT count(*) FROM approval ap WHERE ap.task_id = t.id AND ap.status = 'pending'),
            t.queued_at, t.completed_at, t.updated_at, t.created_at,
            t.needs_answer, t.progress, t.labels_json,
-           tt.code, tt.name, tt.icon, tt.color, ts.name,
-           EXISTS (SELECT 1 FROM intake_decision d WHERE d.task_id = t.id AND d.decided_by = 'agent'),
-           EXISTS (SELECT 1 FROM task_dependency dep JOIN task o ON o.id = dep.depends_on_task_id
-                   WHERE dep.task_id = t.id AND o.lifecycle_state NOT IN ('done', 'archived'))
+           tt.code, tt.name, tt.icon, tt.color, ts.name
          FROM task t JOIN project p ON p.id = t.project_id
            LEFT JOIN task_type tt ON tt.id = t.task_type_id
            LEFT JOIN task_source ts ON ts.id = t.source_id
@@ -140,71 +115,187 @@ fn task_rows(c: &Connection, filter: &str, arg: i64) -> Result<Vec<SummaryTask>>
             lifecycle: r.get(4)?,
             priority: r.get(5)?,
             iteration: r.get(6)?,
-            workspaces: split(r.get(7)?),
-            agents: split(r.get(8)?),
-            items_done: u32_of(r.get(9)?),
-            items_total: u32_of(r.get(10)?),
-            pending: u32_of(r.get(11)?),
-            queued_at: r.get(12)?,
-            completed_at: r.get(13)?,
-            updated_at: r.get(14)?,
-            created_at: r.get(15)?,
-            needs_answer: r.get(16)?,
-            progress: r.get(17)?,
-            labels: serde_json::from_str(&r.get::<_, String>(18)?).unwrap_or_default(),
-            task_type: match r.get::<_, Option<String>>(19)? {
+            workspaces: Vec::new(),
+            agents: Vec::new(),
+            items_done: 0,
+            items_total: 0,
+            pending: 0,
+            queued_at: r.get(7)?,
+            completed_at: r.get(8)?,
+            updated_at: r.get(9)?,
+            created_at: r.get(10)?,
+            needs_answer: r.get(11)?,
+            progress: r.get(12)?,
+            labels: serde_json::from_str(r.get_ref(13)?.as_str()?).unwrap_or_default(),
+            task_type: match r.get::<_, Option<String>>(14)? {
                 Some(code) => Some(SummaryType {
                     code,
-                    name: r.get(20)?,
-                    icon: r.get(21)?,
-                    color: r.get(22)?,
+                    name: r.get(15)?,
+                    icon: r.get(16)?,
+                    color: r.get(17)?,
                 }),
                 None => None,
             },
-            source: r.get(23)?,
-            ai: r.get(24)?,
-            waiting: r.get(25)?,
+            source: r.get(18)?,
+            ai: false,
+            waiting: false,
             tracks: Vec::new(),
         })
     })?;
     let mut tasks: Vec<SummaryTask> = rows.collect::<rusqlite::Result<_>>()?;
-    let mut tracks = tracks_by_task(c)?;
-    for t in &mut tasks {
-        if let Some(list) = tracks.remove(&t.id) {
-            t.tracks = list;
-        }
-    }
+    let at: HashMap<String, usize> = tasks
+        .iter()
+        .enumerate()
+        .map(|(i, t)| (t.id.clone(), i))
+        .collect();
+    people_and_places(c, &at, &mut tasks)?;
+    let mut mark = |sql: &str, f: &dyn Fn(&mut SummaryTask, &rusqlite::Row<'_>) -> Read| {
+        each(c, sql, |r| match at.get(r.get_ref(0)?.as_str()?) {
+            Some(i) => f(&mut tasks[*i], r),
+            None => Ok(()),
+        })
+    };
+    mark(
+        "SELECT task_id, sum(status = 'done'), sum(status <> 'cancelled')
+         FROM work_item GROUP BY task_id",
+        &|t, r| {
+            t.items_done = u32_of(r.get(1)?);
+            t.items_total = u32_of(r.get(2)?);
+            Ok(())
+        },
+    )?;
+    mark(
+        "SELECT task_id, count(*) FROM approval
+         WHERE status = 'pending' AND task_id IS NOT NULL GROUP BY task_id",
+        &|t, r| {
+            t.pending = u32_of(r.get(1)?);
+            Ok(())
+        },
+    )?;
+    mark(
+        "SELECT task_id FROM intake_decision WHERE decided_by = 'agent'",
+        &|t, _| {
+            t.ai = true;
+            Ok(())
+        },
+    )?;
+    mark(
+        "SELECT dep.task_id FROM task_dependency dep JOIN task o ON o.id = dep.depends_on_task_id
+         WHERE o.lifecycle_state NOT IN ('done', 'archived')",
+        &|t, _| {
+            t.waiting = true;
+            Ok(())
+        },
+    )?;
     Ok(tasks)
 }
 
-/// Every task's tracks in its newest run, in workspace order.
-fn tracks_by_task(c: &Connection) -> Result<HashMap<String, Vec<SummaryTrack>>> {
-    let mut stmt = c.prepare(
-        "SELECT r.task_id, w.short_code, ifnull(we.current_stage_key, ''), we.progress, we.status
-         FROM workspace_execution we
-           JOIN execution_run r ON r.id = we.run_id
-           JOIN task_workspace tw ON tw.id = we.task_workspace_id
-           JOIN workspace w ON w.id = tw.workspace_id
-         WHERE r.run_no = (SELECT max(r2.run_no) FROM execution_run r2 WHERE r2.task_id = r.task_id)
-         ORDER BY r.task_id, tw.rowid",
-    )?;
-    let rows = stmt.query_map([], |r| {
-        Ok((
-            r.get::<_, String>(0)?,
-            SummaryTrack {
-                workspace: r.get(1)?,
-                stage: r.get(2)?,
-                progress: r.get(3)?,
-                status: r.get(4)?,
-            },
-        ))
-    })?;
-    let mut map: HashMap<String, Vec<SummaryTrack>> = HashMap::new();
-    for row in rows {
-        let (task, track) = row?;
-        map.entry(task).or_default().push(track);
+type Read = rusqlite::Result<()>;
+
+/// Runs `sql` and gives each row to `f`.
+fn each(c: &Connection, sql: &str, mut f: impl FnMut(&rusqlite::Row<'_>) -> Read) -> Read {
+    let mut stmt = c.prepare(sql)?;
+    let mut rows = stmt.query([])?;
+    while let Some(r) = rows.next()? {
+        f(r)?;
     }
-    Ok(map)
+    Ok(())
+}
+
+/// Each task's workspaces in the order they were added, its agents (leads first, then in the
+/// order they were assigned) and the tracks of its newest run, in workspace order. `at` says
+/// where a task is in `tasks`.
+fn people_and_places(
+    c: &Connection,
+    at: &HashMap<String, usize>,
+    tasks: &mut [SummaryTask],
+) -> Read {
+    let names = |sql: &str| -> rusqlite::Result<HashMap<String, String>> {
+        let mut stmt = c.prepare(sql)?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect()
+    };
+    let codes = names("SELECT id, short_code FROM workspace")?;
+    let agents = names("SELECT id, name FROM agent")?;
+
+    // By task workspace: its task's place, and its own among the task's workspaces.
+    let mut places: HashMap<String, (usize, usize)> = HashMap::new();
+    each(
+        c,
+        "SELECT id, task_id, workspace_id FROM task_workspace ORDER BY rowid",
+        |r| {
+            if let Some(&i) = at.get(r.get_ref(1)?.as_str()?) {
+                let list = &mut tasks[i].workspaces;
+                places.insert(r.get(0)?, (i, list.len()));
+                list.push(name(&codes, r.get_ref(2)?.as_str()?));
+            }
+            Ok(())
+        },
+    )?;
+
+    let mut teams: Vec<Vec<(String, bool)>> = vec![Vec::new(); tasks.len()];
+    each(
+        c,
+        "SELECT task_workspace_id, agent_id, is_lead FROM task_workspace_agent
+         WHERE unassigned_at IS NULL ORDER BY rowid",
+        |r| {
+            if let Some(&(i, _)) = places.get(r.get_ref(0)?.as_str()?) {
+                let (id, lead) = (r.get_ref(1)?.as_str()?, r.get::<_, bool>(2)?);
+                match teams[i].iter_mut().find(|(a, _)| a == id) {
+                    Some((_, leads)) => *leads |= lead,
+                    None => teams[i].push((id.to_owned(), lead)),
+                }
+            }
+            Ok(())
+        },
+    )?;
+    for (t, mut team) in tasks.iter_mut().zip(teams) {
+        // Stable, so the order of assignment holds among the leads and among the rest.
+        team.sort_by_key(|(_, lead)| !lead);
+        t.agents = team.iter().map(|(id, _)| name(&agents, id)).collect();
+    }
+
+    let mut newest: Vec<Option<(i64, String)>> = vec![None; tasks.len()];
+    each(c, "SELECT task_id, run_no, id FROM execution_run", |r| {
+        if let Some(&i) = at.get(r.get_ref(0)?.as_str()?) {
+            let no: i64 = r.get(1)?;
+            if newest[i].as_ref().is_none_or(|(n, _)| no > *n) {
+                newest[i] = Some((no, r.get(2)?));
+            }
+        }
+        Ok(())
+    })?;
+    let mut tracks: Vec<Vec<(usize, SummaryTrack)>> = vec![Vec::new(); tasks.len()];
+    each(
+        c,
+        "SELECT run_id, task_workspace_id, ifnull(current_stage_key, ''), progress, status
+         FROM workspace_execution",
+        |r| {
+            let Some(&(i, place)) = places.get(r.get_ref(1)?.as_str()?) else {
+                return Ok(());
+            };
+            let run = r.get_ref(0)?.as_str()?;
+            if newest[i].as_ref().is_some_and(|(_, id)| id == run) {
+                let track = SummaryTrack {
+                    workspace: tasks[i].workspaces[place].clone(),
+                    stage: r.get(2)?,
+                    progress: r.get(3)?,
+                    status: r.get(4)?,
+                };
+                tracks[i].push((place, track));
+            }
+            Ok(())
+        },
+    )?;
+    for (t, mut list) in tasks.iter_mut().zip(tracks) {
+        list.sort_by_key(|(place, _)| *place);
+        t.tracks = list.into_iter().map(|(_, track)| track).collect();
+    }
+    Ok(())
+}
+
+fn name(names: &HashMap<String, String>, id: &str) -> String {
+    names.get(id).cloned().unwrap_or_default()
 }
 
 fn approvals(c: &Connection) -> Result<Vec<SummaryApproval>> {

@@ -12,11 +12,12 @@ use std::collections::VecDeque;
 use interprocess::local_socket::GenericFilePath;
 use interprocess::local_socket::tokio::Stream;
 use interprocess::local_socket::tokio::prelude::*;
-use serde::Serialize as _;
+use serde::{Deserialize, Serialize as _};
 use serde_json::Value;
+use serde_json::value::RawValue;
 use tako_proto::frame::{self, Decoder, FrameError};
 use tako_proto::methods::{EVENT, EventParams, Hello, HelloParams, HelloResult, Method};
-use tako_proto::rpc::{ErrorObject, Id, Incoming, Request, Version};
+use tako_proto::rpc::{ErrorObject, Id, Request, Version};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 /// Why a call failed.
@@ -58,6 +59,19 @@ impl ClientError {
             Self::Io(_) | Self::Closed | Self::TimedOut { .. } => 1,
         }
     }
+}
+
+/// What takod sends: a notification has a method, a response has none. The result stays text
+/// until its type is known, so a large one (a 5,000-task board) is parsed once.
+#[derive(Deserialize)]
+struct Message {
+    #[serde(rename = "jsonrpc")]
+    _jsonrpc: Version,
+    id: Option<Id>,
+    method: Option<String>,
+    params: Option<Value>,
+    result: Option<Box<RawValue>>,
+    error: Option<ErrorObject>,
 }
 
 /// A connection to takod.
@@ -127,15 +141,15 @@ impl Client {
     /// Reads until the answer to call `id`, queueing events that arrive first.
     async fn answer<M: Method>(&mut self, id: &Id) -> Result<M::Result, ClientError> {
         loop {
-            match self.read().await? {
-                Incoming::Response(r) if r.id.as_ref() == Some(id) || r.id.is_none() => {
-                    if let Some(error) = r.error {
-                        return Err(error.into());
-                    }
-                    return Ok(serde_json::from_value(r.result.unwrap_or(Value::Null))?);
+            let m = self.read().await?;
+            if m.method.is_some() {
+                self.queue(m)?;
+            } else if m.id.as_ref() == Some(id) || m.id.is_none() {
+                if let Some(error) = m.error {
+                    return Err(error.into());
                 }
-                Incoming::Response(_) => {}
-                Incoming::Notification(n) => self.queue(n)?,
+                let result = m.result.as_deref().map_or("null", RawValue::get);
+                return Ok(serde_json::from_str(result)?);
             }
         }
     }
@@ -157,15 +171,13 @@ impl Client {
             if let Some(event) = self.events.pop_front() {
                 return Ok(event);
             }
-            match self.read().await? {
-                Incoming::Notification(n) => self.queue(n)?,
-                Incoming::Response(_) => {}
-            }
+            let m = self.read().await?;
+            self.queue(m)?;
         }
     }
 
-    fn queue(&mut self, n: Request) -> Result<(), ClientError> {
-        if n.method == EVENT {
+    fn queue(&mut self, n: Message) -> Result<(), ClientError> {
+        if n.method.as_deref() == Some(EVENT) {
             self.events
                 .push_back(serde_json::from_value(n.params.unwrap_or(Value::Null))?);
         }
@@ -178,18 +190,11 @@ impl Client {
         Ok(())
     }
 
-    async fn read(&mut self) -> Result<Incoming, ClientError> {
+    async fn read(&mut self) -> Result<Message, ClientError> {
         let mut chunk = vec![0u8; 64 * 1024];
         loop {
             if let Some(payload) = self.decoder.next_frame()? {
-                // Parsed once into a value, then by shape: the untagged `Incoming` would buffer
-                // a large answer (a 5,000-task board) a second time.
-                let value: Value = serde_json::from_slice(&payload)?;
-                return Ok(if value.get("method").is_some() {
-                    Incoming::Notification(serde_json::from_value(value)?)
-                } else {
-                    Incoming::Response(serde_json::from_value(value)?)
-                });
+                return Ok(serde_json::from_slice(&payload)?);
             }
             let n = self.stream.read(&mut chunk).await?;
             if n == 0 {

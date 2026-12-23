@@ -4,6 +4,7 @@
 //! window.
 
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 use tako_proto::setup::{Board, SummaryTask};
 
@@ -218,7 +219,7 @@ pub(crate) struct Column {
     /// `Ready`.
     pub(crate) label: &'static str,
     /// Its cards, in queue order.
-    pub(crate) cards: Vec<Card>,
+    pub(crate) cards: Vec<Rc<Card>>,
 }
 
 /// A list line: a stage heading or a row (an index into [`Model::rows`]).
@@ -236,7 +237,7 @@ pub(crate) struct Model {
     /// Board columns, empty ones too; Archived only when it is shown.
     pub(crate) columns: Vec<Column>,
     /// The list's rows, sorted.
-    pub(crate) rows: Vec<Card>,
+    pub(crate) rows: Vec<Rc<Card>>,
     /// The list's lines (headings only when sorted by stage).
     pub(crate) items: Vec<Item>,
     /// Tasks shown.
@@ -258,7 +259,7 @@ pub(crate) struct Model {
 impl Model {
     /// The row a list line shows, if it is one.
     #[must_use]
-    pub(crate) fn row_at(&self, line: usize) -> Option<&Card> {
+    pub(crate) fn row_at(&self, line: usize) -> Option<&Rc<Card>> {
         match self.items.get(line)? {
             Item::Row(i) => self.rows.get(*i),
             Item::Heading(..) => None,
@@ -428,14 +429,14 @@ pub(crate) fn build(board: &Board, project: Option<&str>, f: &Filters, sort: Sor
         .filter(|t| is_active(&t.lifecycle, t.needs_answer))
         .count();
     let q = f.query.trim().to_lowercase();
-    let cards: Vec<Card> = scoped
+    let cards: Vec<Rc<Card>> = scoped
         .iter()
         .filter(|t| passes(t, f))
         .filter_map(|t| {
             // The query matches the key, the title or the card line (lower-cased once above).
             let meta = line(t, is_queued(t));
             let found = q.is_empty() || holds(&t.key, &q) || holds(&t.title, &q);
-            (found || holds(&meta, &q)).then(|| card(t, board.now, meta))
+            (found || holds(&meta, &q)).then(|| Rc::new(card(t, board.now, meta)))
         })
         .collect();
     let mut columns: Vec<Column> = COLUMNS
@@ -680,7 +681,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn keys(cards: &[Card]) -> Vec<&str> {
+    fn keys(cards: &[Rc<Card>]) -> Vec<&str> {
         cards.iter().map(|c| c.key.as_str()).collect()
     }
 

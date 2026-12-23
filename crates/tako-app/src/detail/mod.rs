@@ -383,7 +383,7 @@ mod tests {
         let (view, cx, mut asked) = crate::tasks::tests::open(20, cx);
         let key = view.read_with(cx, |app, _| {
             let m = app.tasks_model().unwrap();
-            app.tasks_selected(&m).unwrap().key
+            app.tasks_selected(&m).unwrap().key.clone()
         });
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();

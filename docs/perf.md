@@ -9,10 +9,12 @@ Step 8.3 checks the testing budgets under a realistic load and keeps them in CI.
 1. transcript search in the database: 1 million entries (`tako-db/tests/transcript_bench.rs`);
 2. terminal typing: key to frame in a real pane (`tako-app` `terminal::bench`);
 3. app searches and cold start (`tako-app` `perf`): the palette and the task filter typed a
-   prefix at a time over 5,000 tasks, spawn to first frame of the release app with a
-   running daemon (skipped on Linux with no display; run it under `xvfb-run`), and ten task
-   changes at once on a 5,000-task home, through the app's real connection to a real takod;
-4. the daemon under load (`tako-daemon/tests/load_bench.rs`): 50 projects, 5,000 tasks,
+   prefix at a time over 5,000 tasks, one frame of the task board and of the list with 5,000
+   tasks, spawn to first frame of the release app with a running daemon (skipped on Linux with
+   no display; run it under `xvfb-run`), and ten task changes at once on a 5,000-task home,
+   through the app's real connection to a real takod;
+4. the daemon under load (`tako-daemon/tests/load_bench.rs`): 50 projects, 5,000 tasks with
+   what a task has around it (workspaces, agents, work items, two runs, approvals),
    1,050 sessions (20 resumed live with the fake agent printing 10,000 lines each) and
    1 million transcript entries.
 
@@ -24,23 +26,25 @@ it with `TAKO_HOME=<dir> tako-app`.
 CI runs the same command in the `bench` job (Linux, Xvfb with the lavapipe Vulkan driver). A
 budget miss fails the job, so a regression fails the build.
 
-## Numbers (Linux VM, 4 cores, release, 2026-12-18)
+## Numbers (Linux VM, 4 cores, release, 2026-12-23)
 
 | Budget | Plan | Measured |
 | --- | --- | --- |
-| Cold start to first frame | 400 ms | 161 ms median (Xvfb, software Vulkan) |
-| Key to frame in a terminal pane (inside GPUI) | 8 ms p50, 16 ms p99 | 0.04 ms p50, 0.9 ms p99 |
-| Daemon start to ready, 50 interrupted sessions queued | 200 ms | 13 ms |
-| Memory per idle session, 10,000 lines scrollback | 15 MB | 11.9 MB |
-| Daemon idle CPU, 20 idle sessions | 1% | 0.92% (60 s window) |
-| Local RPC p99 | 2 ms | 0.17 ms |
-| Transcript search, 1M entries, over RPC (median of 5) | 50 ms | rare 0.7, common 1.5, phrase 1.9, prefix 30 ms |
-| Palette per keystroke, 5,000 tasks | 16 ms (one frame) | 6.6 ms |
-| Task filter per keystroke, 5,000 tasks | 16 ms (one frame) | 10.3 ms |
-| Ten task changes at once, 5,000 tasks: until the app is up to date (2026-12-23) | 500 ms | 368 ms (was 3,708 ms) |
-| The same: the window's thread, per change | 50 ms | 3.6 ms (was 369 ms) |
-| Task board, 5,000 tasks, one answer (median) | 100 ms (not a plan budget) | 69 ms |
-| Dashboard summary, 5,000 tasks (median) | 100 ms (not a plan budget) | 77 ms |
+| Cold start to first frame | 400 ms | 93 ms median (GitHub's runner, Xvfb, software Vulkan) |
+| Key to frame in a terminal pane (inside GPUI) | 8 ms p50, 16 ms p99 | 0.04 ms p50, 0.9 ms p99 (2026-12-18) |
+| One frame, 5,000 tasks | 8 ms (120 Hz) | board 3.2 ms, list 1.6 ms (were about 5.3 and 2.9 ms) |
+| Daemon start to ready, 50 interrupted sessions queued | 200 ms | 16 ms |
+| Memory per idle session, 10,000 lines scrollback | 15 MB | 12.5 MB |
+| Daemon idle CPU, 20 idle sessions | 1% | 0.83% (60 s window) |
+| Local RPC p99 | 2 ms | 0.07 ms |
+| Transcript search, 1M entries, over RPC (median of 5) | 50 ms | rare 0.4, common 1.1, phrase 1.1, prefix 23 ms |
+| Palette per keystroke, 5,000 tasks | 16 ms (one frame) | 3.6 ms |
+| Task filter per keystroke, 5,000 tasks | 16 ms (one frame) | 7.7 ms |
+| Ten task changes at once, 5,000 tasks: until the app is up to date | 500 ms | 236 ms |
+| The same: the window's thread, per change | 50 ms | 2.8 ms |
+| Task board, 5,000 tasks, one answer (median) | 100 ms (not a plan budget) | 63 ms (was 159 ms) |
+| Dashboard summary, 5,000 tasks (median) | 100 ms (not a plan budget) | 62 ms (was 184 ms) |
+| Task page, 5,000 tasks (median) | 100 ms (not a plan budget) | 2.7 ms |
 
 GitHub's ubuntu-latest runner (first `bench` job, 2026-12-18) measured: cold start 98 ms,
 palette 2.5 ms and task filter 6.5 ms per keystroke, daemon ready 7 ms, 12.5 MB per session,
@@ -75,6 +79,20 @@ idle CPU 0.33%, RPC p99 0.03 ms, prefix search 20 ms, board 33 ms and dashboard 
   when an event is about it.
 - The dashboard's summary is re-read after events only while the Dashboard, Projects or Needs
   you is on show, and once when one of them comes back.
+
+## What the release pass fixed (2026-12-23)
+
+- The load test's tasks had nothing around them, so the board and the dashboard looked faster
+  than they are for a real project. With workspaces, agents, runs and approvals they took 159
+  and 184 ms. takod asked nine questions per task; it now reads each table once and joins them
+  itself, and lets go of the database before it packs the answer.
+- An answer went through a JSON tree on both sides. takod now writes these two answers straight
+  from their types, and the client reads every answer straight into its type.
+- Each frame of every screen looked up its key hints by comparing every binding with every
+  command: a quarter of the time to draw. The keymap now keeps its hints.
+- Task cards were copied three times for each key typed in the filter; they are shared now.
+- The frame test timed two frames as one and checked only the faster view. It now times the
+  board and the list each, and `cargo xtask bench` holds both to 8 ms in release.
 
 ## Still needs Ismail's Mac
 

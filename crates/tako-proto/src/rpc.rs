@@ -38,26 +38,27 @@ pub struct Request {
     pub params: Option<Value>,
 }
 
-/// A response: `result` or `error`, never both.
+/// A response: `result` or `error`, never both. `T` is what a result is written from or read
+/// into: a large one goes through no [`Value`] in between.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Response {
+pub struct Response<T = Value> {
     /// Always 2.0.
     pub jsonrpc: Version,
     /// The request's id; null when the request couldn't be read.
     pub id: Option<Id>,
     /// The result on success.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub result: Option<Value>,
+    pub result: Option<T>,
     /// The error on failure.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<ErrorObject>,
 }
 
-impl Response {
+impl<T> Response<T> {
     /// A success.
     #[must_use]
-    pub fn ok(id: Option<Id>, result: Value) -> Self {
+    pub fn ok(id: Option<Id>, result: T) -> Self {
         Self {
             jsonrpc: Version::V2,
             id,
@@ -202,7 +203,7 @@ mod tests {
         assert!(
             serde_json::from_value::<Request>(json!({"jsonrpc": "1.0", "method": "x"})).is_err()
         );
-        let res = Response::err(None, ErrorObject::new(ErrorCode::BadToken, "bad token"));
+        let res = Response::<Value>::err(None, ErrorObject::new(ErrorCode::BadToken, "bad token"));
         assert_eq!(
             serde_json::to_value(&res).unwrap(),
             json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32004, "message": "bad token"}})

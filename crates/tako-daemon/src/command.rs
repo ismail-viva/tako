@@ -61,6 +61,19 @@ pub(crate) fn lock(db: &Mutex<Connection>) -> MutexGuard<'_, Connection> {
     })
 }
 
+/// Runs `query`, which changes nothing, on one snapshot of the database.
+///
+/// # Errors
+///
+/// What `query` returned, or a database error.
+pub(crate) fn read<T>(
+    db: &Mutex<Connection>,
+    query: impl FnOnce(&Connection) -> Result<T>,
+) -> Result<T> {
+    let mut conn = lock(db);
+    query(&*conn.transaction()?)
+}
+
 /// Runs `command` in one `BEGIN IMMEDIATE` transaction on the single writer, appends its changes
 /// to `activity_log`, commits, then publishes them. When anything fails, nothing is written and
 /// nothing is published.

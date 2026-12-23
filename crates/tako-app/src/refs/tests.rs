@@ -101,7 +101,7 @@ fn sessions(view: &Entity<TakoApp>, cx: &mut VisualTestContext, rows: Vec<Value>
 fn first_key(view: &Entity<TakoApp>, cx: &mut VisualTestContext) -> String {
     view.read_with(cx, |app, _| {
         let m = app.tasks_model().unwrap();
-        app.tasks_selected(&m).unwrap().key
+        app.tasks_selected(&m).unwrap().key.clone()
     })
 }
 

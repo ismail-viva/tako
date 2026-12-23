@@ -37,8 +37,11 @@ use tako_db::repo::{
     task::Task, transcript,
 };
 use tako_proto::PROTOCOL_VERSION;
+use tako_proto::detail::TaskRef;
 use tako_proto::methods::{HelloParams, Ping};
-use tako_proto::setup::{ActivityFeed, DashboardCounts, DashboardSummary, FeedParams, TaskBoard};
+use tako_proto::setup::{
+    ActivityFeed, DashboardCounts, DashboardSummary, FeedParams, TaskBoard, TaskDetail,
+};
 use tako_proto::transcript::{QueryParams, TranscriptQuery};
 
 const PROJECTS: u32 = 50;
@@ -156,6 +159,41 @@ fn agent_script() -> String {
     )
 }
 
+/// What a task has around it, for every task: one or two workspaces with an agent each, three
+/// work items, two of the agent's intake decisions, a pending approval while it waits for one,
+/// and, once started, two runs of four stages (ended, so the scheduler has nothing to do).
+/// Every fifth waits for another task.
+const AROUND_TASKS: &str = r#"
+CREATE TEMP TABLE pick AS SELECT rowid AS n, id AS task, project_id AS project, lifecycle_state AS state FROM task;
+INSERT INTO workspace (id, project_id, name, short_code, color, description, path, default_branch)
+  SELECT printf('%026d', row_number() OVER ()), p.id, w.name, w.name, '#3B82F6', 'bench', '/nowhere/' || p.key_prefix || '/' || w.name, 'main'
+  FROM project p, (SELECT 'api' AS name UNION ALL SELECT 'web') w;
+INSERT INTO task_workspace (id, task_id, workspace_id, branch, base_commit, worktree_mode, commits_read_at)
+  SELECT printf('%026d', row_number() OVER ()), p.task, w.id, 'tako/bench', '0', 'own', 1
+  FROM pick p JOIN workspace w ON w.project_id = p.project AND (w.short_code = 'api' OR p.n % 2 = 0);
+INSERT INTO task_workspace_agent (id, task_workspace_id, agent_id, role, is_lead)
+  SELECT printf('%026d', row_number() OVER ()), tw.id, t.lead_agent_id, 'developer', 1 FROM task_workspace tw JOIN task t ON t.id = tw.task_id;
+INSERT INTO work_item (id, task_id, kind, title, status)
+  SELECT printf('%026d', row_number() OVER ()), p.task, 'implement', 'bench', s.status
+  FROM pick p, (SELECT 'done' AS status UNION ALL SELECT 'done' UNION ALL SELECT 'cancelled') s;
+INSERT INTO approval (id, project_id, task_id, type, title)
+  SELECT printf('%026d', row_number() OVER ()), p.project, p.task, 'work', 'Ready to deliver?' FROM pick p WHERE p.state = 'awaiting_approval';
+INSERT INTO intake_decision (id, task_id, field, value_json, decided_by)
+  SELECT printf('%026d', row_number() OVER ()), p.task, f.field, '"x"', 'agent' FROM pick p, (SELECT 'type' AS field UNION ALL SELECT 'priority') f;
+INSERT INTO task_dependency (id, task_id, depends_on_task_id)
+  SELECT printf('%026d', row_number() OVER ()), a.task, b.task FROM pick a JOIN pick b ON b.n = a.n - 1 AND b.project = a.project WHERE a.n % 5 = 0;
+INSERT INTO execution_run (id, task_id, run_no, status)
+  SELECT printf('%026d', row_number() OVER ()), p.task, r.no, r.status
+  FROM pick p, (SELECT 1 AS no, 'superseded' AS status UNION ALL SELECT 2, 'succeeded') r
+  WHERE p.state NOT IN ('backlog', 'ready');
+INSERT INTO workspace_execution (id, run_id, task_workspace_id, workflow_version_id, resolved_from, status, progress, current_stage_key)
+  SELECT printf('%026d', row_number() OVER ()), r.id, tw.id, (SELECT id FROM workflow_version LIMIT 1), 'global', 'done', 100, 'review'
+  FROM execution_run r JOIN task_workspace tw ON tw.task_id = r.task_id;
+INSERT INTO stage_execution (id, workspace_execution_id, stage_key, attempt, status, started_at, finished_at)
+  SELECT printf('%026d', row_number() OVER ()), we.id, s.k, 1, 'passed', 1, 2
+  FROM workspace_execution we, (SELECT 'plan' AS k UNION ALL SELECT 'build' UNION ALL SELECT 'test' UNION ALL SELECT 'review') s;
+DROP TABLE pick;"#;
+
 /// Fills `home` with the load. Returns how long it took.
 fn seed(home: &Path) -> Duration {
     let started = Instant::now();
@@ -272,6 +310,8 @@ fn seed(home: &Path) -> Duration {
             .unwrap();
         }
     }
+
+    conn.execute_batch(AROUND_TASKS).unwrap();
 
     // 1,000 closed sessions hold the transcript; 50 interrupted ones wait to resume, the
     // first 20 with a worktree (the rest have lost theirs and stay watch only).
@@ -647,6 +687,10 @@ fn daemon_meets_the_budgets_under_load() {
 
         // The app's reads on every change, with 5,000 tasks.
         let mut time = Vec::new();
+        // The third task is in progress.
+        let detail = TaskRef {
+            task: "PR00-3".into(),
+        };
         for _ in 0..6 {
             let t = Instant::now();
             let board = client.call::<TaskBoard>(&()).await.unwrap();
@@ -663,6 +707,9 @@ fn daemon_meets_the_budgets_under_load() {
                 .await
                 .unwrap();
             time.push(("activity feed", t.elapsed(), 0));
+            let t = Instant::now();
+            client.call::<TaskDetail>(&detail).await.unwrap();
+            time.push(("task page", t.elapsed(), 0));
         }
         let board_len = time.iter().find(|t| t.0 == "task board").map_or(0, |t| t.2);
         assert_eq!(
@@ -675,6 +722,7 @@ fn daemon_meets_the_budgets_under_load() {
             "dashboard summary",
             "dashboard counts",
             "activity feed",
+            "task page",
         ] {
             // The median, skipping the first (cold) call of each.
             let mut took: Vec<Duration> = time

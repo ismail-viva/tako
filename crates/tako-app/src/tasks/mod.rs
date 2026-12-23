@@ -163,7 +163,7 @@ impl TakoApp {
     }
 
     /// The selected task, if any.
-    pub(crate) fn tasks_selected(&self, m: &Model) -> Option<Card> {
+    pub(crate) fn tasks_selected(&self, m: &Model) -> Option<Rc<Card>> {
         match self.tasks.view {
             View::Board => {
                 let col = m.columns.get(self.tasks.col)?;
@@ -304,7 +304,7 @@ impl TakoApp {
         let Some(card) = self.tasks_model().and_then(|m| self.tasks_selected(&m)) else {
             return;
         };
-        self.open_detail(card.key, cx);
+        self.open_detail(card.key.clone(), cx);
     }
 
     /// Raises (`up`) or lowers the selected task's priority (= and -).
@@ -324,7 +324,7 @@ impl TakoApp {
         };
         self.send_task(
             Request::SetPriority(TaskPriorityParams {
-                id: card.id,
+                id: card.id.clone(),
                 priority,
             }),
             cx,
@@ -359,7 +359,7 @@ impl TakoApp {
                 }
                 self.send_task(
                     Request::QueueMove(TaskQueueMoveParams {
-                        id: card.id,
+                        id: card.id.clone(),
                         before,
                     }),
                     cx,
@@ -413,7 +413,7 @@ impl TakoApp {
         let Some(m) = self.tasks_model() else {
             return StateView::loading(&t, "Loading tasks…").into_any_element();
         };
-        let selected = self.tasks_selected(&m).map(|c| c.id);
+        let selected = self.tasks_selected(&m).map(|c| c.id.clone());
         let body = if m.shown == 0 {
             let (head, text) = if self.tasks.filters == Filters::default() {
                 (
@@ -1332,7 +1332,7 @@ pub(crate) mod tests {
         (view, cx, asked)
     }
 
-    fn selected(view: &Entity<TakoApp>, cx: &mut VisualTestContext) -> Card {
+    fn selected(view: &Entity<TakoApp>, cx: &mut VisualTestContext) -> Rc<Card> {
         view.read_with(cx, |app, _| {
             let m = app.tasks_model().unwrap();
             app.tasks_selected(&m).unwrap()
@@ -1397,7 +1397,7 @@ pub(crate) mod tests {
         // Nothing else to go to: the selection stays where it is.
         keep(&view, cx, &["inbox"]);
         cx.simulate_keystrokes("$");
-        let last = selected(&view, cx).id;
+        let last = selected(&view, cx).id.clone();
         cx.simulate_keystrokes("l h");
         assert_eq!(selected(&view, cx).id, last);
 
@@ -1405,12 +1405,12 @@ pub(crate) mod tests {
         cx.simulate_keystrokes("v $");
         let rows = view.read_with(cx, |app, _| app.tasks_model().unwrap().rows.clone());
         assert_eq!(
-            Some(selected(&view, cx).id),
+            Some(selected(&view, cx).id.clone()),
             rows.last().map(|c| c.id.clone())
         );
         cx.simulate_keystrokes("0");
         assert_eq!(
-            Some(selected(&view, cx).id),
+            Some(selected(&view, cx).id.clone()),
             rows.first().map(|c| c.id.clone())
         );
         // Typed into the filter, they are text.
@@ -1537,22 +1537,25 @@ pub(crate) mod tests {
         });
     }
 
-    /// The best frame time over the board and the list, moving the selection each frame.
-    fn best_frame(n: usize, cx: &mut TestAppContext) -> Duration {
+    /// The best frame time of the board and of the list with `n` tasks, moving the selection
+    /// before each frame.
+    pub(crate) fn best_frames(n: usize, cx: &mut TestAppContext) -> [Duration; 2] {
         let (view, cx, _asked) = open(n, cx);
-        let mut best = Duration::MAX;
-        for view_key in ["", "v"] {
+        ["", "v"].map(|view_key| {
             if !view_key.is_empty() {
                 cx.simulate_keystrokes(view_key);
             }
-            for _ in 0..10 {
-                let start = Instant::now();
-                view.update(cx, |app, cx| app.tasks_move(7, cx));
-                cx.update(|window, cx| window.draw(cx).clear(cx));
-                best = best.min(start.elapsed());
-            }
-        }
-        best
+            (0..10)
+                .map(|_| {
+                    // The move draws a frame of its own, as every change does; that isn't timed.
+                    view.update(cx, |app, cx| app.tasks_move(7, cx));
+                    let start = Instant::now();
+                    cx.update(|window, cx| window.draw(cx).clear(cx));
+                    start.elapsed()
+                })
+                .min()
+                .unwrap_or_default()
+        })
     }
 
     /// The list opens with its first task selected, so Enter works before any j, and j goes on
@@ -1570,30 +1573,34 @@ pub(crate) mod tests {
         );
         cx.simulate_keystrokes("k enter");
         view.read_with(cx, |app, _| {
-            assert_eq!(app.detail.as_ref().map(|d| d.task.clone()), Some(first.key));
+            assert_eq!(
+                app.detail.as_ref().map(|d| d.task.clone()),
+                Some(first.key.clone())
+            );
         });
     }
 
-    /// 500 tasks scroll within a 60 fps frame (16 ms) in a release build, and 5,000 cost about
-    /// the same, since the board's columns and the list draw only the rows on screen. Debug
-    /// builds draw several times slower (about 17 ms here, 2 ms in release), so they get a
-    /// looser budget.
+    /// A frame with 5,000 tasks costs about the same as with 500, since the board's columns and
+    /// the list draw only the rows on screen, and neither is slow. What a release build takes is
+    /// checked by `cargo xtask bench` (`perf`); a debug build takes about ten times as long, and
+    /// tests share the machine, so the limit here is loose.
     #[gpui::test]
     fn five_hundred_tasks_draw_within_a_frame(cx: &mut TestAppContext) {
-        let budget = if cfg!(debug_assertions) {
-            Duration::from_millis(80)
-        } else {
-            Duration::from_millis(16)
-        };
-        let five_hundred = best_frame(500, cx);
-        let five_thousand = best_frame(5_000, cx);
-        assert!(
-            five_hundred < budget,
-            "a frame with 500 tasks took {five_hundred:?}, over {budget:?}"
-        );
-        assert!(
-            five_thousand < five_hundred * 2 + Duration::from_millis(5),
-            "5,000 tasks took {five_thousand:?} a frame against {five_hundred:?} for 500"
-        );
+        let budget = Duration::from_millis(160);
+        let five_hundred = best_frames(500, cx);
+        let five_thousand = best_frames(5_000, cx);
+        for (name, few, many) in [
+            ("board", five_hundred[0], five_thousand[0]),
+            ("list", five_hundred[1], five_thousand[1]),
+        ] {
+            assert!(
+                few < budget,
+                "a frame of the {name} with 500 tasks took {few:?}, over {budget:?}"
+            );
+            assert!(
+                many < few * 2 + Duration::from_millis(5),
+                "the {name} with 5,000 tasks took {many:?} a frame against {few:?} for 500"
+            );
+        }
     }
 }

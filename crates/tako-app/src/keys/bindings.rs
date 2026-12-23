@@ -4,6 +4,8 @@
 //! Keys are written as in the table: modifiers joined with `-` (`cmd-k`), a space between the
 //! keys of a sequence (`g t`), `<leader>` for the leader key. Off macOS `cmd` means Ctrl.
 
+use std::cell::OnceCell;
+use std::collections::HashMap;
 use std::fmt;
 use std::rc::Rc;
 
@@ -136,6 +138,8 @@ pub(crate) struct Keymap {
     pub(crate) leader: String,
     /// Rows refused when loading, with the reason.
     pub(crate) refused: Vec<String>,
+    /// The key hints by registry entry, made when one is first asked for: every frame shows many.
+    hints: OnceCell<HashMap<String, String>>,
 }
 
 impl Keymap {
@@ -147,6 +151,7 @@ impl Keymap {
             bindings: Vec::new(),
             leader: leader.to_owned(),
             refused: Vec::new(),
+            hints: OnceCell::new(),
         };
         for row in rows {
             if let Err(e) = map.add(row) {
@@ -206,6 +211,7 @@ impl Keymap {
             });
         }
         self.bindings.push(row);
+        self.hints.take();
         Ok(())
     }
 
@@ -291,13 +297,19 @@ impl Keymap {
     /// a key of its own before Enter, which means something on every screen.
     #[must_use]
     pub(crate) fn hint(&self, id: &str) -> Option<String> {
-        let mut found: Vec<&Binding> = self
-            .bindings
-            .iter()
-            .filter(|b| b.target().is_some_and(|c| c.id() == id))
-            .collect();
-        found.sort_by_key(|b| (b.is_leader(), b.strokes().len(), b.keys == "enter"));
-        found.first().map(|b| self.show(&b.keys))
+        let hints = self.hints.get_or_init(|| {
+            let mut found: Vec<&Binding> = self.bindings.iter().collect();
+            // Stable, so of two as short the first wins.
+            found.sort_by_key(|b| (b.is_leader(), b.strokes().len(), b.keys == "enter"));
+            let mut hints = HashMap::new();
+            for b in found {
+                if let Some(c) = b.target() {
+                    hints.entry(c.id()).or_insert_with(|| self.show(&b.keys));
+                }
+            }
+            hints
+        });
+        hints.get(id).cloned()
     }
 
     /// Keys as the app shows them: `⌘K`, `␣ g t` on macOS, `⌃K` elsewhere.

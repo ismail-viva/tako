@@ -210,7 +210,7 @@ impl TakoApp {
         } else if self.on_tasks() {
             self.tasks_model()
                 .and_then(|m| self.tasks_selected(&m))
-                .map(|c| c.key)
+                .map(|c| c.key.clone())
         } else if self.shell.destination == Destination::Dashboard {
             self.dashboard_selected_key()
         } else if self.on_terminal() {
