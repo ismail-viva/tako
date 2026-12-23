@@ -736,7 +736,7 @@ fn a_named_result_takes_its_branch() {
     assert_eq!(answer["next"], "hotfix");
 }
 
-// ---------- step 11.4: the Runs tab's read and stage actions ----------
+// ---------- step 11.4: the Run tab's read and stage actions ----------
 
 fn act(conn: &mut Connection, r: &Run, action: &str, stage: &str, agent: Option<&str>) -> Value {
     let tx = conn.transaction().unwrap();

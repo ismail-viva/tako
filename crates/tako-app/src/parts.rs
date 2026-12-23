@@ -360,7 +360,7 @@ impl TakoApp {
     /// form is being filled in.
     fn part_scroll(&mut self, by: isize, cx: &mut Context<Self>) -> bool {
         let handle = if let Some(d) = self.detail.as_ref().filter(|_| self.on_detail()) {
-            if d.tab == crate::detail::runs::Tab::Runs {
+            if d.tab.graph() {
                 return false;
             }
             d.reveal.handle().clone()
@@ -374,17 +374,22 @@ impl TakoApp {
         } else {
             return false;
         };
-        let most = handle.max_offset().y;
-        let at = handle.offset();
-        let y = match by {
-            FIRST => px(0.0),
-            LAST => -most,
-            _ => (at.y - px(STEP) * by.signum() as f32).clamp(-most, px(0.0)),
-        };
-        handle.set_offset(point(at.x, y));
+        scroll_by(&handle, by);
         cx.notify();
         true
     }
+}
+
+/// Scrolls `handle` by a step up or down, or to an end.
+pub(crate) fn scroll_by(handle: &ScrollHandle, by: isize) {
+    let most = handle.max_offset().y;
+    let at = handle.offset();
+    let y = match by {
+        FIRST => px(0.0),
+        LAST => -most,
+        _ => (at.y - px(STEP) * by.signum() as f32).clamp(-most, px(0.0)),
+    };
+    handle.set_offset(point(at.x, y));
 }
 
 /// The sidebar's rows, top to bottom.

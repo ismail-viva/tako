@@ -88,7 +88,7 @@ previous one's commits. Delivery merges the task branch; there are no per-agent 
 | Questions about a goal | Needs you: answer the Analyst | Manual, in Goal mode only | New task, or Rewrite |
 | Open questions | Inbox or Backlog: edit the setup, then approve | Manual | The Writer's confidence and questions |
 | Agent permission prompts | Needs you: allow or deny | Manual | The agent CLI's own permission settings |
-| Human Approval stage (or any stage set to manual) | Needs you: approve, request changes, reject; the Runs tab: `a` approves, `Shift+X` rejects; `tako stage approve\|reject KEY` | Manual | The workflow |
+| Human Approval stage (or any stage set to manual) | Needs you: approve, request changes, reject; the Run tab: `a` approves, `Shift+X` rejects; `tako stage approve\|reject KEY` | Manual | The workflow |
 | Merge approval | Needs you: approve, request changes, reject | Manual by default; automated with **Merge without my approval** | Settings › Automation, or Projects › Delivery |
 | Verification | none | Automated, blocks on failure | The workspace's Verify field |
 | Health check, deploy, release tag | none | Automated when set, blocks on failure | Projects › Delivery, or the workspace card |
@@ -203,7 +203,7 @@ stages named in its **inputs** passed on: in the built-in workflows Build names 
 A stage that is retried gets the same handoff again and why it failed. Anything else an agent
 needs, it asks for.
 
-The Runs tab shows what each stage **Received**, word for word.
+The Run tab shows what each stage **Received**, word for word.
 
 The Launch prompt template no longer holds the task. If you made your own Launch template with
 `{{task.brief}}` in it, every stage still gets the whole task until you take that out.

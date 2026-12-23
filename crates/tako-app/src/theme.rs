@@ -505,6 +505,30 @@ impl Theme {
         }
     }
 
+    /// Text on the accent: white or near black, whichever reads better.
+    #[must_use]
+    pub(crate) fn on_accent(&self) -> Rgba {
+        let (white, dark) = (gpui::rgb(0x00FF_FFFF), gpui::rgb(0x0010_1118));
+        // White is the look of the design; it goes only where it can't be read.
+        if contrast(white, self.c.accent) >= 3.5
+            || contrast(white, self.c.accent) >= contrast(dark, self.c.accent)
+        {
+            white
+        } else {
+            dark
+        }
+    }
+
+    /// A colour somebody picked (a task type's), moved toward the text colour until it can be
+    /// read on a pill of its own colour.
+    #[must_use]
+    pub(crate) fn readable(&self, color: Rgba) -> Rgba {
+        (0_u8..=10)
+            .map(|n| over(self.c.fg, color, f32::from(n) / 10.0))
+            .find(|c| contrast(*c, over(*c, self.c.content, 0.15)) >= AA)
+            .unwrap_or(self.c.fg)
+    }
+
     /// The colour of a lifecycle state (a board column).
     #[must_use]
     pub(crate) fn lifecycle_color(&self, state: &str) -> Rgba {
@@ -859,6 +883,17 @@ mod tests {
         }
         let light = themes.all().iter().filter(|t| !t.is_dark()).count();
         assert!(light >= 5, "light themes: {light}");
+    }
+
+    #[test]
+    fn a_picked_colour_can_be_read_in_every_theme() {
+        for t in Themes::builtin().all() {
+            for hex in ["#22D3EE", "#FDE047", "#1E1B4B", "#000000", "#FFFFFF"] {
+                let c = t.readable(parse_color(hex).unwrap());
+                let r = contrast(c, over(c, t.c.content, 0.15));
+                assert!(r >= AA, "{hex} in {}: {r:.2}", t.name);
+            }
+        }
     }
 
     /// The step's gate: every built-in theme meets WCAG AA for its text tokens.

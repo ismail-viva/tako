@@ -1,4 +1,4 @@
-//! The task detail's Runs and Delivery tabs (step 11.4): reads a workflow task's execution
+//! The task detail's Run and Delivery tabs (step 11.4): reads a workflow task's execution
 //! runs (tracks, the snapshotted stages and loops, every attempt and handoff), its newest
 //! delivery run, its lifecycle moves and setup decisions; and `stage.action`, which retries,
 //! skips, reassigns or resumes one stage of a running track.

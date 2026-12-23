@@ -72,26 +72,48 @@ pub(crate) fn hints(app: &TakoApp) -> &'static [(&'static str, &'static str)] {
     }
     if app.on_detail() {
         let tab = app.detail.as_ref().map(|d| d.tab).unwrap_or_default();
-        if tab == crate::detail::runs::Tab::Runs {
-            return &[
-                ("j k", "stage"),
+        use crate::detail::runs::Tab;
+        return match tab {
+            Tab::Run => &[
+                ("h j k l", "stage"),
+                ("{ }", "attempt"),
                 ("[ ]", "run"),
+                ("J K", "scroll"),
                 ("r", "retry"),
                 ("⇧R", "reassign"),
-                ("x", "skip"),
-                ("u", "resume"),
-                ("a", "approve"),
-                ("1–3", "tabs"),
-            ];
-        }
-        return &[
-            ("1–3", "tabs"),
-            ("a", "attach"),
-            ("w", "watch"),
-            ("s", "terminal"),
-            ("⇧W", "rewrite"),
-            ("r", "review"),
-        ];
+                ("v", "turn"),
+                ("f", "fit"),
+                ("n", "needs you"),
+                ("1–4", "tabs"),
+            ],
+            Tab::Delivery => &[
+                ("h j k l", "step"),
+                ("J K", "scroll"),
+                ("v", "turn"),
+                ("f", "fit"),
+                ("+ −", "zoom"),
+                ("r", "review"),
+                ("n", "needs you"),
+                ("1–4", "tabs"),
+            ],
+            Tab::Overview => &[
+                ("1–4", "tabs"),
+                ("a", "attach"),
+                ("w", "watch"),
+                ("s", "terminal"),
+                ("m", "Markdown"),
+                ("⇧W", "rewrite"),
+                ("n", "needs you"),
+            ],
+            Tab::Activity => &[
+                ("1–4", "tabs"),
+                ("f", "filter"),
+                ("a", "attach"),
+                ("w", "watch"),
+                ("s", "terminal"),
+                ("n", "needs you"),
+            ],
+        };
     }
     match app.shell.destination {
         Destination::Dashboard => &[

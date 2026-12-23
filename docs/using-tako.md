@@ -180,16 +180,40 @@ in its workspaces, o shows that worktree in Finder (File Explorer, or your file 
 in your editor and Esc goes back. The editor is `$TAKO_EDITOR` if you set it (for example
 `code --wait`), else the first of zed, cursor, code, subl or idea on your PATH.
 
-A workflow task's detail has three tabs: Overview (1), Runs (2) and Delivery (3, or d). Runs
-shows one lane per workspace with its stages left to right (stages that run together stack, and
-a loop shows how often it went back). Pick a run with [ and ], move between stages with j and k
-(or click one) and read its agent, session, times, inputs, outputs, artifacts, attempts and the
-handoff note it got, and what it received. r retries the stage, Shift+R gives it to another
-agent, x skips an optional stage and u resumes a blocked track; Tako asks first when that would
-stop an attempt that is still running. Delivery lists each workspace's branch, checks, merge,
-deploy, release and cleanup,
-then the steps the whole task shares (changes ready, merge approval, release, cleanup, complete).
-The Overview timeline also shows the task's lifecycle moves and who decided what: the Writer or you.
+A task has four tabs: Overview (1), Run (2), Delivery (3, or d) and Activity (4). A bar above them
+says what waits for you, and n goes to it.
+
+- **Overview**: the goal, acceptance criteria (ticked from the newest checks), check results,
+  handoffs and notes, with each workspace's progress at the side. m shows the task's Markdown source.
+- **Run**: the workflow as a graph, one lane per workspace, with stages that run together in one
+  frame and every path between stages, the ones that send work back included. Click a stage, or move
+  with h, j, k and l, to read it beside the graph: its agent, times, commits, the files it changed,
+  its checks, output, the handoff note it got and, with i, everything it received.
+- **Delivery**: the same graph for changes ready, merge approval, merge, deploy, release, cleanup
+  and complete.
+- **Activity**: who did what, newest first; f filters it to work, checks or decisions.
+
+| Key | On the graph |
+| --- | --- |
+| h j k l | The nearest stage that way |
+| 0 and $ | The first and the last stage |
+| [ and ] | The run before or after |
+| { and } | The stage's attempt before or after |
+| J and K | Scroll the details |
+| v | Turn the graph: down or across |
+| + and -, f | Zoom, and fit the graph to the window |
+| r | Retry the stage |
+| Shift+R | Give it to another agent |
+| x | Skip an optional stage |
+| u | Resume a blocked track |
+| a and Shift+X | Approve a stage that waits for you, or send it back |
+
+Tako asks first when a retry, a new agent or a skip would stop an attempt that is still running. The
+files of a running stage are read again while it works, so the list grows as the agent edits.
+
+Colors come from your theme: green passed, red failed, orange waits for you, blue is running.
+Markdown shows words like PASS and FAIL, task keys and priorities as pills, and notes such as
+`> [!WARNING]` as colored boxes.
 
 ## Needs you
 

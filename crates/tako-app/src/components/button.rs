@@ -16,7 +16,7 @@ use crate::theme::Theme;
 pub(crate) enum ButtonKind {
     /// Text only; washes on hover (toolbar and inline actions).
     Plain,
-    /// The one main action: accent fill, white text.
+    /// The one main action: accent fill, white or dark text, whichever reads on it.
     Primary,
     /// A second action: raised fill with a line.
     Secondary,
@@ -104,7 +104,7 @@ impl RenderOnce for Button {
         let kind = self.kind;
         let (bg, fg, border, hover) = match kind {
             ButtonKind::Plain => (None, c.fg, None, hsla(c.hover)),
-            ButtonKind::Primary => (Some(hsla(c.accent)), white(), None, hsla(c.accent)),
+            ButtonKind::Primary => (Some(hsla(c.accent)), t.on_accent(), None, hsla(c.accent)),
             ButtonKind::Secondary => (
                 Some(hsla(c.raised2)),
                 c.fg,
@@ -140,12 +140,12 @@ impl RenderOnce for Button {
         }
         if let Some(keys) = self.shortcut {
             el = if kind == ButtonKind::Primary {
-                // The design's keycap on the accent: white on a white wash.
+                // The design's keycap on the accent: its text on a wash of it.
                 el.child(
                     div()
                         .px(px(5.0))
                         .rounded(px(4.0))
-                        .bg(gpui::hsla(0.0, 0.0, 1.0, 0.22))
+                        .bg(wash(fg, 0.22))
                         .font(t.fonts.mono.clone())
                         .text_size(px(10.5))
                         .child(keys),
@@ -168,15 +168,5 @@ impl RenderOnce for Button {
             el = el.on_click(f);
         }
         el
-    }
-}
-
-/// White text on the accent (the design's `#fff`).
-fn white() -> gpui::Rgba {
-    gpui::Rgba {
-        r: 1.0,
-        g: 1.0,
-        b: 1.0,
-        a: 1.0,
     }
 }

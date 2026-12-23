@@ -1,17 +1,24 @@
-//! The task detail screen (step 7.4): one task with its goal, scope, criteria, work items,
-//! check runs, approvals and timeline, and a right column of workspaces, agents and sessions,
-//! dependencies, notes and details. It opens over Tasks or the Dashboard (Enter), reads
-//! takod's `task.detail` through the connection thread (re-read after every event) and runs
-//! its actions: Watch (w), Terminal (s), Attach (a, its running agents' terminals) and Review and
-//! approve (r, Needs you). Escape goes back.
+//! The task page: a header with what waits for you, then four tabs. Overview has the goal,
+//! criteria, results, notes; Run and Delivery show their stages as one graph; Activity is what
+//! happened. The panel on the right always shows the details of the selection: the task's on
+//! Overview and Activity, the selected stage's on Run and Delivery.
+//!
+//! It opens over Tasks or the Dashboard (Enter), reads takod's `task.detail` through the
+//! connection thread (re-read after every event) and runs its actions: Attach (a), Watch (w),
+//! Terminal (s) and what needs you (n). Escape goes back.
 
+mod blocks;
+pub(crate) mod graph;
 pub(crate) mod model;
 pub(crate) mod runs;
+pub(crate) mod stage;
 mod view;
+mod work;
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, StatefulInteractiveElement as _,
     Styled as _, div, px,
@@ -19,9 +26,8 @@ use gpui::{
 
 use self::model::Model;
 use crate::app::TakoApp;
-use crate::components::button::{Button, ButtonKind};
 use crate::components::feedback::StateView;
-use crate::components::icon::path;
+use crate::components::hsla;
 use crate::components::reveal::Reveal;
 use crate::connection::Request;
 use crate::parts::Part;
@@ -35,32 +41,77 @@ pub(crate) struct DetailState {
     pub(crate) task: String,
     /// The screen it opened over; it shows while that screen is the destination.
     pub(crate) from: Destination,
-    /// The page's scroll, which keeps the focused stage in view.
+    /// The page's scroll, on Overview and Activity.
     pub(crate) reveal: Reveal,
     /// The tab on show.
     pub(crate) tab: runs::Tab,
-    /// The run chosen on the Runs tab (0 = newest).
+    /// The run on the Run tab (0 = newest).
     pub(crate) run: usize,
-    /// The focused stage on the Runs tab.
-    pub(crate) focus: usize,
+    /// The selected stage on the Run tab; the most telling one until you pick.
+    pub(crate) focus: Option<usize>,
+    /// The selected step on the Delivery tab, the same way.
+    pub(crate) step: Option<usize>,
+    /// The attempt on show, by its place from the first; the newest until you pick.
+    pub(crate) attempt: Option<usize>,
     /// The reassign picker's row, while open.
     pub(crate) picker: Option<usize>,
+    /// The graph's scroll, which keeps the selected stage in view.
+    pub(crate) view: Reveal,
+    /// The way the graph runs; whichever fits until you turn it.
+    pub(crate) direction: Option<crate::flow::layout::Direction>,
+    /// The graph's size; what fits until you zoom.
+    pub(crate) zoom: Option<f32>,
+    /// The size it was last drawn at.
+    pub(crate) shown: Rc<Cell<f32>>,
+    /// The canvas's size in the last frame.
+    pub(crate) room: Rc<Cell<(f32, f32)>>,
+    /// The page's size in the last frame.
+    pub(crate) page: Rc<Cell<(f32, f32)>>,
+    /// What the stage received is unfolded.
+    pub(crate) brief: bool,
+    /// The goal shows as its Markdown source.
+    pub(crate) source: bool,
+    /// What the Activity tab shows.
+    pub(crate) filter: model::Kind,
 }
+
+impl DetailState {
+    /// `task`'s page over `from`.
+    fn new(task: String, from: Destination) -> Self {
+        Self {
+            task,
+            from,
+            reveal: Reveal::default(),
+            tab: runs::Tab::default(),
+            run: 0,
+            focus: None,
+            step: None,
+            attempt: None,
+            picker: None,
+            view: Reveal::default(),
+            direction: None,
+            zoom: None,
+            shown: Rc::new(Cell::new(1.0)),
+            room: Rc::default(),
+            page: Rc::default(),
+            brief: false,
+            source: false,
+            filter: model::Kind::default(),
+        }
+    }
+}
+
+/// Narrower than this, the details go under the page instead of beside it.
+const NARROW: f32 = 860.0;
+/// The details' width beside the page.
+const SIDE: f32 = 372.0;
 
 impl TakoApp {
     /// Opens `task`'s detail over the current screen and asks takod to watch it.
     pub(crate) fn open_detail(&mut self, task: String, cx: &mut Context<Self>) {
         self.parts.reset();
         self.store.detail = None;
-        self.detail = Some(DetailState {
-            task: task.clone(),
-            from: self.shell.destination,
-            reveal: Reveal::default(),
-            tab: runs::Tab::default(),
-            run: 0,
-            focus: 0,
-            picker: None,
-        });
+        self.detail = Some(DetailState::new(task.clone(), self.shell.destination));
         if !self
             .control
             .as_ref()
@@ -205,84 +256,96 @@ impl TakoApp {
             }
             Some(Ok(m)) => m,
         };
-        let hint = |id: &str| self.key_hint(id);
-        let watch = Button::new(&t, "detail-watch", "Watch")
-            .kind(ButtonKind::Secondary)
-            .icon(path::WATCH)
-            .when_some(hint("session.watch@task"), Button::shortcut)
-            .on_click(cx.listener(|app, _, _, cx| app.watch_key(cx)));
-        let shell = Button::new(&t, "detail-terminal", "Terminal")
-            .kind(ButtonKind::Secondary)
-            .icon(path::SESSIONS)
-            .when_some(hint("session.shell@task"), Button::shortcut)
-            .on_click(cx.listener(|app, _, _, cx| app.terminal_key_task(cx)));
-        let attach = Button::new(&t, "detail-attach", "Attach")
-            .kind(ButtonKind::Secondary)
-            .icon(path::ATTACH)
-            .when_some(hint("session.attach@task"), Button::shortcut)
-            .on_click(cx.listener(|app, _, _, cx| app.attach_key(cx)));
-        let review = Button::new(&t, "detail-review", "Review and approve")
-            .kind(ButtonKind::Primary)
-            .icon(path::CHECK)
-            .when_some(hint("approval.open@task"), Button::shortcut)
-            .on_click(cx.listener(|app, _, _, cx| app.needs_open_from_detail(cx)));
-        let rewrite = crate::rewrite::can_rewrite(&m.status).then(|| {
-            Button::new(&t, "detail-rewrite", "Rewrite")
-                .kind(ButtonKind::Secondary)
-                .icon(path::SPARKLES)
-                .shortcut("⇧W")
-                .on_click(cx.listener(|app, _, _, cx| app.rewrite_open(cx)))
-        });
         let tab = state.tab;
-        let tabs = self.detail_tabs(tab, cx);
-        let body: Vec<AnyElement> = match tab {
-            runs::Tab::Overview => self.detail_main(&m),
-            runs::Tab::Runs => self.runs_view(cx),
-            runs::Tab::Delivery => self.delivery_view(),
+        let work = self.detail_work();
+        // Not measured before the first frame.
+        let narrow = (1.0..NARROW).contains(&state.page.get().0);
+        let scrolls = |id: &'static str, inside: AnyElement| {
+            div()
+                .id(id)
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(state.reveal.handle())
+                .child(inside)
+                .into_any_element()
         };
-        let buttons = div()
-            .flex()
-            .flex_row()
-            .flex_none()
-            .gap(px(8.0))
-            .children(rewrite)
-            .child(watch)
-            .child(shell)
-            .child(attach)
-            .child(review)
-            .into_any_element();
+        let main = match (&work, tab) {
+            (Some(w), _) => self.work_view(w, tab, cx).into_any_element(),
+            (None, runs::Tab::Activity) => self.detail_activity(&m, cx),
+            _ => self.detail_overview(&m, cx),
+        };
+        let side = match work.as_ref().map(|w| w.panel.as_ref()) {
+            Some(Some(p)) => Some(self.stage_view(p, cx).into_any_element()),
+            // An empty graph has nothing selected.
+            Some(None) => None,
+            None => Some(self.detail_side(&m).into_any_element()),
+        };
+        let aside = |d: gpui::Div| d.bg(t.glass.pane(t.c.win)).border_color(hsla(t.c.line));
+        let body = if !narrow {
+            let main = if tab.graph() {
+                main
+            } else {
+                scrolls("task-detail", main)
+            };
+            div()
+                .flex()
+                .flex_row()
+                .child(self.part(Part::Detail, div().flex_1().min_w_0().h_full().child(main)))
+                .children(side.map(|s| {
+                    self.part(
+                        Part::Panel,
+                        aside(div().flex_none().w(px(SIDE)).h_full().border_l_1()).child(
+                            if tab.graph() {
+                                s
+                            } else {
+                                div()
+                                    .id("detail-side")
+                                    .size_full()
+                                    .overflow_y_scroll()
+                                    .track_scroll(self.parts.panel.handle())
+                                    .child(s)
+                                    .into_any_element()
+                            },
+                        ),
+                    )
+                }))
+        } else if tab.graph() {
+            div()
+                .flex()
+                .flex_col()
+                .child(self.part(Part::Detail, div().flex_1().min_h_0().w_full().child(main)))
+                .children(side.map(|s| {
+                    self.part(
+                        Part::Panel,
+                        aside(
+                            div()
+                                .flex_none()
+                                .w_full()
+                                .h(gpui::relative(0.46))
+                                .border_t_1(),
+                        )
+                        .child(s),
+                    )
+                }))
+        } else {
+            // One column that scrolls as a whole.
+            let all = div()
+                .child(main)
+                .children(side.map(|s| aside(div().border_t_1()).child(s)))
+                .into_any_element();
+            div().child(self.part(
+                Part::Detail,
+                div().size_full().child(scrolls("task-detail", all)),
+            ))
+        };
         div()
+            .relative()
             .size_full()
             .flex()
-            .flex_row()
-            .child(
-                self.part(
-                    Part::Detail,
-                    div().flex_1().min_w_0().h_full().child(
-                        div()
-                            .id("task-detail")
-                            .size_full()
-                            .overflow_y_scroll()
-                            .track_scroll(state.reveal.handle())
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(16.0))
-                                    .pt(px(22.0))
-                                    .px(px(26.0))
-                                    .pb(px(30.0))
-                                    .child(self.detail_header(&m, buttons))
-                                    .child(div().flex().flex_row().child(tabs))
-                                    .children(body),
-                            ),
-                    ),
-                ),
-            )
-            .child(self.part(
-                Part::Panel,
-                div().flex_none().h_full().child(self.detail_side(&m)),
-            ))
+            .flex_col()
+            .child(work::measure(&state.page))
+            .child(self.detail_header(&m, tab, cx))
+            .child(body.flex_1().min_h_0().w_full())
             .into_any_element()
     }
 }

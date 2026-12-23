@@ -192,8 +192,8 @@ outputs plus a handoff note when the work changes hands.
 
 **Watch it:**
 
-- **Task detail › Runs** (Enter on SHOP-1, then `2`): one lane per workspace with each stage's
-  agent, times, inputs, outputs, attempts and handoff. Here you see be's failed Test and its
+- **Task detail › Run** (Enter on SHOP-1, then `2`): the workflow as a graph, one lane per
+  workspace. Click a stage for its agent, times, changed files, checks, output and handoff. Here you see be's failed Test and its
   second Build.
 - **Sessions** (Ctrl+4): every agent's live terminal, side by side. Press `i` for Insert mode, where
   every key goes to the agent (Ctrl+Space goes back), `w` to watch the same panes read-only and `T`
@@ -201,7 +201,7 @@ outputs plus a handoff note when the work changes hands.
 - **Needs you** (Ctrl+2): questions and permission prompts from the agents as they come. Answer
   with `a`, `x`, `1` or `2`, or write a reply with `n`.
 
-**Steer it** from the Runs tab: `r` retries a stage, `Shift+R` gives it to another agent, `x`
+**Steer it** from the Run tab: `r` retries a stage, `Shift+R` gives it to another agent, `x`
 skips an optional stage, `u` resumes a blocked track, and on a Human Approval stage `a` approves
 and `Shift+X` rejects (it also waits in Needs you). Tako asks first when that would stop work
 in progress.
@@ -211,8 +211,8 @@ in progress.
 ### 9. Approve the merge
 
 When both tracks pass Validate, SHOP-1 moves to **Awaiting Approval** and a merge approval appears
-in **Needs you**, counted on the sidebar badge. The task's **Delivery** tab (`3`) lists each
-workspace's branch, checks and merge.
+in **Needs you**, counted on the sidebar badge. The task's **Delivery** tab (`3`) shows each
+workspace's checks and merge as a graph.
 
 | Key in Needs you | Does |
 | --- | --- |

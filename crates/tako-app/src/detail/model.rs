@@ -4,8 +4,9 @@
 
 use std::collections::BTreeMap;
 
-use tako_proto::detail::Detail;
+use tako_proto::detail::{Detail, DetailAgent};
 
+use super::graph::ago;
 use crate::components::badge::status_label;
 use crate::dashboard::model::{age, approval_label, describe};
 
@@ -107,6 +108,35 @@ impl Checklist {
             }
         }
         list
+    }
+
+    /// Ticks what the newest check that went through the criteria found met.
+    fn checked(mut self, d: &Detail) -> Self {
+        let found = d
+            .checks
+            .iter()
+            .filter(|c| c.criteria_json.is_some())
+            .max_by_key(|c| c.created_at)
+            .map(|c| super::stage::criteria(c.criteria_json.as_deref()))
+            .unwrap_or_default();
+        let same = |s: &str| {
+            s.chars()
+                .filter(|c| c.is_alphanumeric())
+                .collect::<String>()
+                .to_lowercase()
+        };
+        for tick in &mut self.ticks {
+            let want = same(&tick.text);
+            // A note may follow the criterion's words.
+            if let Some((met, _)) = found
+                .iter()
+                .find(|(_, text)| !want.is_empty() && same(text).starts_with(&want))
+            {
+                tick.met = *met;
+                self.marked = true;
+            }
+        }
+        self
     }
 
     /// How many are ticked.
@@ -243,9 +273,51 @@ pub(crate) struct Note {
     pub(crate) body: String,
 }
 
+/// What an entry of the activity is about.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// Everything.
+    #[default]
+    All,
+    /// Stages, sessions, deliveries and work items.
+    Work,
+    /// Check runs.
+    Checks,
+    /// What you or an agent decided or asked.
+    Decisions,
+}
+
+impl Kind {
+    /// The filter's order.
+    pub(crate) const ALL: [Self; 4] = [Self::All, Self::Work, Self::Checks, Self::Decisions];
+
+    /// Its label.
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::Work => "Work",
+            Self::Checks => "Checks",
+            Self::Decisions => "Decisions",
+        }
+    }
+
+    /// What `action` is about.
+    fn of(action: &str) -> Self {
+        match action.split('.').next().unwrap_or_default() {
+            "check_run" => Self::Checks,
+            "approval" | "decision" | "note" | "task_note" => Self::Decisions,
+            _ => Self::Work,
+        }
+    }
+}
+
 /// A timeline entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Event {
+    /// What it is about.
+    pub(crate) kind: Kind,
+    /// Its colour and icon: a status.
+    pub(crate) status: &'static str,
     /// Who did it.
     pub(crate) who: String,
     /// What happened.
@@ -254,6 +326,177 @@ pub(crate) struct Event {
     pub(crate) age: String,
     /// The raw action (`work_item.done`), in mono.
     pub(crate) action: String,
+}
+
+impl Event {
+    fn new(who: String, text: String, age: String, action: String) -> Self {
+        let end = action.rsplit('.').next().unwrap_or_default();
+        let status = match end {
+            "passed" | "done" | "approved" | "merged" | "completed" => "passed",
+            "failed" | "timed_out" | "denied" | "rejected" | "crashed" => "failed",
+            "blocked" => "blocked",
+            "started" | "start" | "resumed" | "retried" => "running",
+            "requested" | "created" if action.starts_with("approval") => "waiting",
+            _ if action.starts_with("decision") => "decision",
+            _ => "",
+        };
+        Self {
+            kind: Kind::of(&action),
+            status,
+            who,
+            text,
+            age,
+            action,
+        }
+    }
+}
+
+/// Where something that waits for you is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Goto {
+    /// A stage: its run (0 the newest) and its node.
+    Run(usize, usize),
+    /// A delivery step.
+    Delivery(usize),
+    /// Needs you.
+    Needs,
+}
+
+/// The one thing that waits for you, as the header's banner says it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Need {
+    /// `waiting` or `failed`, for its colour.
+    pub(crate) status: &'static str,
+    /// `Approve design waits for you.`
+    pub(crate) title: String,
+    /// What it holds up, or why it stopped.
+    pub(crate) text: String,
+    /// The button.
+    pub(crate) label: &'static str,
+    /// What the button shows.
+    pub(crate) to: Goto,
+}
+
+/// What waits for you on `d`: a stage, the merge, a failed delivery, a block, then any other
+/// approval.
+pub(crate) fn need(d: &Detail) -> Option<Need> {
+    let run = d.runs.first().filter(|r| r.status == "running");
+    if let Some(r) = run {
+        let (g, stops) = super::graph::run(d, r);
+        if let Some(at) = g.nodes.iter().position(|n| n.status == "waiting") {
+            let place = super::graph::workspace_name(d, &r.tracks[stops[at].0].workspace);
+            return Some(Need {
+                status: "waiting",
+                title: format!("{} waits for you.", g.nodes[at].name),
+                text: format!("{place} can't go on until you decide."),
+                label: "Decide",
+                to: Goto::Run(0, at),
+            });
+        }
+    }
+    if let Some(run) = &d.delivery {
+        let g = super::graph::delivery(d);
+        let find = |status: &str| g.nodes.iter().position(|n| n.status == status);
+        if let Some(at) = find("waiting") {
+            return Some(Need {
+                status: "waiting",
+                title: "The merge waits for you.".into(),
+                text: "Every track is done.".into(),
+                label: "Review",
+                to: Goto::Delivery(at),
+            });
+        }
+        if run.status == "failed"
+            && d.task.status == "blocked"
+            && let Some(at) = find("failed")
+        {
+            return Some(Need {
+                status: "failed",
+                title: format!("{} stopped.", g.nodes[at].name),
+                text: text(d.task.blocked_reason.as_deref()).unwrap_or_default(),
+                label: "Show",
+                to: Goto::Delivery(at),
+            });
+        }
+    }
+    let asked = d.approvals.iter().rfind(|a| a.status == "pending");
+    if let Some(why) = text(d.task.blocked_reason.as_deref()) {
+        // The stage it is blocked on, when a track is.
+        let stage = run.and_then(|r| {
+            let (_, stops) = super::graph::run(d, r);
+            stops.iter().position(|(t, s)| {
+                let t = &r.tracks[*t];
+                t.status == "blocked" && t.current_stage_key.as_ref() == Some(&t.stages[*s].key)
+            })
+        });
+        return Some(Need {
+            status: "failed",
+            title: "Blocked.".into(),
+            text: why,
+            label: "Show",
+            to: match (stage, asked) {
+                (Some(at), _) => Goto::Run(0, at),
+                (None, _) => Goto::Needs,
+            },
+        });
+    }
+    asked.map(|a| Need {
+        status: "waiting",
+        title: format!("{}: {}", approval_label(&a.kind), a.title),
+        text: String::new(),
+        label: "Review",
+        to: Goto::Needs,
+    })
+}
+
+/// How far one workspace's track is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Progress {
+    /// The workspace's short code.
+    pub(crate) code: String,
+    /// The stage it is on, or how it ended.
+    pub(crate) stage: String,
+    /// The track's status.
+    pub(crate) status: String,
+    /// Every stage's status, in order.
+    pub(crate) stages: Vec<String>,
+    /// The node its stage is in the Run tab.
+    pub(crate) at: usize,
+}
+
+fn progress(d: &Detail) -> Vec<Progress> {
+    let Some(r) = d.runs.first() else {
+        return Vec::new();
+    };
+    let (g, stops) = super::graph::run(d, r);
+    r.tracks
+        .iter()
+        .enumerate()
+        .map(|(i, t)| {
+            let nodes: Vec<usize> = (0..stops.len()).filter(|n| stops[*n].0 == i).collect();
+            let on = nodes.iter().copied().find(|n| {
+                let s = &t.stages[stops[*n].1];
+                t.current_stage_key.is_some()
+                    && (t.current_stage_key.as_ref() == Some(&s.key)
+                        || t.current_stage_key == s.group)
+            });
+            let waits = on.is_some_and(|n| g.nodes[n].status == "waiting");
+            Progress {
+                code: t.workspace.clone(),
+                stage: on.map_or_else(
+                    || format!("{}% done", t.progress),
+                    |n| g.nodes[n].name.clone(),
+                ),
+                status: if waits {
+                    "waiting".into()
+                } else {
+                    t.status.clone()
+                },
+                stages: nodes.iter().map(|n| g.nodes[*n].status.clone()).collect(),
+                at: on.or_else(|| nodes.last().copied()).unwrap_or(0),
+            }
+        })
+        .collect()
 }
 
 /// The screen's model.
@@ -271,6 +514,12 @@ pub(crate) struct Model {
     pub(crate) iteration: u32,
     /// P0 to P4.
     pub(crate) priority: u8,
+    /// Its type (`Feature`) and the type's `#RRGGBB`.
+    pub(crate) kind: Option<(String, String)>,
+    /// What waits for you.
+    pub(crate) need: Option<Need>,
+    /// How far each workspace is.
+    pub(crate) progress: Vec<Progress>,
     /// The lead agent, if any.
     pub(crate) lead: Option<String>,
     /// The task branch.
@@ -340,7 +589,7 @@ fn text(v: Option<&str>) -> Option<String> {
 }
 
 fn when(now: i64, at: Option<i64>) -> Option<String> {
-    at.map(|at| format!("{} ago", age(now, at)))
+    at.map(|at| ago(now, at))
 }
 
 fn due(now: i64, at: i64) -> String {
@@ -388,6 +637,12 @@ pub(crate) fn build(d: &Detail) -> Model {
         stage: status_label(&t.status),
         iteration: t.iteration,
         priority: u8::try_from(t.priority).unwrap_or(4),
+        kind: t
+            .task_type
+            .clone()
+            .map(|name| (name, t.type_color.clone().unwrap_or_default())),
+        need: need(d),
+        progress: progress(d),
         lead: t.lead.clone(),
         branch: t.branch_name.clone(),
         meta,
@@ -396,7 +651,7 @@ pub(crate) fn build(d: &Detail) -> Model {
         goal: text(t.goal.as_deref()),
         description: text(t.description.as_deref()),
         scope: text(t.scope.as_deref()),
-        criteria: Checklist::parse(t.acceptance_criteria.as_deref()),
+        criteria: Checklist::parse(t.acceptance_criteria.as_deref()).checked(d),
         done: Checklist::parse(t.definition_of_done.as_deref()),
         risks: text(t.risks.as_deref()),
         items: items(d),
@@ -423,7 +678,7 @@ pub(crate) fn build(d: &Detail) -> Model {
                 who: n.author.clone().unwrap_or_else(|| "You".into()),
                 kind: note_label(&n.kind).into(),
                 pinned: n.pinned,
-                age: format!("{} ago", age(now, n.created_at)),
+                age: ago(now, n.created_at),
                 body: n.body.clone(),
             })
             .collect(),
@@ -467,10 +722,8 @@ fn items(d: &Detail) -> Vec<Item> {
                 title: i.title.clone(),
                 note: join(&[
                     (i.attempt > 1).then(|| format!("attempt {}", i.attempt)),
-                    i.started_at
-                        .map(|at| format!("started {} ago", age(now, at))),
-                    i.finished_at
-                        .map(|at| format!("finished {} ago", age(now, at))),
+                    i.started_at.map(|at| format!("started {}", ago(now, at))),
+                    i.finished_at.map(|at| format!("finished {}", ago(now, at))),
                 ]),
                 body,
                 dep: if i.depends_on.is_empty() {
@@ -491,7 +744,7 @@ fn iterations(d: &Detail) -> Vec<Iteration> {
     for c in &d.checks {
         by.entry(c.iteration).or_default().push(Run {
             kind: check_kind(&c.kind),
-            age: format!("{} ago", age(d.now, c.created_at)),
+            age: ago(d.now, c.created_at),
             summary: c.summary.clone(),
             details: text(c.details.as_deref()),
             status: c.status.clone(),
@@ -525,9 +778,7 @@ fn approvals(d: &Detail) -> Vec<Line> {
     d.approvals
         .iter()
         .map(|a| {
-            let decided = a
-                .decided_at
-                .map(|at| format!("decided {} ago", age(d.now, at)));
+            let decided = a.decided_at.map(|at| format!("decided {}", ago(d.now, at)));
             let mut body: Vec<String> = Vec::new();
             body.extend(a.body.clone());
             body.extend(a.answer.as_ref().map(|x| format!("Answer: {x}")));
@@ -552,8 +803,7 @@ fn workspaces(d: &Detail) -> Vec<Workspace> {
                 Some(w.branch.clone()),
                 Some(format!("from {}", short(&w.base_commit))),
                 Some(format!("{} worktree", w.worktree_mode)),
-                w.merged_at
-                    .map(|at| format!("merged {} ago", age(d.now, at))),
+                w.merged_at.map(|at| format!("merged {}", ago(d.now, at))),
                 w.merge_commit
                     .as_deref()
                     .map(|c| format!("merge {}", short(c))),
@@ -573,22 +823,44 @@ fn people(d: &Detail) -> Vec<Person> {
             Some(s.agent.clone()),
             Some(s.worktree_path.clone()),
             Some(s.branch.clone()),
-            s.started_at
-                .map(|at| format!("started {} ago", age(now, at))),
+            s.started_at.map(|at| format!("started {}", ago(now, at))),
             s.last_output_at
-                .map(|at| format!("output {} ago", age(now, at))),
+                .map(|at| format!("output {}", ago(now, at))),
         ]),
         status: Some(s.status.clone()),
     });
-    let agents = d.agents.iter().map(|a| Person {
+    // An agent with the same job in more than one workspace takes one row.
+    let mut jobs: Vec<(&DetailAgent, Vec<&str>)> = Vec::new();
+    for a in &d.agents {
+        let same = |b: &DetailAgent| {
+            (
+                &b.agent,
+                &b.role,
+                b.is_lead,
+                &b.worktree_mode,
+                &b.unassigned_reason,
+            ) == (
+                &a.agent,
+                &a.role,
+                a.is_lead,
+                &a.worktree_mode,
+                &a.unassigned_reason,
+            )
+        };
+        match jobs.iter_mut().find(|(b, _)| same(b)) {
+            Some((_, places)) => places.push(&a.workspace),
+            None => jobs.push((a, vec![&a.workspace])),
+        }
+    }
+    let agents = jobs.into_iter().map(|(a, places)| Person {
         who: a.agent.clone(),
         label: format!("{} ({})", a.agent, a.code_name),
         session: None,
         is_handle: false,
         note: join(&[
             Some(a.role.clone()),
-            a.is_lead.then(|| "lead".into()),
-            Some(a.workspace.clone()),
+            (a.is_lead && a.role != "lead").then(|| "lead".into()),
+            Some(places.join(", ")),
             a.worktree_mode.as_ref().map(|m| format!("{m} worktree")),
             a.unassigned_reason
                 .as_ref()
@@ -620,12 +892,12 @@ fn timeline(d: &Detail) -> Vec<Event> {
         };
         (
             tr.created_at,
-            Event {
+            Event::new(
                 who,
                 text,
-                age: age(d.now, tr.created_at),
-                action: format!("lifecycle.{}", tr.event),
-            },
+                age(d.now, tr.created_at),
+                format!("lifecycle.{}", tr.event),
+            ),
         )
     });
     let decisions = d.decisions.iter().map(|x| {
@@ -653,35 +925,77 @@ fn timeline(d: &Detail) -> Vec<Event> {
         }
         (
             x.created_at,
-            Event {
+            Event::new(
                 who,
                 text,
-                age: age(d.now, x.created_at),
-                action: format!("decision.{}", x.decided_by),
-            },
+                age(d.now, x.created_at),
+                format!("decision.{}", x.decided_by),
+            ),
         )
     });
     let log = d.timeline.iter().map(|e| {
         (
             e.created_at,
-            Event {
-                who: e
-                    .actor
+            Event::new(
+                e.actor
                     .clone()
                     .unwrap_or_else(|| match e.actor_type.as_str() {
                         "user" => "You".into(),
                         "daemon" => "Tako".into(),
                         other => other.to_owned(),
                     }),
-                text: describe(&e.action, None, e.data_json.as_deref()),
-                age: age(d.now, e.created_at),
-                action: e.action.clone(),
-            },
+                said(d, e),
+                age(d.now, e.created_at),
+                e.action.clone(),
+            ),
         )
     });
     let mut all: Vec<(i64, Event)> = log.chain(moves).chain(decisions).collect();
     all.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
     all.into_iter().map(|(_, e)| e).collect()
+}
+
+/// A log entry in words: a stage and a check by name, anything else as everywhere.
+fn said(d: &Detail, e: &tako_proto::setup::SummaryActivity) -> String {
+    let data: serde_json::Value = e
+        .data_json
+        .as_deref()
+        .and_then(|j| serde_json::from_str(j).ok())
+        .unwrap_or_default();
+    let get = |k: &str| data.get(k).and_then(serde_json::Value::as_str);
+    if let (Some(what), Some(key)) = (e.action.strip_prefix("stage."), get("stage")) {
+        let track = d
+            .runs
+            .iter()
+            .flat_map(|r| &r.tracks)
+            .find(|t| Some(t.id.as_str()) == get("track"));
+        let name = d
+            .runs
+            .iter()
+            .flat_map(|r| &r.tracks)
+            .filter(|t| track.is_none_or(|x| x.id == t.id))
+            .flat_map(|t| &t.stages)
+            .find(|s| s.key == key)
+            .map_or_else(|| status_label(key), |s| s.name.clone());
+        let place = track.map_or_else(String::new, |t| {
+            format!(" in {}", super::graph::workspace_name(d, &t.workspace))
+        });
+        let verb = match what {
+            "passed" => "finished",
+            "failed" => "failed",
+            "timed_out" => "ran out of time on",
+            "started" => "started",
+            "skipped" => "skipped",
+            "retried" => "retried",
+            "reassigned" => "handed on",
+            other => return format!("{name}{place}: {}", other.replace('_', " ")),
+        };
+        return format!("{verb} **{name}**{place}");
+    }
+    if let (Some(what), Some(kind)) = (e.action.strip_prefix("check_run."), get("kind")) {
+        return format!("checked **{}**: {what}", check_kind(kind));
+    }
+    describe(&e.action, None, e.data_json.as_deref())
 }
 
 /// The first 8 characters of a commit.
@@ -694,8 +1008,8 @@ pub(crate) mod tests {
     #![allow(clippy::unwrap_used)]
 
     use tako_proto::detail::{
-        DetailAgent, DetailApproval, DetailCheck, DetailItem, DetailLink, DetailNote,
-        DetailSession, DetailTask, DetailWorkspace,
+        DetailApproval, DetailCheck, DetailItem, DetailLink, DetailNote, DetailRun, DetailSession,
+        DetailStage, DetailTask, DetailTrack, DetailWorkspace,
     };
     use tako_proto::setup::SummaryActivity;
 
@@ -726,6 +1040,9 @@ pub(crate) mod tests {
                 lead: Some("Nova".into()),
                 branch_name: "tako/shop-42".into(),
                 iteration: 2,
+                task_type: Some("Feature".into()),
+                type_icon: Some("star".into()),
+                type_color: Some("#3366FF".into()),
                 parent: Some("SHOP-40".into()),
                 created_by: Some("Atlas".into()),
                 queued_at: Some(90 * H),
@@ -806,6 +1123,8 @@ pub(crate) mod tests {
                 status: "failed".into(),
                 summary: "2 failed".into(),
                 details: Some("pay_test timed out".into()),
+                criteria_json: None,
+                stage: None,
                 created_at: 98 * H,
             }],
             approvals: vec![DetailApproval {
@@ -813,21 +1132,47 @@ pub(crate) mod tests {
                 kind: "plan".into(),
                 title: "Approve the plan".into(),
                 body: Some("Three items".into()),
+                options_json: None,
+                stage: None,
                 status: "approved".into(),
                 answer: Some("Yes".into()),
                 decision_note: Some("Keep it small".into()),
                 created_at: 94 * H,
                 decided_at: Some(95 * H),
             }],
-            timeline: vec![SummaryActivity {
-                seq: 9,
-                actor_type: "agent".into(),
-                actor: Some("Nova".into()),
-                action: "work_item.done".into(),
-                entity_type: "work_item".into(),
-                created_at: 97 * H,
-                ..SummaryActivity::default()
+            runs: vec![DetailRun {
+                run_no: 1,
+                status: "failed".into(),
+                tracks: vec![DetailTrack {
+                    id: "WE0".into(),
+                    workspace: "be".into(),
+                    stages: vec![DetailStage {
+                        key: "build".into(),
+                        name: "Build".into(),
+                        ..DetailStage::default()
+                    }],
+                    ..DetailTrack::default()
+                }],
+                ..DetailRun::default()
             }],
+            timeline: vec![
+                SummaryActivity {
+                    actor: Some("Nova".into()),
+                    actor_type: "agent".into(),
+                    action: "stage.passed".into(),
+                    data_json: Some(r#"{"stage":"build","track":"WE0"}"#.into()),
+                    ..SummaryActivity::default()
+                },
+                SummaryActivity {
+                    seq: 9,
+                    actor_type: "agent".into(),
+                    actor: Some("Nova".into()),
+                    action: "work_item.done".into(),
+                    entity_type: "work_item".into(),
+                    created_at: 97 * H,
+                    ..SummaryActivity::default()
+                },
+            ],
             transitions: vec![tako_proto::detail::DetailTransition {
                 from_state: Some("ready".into()),
                 to_state: "in_progress".into(),
@@ -852,7 +1197,8 @@ pub(crate) mod tests {
 
     fn everything(m: &Model) -> String {
         let mut all = format!(
-            "{} {} {} {} Iteration {} P{} {} {}\n",
+            "{:?} {} {} {} {} Iteration {} P{} {} {}\n",
+            m.kind,
             m.key,
             m.title,
             m.status,
@@ -886,6 +1232,7 @@ pub(crate) mod tests {
         for want in [
             // task
             "SHOP-42",
+            "Feature",
             "Checkout flow",
             "Customers pay in one step",
             "Fewer abandoned carts",
@@ -966,6 +1313,7 @@ pub(crate) mod tests {
             "Answer: Yes",
             "Note: Keep it small",
             "decided 5h ago",
+            "finished **Build** in Backend",
             // timeline, with lifecycle moves and decisions mixed in
             "moved it Ready → In progress: first track started",
             "overrode workflow in be: TDD",
@@ -996,6 +1344,7 @@ pub(crate) mod tests {
         d.notes.clear();
         d.checks.clear();
         d.approvals.clear();
+        d.runs.clear();
         d.timeline.clear();
         d.transitions.clear();
         d.decisions.clear();
@@ -1038,6 +1387,22 @@ pub(crate) mod tests {
         assert!(Checklist::parse(Some("- [x] a\n- [x] b")).all_met());
     }
 
+    /// A check that went through the criteria ticks them, whatever note it adds.
+    #[test]
+    fn a_check_ticks_the_criteria_it_found_met() {
+        let mut d = full();
+        d.task.acceptance_criteria = Some("- Pays with a saved card.\n- Shows a receipt".into());
+        assert!(!build(&d).criteria.marked);
+        d.checks[0].criteria_json = Some(
+            r#"[{"criterion":"pays with a saved card","met":true,"note":"seen"},
+                {"criterion":"Shows a receipt","met":false}]"#
+                .into(),
+        );
+        let c = build(&d).criteria;
+        assert_eq!(c.tally(), "1 of 2 met");
+        assert!(c.ticks[0].met && !c.ticks[1].met);
+    }
+
     /// Check runs group by iteration, newest first, with a pill for each.
     #[test]
     fn checks_group_by_iteration() {
@@ -1050,6 +1415,7 @@ pub(crate) mod tests {
             summary: String::new(),
             details: None,
             created_at: 98 * H,
+            ..DetailCheck::default()
         };
         d.checks = vec![
             run(1, "test", "failed"),

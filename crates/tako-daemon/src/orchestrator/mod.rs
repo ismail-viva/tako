@@ -4,7 +4,7 @@
 
 pub(crate) mod brief;
 pub(crate) mod delivery;
-// `reassign`, `skip` and parts of `Started` wait for the Runs tab (step 11.4).
+// `reassign`, `skip` and parts of `Started` wait for the Run tab (step 11.4).
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod executor;
 pub(crate) mod files;

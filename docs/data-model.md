@@ -44,7 +44,7 @@ The tables the workflow engine adds (migrations 0006 to 0009 in `crates/tako-db/
 
 | `message.kind` (0016) | `message` between agents and you, `prompt` for a job Tako types whole into a session (kept until it is delivered, so a restart never loses it), `nudge` for a reminder. |
 
-The legacy pipeline is seeded as the `legacy` workflow, and tasks that were running when the flow changed got run 1 on it, so the Runs tab shows them too.
+The legacy pipeline is seeded as the `legacy` workflow, and tasks that were running when the flow changed got run 1 on it, so the Run tab shows them too.
 
 ## Built-in agents and delivery per project (0017)
 
