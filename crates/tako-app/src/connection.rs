@@ -109,6 +109,8 @@ pub(crate) enum Request {
     /// The Usage screen's `usage.report` (sent now and after every event), or stop. Answered
     /// with [`Update::Usage`].
     Usage(Option<ReportParams>),
+    /// The Dashboard's `usage.report`, once; answered with [`Update::Usage`] too.
+    WeekUsage(ReportParams),
     /// Whether a screen that reads the dashboard's summary is on show. Off it, events don't
     /// re-read the summary; it is read when such a screen comes back. Answered with
     /// [`Update::Summary`] when the one the app has is out of date.
@@ -689,6 +691,7 @@ impl Dirty {
 /// connection is the answer's error.
 async fn answer(client: &mut Client, request: Request, tx: &UnboundedSender<Update>) -> bool {
     let update = match request {
+        Request::WeekUsage(params) => return send_usage(client, tx, Some(&params)).await,
         Request::CreateTask(params) => {
             let out = client.call::<TaskCreate>(&params).await;
             Update::TaskCreated(out.map_err(|e| e.to_string()).map(|row| {

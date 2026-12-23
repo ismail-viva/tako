@@ -193,6 +193,9 @@ impl TakoApp {
 
     /// ⌥⌘B.
     pub(crate) fn cycle_side_panel(&mut self, cx: &mut Context<Self>) {
+        if self.dashboard_unfold(cx) {
+            return;
+        }
         match self.shell.cycle_side_panel() {
             Some(mode) => {
                 self.save_shell();
@@ -200,6 +203,13 @@ impl TakoApp {
             }
             None => self.toast("This screen has no side panel".into(), cx),
         }
+    }
+
+    /// Shows the side panel in `mode`.
+    pub(crate) fn set_side_panel(&mut self, mode: PanelMode, cx: &mut Context<Self>) {
+        self.shell.side_panel = mode;
+        self.save_shell();
+        cx.notify();
     }
 
     /// Picks the project at `index` in the switcher.
@@ -302,7 +312,10 @@ impl TakoApp {
         // New task shows in place of the screen it was opened on.
         let main = self.new_task_view(cx).unwrap_or(main);
         // Terminals need a small window's width more than the panel does.
-        let narrow = window.viewport_size().width < px(crate::terminal::chrome::PANEL_ROOM);
+        let width = f32::from(window.viewport_size().width);
+        let narrow = width < crate::terminal::chrome::PANEL_ROOM;
+        self.dash.folded =
+            (crate::terminal::chrome::PANEL_ROOM..crate::dashboard::PANEL_ROOM).contains(&width);
         let crowded = self.on_terminal() && narrow;
         let side_panel = (to.has_side_panel()
             && !crowded
@@ -611,7 +624,9 @@ impl TakoApp {
 
     fn side_panel(&self, to: Destination, narrow: bool) -> impl IntoElement {
         let t = &self.theme;
-        let mode = panel_mode(self.shell.side_panel, narrow);
+        // The Dashboard needs more room beside its panel than the other screens do.
+        let folded = to == Destination::Dashboard && self.dash.folded && !self.dash.panel_open;
+        let mode = panel_mode(self.shell.side_panel, narrow || folded);
         let full = mode == PanelMode::Full;
         div()
             .id("side-panel")
@@ -627,7 +642,7 @@ impl TakoApp {
             .border_l_1()
             .border_color(hsla(t.c.line))
             .when(to == Destination::Dashboard, |d| {
-                d.when(full, |d| d.items_start().w(px(330.0)))
+                d.when(full, |d| d.items_start().w(px(300.0)))
                     .child(self.dashboard_panel(full))
             })
             .when(full && to != Destination::Dashboard, |d| {

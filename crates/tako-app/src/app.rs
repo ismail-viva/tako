@@ -348,6 +348,8 @@ pub(crate) struct TakoApp {
     pub(crate) dash_sel: usize,
     /// Keeps that row in view.
     pub(crate) dash_reveal: crate::components::reveal::Reveal,
+    /// The Dashboard's charts, answers and panel.
+    pub(crate) dash: crate::dashboard::DashState,
     /// The Dashboard shows only active tasks (A).
     pub(crate) active_only: bool,
     /// Archived items show too, on every screen; off at each start.
@@ -482,7 +484,11 @@ impl TakoApp {
                         return;
                     }
                     if let Update::Usage { params, result } = update {
-                        app.usage_result(&params, result, cx);
+                        if app.dash.asks(&params) {
+                            app.dashboard_usage_result(result, cx);
+                        } else {
+                            app.usage_result(&params, result, cx);
+                        }
                         return;
                     }
                     if let Update::Transcript { params, result } = update {
@@ -634,6 +640,7 @@ impl TakoApp {
             new_task: None,
             dash_sel: 0,
             dash_reveal: crate::components::reveal::Reveal::default(),
+            dash: crate::dashboard::DashState::default(),
             active_only: false,
             show_archived: false,
             tasks: crate::tasks::TasksState::new(),
