@@ -381,60 +381,57 @@ impl Default for Store {
 impl Store {
     /// Applies one update; answers whether anything the views read changed.
     pub(crate) fn apply(&mut self, update: Update) -> bool {
-        let before = self.clone();
+        // Only the part an update replaces is compared: copying the whole store to compare it
+        // (a 5,000-task board, the dashboard and the finder) cost more than everything else
+        // the window did with an update.
         match update {
+            // A retry keeps showing Reconnecting (with its attempt count); only the first
+            // try shows Connecting.
             Update::Connecting => {
-                // A retry keeps showing Reconnecting (with its attempt count); only the first
-                // try shows Connecting.
-                if self.counts.is_none()
+                self.counts.is_none()
                     && !matches!(self.link, Link::Reconnecting { .. } | Link::Stopped)
-                {
-                    self.link = Link::Connecting;
-                }
+                    && set(&mut self.link, Link::Connecting)
             }
             Update::Connected {
                 daemon_version,
                 counts,
             } => {
-                if matches!(self.link, Link::Reconnecting { .. } | Link::Stopped)
-                    && self.counts.is_some()
-                {
+                let again = matches!(self.link, Link::Reconnecting { .. } | Link::Stopped)
+                    && self.counts.is_some();
+                if again {
                     self.reconnects += 1;
                 }
-                self.link = Link::Live { daemon_version };
-                self.counts = Some(counts);
+                let link = set(&mut self.link, Link::Live { daemon_version });
+                set(&mut self.counts, Some(counts)) || link || again
             }
+            // A late answer from a connection that has since dropped is still the newest
+            // data; the seq guards against an older read landing after a newer one.
             Update::Counts(counts) => {
-                // A late answer from a connection that has since dropped is still the newest
-                // data; the seq guards against an older read landing after a newer one.
-                if self.counts.as_ref().is_none_or(|c| c.seq <= counts.seq) {
-                    self.counts = Some(counts);
-                }
+                self.counts.as_ref().is_none_or(|c| c.seq <= counts.seq)
+                    && set(&mut self.counts, Some(counts))
             }
+            // As for counts: an older read never replaces a newer one.
             Update::Summary(summary) => {
-                // As for counts: an older read never replaces a newer one.
-                if self.summary.as_ref().is_none_or(|c| c.seq <= summary.seq) {
-                    self.summary = Some(summary);
-                }
+                self.summary.as_ref().is_none_or(|c| c.seq <= summary.seq)
+                    && set(&mut self.summary, Some(summary))
             }
             Update::Disconnected { error } => {
                 let attempt = match &self.link {
                     Link::Reconnecting { attempt, .. } => attempt.saturating_add(1),
                     _ => 1,
                 };
-                self.link = Link::Reconnecting { attempt, error };
+                set(&mut self.link, Link::Reconnecting { attempt, error })
             }
-            Update::Stopped => self.link = Link::Stopped,
-            Update::Look(look) => self.look = Some(look),
-            Update::Projects(projects) => self.projects = projects,
-            Update::Setup(setup) => self.setup = Some(setup),
-            Update::Finder(finder) => self.finder = finder,
-            Update::Work(work) => self.work = Some(work),
-            Update::Keys { rows, leader } => self.keys = Some((rows, leader)),
+            Update::Stopped => set(&mut self.link, Link::Stopped),
+            Update::Look(look) => set(&mut self.look, Some(look)),
+            Update::Projects(projects) => set(&mut self.projects, projects),
+            Update::Setup(setup) => set(&mut self.setup, Some(setup)),
+            Update::Finder(finder) => set(&mut self.finder, finder),
+            Update::Work(work) => set(&mut self.work, Some(work)),
+            Update::Keys { rows, leader } => set(&mut self.keys, Some((rows, leader))),
             Update::Board(board) => {
-                if self.board.as_ref().is_none_or(|b| b.seq <= board.seq) {
-                    self.board = Some(board);
-                }
+                self.board.as_ref().is_none_or(|b| b.seq <= board.seq)
+                    && set(&mut self.board, Some(board))
             }
             Update::Detail(detail) => {
                 // An older read of the same task never replaces a newer one.
@@ -442,12 +439,10 @@ impl Store {
                     (Some(Ok(have)), Ok(new)) => have.task.id == new.task.id && have.seq > new.seq,
                     _ => false,
                 };
-                if !older {
-                    self.detail = Some(detail);
-                }
+                !older && set(&mut self.detail, Some(detail))
             }
-            Update::Approvals(rows) => self.approvals = Some(rows),
-            Update::Daemon(daemon) => self.daemon = Some(daemon),
+            Update::Approvals(rows) => set(&mut self.approvals, Some(rows)),
+            Update::Daemon(daemon) => set(&mut self.daemon, Some(daemon)),
             // The window handles them; nothing here reads them.
             Update::TaskCreated(_)
             | Update::TaskChanged(_)
@@ -464,9 +459,8 @@ impl Store {
             | Update::Workflow(_)
             | Update::WorkflowDone(_)
             | Update::DryRun(_)
-            | Update::SourcePreview(_) => {}
+            | Update::SourcePreview(_) => false,
         }
-        *self != before
     }
 
     /// Moves every read's clock on by `ms`: ages ("2m", "now") are counted from takod's clock
@@ -508,6 +502,15 @@ impl Store {
             _ => None,
         }
     }
+}
+
+/// Puts `new` in `slot`; whether that changed it.
+fn set<T: PartialEq>(slot: &mut T, new: T) -> bool {
+    if *slot == new {
+        return false;
+    }
+    *slot = new;
+    true
 }
 
 /// Whether a session with `status` has a running program: the one meaning of "live" for the
