@@ -38,6 +38,18 @@ pub(crate) fn hints(app: &TakoApp) -> &'static [(&'static str, &'static str)] {
     if app.palette.is_some() {
         return &[("↑ ↓", "move"), ("⏎", "run"), ("esc", "close")];
     }
+    if app.on_watch() {
+        return &[
+            ("j k", "entry"),
+            ("⏎", "show"),
+            ("/", "search"),
+            ("f", "kinds"),
+            ("o", "open the file"),
+            ("y", "copy"),
+            ("w", "terminals"),
+            ("esc", "back"),
+        ];
+    }
     if app.on_detail() {
         let tab = app.detail.as_ref().map(|d| d.tab).unwrap_or_default();
         if tab == crate::detail::runs::Tab::Runs {
@@ -71,13 +83,26 @@ pub(crate) fn hints(app: &TakoApp) -> &'static [(&'static str, &'static str)] {
             ("x", "deny"),
             ("⌘K", "commands"),
         ],
-        Destination::NeedsYou => &[
-            ("j k", "move"),
-            ("a", "approve"),
-            ("c", "changes"),
-            ("x", "reject"),
-            ("1–3", "pick"),
-        ],
+        // What a, c and x do depends on what is asked, as the buttons say.
+        Destination::NeedsYou => {
+            let asked = app.needs_selected().map(|(_, r)| r.approval_type.as_str());
+            match asked {
+                Some("clarification") => &[("j k", "move"), ("1–3", "pick"), ("a", "send answer")],
+                Some("blocker") => &[
+                    ("j k", "move"),
+                    ("a", "send guidance"),
+                    ("c", "acknowledge"),
+                ],
+                Some("failure" | "delivered") => &[("j k", "move"), ("a", "acknowledge")],
+                Some("permission") => &[("j k", "move"), ("a", "allow once"), ("x", "deny")],
+                _ => &[
+                    ("j k", "move"),
+                    ("a", "approve"),
+                    ("c", "changes"),
+                    ("x", "reject"),
+                ],
+            }
+        }
         Destination::Tasks if app.tasks.view == crate::tasks::model::View::List => &[
             ("j k", "task"),
             ("⏎", "open"),

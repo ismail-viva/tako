@@ -217,17 +217,29 @@ impl TakoApp {
     pub(crate) fn sessions_panel(&self) -> AnyElement {
         let t = std::sync::Arc::clone(&self.theme);
         let c = &t.c;
-        let id = self
-            .sessions
-            .cur()
-            .map(|p| p.session.clone())
-            .or_else(|| self.selected_row().map(|(id, _)| id));
+        // Watch mode shows over this screen: its panel is about the session being watched.
+        let watched = self.on_watch();
+        let id = if watched {
+            self.watch
+                .as_ref()
+                .and_then(|w| w.session())
+                .map(|s| s.id.clone())
+        } else {
+            self.sessions
+                .cur()
+                .map(|p| p.session.clone())
+                .or_else(|| self.selected_row().map(|(id, _)| id))
+        };
         let row = id.and_then(|id| self.store.finder.rows.iter().find(|r| r.id == id));
         let Some(row) = row else {
             return div()
                 .text_size(px(t.sizes.small))
                 .text_color(hsla(c.fg3))
-                .child("Open a session with Enter to see it here.")
+                .child(if watched {
+                    "The watched session shows here once it is read."
+                } else {
+                    "Open a session with Enter to see it here."
+                })
                 .into_any_element();
         };
         let field = |label: &'static str, value: String, mono: bool| {
@@ -262,12 +274,16 @@ impl TakoApp {
         } else {
             format!("{} · {}", row.task_key, row.task)
         };
-        let keys = [
-            ("i", "Type in the session"),
-            ("s", "Stop"),
-            ("r", "Resume"),
-            ("w", "Watch mode"),
-        ];
+        let keys: &[(&str, &str)] = if watched {
+            &[("w", "Back to the terminals"), ("esc", "Back")]
+        } else {
+            &[
+                ("i", "Type in the session"),
+                ("s", "Stop"),
+                ("r", "Resume"),
+                ("w", "Watch mode"),
+            ]
+        };
         div()
             .flex()
             .flex_col()
@@ -302,7 +318,7 @@ impl TakoApp {
                     .flex()
                     .flex_col()
                     .gap(px(6.0))
-                    .children(keys.into_iter().map(|(k, what)| {
+                    .children(keys.iter().map(|&(k, what)| {
                         div()
                             .flex()
                             .flex_row()

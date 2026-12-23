@@ -282,3 +282,34 @@ fn gone_file() -> Vec<Item> {
     }
     e
 }
+
+/// Watch mode shows over the Sessions screen, but the status bar lists its own keys, not that
+/// screen's.
+#[gpui::test]
+fn the_status_bar_lists_watch_modes_own_keys(cx: &mut TestAppContext) {
+    let (view, cx, mut asked) = crate::tasks::tests::open(3, cx);
+    view.update(cx, |app, cx| {
+        app.open_watch(
+            Target::Session {
+                id: "s1".into(),
+                handle: "nova@SHOP-1.be".into(),
+            },
+            cx,
+        );
+    });
+    let q = sent(&mut asked);
+    let result = QueryResult {
+        entries: Vec::new(),
+        sessions: vec![info("s1", 1, "running")],
+    };
+    answer(&view, cx, &q, Ok(result));
+    view.read_with(cx, |app, _| {
+        assert!(app.on_watch());
+        let hints = crate::shell::status_bar::hints(app);
+        assert!(hints.contains(&("w", "terminals")), "{hints:?}");
+        assert!(
+            !hints.iter().any(|(_, what)| *what == "attach or detach"),
+            "the Sessions screen's keys don't work here"
+        );
+    });
+}

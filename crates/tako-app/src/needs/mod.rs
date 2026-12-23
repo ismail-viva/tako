@@ -668,6 +668,31 @@ mod tests {
         );
     }
 
+    /// The status bar names what a, c and x do for the approval selected, as its buttons do.
+    #[gpui::test]
+    fn the_status_bar_hints_follow_the_approval(cx: &mut TestAppContext) {
+        let (view, cx, _asked) = crate::tasks::tests::open(3, cx);
+        view.update(cx, |app, cx| app.go(Destination::NeedsYou, cx));
+        for kind in [
+            "plan",
+            "work",
+            "merge",
+            "permission",
+            "clarification",
+            "blocker",
+            "failure",
+        ] {
+            set(&view, cx, vec![row("a1", kind, 1)]);
+            let hints = view.read_with(cx, |app, _| crate::shell::status_bar::hints(app));
+            let hint = |key: &str| hints.iter().find(|(k, _)| *k == key).map(|(_, what)| *what);
+            let b = model::buttons(kind);
+            let a = hint("a").unwrap_or_else(|| panic!("{kind}: no hint for a"));
+            assert!(b.primary.to_lowercase().starts_with(a), "{kind}: a is {a}");
+            assert_eq!(hint("c").is_some(), b.secondary.is_some(), "{kind}: c");
+            assert_eq!(hint("x").is_some(), b.reject.is_some(), "{kind}: x");
+        }
+    }
+
     /// Every approval type is decided from Needs you with keys, oldest first, and each
     /// decision goes to takod's approval.decide (whose daemon tests show the agent going on).
     #[gpui::test]

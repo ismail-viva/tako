@@ -526,7 +526,11 @@ impl TakoApp {
                             .text_size(px(t.sizes.small))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(hsla(t.c.fg2))
-                            .child(to.side_panel_title()),
+                            .child(if self.on_watch() {
+                                "Watched session"
+                            } else {
+                                to.side_panel_title()
+                            }),
                     )
                     .child(self.sessions_panel())
             })
