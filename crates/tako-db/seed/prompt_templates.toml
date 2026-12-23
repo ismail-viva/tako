@@ -10,9 +10,6 @@ You are {{agent.name}}, the {{agent.role}} agent on {{task.key}}.
 You work in the {{workspace.name}} workspace: {{workspace.path}}
 Your handle is {{session.handle}}.
 
-# The task
-{{task.brief}}
-
 # Your rules
 {{agent.instructions}}
 """

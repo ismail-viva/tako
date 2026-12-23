@@ -11,14 +11,19 @@ use crate::components::badge::Kbd;
 use crate::components::hsla;
 use crate::components::icon::{Icon, path};
 use crate::store::Link;
+use crate::terminal::sessions::Zone;
 
 /// The bar's height.
 pub(crate) const HEIGHT: f32 = 28.0;
 
 /// The key mode the pill shows, and its colour.
 fn mode(app: &TakoApp) -> (&'static str, Option<u32>) {
-    if app.new_task.is_some() {
+    if app.embedded().is_some() {
+        ("EDITOR", Some(0x001F_8A3B))
+    } else if app.new_task.is_some() {
         ("NEW TASK", Some(0x006B_55D0))
+    } else if app.picker.is_some() {
+        ("PICK", Some(0x006B_55D0))
     } else if app.palette.is_some() {
         ("COMMAND", Some(0x006B_55D0))
     } else if app.leader.is_some() {
@@ -32,23 +37,32 @@ fn mode(app: &TakoApp) -> (&'static str, Option<u32>) {
 
 /// The keys that work where the person is, as the design lists them.
 pub(crate) fn hints(app: &TakoApp) -> &'static [(&'static str, &'static str)] {
+    if app.embedded().is_some() {
+        return if cfg!(target_os = "macos") {
+            &[("⌘C ⌘V", "copy, paste")]
+        } else {
+            &[("⌃⇧C ⌃⇧V", "copy, paste")]
+        };
+    }
     if app.new_task.is_some() {
-        return &[("⌘⏎", "create"), ("esc", "cancel"), ("tab", "next field")];
+        return &[
+            ("⌘⏎", "create"),
+            ("esc", "cancel"),
+            ("tab", "next field"),
+            ("⌃G", "your editor"),
+        ];
+    }
+    if app.picker.is_some() {
+        return &[
+            ("j k", "move"),
+            ("␣", "select"),
+            ("a", "all or none"),
+            ("⏎", "open"),
+            ("esc", "cancel"),
+        ];
     }
     if app.palette.is_some() {
         return &[("↑ ↓", "move"), ("⏎", "run"), ("esc", "close")];
-    }
-    if app.on_watch() {
-        return &[
-            ("j k", "entry"),
-            ("⏎", "show"),
-            ("/", "search"),
-            ("f", "kinds"),
-            ("o", "open the file"),
-            ("y", "copy"),
-            ("w", "terminals"),
-            ("esc", "back"),
-        ];
     }
     if app.on_detail() {
         let tab = app.detail.as_ref().map(|d| d.tab).unwrap_or_default();
@@ -66,9 +80,9 @@ pub(crate) fn hints(app: &TakoApp) -> &'static [(&'static str, &'static str)] {
         }
         return &[
             ("1–3", "tabs"),
-            ("j k", "work item"),
-            ("⏎", "watch"),
-            ("tab", "sessions"),
+            ("a", "attach"),
+            ("w", "watch"),
+            ("s", "terminal"),
             ("⇧W", "rewrite"),
             ("r", "review"),
         ];
@@ -81,7 +95,7 @@ pub(crate) fn hints(app: &TakoApp) -> &'static [(&'static str, &'static str)] {
             ("a", "approve"),
             ("c", "changes"),
             ("x", "deny"),
-            ("⌘K", "commands"),
+            ("⌘P", "commands"),
         ],
         // What a, c and x do depends on what is asked, as the buttons say.
         Destination::NeedsYou => {
@@ -127,15 +141,39 @@ pub(crate) fn hints(app: &TakoApp) -> &'static [(&'static str, &'static str)] {
             ("⇧W", "rewrite"),
             ("⏎", "open"),
         ],
+        Destination::Sessions if app.on_watch() => &[
+            ("j k", "scroll"),
+            ("h l", "tab"),
+            ("/", "search"),
+            ("w", "terminals"),
+            ("esc", "back"),
+        ],
+        Destination::Sessions if app.term_typing() => {
+            if cfg!(target_os = "macos") {
+                &[("⌃␣", "Normal mode"), ("⌘C ⌘V", "copy, paste")]
+            } else {
+                &[("⌃␣", "Normal mode"), ("⌃⇧C ⌃⇧V", "copy, paste")]
+            }
+        }
+        Destination::Sessions if app.sessions.zone == Zone::Modes => &[
+            ("h l", "button"),
+            ("j k", "sessions"),
+            ("⏎", "open"),
+            ("i", "insert"),
+            ("⌃U ⌃D", "scroll"),
+        ],
         Destination::Sessions => &[
-            ("j k", "session"),
+            ("i", "insert"),
+            ("w", "watch or attach"),
+            ("⌃U ⌃D", "scroll"),
+            ("h l", "session"),
+            ("j k", "buttons"),
             ("⏎", "attach or detach"),
             ("o", "only this"),
             ("/", "find"),
-            ("tab", "panes"),
         ],
-        Destination::Activity => &[("j k", "event"), ("f", "kind"), ("⌘K", "commands")],
-        Destination::Usage => &[("⌘K", "commands")],
+        Destination::Activity => &[("j k", "event"), ("f", "kind"), ("⌘P", "commands")],
+        Destination::Usage => &[("⌘P", "commands")],
         Destination::Projects => match app.projects_ui.tab {
             crate::projects::Tab::Overview => &[
                 ("j k", "project"),
@@ -143,9 +181,12 @@ pub(crate) fn hints(app: &TakoApp) -> &'static [(&'static str, &'static str)] {
                 ("a", "add project"),
                 ("w", "add workspace"),
                 ("e", "edit"),
+                ("+ −", "tasks at once"),
+                ("[ ]", "workspace"),
+                ("v", "verify"),
                 ("r", "agent row"),
+                ("1–9", "agent"),
                 ("x", "archive"),
-                ("⌘K", "commands"),
             ],
             crate::projects::Tab::Sources => &[
                 ("j k", "source"),
@@ -174,7 +215,7 @@ pub(crate) fn hints(app: &TakoApp) -> &'static [(&'static str, &'static str)] {
             ("x", "archive"),
             ("b", "reset a built-in one"),
         ],
-        Destination::Settings => &[("j k", "section"), ("⌘K", "commands")],
+        Destination::Settings => &[("j k", "section"), ("⌘P", "commands")],
     }
 }
 
@@ -202,13 +243,19 @@ impl TakoApp {
             .items_center()
             .gap(px(12.0))
             .px(px(12.0))
-            .bg(hsla(c.win))
+            .bg(t.glass.bar(c.win))
             .border_t_1()
             .border_color(hsla(c.line))
             .text_size(px(11.5))
             .text_color(hsla(c.fg2))
             .child(pill);
-        if self.new_task.is_none() && self.palette.is_none() {
+        // The leader works in none of these.
+        let taken = self.field_edit.is_some()
+            || self.new_task.is_some()
+            || self.palette.is_some()
+            || self.picker.is_some()
+            || self.term_typing();
+        if !taken {
             row = row.children(self.leader_button("status-leader", cx));
         }
         let mac = cfg!(target_os = "macos");

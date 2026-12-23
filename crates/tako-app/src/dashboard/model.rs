@@ -125,6 +125,10 @@ pub(crate) struct SessionRow {
 /// An activity line in the side panel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ActivityRow {
+    /// Its place in the activity log.
+    pub(crate) seq: i64,
+    /// The task it is about, by key.
+    pub(crate) task: Option<String>,
     /// `You`, `Tako` or the agent's name.
     pub(crate) who: String,
     /// What happened.
@@ -470,6 +474,8 @@ pub(crate) fn build(s: &Summary, project: Option<&str>, active_only: bool) -> Mo
         .iter()
         .filter(|a| a.project_id.as_deref().is_none_or(mine))
         .map(|a| ActivityRow {
+            seq: a.seq,
+            task: a.task_key.clone(),
             who: match (a.actor_type.as_str(), &a.actor) {
                 ("agent", Some(name)) => name.clone(),
                 ("agent", None) => "An agent".into(),

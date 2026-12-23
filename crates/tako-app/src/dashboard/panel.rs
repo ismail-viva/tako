@@ -20,25 +20,14 @@ use crate::components::icon::{Glyph, Icon, path};
 use crate::components::look::handle;
 use crate::components::tooltip::Tooltip;
 use crate::needs::model::{Act, buttons};
+use crate::refs::{Ref, with_app};
 use crate::selection::SelectText as _;
 use crate::shell::nav::Destination;
 use crate::theme::Theme;
 
-/// A click handler that runs `f` on the app (the window's root view); the panel is drawn
-/// without a context, so its buttons reach the app this way.
-fn with_app(
-    f: impl Fn(&mut TakoApp, &mut Context<TakoApp>) + 'static,
-) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
-    move |_, window, cx| {
-        if let Some(Some(app)) = window.root::<TakoApp>() {
-            app.update(cx, |app, cx| f(app, cx));
-        }
-    }
-}
-
 /// Steps the side panel through its modes `n` times (full → icons → hidden → full).
 fn cycle_panel(n: usize) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
-    with_app(move |app, cx| {
+    with_app(move |app, _: &ClickEvent, cx| {
         for _ in 0..n {
             app.cycle_side_panel(cx);
         }
@@ -123,6 +112,7 @@ impl TakoApp {
         } else {
             n.from.as_str()
         };
+        let task = Some(n.task.as_str()).filter(|k| !k.is_empty());
         let b = buttons(&n.approval_type);
         let mut acts = vec![(b.primary, Act::Approve, ButtonKind::Primary)];
         acts.extend(
@@ -140,21 +130,36 @@ impl TakoApp {
             .bg(hsla(t.c.raised))
             .border_1()
             .border_color(hsla(t.c.line))
+            .id(SharedString::from(format!("need-card-{}", n.id)))
+            .on_click(with_app({
+                let id = n.id.clone();
+                move |app, e: &ClickEvent, cx| {
+                    if e.click_count() > 1 {
+                        app.go(Destination::NeedsYou, cx);
+                        app.needs.selected = Some(id.clone());
+                    }
+                }
+            }))
             .child(
                 div()
                     .flex()
                     .flex_row()
                     .items_center()
                     .gap(px(8.0))
-                    .child(self.agent_avatar(who, 20.0))
+                    .child(self.agent_link(
+                        format!("need-agent-{}", n.id),
+                        who,
+                        task,
+                        self.agent_avatar(who, 20.0),
+                    ))
                     .child(StatusBadge::new(t, n.kind.clone()).label(n.kind_label))
-                    .child(
-                        div()
+                    .children(task.map(|key| {
+                        self.link(format!("need-task-{}", n.id), Ref::Task(key.to_owned()))
                             .font(t.fonts.mono.clone())
                             .text_size(px(11.5))
                             .text_color(hsla(t.c.fg3))
-                            .child(n.task.clone()),
-                    )
+                            .child(n.task.clone())
+                    }))
                     .child(div().flex_1())
                     .child(
                         div()
@@ -191,7 +196,7 @@ impl TakoApp {
                         let id = id.clone();
                         Button::new(t, SharedString::from(format!("need-{id}-{label}")), label)
                             .kind(kind)
-                            .on_click(with_app(move |app, cx| {
+                            .on_click(with_app(move |app, _: &ClickEvent, cx| {
                                 app.dashboard_need_decide(&id, act, cx)
                             }))
                     })),
@@ -245,84 +250,95 @@ impl TakoApp {
     /// A live session as a plain row: 28px avatar, handle and note, status pill.
     fn session_line(&self, s: &SessionRow) -> AnyElement {
         let t = &self.theme;
-        div()
-            .id(SharedString::from(format!("dash-session-{}", s.handle)))
-            .flex()
-            .flex_row()
-            .items_start()
-            .gap(px(10.0))
-            .w_full()
-            .px(px(10.0))
-            .py(px(7.0))
-            .rounded(px(7.0))
-            .cursor_pointer()
-            .hover(|d| d.bg(hsla(t.c.hover)))
-            .on_click(with_app(|app, cx| app.go(Destination::Sessions, cx)))
-            .child(div().mt(px(1.0)).child(self.agent_avatar(&s.handle, 28.0)))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(1.0))
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(handle(self, &s.handle)),
-                    )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(px(12.0))
-                            .text_color(hsla(t.c.fg2))
-                            .child(s.note.clone()),
-                    ),
-            )
-            .child(
-                div()
-                    .mt(px(1.0))
-                    .child(StatusBadge::new(t, s.status.clone())),
-            )
-            .into_any_element()
+        self.link(
+            format!("dash-session-{}", s.handle),
+            Ref::Agent {
+                who: s.handle.clone(),
+                task: None,
+            },
+        )
+        .flex()
+        .flex_row()
+        .items_start()
+        .gap(px(10.0))
+        .w_full()
+        .px(px(10.0))
+        .py(px(7.0))
+        .rounded(px(7.0))
+        .child(div().mt(px(1.0)).child(self.agent_avatar(&s.handle, 28.0)))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(1.0))
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(handle(self, &s.handle)),
+                )
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(12.0))
+                        .text_color(hsla(t.c.fg2))
+                        .child(s.note.clone()),
+                ),
+        )
+        .child(
+            div()
+                .mt(px(1.0))
+                .child(StatusBadge::new(t, s.status.clone())),
+        )
+        .into_any_element()
     }
 
     /// One activity line: 18px avatar, who (bold) and what, age.
     fn activity_line(&self, a: &ActivityRow) -> AnyElement {
         let t = &self.theme;
-        div()
-            .flex()
-            .flex_row()
-            .items_start()
-            .gap(px(10.0))
-            .w_full()
-            .text_size(px(12.0))
-            .child(self.agent_avatar(&a.who, 18.0))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .line_height(px(18.0))
-                    .text_color(hsla(t.c.fg2))
-                    .child(
-                        StyledText::new(format!("{} {}", a.who, a.text)).with_highlights([(
-                            0..a.who.len(),
-                            HighlightStyle {
-                                color: Some(hsla(t.c.fg)),
-                                font_weight: Some(FontWeight::MEDIUM),
-                                ..HighlightStyle::default()
-                            },
-                        )]),
-                    ),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .line_height(px(18.0))
-                    .text_color(hsla(t.c.fg3))
-                    .child(a.age.clone()),
-            )
-            .into_any_element()
+        let id = format!("dash-activity-line-{}", a.seq);
+        match &a.task {
+            Some(key) => self.link(id, Ref::Task(key.clone())),
+            None => div().id(SharedString::from(id)),
+        }
+        .flex()
+        .flex_row()
+        .items_start()
+        .gap(px(10.0))
+        .w_full()
+        .text_size(px(12.0))
+        .child(self.agent_link(
+            format!("dash-activity-{}", a.seq),
+            &a.who,
+            a.task.as_deref(),
+            self.agent_avatar(&a.who, 18.0),
+        ))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .line_height(px(18.0))
+                .text_color(hsla(t.c.fg2))
+                .child(
+                    StyledText::new(format!("{} {}", a.who, a.text)).with_highlights([(
+                        0..a.who.len(),
+                        HighlightStyle {
+                            color: Some(hsla(t.c.fg)),
+                            font_weight: Some(FontWeight::MEDIUM),
+                            ..HighlightStyle::default()
+                        },
+                    )]),
+                ),
+        )
+        .child(
+            div()
+                .flex_none()
+                .line_height(px(18.0))
+                .text_color(hsla(t.c.fg3))
+                .child(a.age.clone()),
+        )
+        .into_any_element()
     }
 }
 
@@ -378,7 +394,7 @@ fn section(t: &Arc<Theme>, h: Head, body: gpui::Div, empty: Option<&str>) -> imp
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(hsla(colour))
                 .hover(|d| d.bg(hsla(t.c.hover)))
-                .on_click(with_app(move |app, cx| app.go(to, cx)))
+                .on_click(with_app(move |app, _: &ClickEvent, cx| app.go(to, cx)))
                 .child(label)
                 .children(key.map(|k| Kbd::new(t, k)))
         }));
@@ -467,7 +483,7 @@ fn option(t: &Arc<Theme>, id: &str, i: usize, text: &str) -> impl IntoElement {
         .text_size(px(12.0))
         .text_color(hsla(t.c.fg2))
         .hover(|d| d.bg(hsla(t.c.hover)))
-        .on_click(with_app(move |app, cx| {
+        .on_click(with_app(move |app, _: &ClickEvent, cx| {
             app.dashboard_need_pick(&id, owned.clone(), cx)
         }))
         .child(Kbd::new(t, (i + 1).to_string()))
@@ -518,7 +534,7 @@ fn rail(t: &Arc<Theme>, needs: usize, sessions: usize, activity: usize) -> AnyEl
         .children(items.into_iter().map(|(id, glyph, label, n, to)| {
             rail_button(t, id, glyph, n)
                 .tooltip(Tooltip::text(t, label))
-                .on_click(with_app(move |app, cx| app.go(to, cx)))
+                .on_click(with_app(move |app, _: &ClickEvent, cx| app.go(to, cx)))
         }))
         .into_any_element()
 }

@@ -1,10 +1,12 @@
 //! Small pieces every screen shares: workspace colours and chips, session handles in their
 //! workspace's colour, and an agent's avatar found by name, code name or handle.
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{AnyElement, IntoElement, Rgba, Styled as _, div, px};
 
 use super::avatar::{Avatar, color_hex};
 use super::hsla;
+use super::icon::{Icon, path};
 use crate::app::TakoApp;
 use crate::selection::SelectText as _;
 use crate::theme::{Appearance, Theme, parse_color};
@@ -56,6 +58,28 @@ pub(crate) fn handle(app: &TakoApp, h: &str) -> AnyElement {
         .into_any_element()
 }
 
+/// A small checkbox: filled in the accent with a tick when on.
+pub(crate) fn check(t: &Theme, on: bool) -> AnyElement {
+    let c = &t.c;
+    div()
+        .flex_none()
+        .size(px(15.0))
+        .rounded(px(4.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(on, |d| {
+            d.bg(hsla(c.accent))
+                .child(Icon::new(path::CHECK, c.accent_fg).size(11.0))
+        })
+        .when(!on, |d| {
+            d.bg(hsla(c.content))
+                .border(px(1.3))
+                .border_color(hsla(c.line2))
+        })
+        .into_any_element()
+}
+
 fn text(v: &serde_json::Value, k: &str) -> String {
     v.get(k)
         .and_then(serde_json::Value::as_str)
@@ -86,33 +110,44 @@ impl TakoApp {
         Some(ws_color(&self.theme, &text(w, "color")))
     }
 
+    /// The row of the agent called `who`: its name, code name, id, or a handle that starts with
+    /// its code name.
+    pub(crate) fn agent_row(&self, who: &str) -> Option<&serde_json::Value> {
+        let code = who.split('@').next().unwrap_or(who);
+        self.store.setup.as_deref()?.agents.iter().find(|a| {
+            text(a, "name").eq_ignore_ascii_case(code)
+                || text(a, "code_name").eq_ignore_ascii_case(code)
+                || text(a, "id") == who
+        })
+    }
+
     /// The avatar of the agent called `who` (its name, code name, or a handle that starts with
     /// its code name), ringed in its colour; a grey stand-in for anyone else.
     pub(crate) fn agent_avatar(&self, who: &str, size: f32) -> Avatar {
-        let code = who.split('@').next().unwrap_or(who);
-        let found = self.store.setup.as_deref().and_then(|s| {
-            s.agents.iter().find(|a| {
-                let name = text(a, "name");
-                let code_name = text(a, "code_name");
-                name.eq_ignore_ascii_case(code)
-                    || code_name.eq_ignore_ascii_case(code)
-                    || text(a, "id") == who
-            })
-        });
-        match found {
+        match self.agent_row(who) {
             Some(a) => {
                 let code_name = text(a, "code_name");
+                let look = crate::agents::model::character(
+                    &text(a, "icon"),
+                    &text(a, "builtin"),
+                    &code_name,
+                );
+                let color = crate::agents::model::color(&text(a, "color"), &look, &code_name);
                 Avatar::new(
-                    &crate::agents::model::character(&text(a, "icon"), &code_name),
+                    &look,
                     crate::agents::model::outfit(&text(a, "role")),
-                    &crate::agents::model::color(&text(a, "color"), &code_name),
+                    &color,
                 )
                 .size(size)
                 .ring(true)
             }
-            None => Avatar::new(&crate::agents::model::character("", who), "human", "gray")
-                .size(size)
-                .ring(true),
+            None => Avatar::new(
+                &crate::agents::model::character("", "", who),
+                "human",
+                "gray",
+            )
+            .size(size)
+            .ring(true),
         }
     }
 }

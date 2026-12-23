@@ -289,7 +289,12 @@ impl TakoApp {
         let Some(e) = self.inbox_edit.as_mut() else {
             return false;
         };
-        let last = rows.len().saturating_sub(1);
+        if let Some(by) = crate::keys::list_step(ks) {
+            e.focus = crate::keys::wrap(e.focus, by, rows.len());
+            self.inbox.edit_reveal.follow(by);
+            cx.notify();
+            return true;
+        }
         let key = if ks.modifiers.shift {
             ks.key.to_uppercase()
         } else {
@@ -297,8 +302,7 @@ impl TakoApp {
         };
         match key.as_str() {
             "escape" | "e" | "E" => self.inbox_edit = None,
-            "j" | "down" | "tab" => e.focus = (e.focus + 1).min(last),
-            "k" | "up" => e.focus = e.focus.saturating_sub(1),
+            "tab" => e.focus = crate::keys::wrap(e.focus, 1, rows.len()),
             "t" | "T" => e.focus = 0,
             "w" | "W" => e.focus = rows.iter().position(|r| r.workspace.is_some()).unwrap_or(0),
             "h" | "left" | "l" | "right" => {
@@ -373,7 +377,10 @@ impl TakoApp {
                             );
                         }
                     }
-                    list = list.child(edit_row(&t, row, i, i == e.focus, cx));
+                    let on = i == e.focus;
+                    list = list.child(
+                        edit_row(&t, row, i, on, cx).children(self.inbox.edit_reveal.mark(on)),
+                    );
                 }
                 list.into_any_element()
             }
@@ -446,6 +453,7 @@ impl TakoApp {
                                 .id("edit-rows")
                                 .max_h(px(560.0))
                                 .overflow_y_scroll()
+                                .track_scroll(self.inbox.edit_reveal.handle())
                                 .child(body),
                         )
                         .child(
@@ -479,7 +487,7 @@ fn edit_row(
     i: usize,
     focused: bool,
     cx: &mut Context<TakoApp>,
-) -> AnyElement {
+) -> gpui::Stateful<gpui::Div> {
     let c = &t.c;
     let arrow = |glyph, forward: bool| {
         let r = row.clone();
@@ -545,7 +553,6 @@ fn edit_row(
                 chip.into_any_element()
             }
         }))
-        .into_any_element()
 }
 
 #[cfg(test)]

@@ -145,6 +145,40 @@ pub(crate) fn form_clipboard(form: &mut impl TextForm, ks: &Keystroke, cx: &mut 
     true
 }
 
+/// A step to a list's first item, wherever the selection is (`0`).
+pub(crate) const FIRST: isize = isize::MIN;
+/// A step to a list's last item, wherever the selection is (`$`).
+pub(crate) const LAST: isize = isize::MAX;
+
+/// How far a key moves in a list, for [`wrap`]: one item with j, k and the arrows, to an end
+/// with `0`, `$`, Home and End.
+#[must_use]
+pub(crate) fn list_step(ks: &Keystroke) -> Option<isize> {
+    match plain_key(ks)?.as_str() {
+        "j" | "down" => Some(1),
+        "k" | "up" => Some(-1),
+        "0" | "home" => Some(FIRST),
+        "$" | "end" => Some(LAST),
+        _ => None,
+    }
+}
+
+/// The place `by` steps from `at` in a list of `n`, going on from the other end: after the last
+/// comes the first, and before the first the last. [`FIRST`] and [`LAST`] go to the ends.
+#[must_use]
+pub(crate) fn wrap(at: usize, by: isize, n: usize) -> usize {
+    let (Some(last), Ok(len)) = (n.checked_sub(1), isize::try_from(n)) else {
+        return 0;
+    };
+    match by {
+        FIRST => return 0,
+        LAST => return last,
+        _ => {}
+    }
+    let by = usize::try_from(by.rem_euclid(len.max(1))).unwrap_or(0);
+    (at.min(last) + by) % n
+}
+
 impl TakoApp {
     /// Uses `map` from now on, and says if any of its rows were refused.
     pub(crate) fn set_keymap(&mut self, map: Keymap, cx: &mut Context<Self>) {
@@ -179,8 +213,16 @@ impl TakoApp {
         if self.confirm.is_some() {
             return self.confirm_key(ks, cx);
         }
-        if self.rewrite.is_some() {
-            return self.rewrite_key(ks, cx);
+        if self.field_edit.is_some() {
+            return self.field_edit_key(ks, cx);
+        }
+        if self.picker.is_some() {
+            return self.picker_key(ks, cx);
+        }
+        // Before the fields: some end the typing at a key with Ctrl.
+        if self.is_field_editor_key(ks) {
+            self.field_edit_open(window, cx);
+            return true;
         }
         if self.inbox_edit.is_some() && self.on_inbox() {
             return self.edit_key(ks, cx);
@@ -195,6 +237,17 @@ impl TakoApp {
         if self.leader.is_some() {
             self.leader_key(ks, window, cx);
             return true;
+        }
+        // Before the forms too: from a field, and back to it with what you typed still there.
+        let recording = self.settings_ui.recording.is_some() && self.on_settings();
+        if !recording && !self.term_typing() {
+            if let Some(direction) = self.keymap.part_direction(ks) {
+                self.part_move(direction, cx);
+                return true;
+            }
+            if self.part_key(ks, cx) {
+                return true;
+            }
         }
         if self.projects_ui.form.is_some() && self.on_projects() {
             return self.projects_form_key(ks, cx);
@@ -216,8 +269,14 @@ impl TakoApp {
         if self.needs.typing && self.on_needs() {
             return self.needs_note_key(ks, cx);
         }
+        if self.watch_menu_key(ks, cx) {
+            return true;
+        }
         if self.on_watch() && self.watch.as_ref().is_some_and(|w| w.typing) {
             return self.watch_search_key(ks, cx);
+        }
+        if !self.term_typing() && self.ref_key(ks, cx) {
+            return true;
         }
         if self.on_terminal() {
             if self.terminal_key(ks, cx) {
@@ -395,9 +454,9 @@ impl TakoApp {
                 self.run_palette_row(pick, window, cx);
             }
             ("down", false) | ("n", true) => {
-                state.selected = (state.selected + 1).min(count.saturating_sub(1));
+                state.selected = wrap(state.selected, 1, count);
             }
-            ("up", false) | ("p", true) => state.selected = state.selected.saturating_sub(1),
+            ("up", false) | ("p", true) => state.selected = wrap(state.selected, -1, count),
             ("backspace", false) => {
                 state.query.pop();
                 state.selected = 0;
@@ -498,6 +557,11 @@ impl TakoApp {
         // Pane keys only do something on Sessions.
         if !self.on_terminal() {
             sections.retain(|s| s.title != "Panes");
+        } else {
+            // `i` is Insert mode here, and its capital is taken; Needs you keeps its ⌘2.
+            for s in &mut sections {
+                s.hints.retain(|h| h.key != "i" || h.group);
+            }
         }
         for h in sections.iter_mut().flat_map(|s| &mut s.hints) {
             if h.label == "Show or hide archived" {
@@ -1019,6 +1083,36 @@ mod tests {
         (view, cx, tx)
     }
 
+    #[test]
+    fn a_step_past_either_end_goes_on_from_the_other() {
+        assert_eq!(wrap(0, 1, 3), 1);
+        assert_eq!(wrap(2, 1, 3), 0);
+        assert_eq!(wrap(0, -1, 3), 2);
+        // A list that got shorter starts from its last row.
+        assert_eq!(wrap(9, -1, 3), 1);
+        assert_eq!((wrap(0, 1, 1), wrap(0, -1, 1)), (0, 0));
+        assert_eq!(wrap(4, 1, 0), 0);
+        // To an end, wherever it is.
+        assert_eq!((wrap(1, FIRST, 3), wrap(1, LAST, 3)), (0, 2));
+        assert_eq!((wrap(9, FIRST, 0), wrap(9, LAST, 0)), (0, 0));
+    }
+
+    #[test]
+    fn zero_and_dollar_go_to_the_ends_of_a_list() {
+        let step = |k: &'static str| list_step(&Keystroke::parse(k).unwrap().with_simulated_ime());
+        assert_eq!((step("0"), step("$")), (Some(FIRST), Some(LAST)));
+        assert_eq!((step("home"), step("end")), (Some(FIRST), Some(LAST)));
+        assert_eq!((step("j"), step("k")), (Some(1), Some(-1)));
+        // Shift with the digit, as a keyboard sends it.
+        let typed = Keystroke {
+            modifiers: gpui::Modifiers::shift(),
+            key: "4".into(),
+            key_char: Some("$".into()),
+        };
+        assert_eq!(list_step(&typed), Some(LAST));
+        assert_eq!((step("ctrl-0"), step("4")), (None, None));
+    }
+
     /// Space g t opens Tasks through the which-key panel; Backspace steps back, Escape closes.
     #[gpui::test]
     fn the_leader_sequence_runs_its_command(cx: &mut TestAppContext) {
@@ -1181,7 +1275,7 @@ mod tests {
         assert!(panel.top() >= px(0.0) && panel.bottom() <= px(480.0));
     }
 
-    /// ⌘K opens the palette; typing narrows it; Enter runs the row; tasks are found too.
+    /// ⌘P opens the palette; typing narrows it; Enter runs the row; tasks are found too.
     #[gpui::test]
     fn the_palette_finds_and_runs(cx: &mut TestAppContext) {
         let (view, cx, tx) = open(cx);
@@ -1195,7 +1289,7 @@ mod tests {
         }))
         .unwrap();
         cx.run_until_parked();
-        cx.simulate_keystrokes(&platform_keys("cmd-k"));
+        cx.simulate_keystrokes(&platform_keys("cmd-p"));
         view.read_with(cx, |app, _| assert!(app.palette.is_some()));
         cx.simulate_keystrokes("u s a g");
         view.read_with(cx, |app, _| {
@@ -1207,12 +1301,12 @@ mod tests {
             assert!(app.palette.is_none());
             assert_eq!(app.shell.destination, Destination::Usage);
         });
-        cx.simulate_keystrokes(&platform_keys("cmd-k"));
+        cx.simulate_keystrokes(&platform_keys("cmd-p"));
         cx.simulate_keystrokes("c s v enter");
         view.read_with(cx, |app, _| {
             assert_eq!(app.shell.destination, Destination::Tasks)
         });
-        cx.simulate_keystrokes(&platform_keys("cmd-k"));
+        cx.simulate_keystrokes(&platform_keys("cmd-p"));
         cx.simulate_keystrokes("escape");
         view.read_with(cx, |app, _| assert!(app.palette.is_none()));
     }
@@ -1227,7 +1321,7 @@ mod tests {
             (1280.0, 820.0, 2, false),
             (760.0, 480.0, 2, true),
             (480.0, 1400.0, 1, false),
-            (1600.0, 640.0, 3, false),
+            (1600.0, 640.0, 4, false),
             (320.0, 300.0, 1, true),
         ] {
             cx.simulate_resize(gpui::size(px(w), px(h)));
@@ -1281,7 +1375,7 @@ mod tests {
         }
         let (view, cx, _tx) = open(cx);
         cx.simulate_resize(gpui::size(px(1280.0), px(820.0)));
-        cx.simulate_keystrokes(&platform_keys("cmd-k"));
+        cx.simulate_keystrokes(&platform_keys("cmd-p"));
         let many = hugs(cx);
         assert_eq!(bounds(cx, "palette-list").size.height, px(400.0));
 
@@ -1311,7 +1405,7 @@ mod tests {
         // A small window: the list gives way, the footer stays on screen.
         cx.simulate_keystrokes("escape");
         cx.simulate_resize(gpui::size(px(800.0), px(480.0)));
-        cx.simulate_keystrokes(&platform_keys("cmd-k"));
+        cx.simulate_keystrokes(&platform_keys("cmd-p"));
         hugs(cx);
         assert!(bounds(cx, "palette").bottom() <= px(480.0 - 24.0));
     }

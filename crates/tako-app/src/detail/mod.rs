@@ -2,7 +2,7 @@
 //! check runs, approvals and timeline, and a right column of workspaces, agents and sessions,
 //! dependencies, notes and details. It opens over Tasks or the Dashboard (Enter), reads
 //! takod's `task.detail` through the connection thread (re-read after every event) and runs
-//! its actions: Watch (w), Shell (s), Attach (a, takod's `session.launch`) and Review and
+//! its actions: Watch (w), Terminal (s), Attach (a, its running agents' terminals) and Review and
 //! approve (r, Needs you). Escape goes back.
 
 pub(crate) mod model;
@@ -13,8 +13,8 @@ use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ScrollHandle,
-    StatefulInteractiveElement as _, Styled as _, div, px,
+    AnyElement, Context, InteractiveElement as _, IntoElement, StatefulInteractiveElement as _,
+    Styled as _, div, px,
 };
 
 use self::model::Model;
@@ -22,7 +22,9 @@ use crate::app::TakoApp;
 use crate::components::button::{Button, ButtonKind};
 use crate::components::feedback::StateView;
 use crate::components::icon::path;
+use crate::components::reveal::Reveal;
 use crate::connection::Request;
+use crate::parts::Part;
 use crate::selection::SelectText as _;
 use crate::shell::nav::Destination;
 
@@ -33,7 +35,8 @@ pub(crate) struct DetailState {
     pub(crate) task: String,
     /// The screen it opened over; it shows while that screen is the destination.
     pub(crate) from: Destination,
-    scroll: ScrollHandle,
+    /// The page's scroll, which keeps the focused stage in view.
+    pub(crate) reveal: Reveal,
     /// The tab on show.
     pub(crate) tab: runs::Tab,
     /// The run chosen on the Runs tab (0 = newest).
@@ -47,11 +50,12 @@ pub(crate) struct DetailState {
 impl TakoApp {
     /// Opens `task`'s detail over the current screen and asks takod to watch it.
     pub(crate) fn open_detail(&mut self, task: String, cx: &mut Context<Self>) {
+        self.parts.reset();
         self.store.detail = None;
         self.detail = Some(DetailState {
             task: task.clone(),
             from: self.shell.destination,
-            scroll: ScrollHandle::new(),
+            reveal: Reveal::default(),
             tab: runs::Tab::default(),
             run: 0,
             focus: 0,
@@ -92,21 +96,6 @@ impl TakoApp {
         }
     }
 
-    /// Launch agents (a): resumes the task's stopped sessions through takod.
-    pub(crate) fn detail_launch(&mut self, cx: &mut Context<Self>) {
-        let Some(d) = self.detail.as_ref().filter(|_| self.on_detail()) else {
-            return;
-        };
-        let task = d.task.clone();
-        if !self
-            .control
-            .as_ref()
-            .is_some_and(|c| c.send(Request::Launch(task)))
-        {
-            self.toast_error("Can't reach takod".into(), cx);
-        }
-    }
-
     /// The task's key and its worktrees (the sessions' first, then shared ones), while the
     /// detail shows a loaded task.
     fn detail_worktrees(&self) -> Option<(String, Vec<String>)> {
@@ -127,23 +116,6 @@ impl TakoApp {
             }
         }
         Some((d.task.key.clone(), paths))
-    }
-
-    /// Open a shell (s): the task's worktrees. A shell pane comes with the Sessions screen.
-    pub(crate) fn detail_shell(&mut self, cx: &mut Context<Self>) {
-        let Some((key, mut paths)) = self.detail_worktrees() else {
-            return;
-        };
-        paths.sort_unstable();
-        let text = if paths.is_empty() {
-            format!("{key} has no worktree yet")
-        } else {
-            format!(
-                "Tako can't open a shell here yet. Worktrees: {}",
-                paths.join(", ")
-            )
-        };
-        self.toast(text, cx);
     }
 
     /// Reveal (o): the task's worktree in Finder, File Explorer or the file manager.
@@ -215,14 +187,6 @@ impl TakoApp {
         self.toast(text, cx);
     }
 
-    /// takod's answer to a launch.
-    pub(crate) fn launched(&mut self, result: Result<String, String>, cx: &mut Context<Self>) {
-        match result {
-            Ok(text) => self.toast(text, cx),
-            Err(e) => self.toast_error(format!("Can't launch: {e}"), cx),
-        }
-    }
-
     /// The screen.
     pub(crate) fn detail_view(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = Arc::clone(&self.theme);
@@ -247,16 +211,16 @@ impl TakoApp {
             .icon(path::WATCH)
             .when_some(hint("session.watch@task"), Button::shortcut)
             .on_click(cx.listener(|app, _, _, cx| app.watch_key(cx)));
-        let shell = Button::new(&t, "detail-shell", "Shell")
+        let shell = Button::new(&t, "detail-terminal", "Terminal")
             .kind(ButtonKind::Secondary)
             .icon(path::SESSIONS)
             .when_some(hint("session.shell@task"), Button::shortcut)
-            .on_click(cx.listener(|app, _, _, cx| app.detail_shell(cx)));
-        let attach = Button::new(&t, "detail-launch", "Attach")
+            .on_click(cx.listener(|app, _, _, cx| app.terminal_key_task(cx)));
+        let attach = Button::new(&t, "detail-attach", "Attach")
             .kind(ButtonKind::Secondary)
             .icon(path::ATTACH)
             .when_some(hint("session.attach@task"), Button::shortcut)
-            .on_click(cx.listener(|app, _, _, cx| app.detail_launch(cx)));
+            .on_click(cx.listener(|app, _, _, cx| app.attach_key(cx)));
         let review = Button::new(&t, "detail-review", "Review and approve")
             .kind(ButtonKind::Primary)
             .icon(path::CHECK)
@@ -292,27 +256,33 @@ impl TakoApp {
             .flex()
             .flex_row()
             .child(
-                div()
-                    .id("task-detail")
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .overflow_y_scroll()
-                    .track_scroll(&state.scroll)
-                    .child(
+                self.part(
+                    Part::Detail,
+                    div().flex_1().min_w_0().h_full().child(
                         div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(16.0))
-                            .pt(px(22.0))
-                            .px(px(26.0))
-                            .pb(px(30.0))
-                            .child(self.detail_header(&m, buttons))
-                            .child(div().flex().flex_row().child(tabs))
-                            .children(body),
+                            .id("task-detail")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(state.reveal.handle())
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(16.0))
+                                    .pt(px(22.0))
+                                    .px(px(26.0))
+                                    .pb(px(30.0))
+                                    .child(self.detail_header(&m, buttons))
+                                    .child(div().flex().flex_row().child(tabs))
+                                    .children(body),
+                            ),
                     ),
+                ),
             )
-            .child(self.detail_side(&m))
+            .child(self.part(
+                Part::Panel,
+                div().flex_none().h_full().child(self.detail_side(&m)),
+            ))
             .into_any_element()
     }
 }
@@ -326,10 +296,10 @@ mod tests {
     use super::*;
     use crate::store::Update;
 
-    /// Enter on a task in Tasks opens its detail through takod; a and s run its actions;
+    /// Enter on a task in Tasks opens its detail through takod; a, s, o and e run its actions;
     /// Escape goes back and stops the watch.
     #[gpui::test]
-    fn enter_opens_and_a_launches(cx: &mut TestAppContext) {
+    fn enter_opens_and_its_keys_act(cx: &mut TestAppContext) {
         let (view, cx, mut asked) = crate::tasks::tests::open(20, cx);
         let key = view.read_with(cx, |app, _| {
             let m = app.tasks_model().unwrap();
@@ -357,28 +327,15 @@ mod tests {
             assert_eq!(app.detail_model().unwrap().unwrap().key, key);
         });
 
-        // a launches the task's agents through takod (vim preset; Enter on mac).
+        // a with no session to attach to says so (crate::picker tests the rest).
         cx.simulate_keystrokes("a");
-        cx.run_until_parked();
-        assert_eq!(asked.try_recv().unwrap(), Request::Launch(key.clone()));
-        view.update(cx, |app, cx| {
-            app.launched(Ok(format!("{key}: 1 resumed")), cx)
-        });
-        view.read_with(cx, |app, _| {
-            assert_eq!(
-                app.toast.as_deref(),
-                Some(format!("{key}: 1 resumed").as_str())
-            );
-        });
-        // s names the worktrees.
-        cx.simulate_keystrokes("s");
         view.read_with(cx, |app, _| {
             let toast = app.toast.as_deref().unwrap();
-            assert!(
-                toast.contains("/wt/nova") && toast.contains("/wt/shop-42"),
-                "{toast}"
-            );
+            assert!(toast.contains("no agents running"), "{toast}");
         });
+        // s asks takod for the task's workspaces (crate::picker tests what follows).
+        cx.simulate_keystrokes("s");
+        assert_eq!(asked.try_recv().ok(), Some(Request::Shells(key.clone())));
         // o reveals the first worktree; e opens it in an editor.
         cx.simulate_keystrokes("o");
         view.read_with(cx, |app, _| {

@@ -32,7 +32,8 @@ use crate::components::icon::{Glyph, Icon, path};
 use crate::components::segmented::Segmented;
 use crate::components::{hsla, wash};
 use crate::connection::Request;
-use crate::keys::plain_key;
+use crate::keys::{list_step, plain_key};
+use crate::refs::Ref;
 use crate::selection::SelectText as _;
 use crate::shell::nav::Destination;
 use crate::theme::Theme;
@@ -164,7 +165,7 @@ impl TakoApp {
         if n == 0 {
             return;
         }
-        let to = self.usage.selected.saturating_add_signed(by).min(n - 1);
+        let to = crate::keys::wrap(self.usage.selected, by, n);
         self.usage.selected = to;
         self.usage.scroll.scroll_to_item(to);
         cx.notify();
@@ -218,6 +219,10 @@ impl TakoApp {
         let Some(key) = plain_key(ks) else {
             return false;
         };
+        if let Some(by) = list_step(ks) {
+            self.usage_move(by, cx);
+            return true;
+        }
         let shift = ks.modifiers.shift;
         match key.as_str() {
             "1" => {
@@ -231,8 +236,6 @@ impl TakoApp {
             "R" => self.usage_range(self.usage.range.step(-1), cx),
             "r" => self.usage_range(self.usage.range.step(if shift { -1 } else { 1 }), cx),
             "b" => self.usage_group(next_group(self.usage.group), cx),
-            "j" | "down" => self.usage_move(1, cx),
-            "k" | "up" => self.usage_move(-1, cx),
             "enter" => self.usage_drill(cx),
             "x" => self.usage_clear(cx),
             "escape" if self.usage.filter.is_some() => self.usage_clear(cx),
@@ -268,7 +271,6 @@ impl TakoApp {
             .size_full()
             .flex()
             .flex_col()
-            .bg(hsla(t.c.content))
             .child(bar)
             .child(div().flex_1().min_h_0().child(body))
             .into_any_element()
@@ -416,16 +418,27 @@ impl TakoApp {
                 .flex_col()
                 .track_scroll(&u.scroll),
             |d, (i, row)| {
+                let name = div().child(row.key.clone());
+                let name = match u.group {
+                    Group::Task if row.key != model::PROJECT_WORK => self
+                        .link(format!("usage-task-{i}"), Ref::Task(row.key.clone()))
+                        .child(name)
+                        .into_any_element(),
+                    Group::Agent => {
+                        self.agent_link(format!("usage-agent-{i}"), &row.key, None, name)
+                    }
+                    _ => name.into_any_element(),
+                };
                 d.child(
-                    breakdown_row(t, u.tab, i, row, whole, i == selected).on_click(cx.listener(
-                        move |app, e: &gpui::ClickEvent, _, cx| {
+                    breakdown_row(t, u.tab, i, row, name, whole, i == selected).on_click(
+                        cx.listener(move |app, e: &gpui::ClickEvent, _, cx| {
                             app.usage.selected = i;
                             cx.notify();
                             if e.click_count() > 1 {
                                 app.usage_drill(cx);
                             }
-                        },
-                    )),
+                        }),
+                    ),
                 )
             },
         );
@@ -1033,6 +1046,7 @@ fn breakdown_row(
     tab: Tab,
     i: usize,
     row: &Row,
+    name: AnyElement,
     whole: i64,
     on: bool,
 ) -> gpui::Stateful<gpui::Div> {
@@ -1072,7 +1086,7 @@ fn breakdown_row(
                     .font(mono.clone())
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(hsla(t.c.fg))
-                    .child(row.key.clone()),
+                    .child(name),
             )
             .when(!row.sub.is_empty(), |d| {
                 d.child(

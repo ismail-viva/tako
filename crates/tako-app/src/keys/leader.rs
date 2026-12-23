@@ -99,8 +99,15 @@ pub(crate) fn fit(lines: &[usize], headed: bool, width: f32, height: f32) -> Fit
 const MOVING_COMMANDS: &[&str] = &[
     "list.next",
     "list.prev",
+    "list.first",
+    "list.last",
     "board.column_prev",
     "board.column_next",
+    "session.prev",
+    "session.next",
+    "watch.prev_tab",
+    // Only of use in Insert mode, where the panel never opens.
+    "terminal.leave",
 ];
 
 /// Keys that move around in every list; the panel leaves them out, in table form or as the
@@ -114,6 +121,10 @@ const MOVING_KEYS: &[&str] = &[
     "down",
     "left",
     "right",
+    "pageup",
+    "pagedown",
+    "home",
+    "end",
     "enter",
     "tab",
     "shift-tab",
@@ -123,8 +134,10 @@ const MOVING_KEYS: &[&str] = &[
     "⏎",
     "⇥",
     "[ ]",
+    // Listed one by one.
+    "⌃U ⌃D",
     "␣",
-    "⌘K",
+    "⌘P",
     "drag",
 ];
 
@@ -516,7 +529,7 @@ mod tests {
             ("j k", "item"),
             ("a", "approve"),
             ("⏎", "open"),
-            ("⌘K", "commands"),
+            ("⌘P", "commands"),
             ("1–3", "tabs"),
             ("⇧W", "rewrite"),
         ];

@@ -237,16 +237,3 @@ pub(crate) fn resize_edges(window: &Window) -> Vec<AnyElement> {
         .into_any_element(),
     ]
 }
-
-/// Whether the window is see-through behind the sidebar and title bar (macOS blur, Windows
-/// Mica). Linux has no blur, so it stays opaque there.
-pub(crate) const GLASS: bool = cfg!(any(target_os = "macos", target_os = "windows"));
-
-/// `c` at the design's glass opacity where the window is see-through, else opaque.
-pub(crate) fn glass(c: gpui::Rgba, alpha: f32) -> gpui::Hsla {
-    let mut h = crate::components::hsla(c);
-    if GLASS {
-        h.a *= alpha;
-    }
-    h
-}

@@ -224,7 +224,12 @@ fn reset_restores_one_edited_row() {
         .into_iter()
         .find(|t| t.data.kind == PromptTemplateKind::Launch)
         .unwrap();
-    assert!(launch.data.body.contains("{{task.brief}}"));
+    assert!(launch.data.body.contains("{{agent.instructions}}"));
+    assert!(
+        !launch.data.body.contains("{{task.brief}}"),
+        "the handoff brings the task: {}",
+        launch.data.body
+    );
 }
 
 #[test]
@@ -376,4 +381,62 @@ fn switching_the_keybinding_preset() {
         seed::apply_keybinding_preset(c, "emacs"),
         Err(DbError::NotBuiltin { .. })
     ));
+}
+
+/// Migration 22 moves the built-in agents still in their first shipped colours to the ones
+/// their avatars are drawn in, and leaves a colour you picked.
+#[test]
+fn built_in_agents_take_their_avatars_colours() {
+    let db = db();
+    let c = &db.conn;
+    seed::seed_builtins(c).unwrap();
+    let color = |code: &str| -> String {
+        c.query_row("SELECT color FROM agent WHERE builtin = ?1", [code], |r| {
+            r.get(0)
+        })
+        .unwrap()
+    };
+    let shipped = color("lead");
+    c.execute(
+        "UPDATE agent SET color = 'indigo' WHERE builtin = 'lead'",
+        [],
+    )
+    .unwrap();
+    c.execute(
+        "UPDATE agent SET color = 'pink' WHERE builtin = 'tester'",
+        [],
+    )
+    .unwrap();
+    let m = tako_db::migrate::MIGRATIONS
+        .iter()
+        .find(|m| m.version == 22)
+        .unwrap();
+    c.execute_batch(&tako_db::migrate::expand(m).unwrap())
+        .unwrap();
+    assert_eq!(color("lead"), shipped);
+    assert_eq!(color("tester"), "pink");
+}
+
+/// Resetting a built-in agent also gives it back its own avatar and colour.
+#[test]
+fn reset_gives_a_built_in_agent_its_avatar_back() {
+    let db = seeded();
+    let c = &db.conn;
+    c.execute(
+        "UPDATE agent SET icon = 'tako-fox', color = 'pink' WHERE builtin = 'lead'",
+        [],
+    )
+    .unwrap();
+    let id: String = c
+        .query_row("SELECT id FROM agent WHERE builtin = 'lead'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert!(seed::agents::reset(c, id.parse().unwrap()).unwrap());
+    let (icon, color): (Option<String>, String) = c
+        .query_row("SELECT icon, color FROM agent WHERE id = ?1", [id], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap();
+    assert_eq!((icon, color.as_str()), (None, "#FFB01F"));
 }

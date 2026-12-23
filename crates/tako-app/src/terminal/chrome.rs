@@ -16,15 +16,49 @@ use gpui::{
 use super::TermPane;
 use super::layout::Layout;
 use super::model;
-use super::sessions::Filter;
+use super::sessions::{Filter, Mode, Zone};
 use crate::app::TakoApp;
 use crate::components::badge::{Kbd, StatusBadge};
 use crate::components::hsla;
 use crate::components::icon::{Icon, path};
 use crate::components::look;
 use crate::components::tooltip::Tooltip;
+use crate::parts::Part;
+use crate::session_tabs::lineage;
 use crate::store::SessionRow;
 use crate::theme::Theme;
+
+/// The window width from which the Sessions screen shows its side panel.
+pub(crate) const PANEL_ROOM: f32 = 1000.0;
+
+/// How much of the chrome a window has room for: the terminals come first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Fit {
+    /// Session cards are one line, without their mini terminal.
+    pub(crate) low: bool,
+    /// Only the cards stay above the panes: no filter chips and no toolbar.
+    pub(crate) tiny: bool,
+    /// The toolbar's buttons are icons.
+    pub(crate) narrow: bool,
+    /// The layouts are icons, with no count of the panes beside them.
+    pub(crate) snug: bool,
+}
+
+/// The toolbar's width with every label.
+const TOOLBAR: f32 = 1140.0;
+
+impl Fit {
+    /// For a window of this size, with `sides` of its width taken by the sidebar and the panel.
+    #[must_use]
+    pub(crate) fn of(width: f32, height: f32, sides: f32) -> Self {
+        Self {
+            low: height < 760.0,
+            tiny: height < 480.0,
+            narrow: width < PANEL_ROOM,
+            snug: width - sides < TOOLBAR,
+        }
+    }
+}
 
 /// Lines a card's mini terminal shows.
 const PREVIEW_LINES: usize = 3;
@@ -41,16 +75,18 @@ pub(crate) fn waiting(status: &str) -> bool {
     matches!(status, "waiting_approval" | "awaiting_approval")
 }
 
-/// What a pane is doing, for its card and footer.
+/// What a pane's keys do, for its card and footer.
 pub(crate) fn mode_label(p: &TermPane) -> &'static str {
-    if p.watch_only {
-        "Watch only"
-    } else if p.watch || p.subscription.is_none() {
-        "Watching"
-    } else if p.insert {
-        "Typing"
+    if p.typing() {
+        "Insert"
+    } else if p.attached() {
+        "Normal"
+    } else if p.subscription.is_none() && p.live {
+        "Attaching"
+    } else if p.subscription.is_none() {
+        "Not running"
     } else {
-        "Attached"
+        "Watch"
     }
 }
 
@@ -75,7 +111,9 @@ fn seg_option(
     let c = &t.c;
     div()
         .id(id)
+        .debug_selector(move || id.into())
         .flex()
+        .flex_none()
         .items_center()
         .gap(px(6.0))
         .h(px(22.0))
@@ -86,7 +124,7 @@ fn seg_option(
         .when(on, |d| d.bg(hsla(c.content)).shadow_sm())
         .when(!on, |d| d.hover(|s| s.text_color(hsla(c.fg))))
         .children(glyph.map(|g| Icon::new(g, if on { c.fg } else { c.fg2 }).size(13.0)))
-        .child(label.to_owned())
+        .when(!label.is_empty(), |d| d.child(label.to_owned()))
 }
 
 /// The segmented control's track.
@@ -116,6 +154,7 @@ fn small_button(
     let c = &t.c;
     div()
         .id(id)
+        .debug_selector(move || id.into())
         .flex()
         .flex_none()
         .items_center()
@@ -130,7 +169,7 @@ fn small_button(
         .border_color(hsla(if on { c.accent } else { c.line2 }))
         .hover(|s| s.bg(hsla(c.hover)))
         .children(glyph.map(|g| Icon::new(g, c.fg2).size(13.0)))
-        .child(label.to_owned())
+        .when(!label.is_empty(), |d| d.child(label.to_owned()))
         .child(Kbd::new(t, keys))
 }
 
@@ -149,7 +188,7 @@ impl TakoApp {
     }
 
     /// The strip: filter chips over a card per session, by task then agent.
-    pub(crate) fn session_strip(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn session_strip(&mut self, fit: Fit, cx: &mut Context<Self>) -> AnyElement {
         let t = Arc::clone(&self.theme);
         let c = &t.c;
         let all = &self.store.finder.rows;
@@ -172,6 +211,7 @@ impl TakoApp {
             div()
                 .id(("session-filter", i))
                 .flex()
+                .flex_none()
                 .items_center()
                 .gap(px(6.0))
                 .h(px(24.0))
@@ -197,7 +237,7 @@ impl TakoApp {
         let cards: Vec<AnyElement> = rows
             .iter()
             .enumerate()
-            .map(|(i, r)| self.session_card(i, r, i == cursor, cx))
+            .map(|(i, r)| self.session_card(i, r, i == cursor, fit, cx))
             .collect();
         let count = format!("{} of {} sessions", rows.len(), all.len());
         let body = if cards.is_empty() {
@@ -217,36 +257,43 @@ impl TakoApp {
                 .id("session-strip")
                 .track_scroll(&self.sessions.strip)
                 .flex()
-                .gap(px(10.0))
-                .px(px(18.0))
-                .pt(px(4.0))
-                .pb(px(12.0))
+                .gap(px(if fit.low { 6.0 } else { 10.0 }))
+                .px(px(if fit.low { 12.0 } else { 18.0 }))
+                .pt(px(if fit.tiny { 6.0 } else { 4.0 }))
+                .pb(px(if fit.low { 6.0 } else { 12.0 }))
                 .overflow_x_scroll()
                 .children(cards)
                 .into_any_element()
         };
-        div()
+        let strip = div()
             .flex()
+            .flex_none()
             .flex_col()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .px(px(18.0))
-                    .pt(px(12.0))
-                    .pb(px(8.0))
-                    .children(chips)
-                    .child(div().flex_1())
-                    .child(
-                        div()
-                            .text_size(px(12.0))
-                            .text_color(hsla(c.fg3))
-                            .child(count),
-                    ),
-            )
-            .child(body)
-            .into_any_element()
+            .when(!fit.tiny, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .px(px(if fit.low { 12.0 } else { 18.0 }))
+                        .pt(px(if fit.low { 8.0 } else { 12.0 }))
+                        .pb(px(if fit.low { 6.0 } else { 8.0 }))
+                        .overflow_hidden()
+                        .children(chips)
+                        .child(div().flex_1())
+                        .when(!fit.narrow, |d| {
+                            d.child(
+                                div()
+                                    .flex_none()
+                                    .text_size(px(12.0))
+                                    .text_color(hsla(c.fg3))
+                                    .child(count),
+                            )
+                        }),
+                )
+            })
+            .child(body);
+        self.part(Part::Strip, strip).into_any_element()
     }
 
     /// One session's card (the design's `.scard`).
@@ -255,6 +302,7 @@ impl TakoApp {
         i: usize,
         r: &SessionRow,
         on: bool,
+        fit: Fit,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = Arc::clone(&self.theme);
@@ -274,22 +322,7 @@ impl TakoApp {
             .and_then(|p| p.term.as_ref())
             .map(|term| model::preview(term, PREVIEW_LINES))
             .unwrap_or_default();
-        let check = div()
-            .flex_none()
-            .size(px(15.0))
-            .rounded(px(4.0))
-            .flex()
-            .items_center()
-            .justify_center()
-            .when(open, |d| d.bg(hsla(c.accent)))
-            .when(!open, |d| {
-                d.bg(hsla(c.content))
-                    .border(px(1.3))
-                    .border_color(hsla(c.line2))
-            })
-            .when(open, |d| {
-                d.child(Icon::new(path::CHECK, c.accent_fg).size(11.0))
-            });
+        let check = look::check(&t, open);
         let mini = div()
             .flex()
             .flex_col()
@@ -298,7 +331,7 @@ impl TakoApp {
             .py(px(6.0))
             .rounded(px(6.0))
             .overflow_hidden()
-            .bg(hsla(c.term))
+            .bg(hsla(self.theme.terminal.background))
             .font(t.fonts.mono.clone())
             .text_size(px(10.5))
             .line_height(px(15.0))
@@ -322,17 +355,22 @@ impl TakoApp {
             }));
         div()
             .id(("session-card", i))
+            .debug_selector(|| format!("session-card-{}", r.id))
             .flex_none()
-            .w(px(236.0))
+            .w(px(if fit.low { 212.0 } else { 236.0 }))
             .flex()
             .flex_col()
             .gap(px(6.0))
             .px(px(10.0))
-            .py(px(9.0))
-            .rounded(px(10.0))
+            .py(px(if fit.low { 5.0 } else { 9.0 }))
+            .rounded(px(if fit.low { 8.0 } else { 10.0 }))
             .bg(hsla(c.raised))
             .hover(|s| s.bg(hsla(c.hover)))
             .map(|d| match (on, open) {
+                // Still the one Attach, Watch and Terminal act on, with the keys over there.
+                (true, _) if self.sessions.zone == Zone::Modes => {
+                    d.border(px(2.0)).border_color(alpha(c.accent, 0.5))
+                }
                 (true, _) => d.border(px(2.0)).border_color(hsla(c.accent)),
                 (false, true) => d.border(px(1.0)).border_color(alpha(ws, 0.55)),
                 (false, false) => d.border(px(0.5)).border_color(hsla(c.line2)),
@@ -344,11 +382,16 @@ impl TakoApp {
                 MouseButton::Left,
                 cx.listener(move |app, e: &gpui::MouseDownEvent, _, cx| {
                     app.sessions.cursor = i;
+                    app.sessions.zone = Zone::Strip;
+                    if let Some((id, _)) = app.selected_row()
+                        && let Some(at) = app.sessions.find(&id)
+                    {
+                        app.focus_pane(at);
+                    }
                     if e.click_count >= 2 {
                         app.session_only(cx);
-                    } else {
-                        app.session_toggle(cx);
                     }
+                    cx.notify();
                 }),
             )
             .child(
@@ -357,7 +400,7 @@ impl TakoApp {
                     .items_center()
                     .gap(px(8.0))
                     .w_full()
-                    .child(self.agent_avatar(&r.agent, 24.0))
+                    .child(self.agent_avatar(&r.agent, if fit.low { 18.0 } else { 24.0 }))
                     .child(
                         div()
                             .flex_1()
@@ -369,43 +412,114 @@ impl TakoApp {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(look::handle(self, &r.handle)),
                             )
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(11.5))
-                                    .text_color(hsla(c.fg2))
-                                    .child(task),
-                            ),
+                            .when(!fit.low, |d| {
+                                d.child(
+                                    div()
+                                        .truncate()
+                                        .text_size(px(11.5))
+                                        .text_color(hsla(c.fg2))
+                                        .child(task),
+                                )
+                            }),
                     )
-                    .child(check),
+                    .when(fit.low, |d| d.child(StatusBadge::new(&t, r.status.clone())))
+                    .child(
+                        div()
+                            .id(("session-check", i))
+                            .debug_selector(|| format!("session-check-{}", r.id))
+                            .p(px(4.0))
+                            .m(px(-4.0))
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |app, _, _, cx| {
+                                    cx.stop_propagation();
+                                    app.sessions.cursor = i;
+                                    app.sessions.zone = Zone::Strip;
+                                    app.session_toggle(cx);
+                                }),
+                            )
+                            .child(check),
+                    ),
             )
-            .child(mini)
-            .child(foot)
+            .when(!fit.low, |d| d.child(mini).child(foot))
             .into_any_element()
     }
 
     /// The toolbar under the strip: Attach or Watch, the layout, zoom and the details panel.
-    pub(crate) fn sessions_toolbar(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn sessions_toolbar(&mut self, fit: Fit, cx: &mut Context<Self>) -> AnyElement {
         let t = Arc::clone(&self.theme);
         let c = &t.c;
         let current = self.sessions.layout;
         let zoom = self.sessions.zoom;
         let n = self.sessions.panes.len();
-        let watching = self.sessions.cur().is_some_and(|p| p.watch);
+        let now = self.pane_mode();
+        // The button the keys are on has a ring; its room is always there.
+        let keyed = (self.sessions.zone == Zone::Modes).then_some(self.sessions.mode);
+        let ring = |m: Mode| {
+            if keyed == Some(m) {
+                hsla(c.accent)
+            } else {
+                gpui::transparent_black()
+            }
+        };
+        let tip = |what: &str, id: &str, or: &str| {
+            Tooltip::text(&t, format!("{what} ({})", self.hint_or(id, or)))
+        };
         let attach = seg_track(&t)
             .child(
-                seg_option(&t, "mode-attach", !watching, Some(path::SESSIONS), "Attach").on_click(
-                    cx.listener(|app, _, _, cx| {
-                        if app.sessions.cur().is_some_and(|p| p.watch) {
-                            app.term_toggle_watch(cx);
-                        }
-                        cx.notify();
-                    }),
-                ),
+                seg_option(
+                    &t,
+                    "mode-attach",
+                    now == Mode::Attach,
+                    Some(path::ATTACH),
+                    "Attach",
+                )
+                .border_1()
+                .border_color(ring(Mode::Attach))
+                .tooltip(tip("The task's agents", "session.attach@terminal", "a"))
+                .on_click(cx.listener(|app, _, _, cx| {
+                    if app.sessions.cur().is_some_and(TermPane::shell) {
+                        app.attach_key(cx);
+                    } else if !app.sessions.panes.is_empty() {
+                        app.panes_watch(false, cx);
+                    }
+                    cx.notify();
+                })),
             )
             .child(
-                seg_option(&t, "mode-watch", watching, Some(path::WATCH), "Watch")
-                    .on_click(cx.listener(|app, _, _, cx| app.go_watch(cx))),
+                seg_option(
+                    &t,
+                    "mode-watch",
+                    now == Mode::Watch,
+                    Some(path::WATCH),
+                    "Watch",
+                )
+                .border_1()
+                .border_color(ring(Mode::Watch))
+                .tooltip(tip(
+                    "Watch these agents here, read-only",
+                    "session.watch@terminal",
+                    "w",
+                ))
+                .on_click(cx.listener(|app, _, _, cx| app.panes_watch(true, cx))),
+            )
+            .child(
+                seg_option(
+                    &t,
+                    "mode-terminal",
+                    now == Mode::Terminal,
+                    Some(path::SESSIONS),
+                    "Terminal",
+                )
+                .border_1()
+                .border_color(ring(Mode::Terminal))
+                .tooltip(tip(
+                    "Your shell in its workspaces",
+                    "session.shell@terminal",
+                    "t",
+                ))
+                .on_click(cx.listener(|app, _, _, cx| app.terminal_key_task(cx))),
             );
         let layouts = seg_track(&t).children(Layout::ALL.iter().map(|l| {
             let l = *l;
@@ -420,8 +534,9 @@ impl TakoApp {
                 id,
                 l == current && !zoom,
                 Some(layout_icon(l)),
-                l.label(),
+                if fit.snug { "" } else { l.label() },
             )
+            .tooltip(Tooltip::text(&t, l.label()))
             .on_click(cx.listener(move |app, _, _, cx| app.set_layout(l, cx)))
         }));
         let label = match (n, zoom) {
@@ -430,22 +545,36 @@ impl TakoApp {
             (1, false) => "1 pane".to_owned(),
             (n, false) => format!("{n} panes · {}", current.label()),
         };
-        div()
+        let bar = div()
             .flex()
             .items_center()
+            .flex_none()
             .gap(px(10.0))
-            .px(px(18.0))
-            .py(px(8.0))
+            .px(px(if fit.low { 12.0 } else { 18.0 }))
+            .py(px(if fit.low { 5.0 } else { 8.0 }))
             .border_t_1()
             .border_color(hsla(c.line))
             .child(attach)
-            .child(Kbd::new(&t, self.hint_or("session.watch@terminal", "w")))
             .child(
-                div()
-                    .text_size(px(12.0))
-                    .text_color(hsla(c.fg3))
-                    .child(label),
+                small_button(
+                    &t,
+                    "toolbar-transcript",
+                    false,
+                    Some(path::BOOK),
+                    if fit.narrow { "" } else { "Transcript" },
+                    self.hint_or("session.transcript@terminal", "T"),
+                )
+                .tooltip(Tooltip::text(&t, "What the agent did, as one page"))
+                .on_click(cx.listener(|app, _, _, cx| app.go_watch(cx))),
             )
+            .when(!fit.snug, |d| {
+                d.child(
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(hsla(c.fg3))
+                        .child(label),
+                )
+            })
             .child(div().flex_1())
             .child(layouts)
             .child(Kbd::new(&t, self.hint_or("layout.cycle@terminal", "L")))
@@ -455,23 +584,29 @@ impl TakoApp {
                     "toolbar-zoom",
                     zoom,
                     Some(path::ZOOM),
-                    if zoom { "Back to split" } else { "Zoom" },
+                    match (fit.narrow, zoom) {
+                        (true, _) => "",
+                        (_, true) => "Back to split",
+                        (_, false) => "Zoom",
+                    },
                     self.hint_or("pane.zoom@terminal", "Z"),
                 )
                 .on_click(cx.listener(|app, _, _, cx| app.pane_zoom(cx))),
             )
-            .child(
-                small_button(
-                    &t,
-                    "toolbar-details",
-                    false,
-                    Some(path::SIDE_RIGHT),
-                    "Details",
-                    self.hint_or("inspector.cycle@global", "I"),
+            .when(!fit.narrow, |d| {
+                d.child(
+                    small_button(
+                        &t,
+                        "toolbar-details",
+                        false,
+                        Some(path::SIDE_RIGHT),
+                        "Details",
+                        self.hint_or("inspector.cycle@global", "I"),
+                    )
+                    .on_click(cx.listener(|app, _, _, cx| app.cycle_side_panel(cx))),
                 )
-                .on_click(cx.listener(|app, _, _, cx| app.cycle_side_panel(cx))),
-            )
-            .into_any_element()
+            });
+        self.part(Part::Modes, bar).into_any_element()
     }
 
     /// The open panes in their layout, each in its frame.
@@ -494,10 +629,14 @@ impl TakoApp {
                     .child(frame),
             );
         }
+        // Zoomed, the others keep their places: a move goes to them as in the split.
+        let places = self.sessions.split().into_iter().enumerate();
+        let places = places.map(|(i, r)| (Part::Pane(i), r)).collect();
         div()
             .relative()
             .size_full()
             .children(out)
+            .child(self.parts.mark(places))
             .into_any_element()
     }
 
@@ -520,6 +659,13 @@ impl TakoApp {
         let ws = self.handle_color(&p.handle);
         let status = self.pane_status(p);
         let wait = waiting(&status).then(|| self.wait_bar(i, cx));
+        let tabs = (!p.shell())
+            .then(|| lineage(self.store.work.as_deref(), &p.handle))
+            .and_then(|all| {
+                self.session_tabs(&format!("pane-{i}"), &all, &p.session, |app, s, cx| {
+                    app.pane_tab(s, cx);
+                })
+            });
         Some(
             div()
                 .size_full()
@@ -527,20 +673,40 @@ impl TakoApp {
                 .flex_col()
                 .overflow_hidden()
                 .rounded(px(10.0))
-                .bg(hsla(c.term))
+                // On window glass the grid's own tint is the only one, and a shadow would show
+                // through the pane.
+                .when(!t.glass.window(), |d| d.bg(hsla(c.term)))
                 .map(|d| {
                     if on {
-                        d.border(px(2.0)).border_color(hsla(ws)).shadow_lg()
+                        d.border(px(2.0))
+                            .border_color(hsla(ws))
+                            .when(!t.glass.window(), gpui::Styled::shadow_lg)
                     } else {
+                        // The padding makes up for the thinner border: moving the focus must
+                        // not resize the grids, or every program would draw itself again.
                         d.border(px(1.0))
+                            .p(px(1.0))
                             .border_color(alpha(ws, 0.35))
-                            .opacity(0.82)
                     }
                 })
                 .child(self.pane_head(i, p, &status, cx))
-                .child(div().flex_1().min_h_0().child(grid))
+                .children(tabs)
+                // Only the text fades, over the terminal's own color: a light theme must not wash
+                // the whole pane out.
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .bg(t.glass.pane(t.terminal.background))
+                        .child(
+                            div()
+                                .size_full()
+                                .opacity(if on { 1.0 } else { 0.82 })
+                                .child(grid),
+                        ),
+                )
                 .children(wait)
-                .child(self.pane_foot(p))
+                .child(self.pane_foot(i, p, cx))
                 .into_any_element(),
         )
     }
@@ -568,6 +734,8 @@ impl TakoApp {
                 .child(Icon::new(glyph, c.fg3).size(13.0))
                 .tooltip(Tooltip::text(&t, tip))
         };
+        // A pane too narrow for it all keeps the agent's name; the status is a dot.
+        let tight = p.term.as_ref().is_some_and(|t| t.cols < 44);
         let zoom_tip = if self.sessions.zoom {
             "Back to the split"
         } else {
@@ -584,7 +752,7 @@ impl TakoApp {
             .border_b_1()
             .border_color(hsla(c.line))
             .bg(hsla(c.raised))
-            .child(Icon::new(path::GRIP, c.fg3).size(12.0))
+            .when(!tight, |d| d.child(Icon::new(path::GRIP, c.fg3).size(12.0)))
             .child(
                 div()
                     .flex()
@@ -602,37 +770,56 @@ impl TakoApp {
                     .text_color(hsla(c.fg2))
                     .child((i + 1).to_string()),
             )
-            .child(self.agent_avatar(&p.handle, 16.0))
+            .map(|d| {
+                if p.shell() {
+                    d.child(Icon::new(path::SESSIONS, self.handle_color(&p.handle)).size(14.0))
+                } else {
+                    d.child(self.agent_avatar(&p.handle, 16.0))
+                }
+            })
             .child(
                 div()
                     .min_w_0()
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(look::handle(self, &p.handle)),
             )
-            .when(!status.is_empty(), |d| {
+            .when(!status.is_empty() && !tight, |d| {
                 d.child(StatusBadge::new(&t, status.to_owned()))
             })
-            .when(p.watch || p.watch_only, |d| {
+            .when(!status.is_empty() && tight, |d| {
                 d.child(
                     div()
-                        .flex()
+                        .id(("pane-status", i))
                         .flex_none()
-                        .items_center()
-                        .gap(px(5.0))
-                        .h(px(20.0))
-                        .px(px(8.0))
-                        .rounded(px(10.0))
-                        .bg(alpha(c.gray, 0.15))
-                        .text_size(px(11.5))
-                        .text_color(hsla(c.fg2))
-                        .child(Icon::new(path::WATCH, c.fg2).size(11.0))
-                        .child(if p.watch_only {
-                            "Watch only"
-                        } else {
-                            "Read-only"
-                        }),
+                        .size(px(8.0))
+                        .rounded_full()
+                        .bg(hsla(t.status_color(status)))
+                        .tooltip(Tooltip::text(
+                            &t,
+                            crate::components::badge::status_label(status),
+                        )),
                 )
             })
+            .when(
+                !tight && ((p.watch && p.subscription.is_some()) || p.watch_only),
+                |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .gap(px(5.0))
+                            .h(px(20.0))
+                            .px(px(8.0))
+                            .rounded(px(10.0))
+                            .bg(alpha(c.gray, 0.15))
+                            .text_size(px(11.5))
+                            .text_color(hsla(c.fg2))
+                            .child(Icon::new(path::WATCH, c.fg2).size(11.0))
+                            .child(if p.watch_only { "Watch only" } else { "Watch" }),
+                    )
+                },
+            )
             .child(div().flex_1())
             .child(
                 icon_button(("pane-zoom", i), path::ZOOM, zoom_tip).on_click(cx.listener(
@@ -696,8 +883,52 @@ impl TakoApp {
             .into_any_element()
     }
 
-    /// A pane's footer: what it does, the program's title and the grid's size.
-    fn pane_foot(&self, p: &TermPane) -> AnyElement {
+    /// Pane `i`'s mode as a chip: green in Insert mode. A click switches between Insert and
+    /// Normal, or says why the pane takes no typing.
+    fn mode_chip(&self, i: usize, p: &TermPane, cx: &mut Context<Self>) -> AnyElement {
+        let c = &self.theme.c;
+        let typing = p.typing();
+        let tone = if typing {
+            c.green
+        } else if p.attached() {
+            c.accent
+        } else {
+            c.gray
+        };
+        div()
+            .id(("pane-mode", i))
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(px(18.0))
+            .px(px(7.0))
+            .rounded(px(5.0))
+            .bg(if typing {
+                hsla(tone)
+            } else {
+                alpha(tone, 0.18)
+            })
+            .text_size(px(10.0))
+            .font_weight(FontWeight::BOLD)
+            .text_color(if typing { hsla(c.win) } else { hsla(c.fg2) })
+            .cursor_pointer()
+            .hover(|s| s.opacity(0.85))
+            .on_click(cx.listener(move |app, _, window, cx| {
+                window.focus(&app.focus, cx);
+                app.focus_pane(i);
+                if app.term_typing() {
+                    app.term_leave(cx);
+                } else {
+                    app.term_insert(cx);
+                }
+            }))
+            .child(mode_label(p).to_uppercase())
+            .into_any_element()
+    }
+
+    /// A pane's footer: its mode, the program's title (or how far it is scrolled back, with the
+    /// way down) and the grid's size.
+    fn pane_foot(&self, i: usize, p: &TermPane, cx: &mut Context<Self>) -> AnyElement {
         let t = &self.theme;
         let c = &t.c;
         let title = p
@@ -710,22 +941,42 @@ impl TakoApp {
             .as_ref()
             .map(|term| format!("{}×{}", term.cols, term.rows))
             .unwrap_or_default();
+        let back = (p.scroll > 0).then(|| {
+            div()
+                .id(("pane-bottom", i))
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(5.0))
+                .px(px(6.0))
+                .rounded(px(5.0))
+                .text_color(hsla(c.fg))
+                .hover(|s| s.bg(hsla(c.hover)))
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    if let Some(p) = app.sessions.panes.get_mut(i) {
+                        p.scroll = 0;
+                    }
+                    cx.notify();
+                }))
+                .child(format!("↓ {} lines", p.scroll))
+        });
         div()
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(12.0))
-            .px(px(12.0))
-            .py(px(5.0))
+            .gap(px(10.0))
+            .px(px(8.0))
+            .py(px(4.0))
             .border_t_1()
             .border_color(hsla(c.line))
             .bg(hsla(c.raised))
             .text_size(px(11.0))
             .text_color(hsla(c.fg2))
             .font(t.fonts.mono.clone())
-            .child(mode_label(p))
+            .child(self.mode_chip(i, p, cx))
             .child(div().min_w_0().flex_1().truncate().child(title))
-            .child(size)
+            .children(back)
+            .child(div().flex_none().child(size))
             .into_any_element()
     }
 }

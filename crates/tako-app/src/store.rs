@@ -44,6 +44,8 @@ pub(crate) struct Look {
     pub(crate) native: NativeSettings,
     /// `ui.font`, `ui.font_mono` and `ui.font_size`.
     pub(crate) text: TextSettings,
+    /// `ui.glass` and `ui.glass_opacity`.
+    pub(crate) glass: crate::glass::GlassSettings,
 }
 
 /// The interface font, the code font and the interface size.
@@ -221,8 +223,15 @@ pub(crate) enum Update {
         /// The read, or why takod refused it.
         result: Result<Box<tako_proto::setup::IntakeView>, String>,
     },
-    /// The answer to a launch agents: what it did, or why takod refused it.
-    Launched(Result<String, String>),
+    /// takod opened a task's writer, or why it didn't.
+    WriterOpened(Result<crate::rewrite::Writer, String>),
+    /// A task's workspaces and your shell in each, or why takod can't say.
+    Shells {
+        /// The task's key.
+        task: String,
+        /// The answer.
+        result: Result<Vec<tako_proto::session::ShellInfo>, String>,
+    },
     /// The pending approvals, read after any event.
     Approvals(Vec<ApprovalRow>),
     /// The answer to a decision: what was decided, or why takod refused it.
@@ -442,7 +451,8 @@ impl Store {
             // The window handles them; nothing here reads them.
             Update::TaskCreated(_)
             | Update::TaskChanged(_)
-            | Update::Launched(_)
+            | Update::WriterOpened(_)
+            | Update::Shells { .. }
             | Update::Decided(_)
             | Update::SetupDone(_)
             | Update::Preview { .. }
@@ -645,6 +655,7 @@ mod tests {
             themes: vec![serde_json::json!({"name": "x"})],
             choice: Choice::default(),
             native: NativeSettings::default(),
+            glass: crate::glass::GlassSettings::default(),
             text: TextSettings::default(),
         };
         assert!(store.apply(Update::Look(look.clone())));

@@ -128,6 +128,8 @@ const SUPERSEDED: &[Shipped] = &[
     // and first-start questions.
     ("prompt_template", "launch/default", 7683351229730962470),
     ("prompt_template", "recap/default", 7495025469339881579),
+    // The task left the launch prompt: each stage gets it through its workflow's handoff.
+    ("prompt_template", "launch/default", 4084755645944264010),
     ("cli_adapter", "claude", 9948504719771329083),
     ("cli_adapter", "codex", 5831082322099122304),
     ("cli_adapter", "gemini", 6638669106119831127),

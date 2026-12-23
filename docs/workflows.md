@@ -61,14 +61,15 @@ Approve a task and nothing else needs a click, except the approvals the workflow
 
 1. The **Lead** goes first in every built-in workflow (PR Review starts with the Reviewer). In
    your own workflows, the first stage goes to the role you gave it.
-2. Each stage's agent gets its whole job typed into its session: the task with every field, its
-   own rules, the workflow with who does what, the stage's instructions and success criteria, what
-   earlier stages said (or why the last check failed), and how to talk to the team and finish.
-3. `tako stage done` passes its summary on, and Tako starts the next stage's agent.
+2. Each stage's agent gets its job typed into its session: its own rules, the stage's
+   instructions and success criteria, what this stage receives (see
+   [Handoffs](#handoffs)), and how to talk to the team, what to pass on and how to finish.
+3. `tako stage done` passes its summary and named fields on, and Tako starts the next stage's
+   agent.
 
 A role nobody picked is filled by the project's default agent for it, then by your active agents
 with that role, then by the built-in one. If an agent goes quiet before it finished, Tako reminds
-it twice, then asks you in Needs you. A session that ends mid-stage starts again with its whole
+it twice, then asks you in Needs you. A session that ends mid-stage starts again with the same
 job, up to three times, and then the stage fails and follows the workflow. If a CLI waits at a
 sign-in or trust screen, Tako asks you to look.
 
@@ -121,16 +122,77 @@ the current project.
 
 - **List view:** stages as cards, and the selected stage's settings: name, type, agent role,
   whether it starts by itself, optional, instructions, success criteria, retry limit, timeout and
-  what happens on failure. `a` adds a stage, `c` copies, `x` deletes, `Alt+↑` `Alt+↓` move it.
+  what happens on failure and what it passes on. `a` adds a stage, `c` copies, `x` deletes, `Alt+↑` `Alt+↓` move it.
 - **Graph view** (Ctrl+Shift+G, Cmd+Shift+G on a Mac): one box per stage or group of stages that
   run together. `g` runs a box together with the next, `e` adds a branch (on pass, on fail or on a
   named result), `−` `+` change a loop's limit, and `a` adds an approval gate after the box.
+- **Handoffs** (Ctrl+Shift+H, Cmd+Shift+H on a Mac): what each stage receives from the one before
+  it. See [Handoffs](#handoffs).
 - **Dry run** (`t`): the path a sample task takes when every stage passes, and when the first
   stage that can fail fails once.
 - **Publish** (Ctrl+Enter): edits stay a draft until you publish them as the next version. New
   runs use the newest version; running tasks keep theirs.
 
 Every key is in [Using Tako › Workflows](using-tako.md#workflows).
+
+### Handoffs
+
+A handoff is what a stage receives when it starts. Every way into a stage has its own: Build →
+Test on pass, Test → Build on fail, and the start of the workflow into its first stage. The stage
+gets what that handoff's template shows, and nothing else about the task or the other stages.
+
+**What a stage passes on.** Every stage passes on its summary, plus named fields. Set them in the
+stage's **Passes on** setting as `key: what to write`, separated with `;`, with `!` after the key
+of one the stage can't pass without:
+
+```text
+how_to_test!: How to check it; risks: What to watch
+```
+
+The agent is told which fields there are and fills them in:
+`tako stage done "Added the export" --pass how_to_test="cargo test export"`. Until you change
+them, Analyze passes on files and must_not_break, Plan steps and tests, Generate Tests tests,
+Build and Fix changes and how_to_test, Test checked, and Review notes, none of them required.
+
+**What the next stage receives.** Open a workflow and pick **Handoffs** (Ctrl+Shift+H). Pick a
+handoff, then switch single pieces of context on or off, or press `e` and write the template
+yourself. The preview shows it with sample values. Templates are part of the workflow: they stay
+a draft until you publish, and running tasks keep theirs.
+
+| Placeholder | What it stands for |
+| --- | --- |
+| `{{task.title}}`, `{{task.goal}}`, `{{task.acceptance_criteria}}`... | One field of the task: key, title, type, priority, description, goal, scope, acceptance_criteria, definition_of_done, risks, pinned_notes |
+| `{{task.ask}}` | The goals, or the description when there are none |
+| `{{task.brief}}` | The whole task |
+| `{{from.summary}}`, `{{from.how_to_test}}`... | What the stage before said: name, agent, summary, failure, artifacts, result, and each field it passes on |
+| `{{stages.plan.summary}}`... | The same for any stage, by its key |
+| `{{stage.name}}`, `{{stage.attempt}}`, `{{stage.last_failure}}` | This stage, and why it failed last time |
+| `{{workflow.stages}}`, `{{workflow.others}}` | Every stage and how it stands; the task's other workspaces |
+| `{{workspace.name}}`, `path`, `branch`, `base`; `{{project.name}}` | Where the work is |
+
+A paragraph whose placeholders are all empty is left out with its heading, so one template can
+cover a stage that sometimes has nothing to say. A stage that runs together with others in a group
+hands over with them: `{{from.summary}}` then has a line for each.
+
+**Tako's own templates** are used until you change them:
+
+| Stage | Receives |
+| --- | --- |
+| The first one | The whole task, the workflow and the other workspaces |
+| Analyze (later), Plan, Build | Title, description, goals, scope and criteria; Plan also the risks |
+| Test, Generate Tests, Fix, Custom | Title, goal and criteria |
+| Review | Title, goal, scope, criteria, risks and the branch to read |
+| Validate | Title, goal, criteria and definition of done |
+| Human Approval | No task fields, only what the stages passed on |
+
+Every later stage also gets the task's pinned notes, what the stage before it passed on (or why it
+failed), and what the stages it takes input from passed on: Build gets the plan, Review and
+Validate what Build did. A stage that is retried gets the same handoff again and why it failed.
+
+The Runs tab shows what each stage **Received**, word for word.
+
+The Launch prompt template no longer holds the task. If you made your own Launch template with
+`{{task.brief}}` in it, every stage still gets the whole task until you take that out.
 
 ### How a task picks its workflow
 

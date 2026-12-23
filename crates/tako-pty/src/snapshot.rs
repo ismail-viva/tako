@@ -67,6 +67,39 @@ pub struct Cursor {
     pub visible: bool,
 }
 
+/// Which mouse events the program asked for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Mouse {
+    /// None: the mouse is the terminal's own (selecting, scrolling).
+    #[default]
+    Off,
+    /// Presses, releases and the wheel.
+    Click,
+    /// Also moves while a button is down.
+    Drag,
+    /// Also every move.
+    Motion,
+}
+
+/// What the program asked of the terminal's keys and mouse. A client needs it to send input the
+/// way the program reads it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Modes {
+    /// The program is on the alternate screen, which has no scrollback.
+    pub alt_screen: bool,
+    /// Arrows, Home and End use the application form (`ESC O A`).
+    pub app_cursor: bool,
+    /// The mouse events it wants.
+    pub mouse: Mouse,
+    /// Mouse reports use the SGR form, which has no size limit.
+    pub sgr_mouse: bool,
+    /// On the alternate screen, the wheel sends arrow keys when the program takes no mouse.
+    pub alternate_scroll: bool,
+    /// The kitty keyboard protocol's flags (0 when off).
+    pub keyboard: u8,
+}
+
 /// A whole screen with its scrollback.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Screen {
@@ -82,6 +115,12 @@ pub struct Screen {
     pub bracketed_paste: bool,
     /// The program is on the alternate screen (full-screen apps).
     pub alt_screen: bool,
+    /// How the program wants keys and the mouse.
+    #[serde(default)]
+    pub modes: Modes,
+    /// Lines that ever went to scrollback (see [`Update::scrolled`]).
+    #[serde(default)]
+    pub scrolled: u64,
     /// Scrollback, oldest first.
     pub scrollback: Vec<Line>,
     /// The visible lines, top first.
@@ -129,17 +168,48 @@ pub struct Update {
     pub full: bool,
     /// Changed lines with their visible line number.
     pub lines: Vec<(u16, Line)>,
+    /// How the program wants keys and the mouse now.
+    #[serde(default)]
+    pub modes: Modes,
+    /// Lines that ever went to scrollback. A client that had `n` of them appends the last
+    /// `scrolled - n` of [`Self::history`]; when there are fewer, it reads the screen again.
+    #[serde(default)]
+    pub scrolled: u64,
+    /// The newest lines that went to scrollback since the last update, oldest first (at most
+    /// [`MAX_HISTORY`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub history: Vec<Line>,
+    /// The scrollback was cleared or laid out again (a clear, a resize): what a client holds is
+    /// out of date.
+    #[serde(default)]
+    pub rewritten: bool,
 }
+
+/// The most scrollback lines one update carries. An agent at work scrolls a few lines at a time;
+/// a flood of output would only be sent twice.
+pub const MAX_HISTORY: usize = 200;
 
 impl Update {
     /// Folds `next` (a later update) into this one, so a client that gets the result sees the
     /// same screen as one that got both: a full update replaces everything, else each changed
     /// line keeps its latest version.
     pub fn merge(&mut self, next: &Self) {
+        let mut history = std::mem::take(&mut self.history);
+        history.extend(next.history.iter().cloned());
+        history.drain(..history.len().saturating_sub(MAX_HISTORY));
+        let rewritten = self.rewritten || next.rewritten;
         if next.full {
-            *self = next.clone();
+            *self = Self {
+                history,
+                rewritten,
+                ..next.clone()
+            };
             return;
         }
+        self.history = history;
+        self.rewritten = rewritten;
+        self.modes = next.modes;
+        self.scrolled = next.scrolled;
         self.full |= next.cols != self.cols || next.rows != self.rows;
         self.cols = next.cols;
         self.rows = next.rows;
@@ -188,7 +258,46 @@ mod tests {
             },
             full,
             lines: lines.iter().map(|(r, t)| (*r, text_line(t))).collect(),
+            modes: Modes::default(),
+            scrolled: 0,
+            history: Vec::new(),
+            rewritten: false,
         }
+    }
+
+    #[test]
+    fn merged_updates_keep_the_newest_history() {
+        let with = |full, from: u64, n: u64| Update {
+            scrolled: from + n,
+            history: (from..from + n)
+                .map(|i| text_line(&format!("{i}")))
+                .collect(),
+            ..update(full, &[], 0)
+        };
+        let mut a = with(false, 0, 3);
+        a.merge(&with(false, 3, 2));
+        a.merge(&with(true, 5, 1));
+        assert_eq!(a.scrolled, 6);
+        let texts: Vec<String> = a.history.iter().map(Line::text).collect();
+        assert_eq!(texts, ["0", "1", "2", "3", "4", "5"]);
+        a.merge(&with(false, 6, MAX_HISTORY as u64));
+        assert_eq!(a.history.len(), MAX_HISTORY);
+        assert_eq!(a.history[0].text(), "6", "the oldest go first");
+        assert!(!a.rewritten);
+        a.merge(&Update {
+            rewritten: true,
+            ..with(true, 206, 0)
+        });
+        a.merge(&with(false, 206, 1));
+        assert!(a.rewritten, "a later update doesn't hide a clear");
+    }
+
+    #[test]
+    fn older_screens_and_updates_still_read() {
+        let json = r#"{"cols":2,"rows":1,"cursor":{"line":0,"col":0,"visible":true},"title":null,
+            "bracketed_paste":false,"alt_screen":false,"scrollback":[],"lines":[]}"#;
+        let screen: Screen = serde_json::from_str(json).unwrap();
+        assert_eq!((screen.modes, screen.scrolled), (Modes::default(), 0));
     }
 
     #[test]
@@ -230,6 +339,12 @@ mod tests {
             title: Some("t".into()),
             bracketed_paste: true,
             alt_screen: false,
+            modes: Modes {
+                mouse: Mouse::Drag,
+                keyboard: 5,
+                ..Modes::default()
+            },
+            scrolled: 1,
             scrollback: vec![Line {
                 spans: vec![Span {
                     text: "old".into(),

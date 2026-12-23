@@ -79,7 +79,11 @@ pub(crate) fn task_rewrite(a: &crate::agent::plan::RewriteArgs, json: bool) -> R
         let mut c = connect().await?;
         let params = tako_proto::setup::TaskRewriteParams {
             id: a.key.clone(),
-            note: a.note.clone(),
+            note: Some(
+                a.note
+                    .clone()
+                    .unwrap_or_else(|| "Go over the whole task again.".to_owned()),
+            ),
             mode: a.ask.then(|| "goal".to_owned()),
         };
         let out = c.call::<tako_proto::setup::TaskRewrite>(&params).await?;

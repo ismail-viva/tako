@@ -23,11 +23,12 @@ use gpui::{
 use tako_client::paths::Paths;
 
 use self::actions::{
-    About, CloseWindow, ColumnNext, ColumnPrev, CycleSidePanel, CycleSidebar, CycleSort, Dismiss,
-    FilterList, FocusNext, FocusPrev, GoActivity, GoAgents, GoDashboard, GoInbox, GoNeedsYou,
-    GoProjects, GoSessions, GoSettings, GoTasks, GoUsage, LaunchAgents, ListNext, ListPrev,
-    Minimize, NewTask, OpenLeader, OpenPalette, OpenShell, OpenTask, PriorityDown, PriorityUp,
-    QueueDown, QueueUp, StartDaemon, SwitchProject, ToggleActiveOnly, ToggleBoardView, Zoom,
+    About, AttachAgents, CloseWindow, ColumnNext, ColumnPrev, CycleSidePanel, CycleSidebar,
+    CycleSort, Dismiss, FilterList, FocusNext, FocusPrev, GoActivity, GoAgents, GoDashboard,
+    GoInbox, GoNeedsYou, GoProjects, GoSessions, GoSettings, GoTasks, GoUsage, ListFirst, ListLast,
+    ListNext, ListPrev, Minimize, NewTask, OpenLeader, OpenPalette, OpenShell, OpenTask,
+    PriorityDown, PriorityUp, QueueDown, QueueUp, StartDaemon, SwitchProject, ToggleActiveOnly,
+    ToggleBoardView, Zoom,
 };
 use self::actions::{
     Approve, Deny, OpenApproval, PaneDetach, PaneReadOnly, PickOption1, PickOption2,
@@ -35,7 +36,8 @@ use self::actions::{
     TerminalSearch, WriteNote,
 };
 use self::actions::{
-    ArchiveSelected, GoBack, GoForward, OpenInEditor, PickTheme, RevealWorktree, ToggleArchived,
+    ArchiveSelected, EditField, GoBack, GoForward, OpenInEditor, PickTheme, RevealWorktree,
+    ToggleArchived,
 };
 use self::nav::Destination;
 use self::state::PanelMode;
@@ -45,8 +47,9 @@ use crate::components::hsla;
 use crate::components::icon::Icon;
 use crate::components::menu::{Menu, MenuItem};
 use crate::components::toast::{Toast, ToastKind};
-use crate::connection::Request;
+use crate::keys::{FIRST, LAST};
 use crate::needs::model::Act;
+use crate::parts::Part;
 use crate::selection::SelectText as _;
 use crate::store::ProjectInfo;
 
@@ -59,7 +62,35 @@ pub(crate) fn state_file(paths: &Paths) -> PathBuf {
     paths.data_dir.join("app").join("shell.json")
 }
 
+/// The side panel's width; the Dashboard's is wider.
+fn side_panel_width(mode: PanelMode) -> f32 {
+    match mode {
+        PanelMode::Full => 280.0,
+        PanelMode::Icons => 52.0,
+        PanelMode::Hidden => 0.0,
+    }
+}
+
 impl TakoApp {
+    /// Moves the selection of the screen on show (j, k, 0 and $).
+    fn list_move(&mut self, by: isize, cx: &mut Context<Self>) {
+        if self.on_watch() {
+            self.watch_move(by, cx);
+        } else if self.on_needs() {
+            self.needs_move(by, cx);
+        } else if self.on_tasks() {
+            self.tasks_move(by, cx);
+        } else if self.on_terminal() {
+            // The cards sit side by side: h and l step through them.
+            match by {
+                FIRST | LAST => self.sessions_move(by, cx),
+                _ => self.sessions_jump(cx),
+            }
+        } else {
+            self.dashboard_move(by, cx);
+        }
+    }
+
     /// The project on show: the saved one, else the first.
     #[must_use]
     pub(crate) fn current_project(&self) -> Option<&ProjectInfo> {
@@ -74,6 +105,8 @@ impl TakoApp {
     /// Goes to `to`.
     pub(crate) fn go(&mut self, to: Destination, cx: &mut Context<Self>) {
         self.switcher_open = false;
+        self.picked = None;
+        self.parts.reset();
         // A half-typed workflow field never follows you to another screen: it would take
         // every key there, with nothing on show to say so.
         self.workflows.typing = None;
@@ -92,11 +125,7 @@ impl TakoApp {
         if self.detail.is_some() {
             self.close_detail(cx);
         }
-        if self.watch.take().is_some()
-            && let Some(c) = &self.control
-        {
-            c.send(Request::Watch(None));
-        }
+        self.drop_watch();
         self.go(to, cx);
     }
 
@@ -115,6 +144,7 @@ impl TakoApp {
             self.switcher_open = false;
             self.workflows.typing = None;
             self.detail = None;
+            self.parts.reset();
             self.save_shell();
             self.activity_sync();
             self.usage_sync();
@@ -237,19 +267,28 @@ impl TakoApp {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let t = std::sync::Arc::clone(&self.theme);
+        self.parts.begin();
         crate::selection::begin_frame(hsla(t.c.accent).opacity(0.35), cx);
         let to = self.shell.destination;
         // New task shows in place of the screen it was opened on.
         let main = self.new_task_view(cx).unwrap_or(main);
+        // Terminals need a small window's width more than the panel does.
+        let crowded = self.on_terminal()
+            && window.viewport_size().width < px(crate::terminal::chrome::PANEL_ROOM);
         let side_panel = (to.has_side_panel()
+            && !crowded
             && !self.on_detail()
             && self.shell.side_panel != PanelMode::Hidden)
-            .then(|| self.side_panel(to).into_any_element());
+            .then(|| {
+                let panel = div().flex_none().h_full().child(self.side_panel(to));
+                self.part(Part::Panel, panel).into_any_element()
+            });
         let column = div()
             .flex_1()
             .min_w_0()
             .flex()
             .flex_col()
+            .bg(t.glass.content(t.c.content))
             .children(banner)
             .child(
                 div()
@@ -257,13 +296,18 @@ impl TakoApp {
                     .min_h_0()
                     .flex()
                     .flex_row()
-                    .bg(hsla(t.c.content))
-                    .child(div().flex_1().min_w_0().child(main))
+                    // Clipped, or a screen too wide for its room shows through a glass side panel.
+                    .child(self.part(
+                        Part::Page,
+                        div().flex_1().min_w_0().overflow_hidden().child(main),
+                    ))
                     .children(side_panel),
             );
         let mut root = div()
             .id("tako-app")
             .key_context(match to.key_context() {
+                // Over any screen, whose own keys must not run.
+                _ if self.embedded().is_some() => "TakoApp terminal_insert",
                 _ if self.on_watch() => "TakoApp watch",
                 _ if self.on_detail() => "TakoApp task",
                 _ if self.term_typing() => "TakoApp terminal_insert",
@@ -280,7 +324,7 @@ impl TakoApp {
             .size_full()
             .font(t.fonts.ui.clone())
             .text_size(px(t.sizes.ui))
-            .when(!chrome::GLASS, |d| d.bg(hsla(t.c.content)))
+            .when(!t.glass.on(), |d| d.bg(hsla(t.c.content)))
             .text_color(hsla(t.c.fg))
             .on_action(
                 cx.listener(|app, _: &GoDashboard, _, cx| app.go_main(Destination::Dashboard, cx)),
@@ -325,6 +369,9 @@ impl TakoApp {
             .on_action(cx.listener(|app, _: &NewTask, _, cx| app.open_new_task(cx)))
             .on_action(cx.listener(|app, _: &RevealWorktree, _, cx| app.detail_reveal(cx)))
             .on_action(cx.listener(|app, _: &OpenInEditor, _, cx| app.detail_editor(cx)))
+            .on_action(cx.listener(|app, _: &EditField, window, cx| {
+                app.field_edit_open(window, cx);
+            }))
             .on_action(cx.listener(|app, _: &OpenLeader, _, cx| app.open_leader(cx)))
             .on_action(cx.listener(|app, _: &StartDaemon, _, cx| {
                 if let Some(control) = &app.control {
@@ -350,32 +397,10 @@ impl TakoApp {
             .on_action(cx.listener(|app, _: &About, _, cx| {
                 app.toast(format!("Tako {}", env!("CARGO_PKG_VERSION")), cx);
             }))
-            .on_action(cx.listener(|app, _: &ListNext, _, cx| {
-                if app.on_watch() {
-                    app.watch_move(1, cx);
-                } else if app.on_needs() {
-                    app.needs_move(1, cx);
-                } else if app.on_tasks() {
-                    app.tasks_move(1, cx);
-                } else if app.on_terminal() {
-                    app.sessions_move(1, cx);
-                } else {
-                    app.dashboard_move(1, cx);
-                }
-            }))
-            .on_action(cx.listener(|app, _: &ListPrev, _, cx| {
-                if app.on_watch() {
-                    app.watch_move(-1, cx);
-                } else if app.on_needs() {
-                    app.needs_move(-1, cx);
-                } else if app.on_tasks() {
-                    app.tasks_move(-1, cx);
-                } else if app.on_terminal() {
-                    app.sessions_move(-1, cx);
-                } else {
-                    app.dashboard_move(-1, cx);
-                }
-            }))
+            .on_action(cx.listener(|app, _: &ListNext, _, cx| app.list_move(1, cx)))
+            .on_action(cx.listener(|app, _: &ListPrev, _, cx| app.list_move(-1, cx)))
+            .on_action(cx.listener(|app, _: &ListFirst, _, cx| app.list_move(FIRST, cx)))
+            .on_action(cx.listener(|app, _: &ListLast, _, cx| app.list_move(LAST, cx)))
             .on_action(cx.listener(|app, _: &OpenTask, _, cx| {
                 if app.on_needs() {
                     app.needs_open_task(cx);
@@ -401,8 +426,8 @@ impl TakoApp {
             .on_action(cx.listener(|app, _: &QueueDown, _, cx| app.tasks_queue_step(false, cx)))
             .on_action(cx.listener(|app, _: &PriorityUp, _, cx| app.tasks_priority(true, cx)))
             .on_action(cx.listener(|app, _: &PriorityDown, _, cx| app.tasks_priority(false, cx)))
-            .on_action(cx.listener(|app, _: &LaunchAgents, _, cx| app.detail_launch(cx)))
-            .on_action(cx.listener(|app, _: &OpenShell, _, cx| app.detail_shell(cx)))
+            .on_action(cx.listener(|app, _: &AttachAgents, _, cx| app.attach_key(cx)))
+            .on_action(cx.listener(|app, _: &OpenShell, _, cx| app.terminal_key_task(cx)))
             .on_action(cx.listener(|app, _: &Approve, _, cx| app.decide_key(Act::Approve, cx)))
             .on_action(
                 cx.listener(|app, _: &RequestChanges, _, cx| app.decide_key(Act::Changes, cx)),
@@ -465,6 +490,12 @@ impl TakoApp {
             .on_action(|_: &Minimize, window, _| window.minimize_window())
             .on_action(|_: &Zoom, window, _| window.zoom_window())
             .on_action(|_: &CloseWindow, window, _| window.remove_window());
+        // Before the click reaches what is under it, which may select another.
+        root = root.capture_any_mouse_down(cx.listener(|app, _, _, cx| {
+            if app.picked.take().is_some() | app.parts.on.take().is_some() {
+                cx.notify();
+            }
+        }));
         root = self.session_actions(root, cx);
         root = self.watch_actions(root, cx);
         let body = div()
@@ -494,8 +525,11 @@ impl TakoApp {
         {
             root = root.child(sheet);
         }
-        if let Some(rewrite) = self.rewrite_view(cx) {
-            root = root.child(rewrite);
+        if let Some(picker) = self.agent_picker_view(window, cx) {
+            root = root.child(picker);
+        }
+        if let Some(sheet) = self.field_edit_view(window, cx) {
+            root = root.child(sheet);
         }
         if let Some(confirm) = self.confirm_view(cx) {
             root = root.child(confirm);
@@ -533,12 +567,17 @@ impl TakoApp {
         root.child(crate::selection::tracker(cx.entity()))
     }
 
+    /// How much of the window's width the sidebar and the side panel take.
+    pub(crate) fn sides_width(&self) -> f32 {
+        self.sidebar_width() + side_panel_width(self.shell.side_panel)
+    }
+
     fn side_panel(&self, to: Destination) -> impl IntoElement {
         let t = &self.theme;
         let full = self.shell.side_panel == PanelMode::Full;
         div()
             .id("side-panel")
-            .w(px(if full { 280.0 } else { 52.0 }))
+            .w(px(side_panel_width(self.shell.side_panel)))
             .flex_none()
             .h_full()
             .flex()
@@ -546,7 +585,7 @@ impl TakoApp {
             .gap(px(8.0))
             .p(px(if full { 16.0 } else { 10.0 }))
             .items_center()
-            .bg(hsla(t.c.win))
+            .bg(t.glass.pane(t.c.win))
             .border_l_1()
             .border_color(hsla(t.c.line))
             .when(to == Destination::Dashboard, |d| {

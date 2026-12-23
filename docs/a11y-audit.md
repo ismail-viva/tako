@@ -39,10 +39,10 @@ Main story, keys only (vim preset; the Mac preset differs only where docs/using-
    priority and approval, Ctrl+Enter creates it. Checked under Xvfb.
 2. Needs you (Ctrl+2): j/k picks the plan approval, Enter opens the task, a approves, c asks
    for changes and x denies. Covered by GPUI tests in `needs/` and `dashboard/`.
-3. Watch (w on a session or task): j/k through entries, / searches, Ctrl+C copies an entry.
+3. Watch (w on a task, T on a session): j/k scroll the transcript, / searches, Ctrl+C copies an entry.
    Covered by `watch/tests.rs`.
-4. Sessions (Ctrl+4): j/k, Enter opens a pane, i types into the agent, Ctrl+Space stops
-   typing. Checked under Xvfb.
+4. Sessions (Ctrl+4): h/l, Enter opens a pane, j/k to Attach, Watch and Terminal and back, i
+   starts Insert mode, Ctrl+Space goes back to Normal. Checked under Xvfb.
 5. Final approval and merge from Needs you, as in 2. Covered by tests.
 
 Fixed in this step:

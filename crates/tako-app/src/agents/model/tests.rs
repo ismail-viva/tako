@@ -72,7 +72,7 @@ fn the_roster_reads_the_setup_rows() {
     assert_eq!(rows[1].status, "inactive");
     assert_eq!(rows[1].live, 1);
     // A picked character and colour stay the same for the same code name.
-    assert_eq!(rows[1].character, character("", "atlas"));
+    assert_eq!(rows[1].character, character("", "", "atlas"));
     assert_ne!(rows[1].character, "human");
 
     let d = detail(&setup(), "a1").unwrap();
@@ -84,6 +84,60 @@ fn the_roster_reads_the_setup_rows() {
     assert!(d.flag(MESSAGE_USER));
     assert!(!detail(&setup(), "a2").unwrap().flag(MESSAGE_USER));
     assert_eq!(detail(&setup(), "a3").unwrap().status, "retired");
+}
+
+#[test]
+fn built_in_agents_have_their_own_characters() {
+    assert_eq!(character("", "lead", "lead"), "tako-lead");
+    // Whatever you rename or re-role it to; a picked icon still wins.
+    assert_eq!(character("", "analyst", "tako-analyst"), "tako-planner");
+    assert_eq!(character("ika", "lead", "lead"), "ika");
+    // Your own agent with the same code name isn't the built-in one.
+    assert!(!mascot::is(&character("", "", "lead")));
+}
+
+#[test]
+fn the_picker_offers_every_character_once() {
+    let all = characters();
+    let mut once = all.clone();
+    once.sort_unstable();
+    once.dedup();
+    assert_eq!(
+        (all.len(), once.len()),
+        (38, 38),
+        "6 + 20 drawn, 12 dressed"
+    );
+    for c in &all {
+        assert_eq!(character(c, "lead", "lead"), *c, "a picked one is used");
+    }
+    assert_eq!(character_label("tako-fox"), "Fox");
+    assert_eq!(character_label("tako"), "Tako");
+    // A drawn character keeps its own colour until the agent has one.
+    assert_eq!(color("", "tako-fox", "nova"), "#FA8A1E");
+    assert_eq!(color("teal", "tako-fox", "nova"), "teal");
+}
+
+#[test]
+fn a_custom_colour_is_any_hex() {
+    let d = detail(&setup(), "a1").unwrap();
+    let mut f = Form::color(&d);
+    assert_eq!(f.get(Field::Color), "#22B3A6", "a named colour as its hex");
+    for (typed, saved) in [("#12abEF", "#12ABEF"), (" 12abef ", "#12ABEF")] {
+        f.pick(Field::Color, typed);
+        assert_eq!(f.typed_color().as_deref(), Some(saved));
+        let Ok(SetupCall::UpdateAgent(p)) = f.validate(&[]) else {
+            panic!("not an update");
+        };
+        assert_eq!((p.id.as_str(), &p.fields["color"]), ("a1", &json!(saved)));
+    }
+    for bad in ["", "#12", "teal", "#12abeg", "##12abe", "é2abe"] {
+        f.pick(Field::Color, bad);
+        assert_eq!(f.typed_color(), None, "{bad:?}");
+        assert_eq!(f.validate(&[]).unwrap_err().field, Field::Color);
+    }
+    for hex in color_chart().concat() {
+        assert_eq!(parse_hex(&hex).as_deref(), Some(hex.as_str()));
+    }
 }
 
 #[test]

@@ -74,7 +74,13 @@ fn the_feed_filters_groups_and_opens(cx: &mut TestAppContext) {
 
     cx.simulate_keystrokes("j");
     assert_eq!(selected(&view, cx), Some(4));
-    cx.simulate_keystrokes("k k");
+    cx.simulate_keystrokes("k");
+    assert_eq!(selected(&view, cx), Some(5));
+    // $ goes to the oldest, 0 to the newest.
+    let oldest = view.read_with(cx, |app, _| app.activity_rows().last().map(|r| r.seq));
+    cx.simulate_keystrokes("$");
+    assert_eq!(selected(&view, cx), oldest);
+    cx.simulate_keystrokes("0");
     assert_eq!(selected(&view, cx), Some(5));
 
     // f picks Tasks; the old answer arriving late is dropped.
@@ -85,10 +91,10 @@ fn the_feed_filters_groups_and_opens(cx: &mut TestAppContext) {
     answer(&view, cx, &first, feed());
     assert!(view.read_with(cx, |app, _| app.activity.feed.is_none()));
 
-    // p cycles the project: none after the only one; 0 clears the rest.
+    // p cycles the project: none after the only one; Escape clears the rest.
     cx.simulate_keystrokes("p");
     assert_eq!(last(&mut asked).project_id, None);
-    cx.simulate_keystrokes("0");
+    cx.simulate_keystrokes("escape");
     let all = last(&mut asked);
     assert_eq!(all, FeedParams::default());
     answer(&view, cx, &all, feed());
@@ -112,7 +118,7 @@ fn the_feed_filters_groups_and_opens(cx: &mut TestAppContext) {
     assert_eq!(sent(&mut asked).last(), Some(&None));
 }
 
-/// Enter on a closed session's row says so; a row with no screen yet says when it comes.
+/// Enter on a closed session's row opens its transcript; a row with no screen yet says when it comes.
 #[gpui::test]
 fn rows_without_a_place_say_why(cx: &mut TestAppContext) {
     let (view, cx, mut asked) = crate::tasks::tests::open(1, cx);
@@ -120,7 +126,11 @@ fn rows_without_a_place_say_why(cx: &mut TestAppContext) {
     let p = last(&mut asked);
     answer(&view, cx, &p, feed());
     cx.simulate_keystrokes("j enter");
+    assert!(view.read_with(cx, |app, _| app.on_watch()));
+    view.update(cx, |app, cx| app.close_watch(cx));
     assert!(view.read_with(cx, |app, _| app.on_activity()));
+    let p = last(&mut asked);
+    answer(&view, cx, &p, feed());
     cx.simulate_keystrokes("j enter");
     assert!(view.read_with(cx, |app, _| app.on_activity()));
     // An error shows its reason.

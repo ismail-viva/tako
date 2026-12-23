@@ -49,6 +49,42 @@ screen's own keys come first and do what the panel says, so in Projects Space a 
 app-wide key that the screen also uses moves to its capital there (in Projects e edits and E opens
 Activity), and the Panes keys show only on Sessions.
 
+## Moving around
+
+In every list, row, board and tab strip, h, j, k and l go round: after the last item comes the
+first, and before the first comes the last. In Watch mode j and k scroll, and go round from the
+last entry to the first.
+
+0 goes to the first item and $ to the last, on every screen with a list; on the Mac preset, Home and
+End do. In Watch mode they are the first and last entry, in Sessions the first and last session, and
+on the task board the first and last card of the column. In a text field, and in Insert mode, they
+are typed as usual.
+
+### Between the parts of a screen
+
+Ctrl+H, Ctrl+J, Ctrl+K and Ctrl+L move the keys left, down, up and right between the parts of the
+window: the sidebar, a screen's list and what it shows, the session cards, buttons and panes, and
+the side panel. Past the edge they go on from the other side. A ring shows the part you are in, and
+a click ends it.
+
+| In | Keys |
+| --- | --- |
+| The sidebar | j, k and Enter open a screen; Esc goes back |
+| A list | j, k pick an item |
+| What a list shows | j, k scroll it, or move in its own list |
+| A session's pane | j, k scroll it; Enter or i types to the agent |
+| The side panel | j, k pick a task or agent named there and Enter opens it; Esc goes back |
+
+In Insert mode every key still goes to the agent: press Ctrl+Space first. Ctrl+P opens the command
+palette (on a Mac Cmd+K does too).
+
+## Opening what you see
+
+Every task, agent and session named on a screen can be opened from there: a card, a row, an avatar,
+a dependency, a line of recent activity. The first click selects it and shows a ring around it; a
+second click, or Enter, opens it. A task opens in its detail view and an agent opens its session. A
+session that has ended opens as its saved transcript.
+
 ## Selecting and copying text
 
 Drag the mouse over any text, on any screen, to select it; it is copied as soon as you let go
@@ -56,6 +92,28 @@ Drag the mouse over any text, on any screen, to select it; it is copied as soon 
 when you select to its end. A drag never counts as a click on what is under it. The labels of
 buttons, menus and the sidebar can't be selected, and dragging a card in Ready still moves it: open
 the task to copy its text.
+
+## Writing in your own editor
+
+Press Ctrl+G (also on a Mac) in any text field, from a task's goal to a search box, to open its
+text in your editor. Save and quit, and the text is back in the field.
+
+A terminal editor such as nvim opens in a panel inside Tako and gets every key, Esc and Ctrl+Space
+included; copy and paste are Ctrl+Shift+C and Ctrl+Shift+V (Cmd+C and Cmd+V on a Mac). Close, on the
+panel, ends the editor without quitting it: the text goes back as you last saved it.
+
+An editor with its own window, such as VS Code or Zed, opens there while Tako waits. Esc in Tako stops
+waiting: text you save after that still goes back while the field is as it was, else to the
+clipboard.
+
+The editor is `$EDITOR`, else `$VISUAL`, else `$TAKO_EDITOR`, else the first of zed, cursor, code,
+subl, nvim, vim and nano on your PATH. Tako adds the wait flag of the common editors with a window of
+their own (`code` runs as `code --wait`); for another that goes to the background, put its flag in
+`$EDITOR`. Tako reads these variables from the session it was started in, so set them where your
+desktop session does, not only in your shell's startup file.
+
+If the editor can't start, or closes with an error (`:cq` in Vim), the field keeps its text and Tako
+says why. In Sessions, Insert mode sends Ctrl+G to the agent like every other key.
 
 ## Tasks
 
@@ -67,7 +125,8 @@ Awaiting Approval, Blocked and Done. An eighth, Archived, shows when you turn ar
 never become columns: each card shows its type icon, one chip per workspace with that
 workspace's stage and a progress line, the overall progress bar, and flags for AI decisions (AI),
 a task it waits for (lock) and a question for you (?). The Filters menu narrows by type,
-workspace, priority, label, source and agent. Switch between Board and List with v, filter with
+workspace, priority, label, source and agent. Each column is tinted in its stage's colour. The current one has its name
+on a filled pill, a bar along its top and an outline; h and l go to the next column that has tasks, past the empty ones. Switch between Board and List with v, filter with
 /, and drag queued cards in Ready (or use the queue keys) to change what starts next. Ctrl+N (Cmd+N on a Mac,
 or Space n) opens the New task form in place of the current screen; Ctrl+Enter creates the task.
 
@@ -97,10 +156,13 @@ criteria, open questions and, per workspace, why it was picked, the workflow it 
 the stage agents. Each value carries a chip saying where it came from: AI (hover for the
 reason), Inherited (and from which level) or Override (your change). Press a to approve the task
 to Ready, b to send it to Backlog, x to reject it or d to archive it as a duplicate (both ask
-first: Enter confirms, Esc cancels), Shift+W to have it rewritten, and Enter to open it. In the
-Rewrite popup, say what to change (or nothing, to go over the whole task), press Tab to switch
-between Rewrite and Goal, and Enter to send it. The same key works on a task's own screen until it
-starts.
+first: Enter confirms, Esc cancels), Shift+W to have it rewritten, and Enter to open it. Shift+W
+opens the Writer's terminal: the first time it starts writing the task, and later it is the same
+session with its conversation, where you press i and type what to change. The same key works on a
+task's own screen until it starts.
+
+The Writer picks the type, priority, workspaces and workflow from your words and the code. What you
+set yourself, in New task or with e, is kept.
 
 Press e (or Edit) to change the task's setup in a sheet: its type, priority and, per workspace,
 the workflow, the workspace it waits for and its agents by role. Move with j and k, change a
@@ -112,8 +174,9 @@ shared workflow.
 ![Task detail](screenshots/task-detail.png)
 
 Enter opens a task: its goal, scope, acceptance criteria, definition of done and dependencies,
-with who is doing what (tasks from before workflows also list their work items). a launches the task's agents, s opens a shell in one of
-its worktrees, o shows that worktree in Finder (File Explorer, or your file manager), e opens it
+with who is doing what (tasks from before workflows also list their work items). a attaches to its running agents
+(see Sessions), s opens terminals
+in its workspaces, o shows that worktree in Finder (File Explorer, or your file manager), e opens it
 in your editor and Esc goes back. The editor is `$TAKO_EDITOR` if you set it (for example
 `code --wait`), else the first of zed, cursor, code, subl or idea on your PATH.
 
@@ -121,9 +184,10 @@ A workflow task's detail has three tabs: Overview (1), Runs (2) and Delivery (3,
 shows one lane per workspace with its stages left to right (stages that run together stack, and
 a loop shows how often it went back). Pick a run with [ and ], move between stages with j and k
 (or click one) and read its agent, session, times, inputs, outputs, artifacts, attempts and the
-handoff note it got. r retries the stage, Shift+R gives it to another agent, x skips an optional
-stage and u resumes a blocked track; Tako asks first when that would stop an attempt that is
-still running. Delivery lists each workspace's branch, checks, merge, deploy, release and cleanup,
+handoff note it got, and what it received. r retries the stage, Shift+R gives it to another
+agent, x skips an optional stage and u resumes a blocked track; Tako asks first when that would
+stop an attempt that is still running. Delivery lists each workspace's branch, checks, merge,
+deploy, release and cleanup,
 then the steps the whole task shares (changes ready, merge approval, release, cleanup, complete).
 The Overview timeline also shows the task's lifecycle moves and who decided what: the Writer or you.
 
@@ -131,7 +195,8 @@ The Overview timeline also shows the task's lifecycle moves and who decided what
 
 ![Needs you](screenshots/needs-you.png)
 
-Needs you (Ctrl+2) is one list of everything waiting on you, oldest first: questions from
+Needs you (Ctrl+2) is one list of everything waiting on you in every project, oldest first
+(archived projects stay out until you bring them back): questions from
 agents, permission prompts, blockers, workflow stages that wait for you (Human Approval) and
 merges to approve. The
 sidebar badge and the Go menu show how many are waiting.
@@ -156,56 +221,132 @@ marked SHOP-1 done.
 
 ## Sessions
 
-![Four sessions side by side](screenshots/sessions-split.png)
+![Three agents side by side, one in Insert mode](screenshots/sessions-split.png)
 
 Every agent runs in its own terminal. The Sessions screen (Ctrl+4) lists the sessions by task
 and agent, with their status, at the top. Open several and they share the screen side by side;
-Tako keeps the panes and their layout when you quit and opens them again next time. You watch
-each one live, and nothing you press reaches an agent until you start typing in its pane.
+Tako keeps the panes and their layout when you quit and opens them again next time.
+
+Click a session's card to select it, tick its checkbox to add or remove its pane, and double-click
+it to open it alone.
+
+When an agent has had more than one session, because the last one ended or its conversation was
+cleared, its earlier sessions are tabs above its terminal. The current one is open and carries a dot
+in its status color. An earlier tab shows that session's transcript; click the current tab to come
+back to the terminal. Tako notices a cleared conversation by the agent CLI's Clear setting
+(Settings, Agent CLIs), which only Claude Code has set by default.
+
+An attached pane is a real terminal with two modes, shown at its bottom left:
+
+- **Normal**: keys are Tako's (the table below). Nothing you press reaches the agent.
+- **Insert** (i): every key goes to the agent's CLI, Esc, Tab, Ctrl+C and Ctrl+K included, and
+  Tako's shortcuts are off. Ctrl+Space goes back to Normal. Copy and paste stay the terminal's:
+  Ctrl+Shift+C and Ctrl+Shift+V (Cmd+C and Cmd+V on a Mac).
+
+### Attach to a task's agents
+
+Press a on a task (Tasks or Task detail), or click Attach in its detail. One running agent opens
+at once. With more, Tako asks which: all are selected, Space or a click changes one, a all or
+none, and Enter opens them side by side. Panes of other tasks detach (their agents go on). w asks
+the same way for Watch mode.
+
+Attach only opens agents' own CLI sessions. A running agent shows as it is; a stopped one, which
+the list also offers but doesn't select, starts its CLI again with its earlier conversation
+(`claude --resume` and the like), so the transcript is there. With no agent running, Tako says so
+and offers the stopped ones.
+
+![The agent picker](screenshots/attach-picker.png)
+
+### Attach and Watch
+
+w, or the Watch button, switches the agents on screen to Watch: the same panes, layout, focus and
+sessions, now read-only. The agents get no keys and no clicks, so you can scroll, search and select
+without touching their work. w again, or Attach, gives you the keys back. Your own terminals stay as
+they are; W switches only the focused pane.
+
+A session that isn't running shows its last screen. Press w, W or the Watch button, or scroll up, to
+read everything it did as its transcript (Watch mode, below), without resuming it. w goes back.
+
+![Two agents in Watch mode](screenshots/sessions-watch.png)
+
+### Terminals
+
+A terminal is your own shell in a workspace of the task: no agent uses it. Press s on a task (t on
+Sessions), or click Terminal. With one workspace it opens at once; with more, Tako lists them all
+selected, and the ones you keep open side by side, like sessions.
+
+![Picking workspaces](screenshots/terminals-picker.png)
+
+![A terminal in each of two workspaces](screenshots/terminals.png)
+
+Each opens in the task's worktree, or in the repo while the task has none yet. x closes the pane
+and leaves the shell running for the next time; `exit` or s ends it. The shells also end when
+takod stops, and when a finished task's worktrees are removed. a goes back to the task's agents.
+
+### Keys
 
 | Key | Does |
 | --- | --- |
-| j, k | Move through the session list (Up and Down on the Mac preset) |
+| a, t | The task's agents, or its terminals |
+| h, l | Previous or next session card (Left and Right on the Mac preset) |
+| j, k | Jump between the session cards and the Attach, Watch and Terminal buttons, where h and l pick a button and Enter opens it for the selected session (Up and Down on the Mac preset) |
 | Enter | Open the selected session's pane, or close it (Cmd+O on the Mac preset) |
 | o | Show only the selected session |
 | f | Next status filter: All, Running, Needs you, Stopped |
 | L | Next layout: Auto, Columns, Rows, Main |
 | Z | Zoom the focused pane, or go back to the split |
-| Space w h, j, k, l | Move focus to the pane left, below, above or right (Alt+Cmd+arrows on the Mac preset) |
+| Ctrl+H, J, K, L | Move to the pane left, below, above or right, and on to the cards, buttons, sidebar and side panel (also Space w h, j, k, l, and Alt+Cmd+arrows on the Mac preset) |
 | <, > | Move the focused pane earlier or later |
-| s, r, R | Stop, resume or restart the focused session |
-| i | Type into the focused session (every key goes to the agent) |
-| Ctrl+Space | Stop typing |
-| w | Watch mode: the session's transcript (below) |
-| W | Switch the terminal between read-only and attached |
+| s, r, R | Stop, resume or restart the focused session, after a confirmation (s ends a terminal) |
+| i | Insert mode: every key goes to the agent |
+| Ctrl+Space | Back to Normal mode |
+| Up, Down | Scroll a line (the mouse on the Mac preset) |
+| Ctrl+U, Ctrl+D | Scroll half a screen (vim preset) |
+| Page Up, Page Down | Scroll a screen |
+| g g, G | Scroll to the oldest or the newest line (Home, End on the Mac preset) |
+| w | Switch every agent on screen between Attach and Watch, in place; on a session that isn't running, read its transcript |
+| W | The same for the focused pane alone (also a terminal of yours) |
+| T | The session's transcript, as one page (below; Shift+Cmd+Y on the Mac preset) |
 | / | Search the terminal, scrollback included (Enter next, Shift+Enter previous) |
 | x | Detach the focused pane |
-| Ctrl+C, Ctrl+V | Copy the selection, paste into the session (Cmd on a Mac; while typing, Ctrl+C goes to the agent) |
+| Ctrl+C, Ctrl+V | Copy the selection, paste into the session (Cmd on a Mac; in Insert mode add Shift) |
 
 Click a pane to focus it. Drag to select and the text is copied when you let go; double-click
 picks a word and triple-click a line, and both copy too. Right-click a pane for Copy, Paste
-(while typing), Select All and Clear Selection; Ctrl+Shift+A (Cmd+A on a Mac) selects
-everything, scrollback included. The mouse wheel scrolls back through the output, and
-Ctrl+click (Cmd+click on a Mac) opens a link.
+(in Insert mode), Select All and Clear Selection; Ctrl+Shift+A (Cmd+A on a Mac) selects
+everything, scrollback included, in Normal mode. Ctrl+click (Cmd+click on a Mac) opens a link.
+
+The wheel or trackpad scrolls the pane under the pointer, and what you read stays put while the
+agent goes on; "↓ lines" in the pane's footer goes back to the newest. A full-screen program
+(vim, htop, a CLI's full-screen view) is scrolled itself. In Insert mode a program that takes
+the mouse also gets your clicks and drags; hold Shift to select text instead.
 
 ![The terminal's right-click menu](screenshots/terminal-menu.png) You
-can also open a session from the palette (Ctrl+K, then its name, like atlas@SHOP-1).
-
-![A session's terminal](screenshots/sessions-terminal.png)
-
-Here one session runs vim, with "header" found twice.
+can also open a session from the palette (Ctrl+P, then its name, like atlas@SHOP-1).
 
 ## Watch mode
 
-Watch mode shows what an agent did as a list of entries instead of a terminal: prompts,
-replies, tool calls, file edits, commands and their results, each with the time since the
-session started. Press w on a task (Dashboard, Tasks or Task detail) to watch its agents, or on
-a session in Sessions. A task's sessions are tabs, newest first. It reads Tako's own copy of the
+Watch mode's transcript shows what an agent did as one page to read instead of a terminal. Each kind of entry
+has its own look: a prompt is a tinted card, the agent's words are plain text, a summary is a
+green card, an edit is a diff, a command is a small terminal with its output below, a failure is
+red, and reads and searches take one quiet line. The agent's last reply before you prompt it
+again, or before it stops, shows as its summary. A line separates each prompt from what came
+before. Long entries are folded; Enter or "Show more" opens them. Times count from the first
+entry shown. Press w on a task (Dashboard, Tasks or Task detail) to watch its agents, or T
+on a session in Sessions (or click Transcript there). When several agents run, Tako asks which to watch, as Attach does. Each
+agent is a tab, and an agent with several sessions has a tab for each, with a dot on the current
+one. It reads Tako's own copy of the
 transcript, so finished sessions stay readable after their worktrees are gone.
+
+![Watch mode](screenshots/watch.png)
+
+Every control takes a click as well as its key: Following and Everything or Minimal at the top, a
+list each for the kinds, tools and files, the search field, Clear for all filters at once, and the
+buttons at the bottom for the selected entry. A click on an entry selects it.
 
 | Key | Does |
 | --- | --- |
-| j, k | Move through the entries (k pauses following) |
+| j, k | Scroll the page; the mark on the left follows and shows which entry the other keys act on (k and the mouse wheel pause following) |
 | Enter, z a | Show or hide the entry's full text |
 | m | Minimal (prompts, replies, summaries) or every entry |
 | f | Next kind: messages, tool calls, edits, commands, results, then all |
@@ -214,8 +355,8 @@ transcript, so finished sessions stay readable after their worktrees are gone.
 | F | Follow new entries live, or pause |
 | o | Open the entry's file (or filter by it when the path is relative) |
 | y | Copy the entry |
-| g t | Next session tab |
-| w | Attach to the session's terminal |
+| h, l | Previous or next session tab (or click one; g t is also next; Left and Right on the Mac preset) |
+| w | The session's terminal, among the panes as you left them |
 | Esc | Back to where you were |
 
 Watch mode shows the newest 1,000 entries that match; search or filter to reach older ones.
@@ -269,8 +410,10 @@ Tako doesn't have yet, so Usage shows tokens only.
 ## Projects
 
 Projects is where a project and its git repos are set up. The list on the left shows each
-project with its key and workspace count; the right side shows the chosen project: how
-many of its tasks run at once, its workspaces (one git checkout each) and the
+project with its key and workspace count, and a dot when something needs you, is blocked, runs or
+waits in the queue; the right side shows the chosen project: how many of its tasks run at once, a
+Status card (its tasks by state, how many are completed and how many agents are running), its workspaces
+(one git checkout each; More settings has the name, merge, deploy and workflow settings) and the
 agents it tries first for each role, with who leads and who writes its tasks. Its Sources tab holds
 where its tasks come from, and its Delivery tab what happens after a merge. A project needs at least one workspace before its first
 task, and a banner says so until it has one.
@@ -303,7 +446,7 @@ own default is used. Clicking a chip, a card or a button does the same as its ke
 ## Agents
 
 Agents is the global roster: every project uses these agents. The list on the left shows each
-agent in its role's outfit (placeholder art until the final characters land), its title and
+agent's avatar, its title and
 CLI, how many sessions it has live, and Off when it is disabled. The right side shows the chosen
 agent in five tabs: Profile (name, title, role and colour), Model and CLI (the CLI, model,
 live sessions at once, extra arguments and the launch command Tako runs), Rules (the
@@ -311,6 +454,14 @@ Markdown it gets at launch, and its rank), Permissions (whether it may message y
 and Work (its live sessions and finished ones, newest first). Six agents are built
 in: Lead, Writer, Analyst, Developer, Tester and Reviewer. Your own go first for the same role, so
 a new reviewer made here is the one Tako sends reviews to.
+
+Each built-in agent has its own character (the Analyst's is the one with the planner's notepad).
+Your own agents start in their role's outfit, placeholder art until the final characters land.
+Avatar on Profile gives any agent another character: the built-in agents' six, twenty more (Fox,
+Panda, Wizard, Ghost and others) or the ones that dress for the role. An
+agent's colour can be one of the named ones or any other: Custom on Profile, or `C`, opens a
+chart of colours and a field for a hex like `#FFB01F`. The avatar tries each colour on as you
+pick, and Enter saves it.
 
 ![Agents](screenshots/agents.png)
 
@@ -321,7 +472,9 @@ a new reviewer made here is the one Tako sends reviews to.
 | n | Add an agent (name, code name, role and CLI) |
 | e | Edit the name, title, model and extra arguments; on Rules, edit the rules |
 | r, R | Next or previous role |
+| h, l | Previous or next avatar |
 | c | Next colour |
+| C | Pick any colour |
 | i | Next CLI |
 | [, ] | Fewer or more live sessions at once |
 | -, + | Lower or raise the rank (lower is more senior) |
@@ -342,8 +495,9 @@ away and applies at once: takod reads a setting each time it uses it, so there i
 
 ![Settings: Automation](screenshots/settings.png)
 
-General picks the theme (or light and dark themes that follow the system) and whether Tako
-opens at login; the daemon keeps running either way. Automation holds the merge switch (merge without your approval) and
+General sets the accent colour, glass effect and fonts, and whether Tako opens at login; the
+daemon keeps running either way. Themes picks the theme, or light and dark themes that follow
+the system. Automation holds the merge switch (merge without your approval) and
 the limits, each with its range: tasks running at once per project and workflow stages running
 at once. Switch the scope between Global and the current project with g; each row says whether
 its value is set globally or for this project. Raising tasks running at once starts a waiting
@@ -416,8 +570,8 @@ fields are left out.
 
 Workflows lists the built-in templates (read only) and your own workflows. Enter opens one: its
 stages as cards on the left and the selected stage's settings on the right (name, type, agent
-role, whether it starts by itself, optional, instructions, success criteria, retry limit, timeout
-and what happens on failure). On a template, u makes a global copy and U one for the current
+role, whether it starts by itself, optional, instructions, success criteria, retry limit, timeout,
+what happens on failure and what it passes on). On a template, u makes a global copy and U one for the current
 project. In your own workflow, j and k pick a stage, Tab picks a setting, ← and → change it and
 Enter types a new name, role, instructions or criteria (separate criteria with ;). a adds a
 stage, c copies it, x deletes it (Tako asks first) and Alt+↑ or Alt+↓ moves it. Every change is
@@ -435,6 +589,12 @@ Shift+G splits a group again, e adds an edge (on fail first), and on a picked ed
 where it goes, c changes when it is taken (on pass, on fail or on a named result) and − + change
 a loop's limit. a adds an approval gate after the box and x deletes the picked edge or stage
 (Tako asks first). Switching between list and graph never changes the workflow.
+
+Ctrl+Shift+H (Cmd+Shift+H on a Mac), or Handoffs above the stages, shows what each stage receives
+from the one before it, one row for every way into a stage. j and k pick a row, Tab goes to the
+context list, and Space there switches a piece of context on or off. e edits the template's text
+(Shift+Enter starts a new line, Enter saves, Esc drops it) and r goes back to Tako's own template.
+The preview shows what the agent reads. See [Handoffs](workflows.md#handoffs).
 
 ## On your desktop
 
@@ -454,6 +614,13 @@ Tako fits in with the rest of your system:
   link goes to that window.
 - **Accent colour:** Auto follows your system's accent (macOS, Windows and GNOME), or pick one
   of Tako's own in Settings, General.
+- **Glass effect:** lets the blurred desktop show through Tako. In Settings, General, pick
+  sidebar, window (every screen, terminals and the status bar too) or off; auto uses the sidebar
+  where the system is known to blur (macOS, Windows, and Hyprland or KDE on Wayland). Glass
+  opacity goes from 40 to 100 percent; lower lets more through. Changes show at once. From the
+  command line: `tako config set ui.glass window` and `tako config set ui.glass_opacity 65`.
+  On Linux the compositor does the blur (on Hyprland, `decoration:blur`); without it the
+  desktop shows through sharp.
 
 Tako registers its links and login item only for a normal install; with `TAKO_HOME` set (test
 and development runs) it leaves your system alone.

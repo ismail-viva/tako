@@ -1,4 +1,4 @@
-//! Needs you (step 7.5): every pending approval of the project in one list, oldest first, with
+//! Needs you (step 7.5): every pending approval, of every project, in one list, oldest first, with
 //! the selected one on the right and its decisions in the footer. It reads takod's
 //! `approval.list` (re-read after every event) and decides through `approval.decide`, so the
 //! agent that asked carries on as it does from the CLI.
@@ -26,9 +26,12 @@ use crate::components::badge::{Kbd, StatusBadge};
 use crate::components::button::{Button, ButtonKind};
 use crate::components::feedback::StateView;
 use crate::components::icon::{Glyph, Icon, path};
+use crate::components::reveal::Reveal;
 use crate::components::{hsla, wash};
 use crate::connection::Request;
 use crate::dashboard::model::{age, approval_status};
+use crate::parts::Part;
+use crate::refs::Ref;
 use crate::selection::SelectText as _;
 use crate::shell::nav::Destination;
 use crate::theme::Theme;
@@ -38,6 +41,8 @@ use crate::theme::Theme;
 pub(crate) struct NeedsState {
     /// The selected approval, by id; the first row when it is gone.
     pub(crate) selected: Option<String>,
+    /// Keeps that row in view.
+    reveal: Reveal,
     /// The note typed for the selected approval.
     pub(crate) note: String,
     /// Keys go to the note.
@@ -50,13 +55,12 @@ impl TakoApp {
         self.shell.destination == Destination::NeedsYou && !self.on_detail()
     }
 
-    /// The pending approvals of the project on show, oldest first.
+    /// The pending approvals of every project, oldest first: what the sidebar's badge counts.
     pub(crate) fn needs_rows(&self) -> Vec<&ApprovalRow> {
-        let project = self.current_project().map(|p| p.id.as_str());
         self.store
             .approvals
             .as_deref()
-            .map_or_else(Vec::new, |list| model::rows(list, project))
+            .map_or_else(Vec::new, model::rows)
     }
 
     /// The selected approval and its place in the list.
@@ -87,9 +91,10 @@ impl TakoApp {
             return;
         }
         let at = self.needs_selected().map_or(0, |(i, _)| i);
-        let to = at.saturating_add_signed(by).min(rows.len() - 1);
+        let to = crate::keys::wrap(at, by, rows.len());
         let id = rows.get(to).map(|r| r.id.clone());
         self.needs_select(id, cx);
+        self.needs.reveal.follow(by);
     }
 
     /// Opens Needs you on `task`'s oldest approval (r on a task, or a dashboard decision that
@@ -220,7 +225,7 @@ impl TakoApp {
             .map(|r| (r.id.clone(), r.handle.clone()));
         match found {
             Some((id, handle)) => self.open_terminal(id, handle, cx),
-            None => self.toast(format!("{s}'s session is closed"), cx),
+            None => self.open_agent(&s, None, cx),
         }
     }
 
@@ -292,8 +297,9 @@ impl TakoApp {
                 .flex_none()
                 .h_full()
                 .overflow_y_scroll()
+                .track_scroll(self.needs.reveal.handle())
                 .p(px(10.0))
-                .bg(hsla(t.c.win))
+                .bg(t.glass.pane(t.c.win))
                 .border_r_1()
                 .border_color(hsla(t.c.line))
                 .child(
@@ -317,11 +323,16 @@ impl TakoApp {
                 } else {
                     String::new()
                 };
-                list.child(need_row(&t, i, r, i == at, &meta).on_click(cx.listener(
-                    move |app, _, _, cx| {
-                        app.needs_select(Some(id.clone()), cx);
-                    },
-                )))
+                list.child(
+                    need_row(&t, i, r, i == at, &meta)
+                        .children(self.needs.reveal.mark(i == at))
+                        .on_click(cx.listener(move |app, e: &gpui::ClickEvent, _, cx| {
+                            app.needs_select(Some(id.clone()), cx);
+                            if e.click_count() > 1 {
+                                app.needs_open_task(cx);
+                            }
+                        })),
+                )
             },
         );
         let detail = selected.map(|(_, r)| self.needs_detail(&t, r, cx));
@@ -329,8 +340,11 @@ impl TakoApp {
             .flex()
             .flex_row()
             .size_full()
-            .child(list)
-            .children(detail)
+            .child(self.part(Part::List, div().flex_none().h_full().child(list)))
+            .children(detail.map(|d| {
+                let d = div().flex().flex_1().min_w_0().h_full().child(d);
+                self.part(Part::Detail, d)
+            }))
             .into_any_element()
     }
 
@@ -354,13 +368,24 @@ impl TakoApp {
                 StatusBadge::new(t, approval_status(&r.approval_type))
                     .label(model::label(&r.approval_type)),
             )
-            .children(
-                r.task
-                    .clone()
-                    .map(|k| div().font(t.fonts.mono.clone()).child(k)),
-            )
+            .children(r.task.clone().map(|k| {
+                self.link("need-detail-task", Ref::Task(k.clone()))
+                    .font(t.fonts.mono.clone())
+                    .child(k)
+            }))
             .children(task_title.map(|x| div().child(format!("· {x}"))));
-        let from = div()
+        let from = match &r.session {
+            Some(s) => self.link(
+                "need-detail-session",
+                Ref::Agent {
+                    who: s.clone(),
+                    task: None,
+                },
+            ),
+            None => div().id("need-detail-session"),
+        };
+        let from = from
+            .self_start()
             .flex()
             .flex_row()
             .items_center()
@@ -399,6 +424,7 @@ impl TakoApp {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .track_scroll(&self.parts.scroll)
             .px(px(28.0))
             .py(px(22.0))
             .flex()
@@ -464,7 +490,7 @@ impl TakoApp {
             .py(px(12.0))
             .border_t_1()
             .border_color(hsla(t.c.line))
-            .bg(hsla(t.c.win))
+            .bg(t.glass.pane(t.c.win))
             .child(note)
             .child(
                 row()

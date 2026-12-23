@@ -17,6 +17,7 @@ use crate::components::hsla;
 use crate::components::icon::{Icon, path};
 use crate::components::tooltip::Tooltip;
 use crate::keys::registry;
+use crate::parts::Part;
 
 /// Width with labels.
 pub(crate) const FULL_WIDTH: f32 = 232.0;
@@ -26,6 +27,15 @@ pub(crate) const ICONS_WIDTH: f32 = 60.0;
 pub(crate) const TOP: f32 = 52.0;
 
 impl TakoApp {
+    /// How much of the window's width the sidebar takes.
+    pub(crate) fn sidebar_width(&self) -> f32 {
+        match self.shell.sidebar {
+            PanelMode::Full => FULL_WIDTH,
+            PanelMode::Icons => ICONS_WIDTH,
+            PanelMode::Hidden => 0.0,
+        }
+    }
+
     /// The Needs you count shown on the sidebar.
     #[must_use]
     pub(crate) fn needs_you(&self) -> u64 {
@@ -63,14 +73,14 @@ impl TakoApp {
                 row += 1;
             }
         }
-        div()
+        let side = div()
             .id("sidebar")
-            .w(px(if icons { ICONS_WIDTH } else { FULL_WIDTH }))
+            .w(px(self.sidebar_width()))
             .flex_none()
             .h_full()
             .flex()
             .flex_col()
-            .bg(super::chrome::glass(t.c.side, 0.78))
+            .bg(t.glass.sidebar(t.c.side))
             .border_r_1()
             .border_color(hsla(t.c.line))
             .child(
@@ -150,8 +160,8 @@ impl TakoApp {
                         d.children(leader)
                             .children(pair(self.key_hint("palette.open"), "Commands"))
                     }),
-            )
-            .into_any_element()
+            );
+        self.part(Part::Sidebar, side).into_any_element()
     }
 
     /// A section head in the sidebar, with an optional button at its right.
@@ -292,7 +302,11 @@ impl TakoApp {
                     .cursor_pointer()
                     .hover(|s| s.bg(hsla(t.c.hover)))
                     .debug_selector(|| format!("side-agent-{}", a.id))
-                    .on_click(cx.listener(move |app, _, _, cx| {
+                    .on_click(cx.listener(move |app, e: &gpui::ClickEvent, _, cx| {
+                        if e.click_count() > 1 {
+                            app.open_agent(&id, None, cx);
+                            return;
+                        }
                         app.agents_pick(&id);
                         app.go_main(Destination::Agents, cx);
                     }))
@@ -512,6 +526,10 @@ impl TakoApp {
             .when_some(self.nav_focus.get(index), |el, focus| el.track_focus(focus))
             .key_context("Focusable")
             .focus_visible(|s| s.border_color(hsla(t.c.accent_ring)))
+            .when(
+                self.parts.on == Some(Part::Sidebar) && self.parts.row == index,
+                |el| el.border_color(hsla(t.c.accent)),
+            )
             .when(on, |el| el.bg(hsla(t.c.sel)))
             .when(!on, |el| el.hover(|s| s.bg(hsla(t.c.hover))))
             .tooltip(Tooltip::with_shortcut(t, d.label(), hint.clone()))

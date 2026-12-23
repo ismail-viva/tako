@@ -13,8 +13,9 @@ use crate::methods::{Method, SubscriptionId};
 /// Notification topics for sessions.
 pub mod topics {
     /// A live session's screen changes; data is a damage update (`cols`, `rows`, `cursor`,
-    /// `full`, `lines`) or `{"lagged": <updates skipped>}`, after which the client attaches
-    /// again for a fresh screen.
+    /// `full`, `lines`, `modes`, `scrolled`, `history`, `rewritten`) or
+    /// `{"lagged": <updates skipped>}`, after which the client attaches again for a fresh
+    /// screen. `{"ended": true}` is the last one of a shell that ended.
     pub const GRID: &str = "session.grid";
 }
 
@@ -97,6 +98,10 @@ pub struct InputParams {
     /// Send it as a paste.
     #[serde(default)]
     pub paste: bool,
+    /// It isn't something you typed (a mouse report): the session's status and its waiting
+    /// approvals stay as they are.
+    #[serde(default)]
+    pub quiet: bool,
 }
 
 impl Method for SessionInput {
@@ -149,6 +154,37 @@ impl Method for SessionLaunch {
     type Result = crate::detail::LaunchResult;
 }
 
+/// How the id of one of your own shells starts: `shell:<task key>:<workspace code>`. Attach,
+/// input, resize, screen, detach and stop take such an id like a session's.
+pub const SHELL_PREFIX: &str = "shell:";
+
+/// A task's workspaces and your shell in each; attaching to a shell starts it.
+#[derive(Debug, Clone, Copy)]
+pub struct ShellList;
+
+/// One workspace of [`ShellList`]'s answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShellInfo {
+    /// The shell's id, for the session methods.
+    pub session: String,
+    /// Its handle (`terminal@SHOP-1.be`).
+    pub handle: String,
+    /// The workspace's name.
+    pub workspace: String,
+    /// The folder it runs or would start in.
+    pub path: String,
+    /// The task has a worktree there; without one the shell opens in the repo.
+    pub worktree: bool,
+    /// It runs now.
+    pub running: bool,
+}
+
+impl Method for ShellList {
+    const NAME: &'static str = "shell.list";
+    type Params = crate::detail::TaskRef;
+    type Result = Vec<ShellInfo>;
+}
+
 /// Every session method.
 pub const ALL: &[&str] = &[
     SessionAttach::NAME,
@@ -158,4 +194,5 @@ pub const ALL: &[&str] = &[
     SessionInput::NAME,
     SessionResize::NAME,
     SessionStop::NAME,
+    ShellList::NAME,
 ];

@@ -114,10 +114,11 @@ pub(crate) fn command_icon(c: &Command) -> Glyph {
     let by_id = match c.command {
         "task.new" => Some(path::PLUS),
         "task.open" | "approval.open" | "watch.open_file" => Some(path::ARROW_RIGHT),
-        "task.priority_up" | "task.queue_up" | "list.prev" | "board.column_prev" => Some(path::UP),
-        "task.priority_down" | "task.queue_down" | "list.next" | "board.column_next" => {
-            Some(path::DOWN)
+        "task.priority_up" | "task.queue_up" | "list.prev" | "list.first" | "board.column_prev" => {
+            Some(path::UP)
         }
+        "task.priority_down" | "task.queue_down" | "list.next" | "list.last"
+        | "board.column_next" => Some(path::DOWN),
         "approval.approve" => Some(path::CHECK),
         "approval.deny" => Some(path::CLOSE),
         "approval.request_changes" | "approval.note" => Some(path::EDIT),
@@ -132,8 +133,8 @@ pub(crate) fn command_icon(c: &Command) -> Glyph {
             Some((_, "right")) => path::FORWARD,
             _ => path::COLUMNS,
         }),
-        "watch.next_tab" | "nav.forward" => Some(path::FORWARD),
-        "nav.back" => Some(path::BACK),
+        "watch.next_tab" | "session.next" | "nav.forward" => Some(path::FORWARD),
+        "watch.prev_tab" | "session.prev" | "nav.back" => Some(path::BACK),
         "theme.pick" => Some(path::PALETTE),
         "leader.open" | "keys.show" => Some(path::KEYBOARD),
         "archive.toggle" | "task.archive" => Some(path::ARCHIVE),
@@ -156,8 +157,10 @@ pub(crate) fn command_icon(c: &Command) -> Glyph {
         "session.restart" | "session.resume" => Some(path::REFRESH),
         "session.watch" | "watch.follow_live" => Some(path::WATCH),
         "session.attach" | "session.shell" | "terminal.insert" => Some(path::SESSIONS),
+        "session.transcript" => Some(path::BOOK),
         "terminal.copy" | "watch.copy_entry" => Some(path::DOC),
         "terminal.paste" => Some(path::ATTACH),
+        "terminal.scroll" => Some(path::UPDOWN),
         "terminal.search" | "watch.search" => Some(path::SEARCH),
         "watch.toggle_fold" => Some(path::LAYERS),
         "worktree.editor" => Some(path::EDIT),
@@ -246,7 +249,7 @@ mod tests {
             .iter()
             .find(|i| i.label == "Open the command palette")
             .unwrap();
-        assert_eq!(palette.keys, Some(map.show("cmd-k")));
+        assert_eq!(palette.keys, map.hint("palette.open"));
     }
 
     #[test]

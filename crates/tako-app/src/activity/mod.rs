@@ -5,7 +5,7 @@
 //!
 //! Keys (fixed on this screen; the data model has no `activity` keybinding context yet): j/k or
 //! ↓/↑ move, Enter opens, f picks the next kind, p, t and a cycle the project, task and agent
-//! filters, 0 clears them (Escape too, while any is set), 2 is the Messages tab (later).
+//! filters, Escape clears them, 2 is the Messages tab (later).
 
 pub(crate) mod model;
 #[cfg(test)]
@@ -27,7 +27,7 @@ use crate::components::icon::{Icon, path};
 use crate::components::segmented::Segmented;
 use crate::components::{hsla, wash};
 use crate::connection::Request;
-use crate::keys::plain_key;
+use crate::keys::{list_step, plain_key};
 use crate::selection::SelectText as _;
 use crate::shell::nav::Destination;
 use crate::theme::Theme;
@@ -144,7 +144,7 @@ impl TakoApp {
             return;
         }
         let at = self.activity_selected().map_or(0, |(i, _)| i);
-        let to = at.saturating_add_signed(by).min(rows.len() - 1);
+        let to = crate::keys::wrap(at, by, rows.len());
         self.activity.selected = rows.get(to).map(|r| r.seq);
         // The list's children are group headings and rows, in order.
         let item = self
@@ -171,13 +171,7 @@ impl TakoApp {
         };
         match row.target {
             Target::Task(key) => self.open_detail(key, cx),
-            Target::Session { id, handle } => {
-                if self.store.finder.rows.iter().any(|r| r.id == id) {
-                    self.open_terminal(id, handle, cx);
-                } else {
-                    self.toast(format!("{handle}'s session is closed"), cx);
-                }
-            }
+            Target::Session { id, handle } => self.open_session(id, handle, cx),
             Target::Approval(id) => {
                 self.go(Destination::NeedsYou, cx);
                 self.needs.selected = Some(id);
@@ -244,9 +238,11 @@ impl TakoApp {
         let Some(key) = plain_key(ks) else {
             return false;
         };
+        if let Some(by) = list_step(ks) {
+            self.activity_move(by, cx);
+            return true;
+        }
         match key.as_str() {
-            "j" | "down" => self.activity_move(1, cx),
-            "k" | "up" => self.activity_move(-1, cx),
             "enter" => self.activity_open(cx),
             "f" => {
                 self.activity.filters.next_kind();
@@ -255,7 +251,6 @@ impl TakoApp {
             "p" => self.activity_cycle('p', cx),
             "t" => self.activity_cycle('t', cx),
             "a" => self.activity_cycle('a', cx),
-            "0" => self.activity_clear(cx),
             "escape" if self.activity.filters.any() => self.activity_clear(cx),
             "1" => {}
             "2" => self.toast("Messages come in a later step".into(), cx),
@@ -297,7 +292,6 @@ impl TakoApp {
             .size_full()
             .flex()
             .flex_col()
-            .bg(hsla(t.c.content))
             .child(bar)
             .child(div().flex_1().min_h_0().child(body))
             .into_any_element()
@@ -392,7 +386,16 @@ impl TakoApp {
                 let on = Some(row.seq) == selected;
                 let seq = row.seq;
                 let avatar = if row.actor == Actor::Agent {
-                    self.agent_avatar(&row.who, 20.0).into_any_element()
+                    let task = match &row.target {
+                        Target::Task(key) => Some(key.as_str()),
+                        _ => None,
+                    };
+                    self.agent_link(
+                        format!("activity-agent-{seq}"),
+                        &row.who,
+                        task,
+                        self.agent_avatar(&row.who, 20.0),
+                    )
                 } else {
                     badge_avatar(t, row.actor)
                 };

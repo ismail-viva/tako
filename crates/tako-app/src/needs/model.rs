@@ -1,4 +1,4 @@
-//! The Needs you screen's model: takod's pending approvals for one project, oldest first, and
+//! The Needs you screen's model: takod's pending approvals, oldest first, and
 //! what each decision key means for each approval type. Pure, so every type's decisions are
 //! tested without a window.
 
@@ -79,13 +79,10 @@ pub(crate) fn buttons(kind: &str) -> Buttons {
     }
 }
 
-/// The pending approvals of `project` (every project when `None`), oldest first.
+/// The pending approvals, oldest first.
 #[must_use]
-pub(crate) fn rows<'a>(list: &'a [ApprovalRow], project: Option<&str>) -> Vec<&'a ApprovalRow> {
-    let mut rows: Vec<_> = list
-        .iter()
-        .filter(|a| a.status == "pending" && project.is_none_or(|p| p == a.project_id))
-        .collect();
+pub(crate) fn rows(list: &[ApprovalRow]) -> Vec<&ApprovalRow> {
+    let mut rows: Vec<_> = list.iter().filter(|a| a.status == "pending").collect();
     rows.sort_by(|a, b| a.created_at.cmp(&b.created_at).then(a.id.cmp(&b.id)));
     rows
 }
@@ -197,18 +194,14 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn pending_rows_of_the_project_oldest_first() {
+    fn pending_rows_of_every_project_oldest_first() {
         let mut other = row("o", "plan", 1);
         other.project_id = "p2".into();
         let mut done = row("d", "plan", 2);
         done.status = "approved".into();
         let list = vec![row("b", "work", 30), row("a", "plan", 10), other, done];
-        let ids: Vec<_> = rows(&list, Some("p1"))
-            .iter()
-            .map(|r| r.id.as_str())
-            .collect();
-        assert_eq!(ids, ["a", "b"]);
-        assert_eq!(rows(&list, None).len(), 3);
+        let ids: Vec<_> = rows(&list).iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, ["o", "a", "b"]);
     }
 
     #[test]

@@ -205,6 +205,8 @@ pub(crate) struct Person {
     pub(crate) who: String,
     /// The handle, or `Nova (nova)`.
     pub(crate) label: String,
+    /// The session's id, for a session's row.
+    pub(crate) session: Option<String>,
     /// Whether `label` is a session handle (drawn in its workspace's colour).
     pub(crate) is_handle: bool,
     /// Role, workspace, worktree and times, dimmer.
@@ -565,6 +567,7 @@ fn people(d: &Detail) -> Vec<Person> {
     let sessions = d.sessions.iter().map(|s| Person {
         who: s.handle.clone(),
         label: s.handle.clone(),
+        session: Some(s.id.clone()),
         is_handle: true,
         note: join(&[
             Some(s.agent.clone()),
@@ -580,6 +583,7 @@ fn people(d: &Detail) -> Vec<Person> {
     let agents = d.agents.iter().map(|a| Person {
         who: a.agent.clone(),
         label: format!("{} ({})", a.agent, a.code_name),
+        session: None,
         is_handle: false,
         note: join(&[
             Some(a.role.clone()),

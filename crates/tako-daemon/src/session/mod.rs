@@ -9,6 +9,7 @@
 //! - [`launch`]: a session's argv, environment, launch instructions and recap from its adapter.
 //! - [`recovery`]: shutdown and crash marking, stale approvals, auto-resume at start and resume
 //!   on attach (step 3.5).
+//! - [`shell`]: your own shells in a task's workspaces.
 //! - [`scope`]: one session per task + workspace + agent for workflow stages (step 10.2).
 
 pub(crate) mod actor;
@@ -19,6 +20,7 @@ pub(crate) mod recovery;
 // The stage executor (step 10.3) is the first caller outside tests.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod scope;
+pub(crate) mod shell;
 pub(crate) mod transcript;
 
 #[cfg(test)]
@@ -516,6 +518,7 @@ action = "wait_input"
             answer.updates.unwrap(),
             SubscriptionId(7),
             out,
+            None,
         ));
         attach::call(
             &l.registry,
@@ -538,7 +541,7 @@ action = "wait_input"
             assert!(Instant::now() < deadline);
         }
         stream.abort();
-        attach::detached(&l.registry, id).unwrap();
+        attach::detached(&l.registry, &id.to_string()).unwrap();
         let stopped = attach::call(
             &l.registry,
             "session.stop",

@@ -129,6 +129,16 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "move_archive_leader_key",
         sql: include_str!("../migrations/0021_move_archive_leader_key.sql"),
     },
+    Migration {
+        version: 22,
+        name: "builtin_agent_colors",
+        sql: include_str!("../migrations/0022_builtin_agent_colors.sql"),
+    },
+    Migration {
+        version: 23,
+        name: "stage_received",
+        sql: include_str!("../migrations/0023_stage_received.sql"),
+    },
 ];
 
 /// The current time in unix ms, as SQL.

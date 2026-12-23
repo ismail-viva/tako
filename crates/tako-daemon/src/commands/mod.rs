@@ -12,7 +12,7 @@ mod dashboard;
 mod data;
 mod detail;
 mod flow;
-mod inbox;
+pub(crate) mod inbox;
 mod keybinding;
 mod project;
 pub(crate) mod runs;
@@ -105,9 +105,7 @@ pub(crate) fn dispatch(
         m::AgentUpdate::NAME => run(|c, p| agent::update(c, parse::<m::AgentUpdate>(p)?)),
         m::AgentRetire::NAME => run(|c, p| agent::retire(c, parse::<m::AgentRetire>(p)?)),
         m::AgentReset::NAME => run(|c, p| agent::reset(c, &parse::<m::AgentReset>(p)?)),
-        m::TaskRewrite::NAME => {
-            run(|c, p| crate::orchestrator::intake::rewrite(c, &parse::<m::TaskRewrite>(p)?))
-        }
+        m::TaskRewrite::NAME => crate::orchestrator::intake::command_rewrite(shared, params),
         m::SettingGet::NAME => run(|c, p| setting::get(c, parse::<m::SettingGet>(p)?)),
         m::SettingSet::NAME => run(|c, p| setting::set(c, parse::<m::SettingSet>(p)?)),
         m::TemplateCreate::NAME => run(|c, p| template::create(c, parse::<m::TemplateCreate>(p)?)),

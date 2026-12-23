@@ -525,6 +525,7 @@ fn session_methods_are_the_users_and_need_a_process() {
             session: open.to_string(),
             text: "hi".into(),
             paste: false,
+            quiet: false,
         }))
         .await;
         assert!(

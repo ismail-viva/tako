@@ -145,7 +145,7 @@ fn run(t: &Two) {
     tx.commit().unwrap();
     for d in pipeline::due(&conn).unwrap() {
         let plan = pipeline::plan(&conn, d).unwrap();
-        let done = pipeline::execute(&t.layout, &plan);
+        let done = pipeline::execute(&t.layout, &plan, &|_| {});
         let tx = conn.transaction().unwrap();
         pipeline::record(&tx, &plan, &done, now()).unwrap();
         tx.commit().unwrap();
@@ -387,4 +387,108 @@ fn changes_requested_at_the_gate_opens_a_new_run() {
             .unwrap();
     assert_eq!((runs, tracks), (1, 2));
     let _ = t.tws;
+}
+
+/// Your shells: one per workspace, in the task's worktree there, over the session methods.
+#[tokio::test]
+async fn a_task_has_a_shell_per_workspace() {
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    use serde_json::{Value, json};
+    use tako_proto::methods::SubscriptionId;
+    use tako_testkit::scaled;
+
+    use crate::session::actor::Registry;
+    use crate::session::attach;
+
+    let mut t = setup();
+    for (tw, path) in t.tws.iter().zip(&t.worktrees) {
+        t.f.db
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE task_workspace SET shared_worktree_path = ?2 WHERE id = ?1",
+                params![tw.to_string(), path.display().to_string()],
+            )
+            .unwrap();
+    }
+    let empty = Mutex::new(Connection::open_in_memory().unwrap());
+    let db = std::mem::replace(&mut t.f.inner.db, empty);
+    let registry = Arc::new(Registry::new(
+        Arc::new(db),
+        crate::bus::new(crate::bus::CAPACITY),
+        Duration::from_secs(3600),
+    ));
+    let call = |method: &str, params: Value| {
+        attach::call(&registry, method, Some(params), SubscriptionId(3))
+    };
+    let list = || {
+        let l = call("shell.list", json!({ "task": "SHOP-1" })).unwrap();
+        serde_json::from_value::<Vec<tako_proto::session::ShellInfo>>(l.value).unwrap()
+    };
+    let shells = list();
+    let ids: Vec<_> = shells.iter().map(|s| s.session.as_str()).collect();
+    assert_eq!(ids, ["shell:SHOP-1:be", "shell:SHOP-1:fe"]);
+    assert_eq!(shells[0].handle, "terminal@SHOP-1.be");
+    assert!(shells.iter().all(|s| s.worktree && !s.running));
+    assert_eq!(shells[1].path, t.worktrees[1].display().to_string());
+
+    // Nothing runs until you attach, and only a workspace of the task has one.
+    let be = json!({ "session": "shell:SHOP-1:be" });
+    assert!(call("session.screen", be.clone()).is_err());
+    assert!(call("session.attach", json!({ "session": "shell:SHOP-1:zz" })).is_err());
+
+    let on = call("session.attach", be.clone()).unwrap();
+    assert_eq!(on.value["status"], "running");
+    let (out, mut notes) = tokio::sync::mpsc::channel(256);
+    let _stream = tokio::spawn(attach::forward(
+        on.updates.unwrap(),
+        SubscriptionId(3),
+        out,
+        on.shell,
+    ));
+    assert!(list()[0].running);
+    // The same shell for whoever attaches next.
+    let screen = |c: &dyn Fn(&str, Value) -> anyhow::Result<attach::Answer>| {
+        c("session.screen", json!({ "session": "shell:SHOP-1:be" }))
+            .map(|a| a.value.to_string())
+            .unwrap_or_default()
+    };
+    let until = Instant::now() + scaled(Duration::from_secs(30));
+    call(
+        "session.input",
+        json!({ "session": "shell:SHOP-1:be", "text": "echo got-$((40+2))-x; ls\r" }),
+    )
+    .unwrap();
+    loop {
+        let text = screen(&call);
+        if text.contains("got-42-x") && text.contains("feature.txt") {
+            break;
+        }
+        assert!(Instant::now() < until, "{text}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    call(
+        "session.input",
+        json!({ "session": "shell:SHOP-1:be", "text": "exit\r" }),
+    )
+    .unwrap();
+    loop {
+        let note = tokio::time::timeout(scaled(Duration::from_secs(20)), notes.recv())
+            .await
+            .unwrap()
+            .expect("the end is said before the stream closes");
+        if String::from_utf8(note).unwrap().contains("\"ended\":true") {
+            break;
+        }
+    }
+    assert!(!list()[0].running);
+
+    // A folder about to be removed takes its shell along.
+    call("session.attach", be).unwrap();
+    registry
+        .shells()
+        .stop_in(|cwd| cwd.starts_with(t.layout.task_dir("SHOP-1")));
+    assert!(!list()[0].running);
 }

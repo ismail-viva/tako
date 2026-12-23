@@ -27,8 +27,10 @@ use crate::components::badge::status_label;
 use crate::components::icon::{Icon, path};
 use crate::components::{hsla, wash};
 use crate::confirm::{Confirm, ConfirmAction};
+use crate::keys::{FIRST, LAST, list_step};
 use crate::selection::SelectText as _;
 use crate::theme::Theme;
+use crate::workflows::Mode;
 
 /// A node as the canvas draws it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -142,6 +144,18 @@ fn retarget(g: &mut WorkflowGraph, from: &str, to: &str) {
             to.clone_into(&mut t.to);
         }
     }
+    for h in &mut g.handoffs {
+        if h.from == from {
+            to.clone_into(&mut h.from);
+        }
+    }
+    let mut kept: Vec<(String, String)> = Vec::new();
+    g.handoffs.retain(|h| {
+        let k = (h.from.clone(), h.to.clone());
+        let new = !kept.contains(&k);
+        kept.push(k);
+        new
+    });
     let mut seen: Vec<(String, Condition)> = Vec::new();
     g.transitions.retain(|t| {
         if t.from == t.to && t.max_attempts.is_none() {
@@ -224,6 +238,11 @@ pub(crate) fn split(g: &mut WorkflowGraph, at: usize) -> bool {
         }
         if t.to == p.key {
             t.to.clone_from(&first);
+        }
+    }
+    for h in &mut g.handoffs {
+        if h.from == p.key {
+            h.from.clone_from(&last);
         }
     }
     true
@@ -338,12 +357,16 @@ impl TakoApp {
     /// Flips list and graph mode (Cmd/Ctrl+Shift+G).
     pub(crate) fn wf_toggle_graph(&mut self, cx: &mut Context<Self>) {
         let w = &mut self.workflows;
-        w.graph_mode = !w.graph_mode;
+        w.mode = if w.mode == Mode::Graph {
+            Mode::List
+        } else {
+            Mode::Graph
+        };
         w.edge = None;
         w.typing = None;
         // Keep the focus on the same stage across modes.
         if let Some(g) = &w.graph {
-            if w.graph_mode {
+            if w.mode == Mode::Graph {
                 let key = g.stages.get(w.stage).map(|s| {
                     g.group_of(&s.key)
                         .map_or_else(|| s.key.clone(), |p| p.key.clone())
@@ -374,6 +397,14 @@ impl TakoApp {
         let edges = list.get(node).map(|n| n.edges.clone()).unwrap_or_default();
         let edge = self.workflows.edge.and_then(|e| edges.get(e).copied());
         let k = ks.key.as_str();
+        if let Some(by @ (FIRST | LAST)) = list_step(ks) {
+            // To the first or last box, off the edges.
+            self.workflows.edge = None;
+            self.workflows.node = crate::keys::wrap(node, by, list.len());
+            self.settings_ui.reveal.follow(by);
+            cx.notify();
+            return true;
+        }
         match (k, ks.modifiers.shift) {
             ("escape", _) if self.workflows.edge.is_some() => self.workflows.edge = None,
             ("escape", _) => {
@@ -381,10 +412,10 @@ impl TakoApp {
                 self.workflows.dry = None;
             }
             ("left" | "h", false) if edge.is_none() => {
-                self.workflows.node = node.saturating_sub(1);
+                self.workflows.node = crate::keys::wrap(node, -1, list.len());
             }
             ("right" | "l", false) if edge.is_none() => {
-                self.workflows.node = (node + 1).min(list.len().saturating_sub(1));
+                self.workflows.node = crate::keys::wrap(node, 1, list.len());
             }
             ("left" | "right" | "h" | "l", false) => {
                 let back = matches!(k, "left" | "h");
@@ -392,18 +423,11 @@ impl TakoApp {
                     self.wf_edit(cx, |g, _| edge_target(g, i, back));
                 }
             }
-            ("down" | "j", _) => {
-                self.workflows.edge = match self.workflows.edge {
-                    None if !edges.is_empty() => Some(0),
-                    Some(e) => Some((e + 1).min(edges.len().saturating_sub(1))),
-                    None => None,
-                };
-            }
-            ("up" | "k", _) => {
-                self.workflows.edge = match self.workflows.edge {
-                    Some(0) | None => None,
-                    Some(e) => Some(e - 1),
-                };
+            ("down" | "j" | "up" | "k", _) => {
+                // The box itself, then its edges.
+                let at = self.workflows.edge.map_or(0, |e| e + 1);
+                let by = if matches!(k, "down" | "j") { 1 } else { -1 };
+                self.workflows.edge = crate::keys::wrap(at, by, edges.len() + 1).checked_sub(1);
             }
             ("c", false) => {
                 if let Some(i) = edge {
@@ -595,6 +619,7 @@ impl TakoApp {
             row = row.child(
                 div()
                     .id(("wf-node", i))
+                    .children(self.settings_ui.reveal.mark(on))
                     .w(px(140.0))
                     .flex_none()
                     .flex()
@@ -823,12 +848,12 @@ mod tests {
         };
         cx.simulate_keystrokes(toggle);
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        view.read_with(cx, |app, _| assert!(app.workflows.graph_mode));
+        view.read_with(cx, |app, _| assert_eq!(app.workflows.mode, Mode::Graph));
         cx.simulate_keystrokes("right left");
         cx.simulate_keystrokes(toggle);
         cx.update(|window, cx| window.draw(cx).clear(cx));
         view.read_with(cx, |app, _| {
-            assert!(!app.workflows.graph_mode);
+            assert_eq!(app.workflows.mode, Mode::List);
             assert_eq!(
                 app.workflows.graph.as_ref().unwrap(),
                 &original,

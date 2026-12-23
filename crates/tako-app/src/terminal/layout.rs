@@ -57,7 +57,8 @@ pub(crate) struct Rect {
 }
 
 impl Rect {
-    const FULL: Self = Self {
+    /// All of it.
+    pub(crate) const FULL: Self = Self {
         x: 0.0,
         y: 0.0,
         w: 1.0,
@@ -93,9 +94,21 @@ impl Rect {
     }
 }
 
-/// The rects for `n` panes in `layout`, in pane order.
+/// The rects for `n` panes in `layout`, in pane order. In a `tall` window Auto stacks first and
+/// then goes side by side.
 #[must_use]
-pub(crate) fn rects(n: usize, layout: Layout) -> Vec<Rect> {
+pub(crate) fn rects(n: usize, layout: Layout, tall: bool) -> Vec<Rect> {
+    if tall && layout == Layout::Auto {
+        return rects(n, layout, false)
+            .into_iter()
+            .map(|r| Rect {
+                x: r.y,
+                y: r.x,
+                w: r.h,
+                h: r.w,
+            })
+            .collect();
+    }
     match n {
         0 => return Vec::new(),
         1 => return vec![Rect::FULL],
@@ -156,11 +169,40 @@ pub(crate) enum Direction {
     Right,
 }
 
-/// The pane nearest `from` in `direction`, if any: the closest centre on that side, preferring
-/// panes that overlap it across the move.
+/// The place nearest `from` in `direction`, if any: the closest centre on that side, of those
+/// that overlap it across the move. With none on that side, the farthest one the other way.
 #[must_use]
 pub(crate) fn neighbor(rects: &[Rect], from: usize, direction: Direction) -> Option<usize> {
     let at = *rects.get(from)?;
+    nearest(rects, from, at, direction).or_else(|| {
+        // Nothing on that side: go on from the other edge, in the same row or column.
+        let past = match direction {
+            Direction::Left => Rect {
+                x: at.x + 1.0,
+                ..at
+            },
+            Direction::Right => Rect {
+                x: at.x - 1.0,
+                ..at
+            },
+            Direction::Up => Rect {
+                y: at.y + 1.0,
+                ..at
+            },
+            Direction::Down => Rect {
+                y: at.y - 1.0,
+                ..at
+            },
+        };
+        nearest(rects, from, past, direction)
+    })
+}
+
+/// The place nearest `at` in `direction` besides `from`, of those that overlap it across the move
+/// (sharing an edge isn't overlapping).
+fn nearest(rects: &[Rect], from: usize, at: Rect, direction: Direction) -> Option<usize> {
+    let meet =
+        |a: f32, a_len: f32, b: f32, b_len: f32| a + 1e-4 < b + b_len && b + 1e-4 < a + a_len;
     let (cx, cy) = at.center();
     rects
         .iter()
@@ -169,19 +211,15 @@ pub(crate) fn neighbor(rects: &[Rect], from: usize, direction: Direction) -> Opt
         .filter_map(|(i, r)| {
             let (x, y) = r.center();
             let (ahead, across, overlap) = match direction {
-                Direction::Left => (cx - x, y - cy, r.y < at.y + at.h && at.y < r.y + r.h),
-                Direction::Right => (x - cx, y - cy, r.y < at.y + at.h && at.y < r.y + r.h),
-                Direction::Up => (cy - y, x - cx, r.x < at.x + at.w && at.x < r.x + r.w),
-                Direction::Down => (y - cy, x - cx, r.x < at.x + at.w && at.x < r.x + r.w),
+                Direction::Left => (cx - x, y - cy, meet(r.y, r.h, at.y, at.h)),
+                Direction::Right => (x - cx, y - cy, meet(r.y, r.h, at.y, at.h)),
+                Direction::Up => (cy - y, x - cx, meet(r.x, r.w, at.x, at.w)),
+                Direction::Down => (y - cy, x - cx, meet(r.x, r.w, at.x, at.w)),
             };
-            (ahead > 1e-4).then_some((i, !overlap, ahead + across.abs()))
+            (ahead > 1e-4 && overlap).then_some((i, ahead + across.abs()))
         })
-        .min_by(|a, b| {
-            (a.1, a.2)
-                .partial_cmp(&(b.1, b.2))
-                .unwrap_or(std::cmp::Ordering::Equal)
-        })
-        .map(|(i, _, _)| i)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(i, _)| i)
 }
 
 /// An open pane as saved.
@@ -270,17 +308,27 @@ mod tests {
     }
 
     #[test]
+    fn a_tall_window_stacks_first() {
+        let r = rects(2, Layout::Auto, true);
+        assert_eq!((r[0].w, r[0].h, r[1].y), (1.0, 0.5, 0.5));
+        assert_eq!(
+            rects(3, Layout::Columns, true),
+            rects(3, Layout::Columns, false)
+        );
+    }
+
+    #[test]
     fn layouts_split_like_the_design() {
-        assert!(rects(0, Layout::Auto).is_empty());
+        assert!(rects(0, Layout::Auto, false).is_empty());
         for l in Layout::ALL {
-            assert!(close(&rects(1, l), &[Rect::FULL]), "{l:?}");
+            assert!(close(&rects(1, l, false), &[Rect::FULL]), "{l:?}");
         }
         assert!(close(
-            &rects(2, Layout::Auto),
+            &rects(2, Layout::Auto, false),
             &[r(0.0, 0.0, 0.5, 1.0), r(0.5, 0.0, 0.5, 1.0)]
         ));
         assert!(close(
-            &rects(3, Layout::Auto),
+            &rects(3, Layout::Auto, false),
             &[
                 r(0.0, 0.0, 0.5, 1.0),
                 r(0.5, 0.0, 0.5, 0.5),
@@ -289,7 +337,7 @@ mod tests {
         ));
         // Four: two columns of two, 0 over 2 and 1 over 3.
         assert!(close(
-            &rects(4, Layout::Auto),
+            &rects(4, Layout::Auto, false),
             &[
                 r(0.0, 0.0, 0.5, 0.5),
                 r(0.5, 0.0, 0.5, 0.5),
@@ -298,10 +346,10 @@ mod tests {
             ]
         ));
         // Five: the last column holds one.
-        let five = rects(5, Layout::Auto);
+        let five = rects(5, Layout::Auto, false);
         assert!(close(&five[2..3], &[r(2.0 / 3.0, 0.0, 1.0 / 3.0, 1.0)]));
         assert!(close(
-            &rects(4, Layout::Columns),
+            &rects(4, Layout::Columns, false),
             &[
                 r(0.0, 0.0, 0.25, 1.0),
                 r(0.25, 0.0, 0.25, 1.0),
@@ -310,11 +358,11 @@ mod tests {
             ]
         ));
         assert!(close(
-            &rects(2, Layout::Rows),
+            &rects(2, Layout::Rows, false),
             &[r(0.0, 0.0, 1.0, 0.5), r(0.0, 0.5, 1.0, 0.5)]
         ));
         assert!(close(
-            &rects(3, Layout::Main),
+            &rects(3, Layout::Main, false),
             &[
                 r(0.0, 0.0, 0.62, 1.0),
                 r(0.62, 0.0, 0.38, 0.5),
@@ -327,7 +375,7 @@ mod tests {
     fn every_layout_tiles_the_area_without_overlap() {
         for n in 1..=8 {
             for l in Layout::ALL {
-                let rs = rects(n, l);
+                let rs = rects(n, l, false);
                 let area: f32 = rs.iter().map(|r| r.w * r.h).sum();
                 assert!((area - 1.0).abs() < 1e-4, "{n} {l:?} {area}");
             }
@@ -350,15 +398,22 @@ mod tests {
     fn focus_moves_to_the_neighbour() {
         // 0 1
         // 2 3
-        let rs = rects(4, Layout::Auto);
+        let rs = rects(4, Layout::Auto, false);
         assert_eq!(neighbor(&rs, 0, Direction::Right), Some(1));
         assert_eq!(neighbor(&rs, 0, Direction::Down), Some(2));
         assert_eq!(neighbor(&rs, 3, Direction::Left), Some(2));
         assert_eq!(neighbor(&rs, 3, Direction::Up), Some(1));
-        assert_eq!(neighbor(&rs, 0, Direction::Left), None);
-        assert_eq!(neighbor(&rs, 0, Direction::Up), None);
+        // Past the edge it goes on from the other side of the same row or column.
+        assert_eq!(neighbor(&rs, 0, Direction::Left), Some(1));
+        assert_eq!(neighbor(&rs, 0, Direction::Up), Some(2));
+        assert_eq!(neighbor(&rs, 3, Direction::Right), Some(2));
+        assert_eq!(neighbor(&rs, 3, Direction::Down), Some(1));
+        let row = rects(4, Layout::Columns, false);
+        assert_eq!(neighbor(&row, 3, Direction::Right), Some(0));
+        assert_eq!(neighbor(&row, 0, Direction::Left), Some(3));
+        assert_eq!(neighbor(&row, 0, Direction::Down), None);
         // Main: from the big pane right goes to the top of the stack.
-        let rs = rects(3, Layout::Main);
+        let rs = rects(3, Layout::Main, false);
         assert_eq!(neighbor(&rs, 0, Direction::Right), Some(1));
         assert_eq!(neighbor(&rs, 2, Direction::Left), Some(0));
         assert_eq!(neighbor(&rs, 1, Direction::Down), Some(2));

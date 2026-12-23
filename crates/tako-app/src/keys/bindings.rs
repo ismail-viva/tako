@@ -12,6 +12,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::registry::{self, Command};
+use crate::terminal::layout::Direction;
 
 /// The seeded presets, as shipped in the database's seed.
 const SEED: &str = include_str!("../../../tako-db/seed/keybindings.toml");
@@ -43,6 +44,24 @@ impl Binding {
     #[must_use]
     pub(crate) fn is_leader(&self) -> bool {
         self.strokes().first() == Some(&LEADER)
+    }
+
+    /// Whether it is the single stroke `ks`.
+    fn is_stroke(&self, ks: &gpui::Keystroke) -> bool {
+        if self.strokes().len() != 1 {
+            return false;
+        }
+        let keys = platform_keys(&self.keys);
+        let mut parts: Vec<&str> = keys.split('-').collect();
+        let key = parts.pop().unwrap_or_default();
+        let m = gpui::Modifiers {
+            control: parts.contains(&"ctrl"),
+            alt: parts.contains(&"alt"),
+            shift: parts.contains(&"shift"),
+            platform: parts.contains(&"cmd"),
+            function: parts.contains(&"fn"),
+        };
+        key == ks.key && m == ks.modifiers
     }
 
     /// The registry entry it runs, if the app has that command yet.
@@ -134,6 +153,18 @@ impl Keymap {
                 map.refused.push(e.to_string());
             }
         }
+        // Off a Mac `cmd-k` is Ctrl+K too: a global row written with `ctrl` has the key there.
+        if !cfg!(target_os = "macos") {
+            let taken: Vec<String> = map
+                .bindings
+                .iter()
+                .filter(|b| b.context == "global" && b.keys.starts_with("ctrl-"))
+                .map(|b| b.keys.clone())
+                .collect();
+            map.bindings.retain(|b| {
+                !b.keys.starts_with("cmd-") || !taken.contains(&platform_keys(&b.keys))
+            });
+        }
         map
     }
 
@@ -214,20 +245,23 @@ impl Keymap {
     pub(crate) fn is_bound(&self, ks: &gpui::Keystroke, context: &str, command: &str) -> bool {
         self.bindings
             .iter()
-            .filter(|b| b.context == context && b.command == command && b.strokes().len() == 1)
-            .any(|b| {
-                let keys = platform_keys(&b.keys);
-                let mut parts: Vec<&str> = keys.split('-').collect();
-                let key = parts.pop().unwrap_or_default();
-                let m = gpui::Modifiers {
-                    control: parts.contains(&"ctrl"),
-                    alt: parts.contains(&"alt"),
-                    shift: parts.contains(&"shift"),
-                    platform: parts.contains(&"cmd"),
-                    function: parts.contains(&"fn"),
-                };
-                key == ks.key && m == ks.modifiers
-            })
+            .any(|b| b.context == context && b.command == command && b.is_stroke(ks))
+    }
+
+    /// Where the single stroke `ks` moves the keys to, on every screen (`pane.focus`).
+    #[must_use]
+    pub(crate) fn part_direction(&self, ks: &gpui::Keystroke) -> Option<Direction> {
+        let b = self
+            .bindings
+            .iter()
+            .find(|b| b.context == "global" && b.command == "pane.focus" && b.is_stroke(ks))?;
+        match b.args.as_ref()?.get("direction")?.as_str()? {
+            "left" => Some(Direction::Left),
+            "down" => Some(Direction::Down),
+            "up" => Some(Direction::Up),
+            "right" => Some(Direction::Right),
+            _ => None,
+        }
     }
 
     /// The leader bindings in `context` whose command the app has, with the strokes after the
@@ -253,7 +287,8 @@ impl Keymap {
             .filter_map(|b| Some((b.keys.as_str(), b.target()?)))
     }
 
-    /// The shortest key hint for a registry entry: a direct binding before a leader sequence.
+    /// The shortest key hint for a registry entry: a direct binding before a leader sequence, and
+    /// a key of its own before Enter, which means something on every screen.
     #[must_use]
     pub(crate) fn hint(&self, id: &str) -> Option<String> {
         let mut found: Vec<&Binding> = self
@@ -261,7 +296,7 @@ impl Keymap {
             .iter()
             .filter(|b| b.target().is_some_and(|c| c.id() == id))
             .collect();
-        found.sort_by_key(|b| (b.is_leader(), b.strokes().len()));
+        found.sort_by_key(|b| (b.is_leader(), b.strokes().len(), b.keys == "enter"));
         found.first().map(|b| self.show(&b.keys))
     }
 
@@ -373,9 +408,13 @@ mod tests {
             assert!(map.refused.is_empty(), "{name}: {:?}", map.refused);
             assert_eq!(
                 map.hint("palette.open").as_deref(),
-                Some(map.show("cmd-k").as_str())
+                Some(
+                    map.show(crate::shell::actions::key("cmd-k", "cmd-p"))
+                        .as_str()
+                )
             );
             assert_eq!(map.hint("nav.go:tasks"), Some(map.show("cmd-3")));
+            assert_ne!(map.hint("session.attach"), Some(map.show("enter")));
         }
         let vim = Keymap::builtin("vim");
         assert!(
@@ -395,13 +434,13 @@ mod tests {
     fn a_conflicting_binding_is_refused_with_a_message() {
         let mut map = Keymap::builtin("vim");
         let err = map
-            .add(row("global", "cmd-k", "sidebar.cycle"))
+            .add(row("global", "cmd-p", "sidebar.cycle"))
             .unwrap_err();
         assert_eq!(
             err.to_string(),
             format!(
                 "{} is already bound to Open the command palette in global",
-                map.show("cmd-k")
+                map.show("cmd-p")
             )
         );
         // A prefix of an existing sequence, or a sequence through an existing key, clashes too.

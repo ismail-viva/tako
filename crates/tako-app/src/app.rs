@@ -23,6 +23,7 @@ use crate::components::button::{Button, ButtonKind};
 use crate::components::feedback::{Banner, StateView};
 use crate::components::hsla;
 use crate::connection::{self, Control};
+use crate::glass::GlassSettings;
 use crate::keys::bindings::Keymap;
 use crate::keys::palette::PaletteState;
 use crate::platform::deeplink::{self, DeepLink};
@@ -216,15 +217,9 @@ pub(crate) fn run(started: Instant, first_frame: bool, link: Option<DeepLink>) {
                 traffic_light_position: Some(point(px(18.0), px(18.0))),
             }),
             app_id: Some("tako".into()),
-            // Glass behind the sidebar and title bar where the OS can blur; Linux draws its
-            // own frame so the window looks the same as on macOS.
-            window_background: if cfg!(target_os = "macos") {
-                gpui::WindowBackgroundAppearance::Blurred
-            } else if cfg!(target_os = "windows") {
-                gpui::WindowBackgroundAppearance::MicaBackdrop
-            } else {
-                gpui::WindowBackgroundAppearance::Opaque
-            },
+            // The default glass until takod's settings arrive; `restyle` keeps it current.
+            window_background: GlassSettings::default().resolve().background(),
+            // Linux draws its own frame so the window looks the same as on macOS.
             window_decorations: Some(gpui::WindowDecorations::Client),
             ..Default::default()
         };
@@ -336,8 +331,10 @@ pub(crate) struct TakoApp {
     pub(crate) palette: Option<PaletteState>,
     /// The confirmation popup, while open.
     pub(crate) confirm: Option<crate::confirm::Confirm>,
-    /// The Rewrite popup, while open.
-    pub(crate) rewrite: Option<crate::rewrite::Rewrite>,
+    /// The open agent picker (Attach and Watch).
+    pub(crate) picker: Option<crate::picker::AgentPicker>,
+    /// The parts of the window ctrl-h, j, k and l move between.
+    pub(crate) parts: crate::parts::Parts,
     /// The keys pressed since the leader, while the which-key panel is open.
     pub(crate) leader: Option<Vec<String>>,
     /// Where the which-key panel is scrolled to, in a window too small for all of it.
@@ -346,6 +343,8 @@ pub(crate) struct TakoApp {
     pub(crate) new_task: Option<crate::new_task::model::NewTaskForm>,
     /// The Dashboard's selected task row.
     pub(crate) dash_sel: usize,
+    /// Keeps that row in view.
+    pub(crate) dash_reveal: crate::components::reveal::Reveal,
     /// The Dashboard shows only active tasks (A).
     pub(crate) active_only: bool,
     /// Archived items show too, on every screen; off at each start.
@@ -354,6 +353,14 @@ pub(crate) struct TakoApp {
     pub(crate) tasks: crate::tasks::TasksState,
     /// The Inbox screen.
     pub(crate) inbox: crate::inbox::InboxState,
+    /// The text field open in your editor, while it is.
+    pub(crate) field_edit: Option<crate::editor::FieldEdit>,
+    /// How many fields were opened in an editor so far.
+    pub(crate) field_edits: u64,
+    /// The ones no longer waited for whose editor is still open.
+    pub(crate) field_edits_left: Vec<crate::editor::Left>,
+    /// Text from an editor for the clipboard, until Tako's window is in front.
+    pub(crate) late_text: Option<String>,
     /// The task setup sheet, while open.
     pub(crate) inbox_edit: Option<crate::inbox::edit::EditState>,
     /// The Settings Workflows pane (the workflow builder).
@@ -378,6 +385,8 @@ pub(crate) struct TakoApp {
     pub(crate) sessions: crate::terminal::sessions::Sessions,
     /// Watch mode, while open.
     pub(crate) watch: Option<crate::watch::WatchState>,
+    /// The selected reference to a task, agent or session.
+    pub(crate) picked: Option<crate::refs::Picked>,
     /// The OS integration (absent in tests, so they never touch the system).
     pub(crate) native: Option<&'static dyn Native>,
     /// The OS's accent and reduced-motion setting, once read.
@@ -410,8 +419,12 @@ impl TakoApp {
                         app.task_changed(result, cx);
                         return;
                     }
-                    if let Update::Launched(result) = update {
-                        app.launched(result, cx);
+                    if let Update::WriterOpened(result) = update {
+                        app.writer_opened(result, cx);
+                        return;
+                    }
+                    if let Update::Shells { task, result } = update {
+                        app.shells_listed(&task, result, cx);
                         return;
                     }
                     if let Update::Decided(result) = update {
@@ -469,7 +482,15 @@ impl TakoApp {
                     let keys = matches!(update, Update::Keys { .. });
                     let approvals = matches!(update, Update::Approvals(_));
                     let board = matches!(update, Update::Board(_));
+                    let sessions = matches!(update, Update::Finder(_));
+                    let work = matches!(update, Update::Work(_));
                     if app.store.apply(update) {
+                        if sessions {
+                            app.sessions_sync(cx);
+                        }
+                        if work {
+                            app.watch_sync(cx);
+                        }
                         if keys && let Some((rows, leader)) = app.store.keys.clone() {
                             app.set_keymap(Keymap::load(rows, &leader), cx);
                         }
@@ -534,10 +555,11 @@ impl TakoApp {
             async {}
         });
         let themes = Themes::builtin();
-        let theme = themes.resolve(
+        let mut theme = themes.resolve(
             &crate::theme::Choice::default(),
             Appearance::of_window(window.appearance()),
         );
+        Arc::make_mut(&mut theme).glass = GlassSettings::default().resolve();
         cx.set_global(ActiveTheme(Arc::clone(&theme)));
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
@@ -549,6 +571,12 @@ impl TakoApp {
         let keymap = Keymap::builtin("vim");
         crate::keys::apply(&keymap, cx);
         let this = cx.entity().downgrade();
+        cx.observe_window_activation(window, |app, window, cx| {
+            if window.is_window_active() {
+                app.copy_late_text(cx);
+            }
+        })
+        .detach();
         let keys = cx.intercept_keystrokes(move |event, window, cx| {
             let used = this
                 .update(cx, |app, cx| {
@@ -584,15 +612,21 @@ impl TakoApp {
             keymap,
             palette: None,
             confirm: None,
-            rewrite: None,
+            picker: None,
+            parts: crate::parts::Parts::default(),
             leader: None,
             leader_scroll: gpui::ScrollHandle::new(),
             new_task: None,
             dash_sel: 0,
+            dash_reveal: crate::components::reveal::Reveal::default(),
             active_only: false,
             show_archived: false,
             tasks: crate::tasks::TasksState::new(),
             inbox: crate::inbox::InboxState::default(),
+            field_edit: None,
+            field_edits: 0,
+            field_edits_left: Vec::new(),
+            late_text: None,
             inbox_edit: None,
             workflows: crate::workflows::WorkflowsUi::default(),
             detail: None,
@@ -605,6 +639,7 @@ impl TakoApp {
             menu_count: None,
             sessions: crate::terminal::sessions::Sessions::default(),
             watch: None,
+            picked: None,
             native: None,
             prefs: Prefs::default(),
             announced: None,
@@ -640,11 +675,17 @@ impl TakoApp {
             .as_ref()
             .map(|l| l.text.clone())
             .unwrap_or_default();
-        let theme = Arc::new((*theme).clone().with_text(
-            &text.ui,
-            &text.mono,
-            f32::from(text.size),
-        ));
+        let mut theme = (*theme)
+            .clone()
+            .with_text(&text.ui, &text.mono, f32::from(text.size));
+        theme.glass = self
+            .store
+            .look
+            .as_ref()
+            .map(|l| l.glass)
+            .unwrap_or_default()
+            .resolve();
+        let theme = Arc::new(theme);
         let theme = match accent {
             Some(accent) => {
                 let mut t = (*theme).clone();
@@ -658,6 +699,9 @@ impl TakoApp {
             None => theme,
         };
         if theme != self.theme {
+            if theme.glass.background() != self.theme.glass.background() {
+                window.set_background_appearance(theme.glass.background());
+            }
             self.theme = Arc::clone(&theme);
             cx.set_global(ActiveTheme(theme));
             cx.notify();
@@ -821,7 +865,7 @@ impl Render for TakoApp {
             )
             .action(self.start_button(cx))
             .into_any_element(),
-            Screen::Counts(_) | Screen::Empty if self.on_watch() => self.watch_view(cx),
+            Screen::Counts(_) | Screen::Empty if self.on_watch() => self.watch_view(window, cx),
             Screen::Counts(_) | Screen::Empty if self.on_detail() => self.detail_view(cx),
             Screen::Counts(_) | Screen::Empty if to == Destination::Tasks => self.tasks_view(cx),
             Screen::Counts(_) | Screen::Empty if to == Destination::Inbox => self.inbox_view(cx),
@@ -830,7 +874,7 @@ impl Render for TakoApp {
             }
             Screen::Counts(_) | Screen::Empty if to == Destination::Usage => self.usage_view(cx),
             Screen::Counts(_) | Screen::Empty if to == Destination::Projects => {
-                self.projects_view(cx)
+                self.projects_view(window, cx)
             }
             Screen::Counts(_) | Screen::Empty if to == Destination::Settings => {
                 self.settings_view(cx)
@@ -1045,10 +1089,18 @@ mod tests {
                 ..Default::default()
             },
             text: crate::store::TextSettings::default(),
+            glass: GlassSettings {
+                mode: crate::glass::Mode::Window,
+                opacity: 60,
+            },
         }))
         .unwrap();
         cx.run_until_parked();
-        view.read_with(cx, |app, _| assert_eq!(app.theme.name, "tokyo-night"));
+        view.read_with(cx, |app, _| {
+            assert_eq!(app.theme.name, "tokyo-night");
+            assert_eq!(app.theme.glass.area, crate::glass::Area::Window);
+            assert!((app.theme.glass.opacity - 0.6).abs() < 1e-6);
+        });
 
         tx.unbounded_send(Update::Stopped).unwrap();
         cx.run_until_parked();

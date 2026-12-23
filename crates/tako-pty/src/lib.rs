@@ -11,7 +11,7 @@ mod snapshot;
 
 pub use grid::Grid;
 pub use host::{Exit, Pty, SpawnSpec};
-pub use snapshot::{Color, Cursor, Line, Screen, Span, Style, Update};
+pub use snapshot::{Color, Cursor, Line, MAX_HISTORY, Modes, Mouse, Screen, Span, Style, Update};
 
 /// What can go wrong running a program in a PTY.
 #[derive(Debug, thiserror::Error)]

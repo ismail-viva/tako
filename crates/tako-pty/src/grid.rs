@@ -12,7 +12,9 @@ use alacritty_terminal::term::cell::{Cell, Flags};
 use alacritty_terminal::term::{Config, TermDamage, TermMode};
 use alacritty_terminal::vte::ansi::{self, Processor};
 
-use crate::snapshot::{Color, Cursor, Line, Screen, Span, Style, Update};
+use crate::snapshot::{
+    Color, Cursor, Line, MAX_HISTORY, Modes, Mouse, Screen, Span, Style, Update,
+};
 
 /// Smallest grid Tako makes, so a bad resize can't produce an empty terminal.
 const MIN_COLS: u16 = 2;
@@ -23,6 +25,14 @@ const MIN_ROWS: u16 = 1;
 /// fit the 15 MB per idle session budget at any width. Lines in the compact
 /// store no longer reflow on resize.
 const HOT_HISTORY: usize = 1_000;
+/// Output parsed between two looks at the history. The terminal says how much history it holds,
+/// not how much was added, so this keeps one step well under [`MIN_HISTORY`] lines.
+const STEP: usize = 4 * 1024;
+/// The least history the terminal itself is allowed, so counting its growth never saturates:
+/// [`HOT_HISTORY`] lines before a step and at most [`STEP`] more after it.
+const MIN_HISTORY: usize = 8 * 1024;
+/// What clears the scrollback.
+const CLEAR: &[u8] = b"\x1b[3J";
 
 /// Grid size handed to alacritty_terminal.
 #[derive(Clone, Copy, Debug)]
@@ -88,6 +98,14 @@ pub struct Grid {
     /// Scrollback older than the terminal's own history, oldest first.
     cold: VecDeque<Line>,
     scrollback: usize,
+    /// Lines the main screen's own history held after the last step.
+    hot: usize,
+    /// Lines that ever went to scrollback.
+    scrolled: u64,
+    /// [`Self::scrolled`] as of the last update.
+    sent: u64,
+    /// The scrollback was cleared or reflowed since the last update.
+    rewritten: bool,
 }
 
 impl Grid {
@@ -95,7 +113,9 @@ impl Grid {
     pub fn new(cols: u16, rows: u16, scrollback: usize) -> Self {
         let listener = Listener::default();
         let config = Config {
-            scrolling_history: scrollback,
+            scrolling_history: scrollback.max(MIN_HISTORY),
+            // Agent CLIs ask for it to tell Shift+Enter from Enter.
+            kitty_keyboard: true,
             ..Config::default()
         };
         Self {
@@ -104,20 +124,53 @@ impl Grid {
             listener,
             cold: VecDeque::new(),
             scrollback,
+            hot: 0,
+            scrolled: 0,
+            sent: 0,
+            rewritten: false,
         }
     }
 
     /// Feeds program output to the parser.
     pub fn advance(&mut self, bytes: &[u8]) {
-        self.parser.advance(&mut self.term, bytes);
-        self.spill();
+        for step in bytes.chunks(STEP) {
+            self.parser.advance(&mut self.term, step);
+            // A CLI that draws its conversation again clears and refills in one go, which can
+            // leave the history longer than it was.
+            let cleared = step.windows(CLEAR.len()).any(|w| w == CLEAR);
+            self.count(cleared);
+            self.spill();
+        }
+    }
+
+    fn alt_screen(&self) -> bool {
+        self.term.mode().contains(TermMode::ALT_SCREEN)
+    }
+
+    /// Counts the lines the last step moved to the main screen's history. The alternate screen
+    /// has none, and hides the main screen's until the program leaves it.
+    fn count(&mut self, cleared: bool) {
+        if self.alt_screen() {
+            return;
+        }
+        let now = self.term.grid().history_size();
+        match now.checked_sub(self.hot).filter(|_| !cleared) {
+            Some(more) => self.scrolled += more as u64,
+            // Cleared (or a reset): what went before is gone, so the compact store goes too.
+            None => {
+                self.cold.clear();
+                self.scrolled += now as u64;
+                self.rewritten = true;
+            }
+        }
+        self.hot = now;
     }
 
     /// Moves the terminal's history to the compact store once it holds
     /// [`HOT_HISTORY`] lines. The alternate screen has no history.
     fn spill(&mut self) {
         let history = self.term.grid().history_size();
-        if history < HOT_HISTORY || self.term.mode().contains(TermMode::ALT_SCREEN) {
+        if history < HOT_HISTORY || self.alt_screen() {
             return;
         }
         let grid = self.term.grid();
@@ -128,6 +181,7 @@ impl Grid {
                 .map(|back| line(&grid[GridLine(-to_i32(back))], cols)),
         );
         self.term.grid_mut().clear_history();
+        self.hot = 0;
         let excess = self.cold.len().saturating_sub(self.scrollback);
         self.cold.drain(..excess);
     }
@@ -153,7 +207,16 @@ impl Grid {
 
     /// Changes the size; lines that no longer fit go to scrollback.
     pub fn resize(&mut self, cols: u16, rows: u16) {
-        self.term.resize(Size::new(cols, rows));
+        let size = Size::new(cols, rows);
+        if (size.cols, size.rows) == (self.term.columns(), self.term.screen_lines()) {
+            return;
+        }
+        self.term.resize(size);
+        // Lines reflow and move between the screen and the history.
+        if !self.alt_screen() {
+            self.hot = self.term.grid().history_size();
+        }
+        self.rewritten = true;
     }
 
     /// Columns.
@@ -169,7 +232,57 @@ impl Grid {
     /// Lines of scrollback held now (at most the scrollback setting).
     pub fn history_len(&self) -> usize {
         let hot = self.term.grid().history_size();
-        (self.cold.len() + hot).min(self.scrollback.max(hot))
+        (self.cold.len() + hot).min(self.scrollback)
+    }
+
+    /// How the program wants keys and the mouse.
+    pub fn modes(&self) -> Modes {
+        let m = self.term.mode();
+        let mouse = if m.contains(TermMode::MOUSE_MOTION) {
+            Mouse::Motion
+        } else if m.contains(TermMode::MOUSE_DRAG) {
+            Mouse::Drag
+        } else if m.contains(TermMode::MOUSE_REPORT_CLICK) {
+            Mouse::Click
+        } else {
+            Mouse::Off
+        };
+        let keyboard = [
+            (TermMode::DISAMBIGUATE_ESC_CODES, 1),
+            (TermMode::REPORT_EVENT_TYPES, 2),
+            (TermMode::REPORT_ALTERNATE_KEYS, 4),
+            (TermMode::REPORT_ALL_KEYS_AS_ESC, 8),
+            (TermMode::REPORT_ASSOCIATED_TEXT, 16),
+        ]
+        .into_iter()
+        .filter(|(mode, _)| m.contains(*mode))
+        .fold(0, |flags, (_, bit)| flags | bit);
+        Modes {
+            alt_screen: self.alt_screen(),
+            app_cursor: m.contains(TermMode::APP_CURSOR),
+            mouse,
+            sgr_mouse: m.contains(TermMode::SGR_MOUSE),
+            alternate_scroll: m.contains(TermMode::ALTERNATE_SCROLL),
+            keyboard,
+        }
+    }
+
+    /// The newest `n` lines of scrollback, oldest first (on the main screen).
+    fn newest_history(&self, n: usize) -> Vec<Line> {
+        let grid = self.term.grid();
+        let cols = grid.columns();
+        let hot = grid.history_size().min(n);
+        let cold = (n - hot).min(self.cold.len());
+        self.cold
+            .iter()
+            .skip(self.cold.len() - cold)
+            .cloned()
+            .chain(
+                (1..=hot)
+                    .rev()
+                    .map(|back| line(&grid[GridLine(-to_i32(back))], cols)),
+            )
+            .collect()
     }
 
     /// Whether the program turned bracketed paste on.
@@ -196,8 +309,8 @@ impl Grid {
     pub fn screen(&self) -> Screen {
         let grid = self.term.grid();
         let cols = grid.columns();
-        let history = grid.history_size();
-        let keep_cold = self.scrollback.saturating_sub(history);
+        let history = grid.history_size().min(self.scrollback);
+        let keep_cold = self.scrollback - history;
         let skip = self.cold.len().saturating_sub(keep_cold);
         let scrollback = self
             .cold
@@ -226,7 +339,9 @@ impl Grid {
             cursor: self.cursor(),
             title,
             bracketed_paste: self.bracketed_paste(),
-            alt_screen: self.term.mode().contains(TermMode::ALT_SCREEN),
+            alt_screen: self.alt_screen(),
+            modes: self.modes(),
+            scrolled: self.scrolled,
             scrollback,
             lines,
         }
@@ -245,6 +360,19 @@ impl Grid {
             ),
         };
         self.term.reset_damage();
+        // The main screen's history can't be read while the alternate screen is up; what went
+        // to it just before is sent when the program leaves it.
+        let (scrolled, history, rewritten) = if self.alt_screen() {
+            (self.sent, Vec::new(), false)
+        } else {
+            let more = usize::try_from(self.scrolled - self.sent).unwrap_or(usize::MAX);
+            self.sent = self.scrolled;
+            (
+                self.scrolled,
+                self.newest_history(more.min(MAX_HISTORY)),
+                std::mem::take(&mut self.rewritten),
+            )
+        };
         let grid = self.term.grid();
         let cols = grid.columns();
         let full = damaged.is_none();
@@ -259,12 +387,18 @@ impl Grid {
             cursor: self.cursor(),
             full,
             lines,
+            modes: self.modes(),
+            scrolled,
+            history,
+            rewritten,
         }
     }
 
     /// Forgets damage without building an update (no client is attached).
     pub fn clear_damage(&mut self) {
         self.term.reset_damage();
+        self.sent = self.scrolled;
+        self.rewritten = false;
     }
 
     fn cursor(&self) -> Cursor {
@@ -435,6 +569,104 @@ mod tests {
         assert!(changed.iter().all(|(row, _)| *row == 0 || *row == 2));
         grid.resize(30, 5);
         assert!(grid.take_update().full);
+    }
+
+    #[test]
+    fn updates_carry_the_lines_that_scrolled_off() {
+        let mut grid = Grid::new(10, 2, 3_000);
+        grid.take_update();
+        grid.advance(b"a\r\nb\r\nc\r\nd");
+        let u = grid.take_update();
+        let texts = |u: &Update| u.history.iter().map(Line::text).collect::<Vec<_>>();
+        assert_eq!((u.scrolled, texts(&u)), (2, vec!["a".into(), "b".into()]));
+        assert!(!u.rewritten);
+        assert_eq!(grid.screen().scrolled, 2);
+        // Nothing scrolled: no history.
+        grid.advance(b"!");
+        let u = grid.take_update();
+        assert_eq!((u.scrolled, u.history.len()), (2, 0));
+        // A flood sends only the newest lines, with the whole count.
+        for n in 0..5_000 {
+            grid.advance(format!("\r\n{n}").as_bytes());
+        }
+        let u = grid.take_update();
+        assert_eq!(u.scrolled, 5_002);
+        assert_eq!(u.history.len(), MAX_HISTORY);
+        assert_eq!(u.history[MAX_HISTORY - 1].text(), "4997");
+        // One read of nothing but line ends is counted too.
+        grid.advance(&b"\r\n".repeat(20_000));
+        assert_eq!(grid.take_update().scrolled, 25_002);
+        assert_eq!(grid.history_len(), 3_000, "scrollback stays at its limit");
+    }
+
+    #[test]
+    fn the_alternate_screen_holds_history_back() {
+        let mut grid = Grid::new(10, 2, 100);
+        grid.take_update();
+        // Lines scroll off and a full-screen program starts, all in one read.
+        grid.advance(b"a\r\nb\r\nc\x1b[?1049h\x1b[Hfull\r\n1\r\n2\r\n3");
+        let u = grid.take_update();
+        assert!(u.modes.alt_screen);
+        assert_eq!((u.scrolled, u.history.len()), (0, 0));
+        grid.advance(b"\x1b[?1049l");
+        let u = grid.take_update();
+        assert!(!u.modes.alt_screen);
+        assert_eq!(u.scrolled, 1);
+        assert_eq!(u.history[0].text(), "a");
+    }
+
+    #[test]
+    fn a_clear_or_a_resize_rewrites_the_scrollback() {
+        let mut grid = grid_with(b"1\r\n2\r\n3\r\n4\r\n5\r\n6");
+        assert_eq!(grid.take_update().history.len(), 2);
+        grid.advance(b"\x1b[3J");
+        assert!(grid.take_update().rewritten);
+        assert!(grid.screen().scrollback.is_empty());
+        assert!(!grid.take_update().rewritten);
+        // Cleared and filled again in one read, to more lines than before.
+        grid.advance(b"\x1b[2J\x1b[3J\x1b[H1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7");
+        assert!(grid.take_update().rewritten);
+        assert_eq!(grid.screen().scrollback.len(), 3);
+        grid.advance(b"\x1b[3J");
+        grid.take_update();
+        grid.resize(20, 4);
+        assert!(
+            !grid.take_update().rewritten,
+            "the same size changes nothing"
+        );
+        grid.resize(20, 2);
+        assert!(grid.take_update().rewritten);
+        assert_eq!(grid.screen().scrollback.len(), 2);
+    }
+
+    #[test]
+    fn modes_follow_what_the_program_asked_for() {
+        let mut grid = Grid::new(20, 4, 10);
+        assert!(grid.modes().alternate_scroll);
+        assert_eq!(
+            grid.modes(),
+            Modes {
+                alternate_scroll: true,
+                ..Modes::default()
+            }
+        );
+        // What vim and htop send.
+        grid.advance(b"\x1b[?1049h\x1b[?1h\x1b[?1002h\x1b[?1006h\x1b[>1u");
+        assert_eq!(
+            grid.modes(),
+            Modes {
+                alt_screen: true,
+                app_cursor: true,
+                mouse: Mouse::Drag,
+                sgr_mouse: true,
+                alternate_scroll: true,
+                keyboard: 1,
+            }
+        );
+        // An agent CLI asks which keys the terminal can tell apart.
+        grid.take_replies();
+        grid.advance(b"\x1b[?u");
+        assert_eq!(grid.take_replies(), b"\x1b[?1u");
     }
 
     #[test]

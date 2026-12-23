@@ -225,6 +225,8 @@ defs! {
     "ui.theme_dark", Choice(ANY_NAME), r#""tako-dark""#, Global, "Dark theme when following the system";
     "ui.follow_system", Bool, "false", Global, "Light theme by day, dark theme at night";
     "ui.accent", Choice(&["auto", "indigo", "violet", "blue", "teal", "coral"]), r#""auto""#, Global, "Accent colour; auto follows the system's accent, else the theme's own";
+    "ui.glass", Choice(&["auto", "off", "sidebar", "window"]), r#""auto""#, Global, "Glass effect: off, behind the sidebar or behind the whole window; auto is the sidebar where the system blurs";
+    "ui.glass_opacity", Int { min: 40, max: 100 }, "85", Global, "How solid the glass is, in percent; lower lets more of the desktop through";
     "ui.font", Choice(ANY_NAME), r#""System""#, Global, "Interface font: System or any installed font";
     "ui.font_mono", Choice(ANY_NAME), r#""JetBrainsMono Nerd Font""#, Global, "Font for keys, ids and code: any installed font; Tako bundles JetBrainsMono Nerd Font";
     "ui.font_size", Int { min: 11, max: 16 }, "13", Global, "Interface size in points";

@@ -35,7 +35,9 @@ pub(crate) fn counts(c: &Connection) -> Result<m::Counts> {
         agents: one("SELECT count(*) FROM agent WHERE status <> 'retired'")?,
         tasks,
         live_sessions: one("SELECT count(*) FROM agent_session WHERE closed_at IS NULL")?,
-        pending_approvals: one("SELECT count(*) FROM approval WHERE status = 'pending'")?,
+        pending_approvals: one("SELECT count(*) FROM approval a
+             JOIN project p ON p.id = a.project_id
+             WHERE a.status = 'pending' AND p.archived_at IS NULL")?,
         seq: seq(c)?,
     })
 }
@@ -331,7 +333,7 @@ mod tests {
             "UPDATE task SET lifecycle_state = 'in_progress', queued_at = 5 WHERE id = '{t}';
              INSERT INTO execution_run (id, task_id, run_no, status) VALUES ('R1', '{t}', 1, 'running');
              INSERT INTO agent (id, name, code_name, role, rank, cli_adapter_id, default_worktree_mode)
-               VALUES ('A1', 'Nova', 'nova', 'developer', 1, '{adapter}', 'shared'),
+               VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FAA', 'Nova', 'nova', 'developer', 1, '{adapter}', 'shared'),
                       ('A2', 'Orion', 'orion', 'developer', 1, '{adapter}', 'shared');
              INSERT INTO workspace (id, project_id, name, short_code, color, description, path, default_branch)
                VALUES ('W1', '{p}', 'Backend', 'be', '#3366ff', '', '/be', 'main'),
@@ -339,20 +341,20 @@ mod tests {
              INSERT INTO task_workspace (id, task_id, workspace_id, branch, base_commit, worktree_mode)
                VALUES ('TW1', '{t}', 'W1', 'b', 'c', 'shared'), ('TW2', '{t}', 'W2', 'b', 'c', 'shared');
              INSERT INTO task_workspace_agent (id, task_workspace_id, agent_id, role, is_lead)
-               VALUES ('X1', 'TW2', 'A2', 'developer', 0), ('X2', 'TW1', 'A1', 'developer', 1),
-                      ('X3', 'TW2', 'A1', 'developer', 0);
+               VALUES ('X1', 'TW2', 'A2', 'developer', 0), ('X2', 'TW1', '01ARZ3NDEKTSV4RRFFQ69G5FAA', 'developer', 1),
+                      ('X3', 'TW2', '01ARZ3NDEKTSV4RRFFQ69G5FAA', 'developer', 0);
              INSERT INTO task_workspace_agent (id, task_workspace_id, agent_id, role, unassigned_at, unassigned_reason)
                VALUES ('X4', 'TW1', 'A2', 'tester', 9, 'removed');
              INSERT INTO work_item (id, task_id, kind, title, status)
                VALUES ('I1', '{t}', 'implement', 'a', 'done'), ('I2', '{t}', 'implement', 'b', 'todo'),
                       ('I3', '{t}', 'implement', 'c', 'in_progress'), ('I4', '{t}', 'implement', 'd', 'cancelled');
              INSERT INTO approval (id, project_id, task_id, requested_by_agent_id, type, title, created_at)
-               VALUES ('P1', '{p}', '{t}', 'A1', 'plan', 'Approve the plan', 7);
+               VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FAP', '{p}', '{t}', '01ARZ3NDEKTSV4RRFFQ69G5FAA', 'plan', 'Approve the plan', 7);
              INSERT INTO approval (id, project_id, type, title, status)
-               VALUES ('P2', '{p}', 'permission', 'Old', 'approved');
+               VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FAQ', '{p}', 'permission', 'Old', 'approved');
              INSERT INTO agent_session (id, project_id, agent_id, task_id, seq, handle, worktree_mode,
                                         worktree_path, branch, token_hash, status)
-               VALUES ('S1', '{p}', 'A1', '{t}', 1, 'nova@SHOP-1.be', 'shared', '/w', 'b', 'h', 'running');
+               VALUES ('S1', '{p}', '01ARZ3NDEKTSV4RRFFQ69G5FAA', '{t}', 1, 'nova@SHOP-1.be', 'shared', '/w', 'b', 'h', 'running');
              INSERT INTO agent_session (id, project_id, agent_id, seq, handle, worktree_mode,
                                         worktree_path, branch, token_hash, status, closed_at)
                VALUES ('S2', '{p}', 'A2', 2, 'orion@SHOP-1.fe', 'shared', '/w', 'b', 'h2', 'closed', 3);
@@ -399,6 +401,14 @@ mod tests {
         let n = counts(&c).unwrap();
         assert_eq!(n.live_sessions, 1);
         assert_eq!(n.pending_approvals, 1);
+        // An archived project's approvals neither count nor show until it comes back.
+        let listed = || crate::approvals::list(&c, false).unwrap().len();
+        assert_eq!(listed(), 1);
+        c.execute("UPDATE project SET archived_at = 1", []).unwrap();
+        assert_eq!((counts(&c).unwrap().pending_approvals, listed()), (0, 0));
+        assert_eq!(crate::approvals::list(&c, true).unwrap().len(), 2);
+        c.execute("UPDATE project SET archived_at = NULL", [])
+            .unwrap();
         assert_eq!(n.seq, s.seq);
     }
 
@@ -412,12 +422,12 @@ mod tests {
             .unwrap();
         c.execute_batch(&format!(
             "INSERT INTO agent (id, name, code_name, role, rank, cli_adapter_id, default_worktree_mode)
-               VALUES ('A1', 'Nova', 'nova', 'developer', 1, '{adapter}', 'shared');"
+               VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FAA', 'Nova', 'nova', 'developer', 1, '{adapter}', 'shared');"
         ))
         .unwrap();
         for seq in 1..=20_i64 {
             let (actor, id) = if seq % 2 == 0 {
-                ("agent", "'A1'")
+                ("agent", "'01ARZ3NDEKTSV4RRFFQ69G5FAA'")
             } else {
                 ("user", "NULL")
             };

@@ -16,6 +16,7 @@ pub(crate) mod model;
 mod tests;
 mod view;
 
+use crate::components::reveal::Reveal;
 use crate::confirm::{Confirm, ConfirmAction};
 use crate::selection::SelectText as _;
 use std::sync::Arc;
@@ -32,7 +33,8 @@ use crate::components::button::{Button, ButtonKind};
 use crate::components::feedback::StateView;
 use crate::components::hsla;
 use crate::connection::{Request, SetupCall};
-use crate::keys::plain_key;
+use crate::keys::{list_step, plain_key};
+use crate::parts::Part;
 use crate::shell::nav::Destination;
 use crate::store::Link;
 use crate::theme::Theme;
@@ -68,6 +70,8 @@ impl Tab {
 pub(crate) struct ProjectsState {
     /// The chosen project's id.
     pub(crate) selected: Option<String>,
+    /// Keeps that project's row in view.
+    reveal: Reveal,
     /// A new project's key: chosen once takod's list has it.
     pub(crate) select_key: Option<String>,
     /// The tab on show.
@@ -76,6 +80,8 @@ pub(crate) struct ProjectsState {
     pub(crate) workspace: usize,
     /// The focused agent row: 0 is the lead, then the roles.
     pub(crate) role: usize,
+    /// The workspace cards show their merge, deploy and workflow settings too.
+    pub(crate) more: bool,
     /// The open form.
     pub(crate) form: Option<Form>,
     /// The window's app, for click handlers.
@@ -97,6 +103,15 @@ impl TakoApp {
             .as_deref()
             .map(|s| model::list(s, self.show_archived))
             .unwrap_or_default()
+    }
+
+    /// Where a project's tasks and agents stand now.
+    fn project_progress(&self, id: &str) -> model::Progress {
+        model::progress(
+            id,
+            self.store.board.as_ref().map_or(&[], |b| &b.tasks),
+            self.store.summary.as_ref().map_or(&[], |s| &s.sessions),
+        )
     }
 
     /// The chosen project: the one picked here, a new one once it shows, else the one on show.
@@ -350,14 +365,43 @@ impl TakoApp {
         true
     }
 
+    /// Whether a project's own page shows, not its Sources or Delivery.
+    pub(crate) fn on_projects_overview(&self) -> bool {
+        self.on_projects() && self.projects_ui.tab == Tab::Overview
+    }
+
+    /// Picks the project `by` rows down the list.
+    pub(crate) fn projects_move(&mut self, by: isize) {
+        let rows = self.project_rows();
+        let at = self
+            .projects_detail()
+            .and_then(|d| rows.iter().position(|r| r.id == d.id))
+            .unwrap_or(0);
+        if let Some(r) = rows.get(crate::keys::wrap(at, by, rows.len())) {
+            self.projects_pick(&r.id);
+            self.projects_ui.reveal.follow(by);
+        }
+    }
+
     /// A key on Projects; true when it was used.
     pub(crate) fn projects_key(&mut self, ks: &Keystroke, cx: &mut Context<Self>) -> bool {
         let Some(key) = plain_key(ks) else {
             return false;
         };
-        let rows = self.project_rows();
         let detail = self.projects_detail();
         let overview = self.projects_ui.tab == Tab::Overview;
+        // On the other tabs the list keys move in the tab's own list.
+        let step = match key.as_str() {
+            _ if overview => list_step(ks),
+            "]" => Some(1),
+            "[" => Some(-1),
+            _ => None,
+        };
+        if let Some(by) = step {
+            self.projects_move(by);
+            cx.notify();
+            return true;
+        }
         match key.as_str() {
             "t" => {
                 let at = Tab::ALL.iter().position(|t| *t == self.projects_ui.tab);
@@ -366,26 +410,10 @@ impl TakoApp {
                     self.projects_tab(next, cx);
                 }
             }
-            "j" | "down" | "k" | "up" | "[" | "]"
-                if overview != matches!(key.as_str(), "[" | "]") =>
-            {
-                let at = detail
-                    .as_ref()
-                    .and_then(|d| rows.iter().position(|r| r.id == d.id))
-                    .unwrap_or(0);
-                let to = if matches!(key.as_str(), "j" | "down" | "]") {
-                    (at + 1).min(rows.len().saturating_sub(1))
-                } else {
-                    at.saturating_sub(1)
-                };
-                if let Some(r) = rows.get(to) {
-                    let id = r.id.clone();
-                    self.projects_pick(&id);
-                }
-            }
-            // The digits pick a section in Settings; here they do nothing.
+            // The digits pick a section in Settings; here only 0 does something.
             n if !overview => {
-                return !n.chars().all(|c| c.is_ascii_digit()) && self.settings_key(ks, cx);
+                let section = n != "0" && n.chars().all(|c| c.is_ascii_digit());
+                return !section && self.settings_key(ks, cx);
             }
             "a" => self.projects_open(Form::new_project(), cx),
             "w" => {
@@ -472,7 +500,11 @@ impl TakoApp {
     }
 
     /// The Projects screen.
-    pub(crate) fn projects_view(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn projects_view(
+        &mut self,
+        window: &gpui::Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         self.projects_ui.weak = Some(cx.entity().downgrade());
         self.settings_ui.weak = Some(cx.entity().downgrade());
         let t = Arc::clone(&self.theme);
@@ -485,10 +517,13 @@ impl TakoApp {
             .as_ref()
             .filter(|f| f.kind == FormKind::NewProject);
         let picked = detail.as_ref().filter(|_| new_project.is_none());
-        let nav = self.projects_nav(&t, &rows, picked);
+        let width = f32::from(window.viewport_size().width);
+        let small = width < view::NAV_ROOM;
+        let room = width - self.sidebar_width() - view::nav_width(small);
+        let nav = self.projects_nav(&t, &rows, picked, small);
         let main = match (&self.store.setup, &detail, new_project) {
             (None, _, _) => StateView::loading(&t, "Reading projects…").into_any_element(),
-            (Some(_), _, Some(_)) => self.projects_main(&t, &Detail::blank()),
+            (Some(_), _, Some(_)) => self.projects_main(&t, &Detail::blank(), room),
             (Some(_), None, None) => StateView::empty(
                 &t,
                 "No projects yet",
@@ -504,7 +539,7 @@ impl TakoApp {
             )
             .into_any_element(),
             (Some(_), Some(d), None) => match self.projects_ui.tab {
-                Tab::Overview => self.projects_main(&t, d),
+                Tab::Overview => self.projects_main(&t, d, room),
                 Tab::Sources => self.projects_pane(&t, self.sources_view(&t)),
                 Tab::Delivery => {
                     let rows = self.settings_keys_view(&t, crate::settings::model::DELIVERY);
@@ -517,9 +552,8 @@ impl TakoApp {
             .size_full()
             .flex()
             .flex_row()
-            .bg(hsla(t.c.content))
-            .child(nav)
-            .child(div().flex_1().min_w_0().h_full().child(main))
+            .child(self.part(Part::List, div().flex_none().h_full().child(nav)))
+            .child(self.part(Part::Detail, div().flex_1().min_w_0().h_full().child(main)))
             .into_any_element()
     }
 

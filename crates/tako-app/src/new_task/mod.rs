@@ -4,7 +4,7 @@
 //!
 //! Keys stay in the overlay while it's open: typing fills the goal or the dependency field,
 //! Tab and Shift-Tab move between fields, ← and → (or h and l) change a choice, Space toggles a
-//! workspace, 0 to 4 set the priority, Esc closes.
+//! workspace, 0 to 4 set the priority and a leaves it to the writer, Esc closes.
 
 pub(crate) mod model;
 
@@ -162,8 +162,9 @@ impl TakoApp {
             ("left" | "h", f) if !f.takes_text() => form.step(-1),
             ("right" | "l", f) if !f.takes_text() => form.step(1),
             (_, Field::Priority) if typed.is_some_and(|c| ("0"..="4").contains(&c)) => {
-                form.priority = typed.and_then(|c| c.parse().ok()).unwrap_or(2);
+                form.priority = typed.and_then(|c| c.parse().ok());
             }
+            ("a", Field::Priority) => form.priority = None,
             ("space", f) if f.takes_text() => form.type_text(" "),
             (_, f) if f.takes_text() => {
                 if let Some(c) = typed {
@@ -269,13 +270,13 @@ impl TakoApp {
                     Segmented::new(
                         t,
                         "new-task-priority",
-                        ["P0", "P1", "P2", "P3", "P4"],
-                        usize::from(form.priority),
+                        ["Auto", "P0", "P1", "P2", "P3", "P4"],
+                        form.priority.map_or(0, |p| usize::from(p) + 1),
                     )
                     .on_select(move |i, _, cx| {
                         let _gone = this.update(cx, |app, cx| {
                             if let Some(f) = app.new_task.as_mut() {
-                                f.priority = u8::try_from(i).unwrap_or(2);
+                                f.priority = i.checked_sub(1).and_then(|p| p.try_into().ok());
                                 cx.notify();
                             }
                         });
@@ -372,7 +373,11 @@ impl TakoApp {
                     .child(format!("{pkey}-new")),
             )
             .child(StatusBadge::new(t, "inbox"))
-            .child(pill(format!("P{}", form.priority).into(), t.c.gray));
+            .child(pill(
+                form.priority
+                    .map_or("Auto priority".into(), |p| format!("P{p}").into()),
+                t.c.gray,
+            ));
         let header = div()
             .flex()
             .flex_row()
@@ -441,7 +446,7 @@ impl TakoApp {
             .overflow_y_scroll()
             .border_l_1()
             .border_color(hsla(t.c.line))
-            .bg(hsla(t.c.win))
+            .bg(t.glass.pane(t.c.win))
             .child(
                 div()
                     .flex()

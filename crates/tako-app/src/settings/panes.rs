@@ -304,7 +304,8 @@ impl TakoApp {
             let pick =
                 self.settings_click(move |app, _| app.settings_ui.adapter = Some(id.clone()));
             let builtin = BUILTIN_CLIS.contains(&x.code.as_str());
-            list = list.child(list_row(
+            let on = x.id == a.id;
+            let row = list_row(
                 t,
                 ("settings-cli", i),
                 x.name.clone(),
@@ -315,9 +316,10 @@ impl TakoApp {
                 }
                 .to_owned(),
                 Some(mono_pill(t, &x.code)),
-                x.id == a.id,
+                on,
                 pick,
-            ));
+            );
+            list = list.child(div().child(row).children(self.settings_ui.reveal.mark(on)));
         }
         let mut detail = setcard(t).children(self.settings_id_rows(t));
         for (i, f) in ADAPTER_FIELDS.iter().enumerate() {
@@ -562,6 +564,7 @@ impl TakoApp {
             .when(!focused, |d| d.hover(|s| s.bg(hsla(c.hover))))
             .cursor_pointer()
             .on_click(pick)
+            .children(self.settings_ui.reveal.mark(focused))
             .child(
                 div()
                     .w(px(96.0))
@@ -678,7 +681,11 @@ impl TakoApp {
                 app.settings_ui.row = i;
                 app.settings_apply_theme(&n, cx);
             });
-            grid = grid.child(theme_card(t, th, i, used, i == focus, pick));
+            grid = grid.child(
+                div()
+                    .child(theme_card(t, th, i, used, i == focus, pick))
+                    .children(self.settings_ui.reveal.mark(i == focus)),
+            );
         }
         div()
             .flex()
@@ -894,7 +901,8 @@ impl TakoApp {
                             .text_size(px(12.0))
                             .text_color(hsla(c.fg2))
                             .child(format!("{} · {}", when(b.created_at), size(b.bytes))),
-                    ),
+                    )
+                    .children(self.settings_ui.reveal.mark(i == focus)),
             );
         }
         let backup_buttons = div()

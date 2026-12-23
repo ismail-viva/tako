@@ -33,11 +33,13 @@ use crate::components::button::{Button, ButtonKind};
 use crate::components::feedback::StateView;
 use crate::components::hsla;
 use crate::components::icon::{Glyph, Icon, path};
+use crate::components::reveal::Reveal;
 use crate::components::segmented::Segmented;
 use crate::components::toggle::Toggle;
 use crate::connection::Request;
-use crate::keys::plain_key;
+use crate::keys::{list_step, plain_key};
 use crate::new_task::{chips, text_box};
+use crate::parts::Part;
 use crate::projects::{Tab, section_title};
 use crate::selection::SelectText as _;
 use crate::shell::actions::key;
@@ -52,6 +54,8 @@ pub(crate) struct SettingsState {
     pub(crate) section: usize,
     /// The focused row of a settings section.
     pub(crate) row: usize,
+    /// Keeps the focused row in view.
+    pub(crate) reveal: Reveal,
     /// Automation writes to the current project instead of globally.
     pub(crate) for_project: bool,
     /// The chosen template's id.
@@ -112,6 +116,11 @@ impl TakoApp {
         self.shell.destination == Destination::Settings && !self.on_detail() && !self.on_watch()
     }
 
+    /// Whether the workflow builder is on show.
+    pub(crate) fn on_workflows(&self) -> bool {
+        self.on_settings() && self.pane() == model::WORKFLOWS
+    }
+
     /// The section on show: a project's tab on Projects, else the one picked in Settings.
     pub(super) fn pane(&self) -> usize {
         match self.projects_ui.tab {
@@ -161,11 +170,6 @@ impl TakoApp {
             .cloned()
     }
 
-    /// The theme names Settings offers.
-    fn theme_names(&self) -> Vec<String> {
-        self.themes.all().iter().map(|t| t.name.clone()).collect()
-    }
-
     /// Where `key` is written and read: the scope card's choice for project-level keys.
     fn key_scope(&self, key: &Key) -> Scope {
         if model::scoped(key.key) {
@@ -199,7 +203,7 @@ impl TakoApp {
         }
     }
 
-    /// Space on a row: flips a switch, moves a theme on, adds one to a number.
+    /// Space on a row: flips a switch, moves a choice on, adds one to a number.
     fn settings_poke(&mut self, key: &Key, back: bool, cx: &mut Context<Self>) {
         let (now, _) = self.settings_value(key);
         let to = match key.kind {
@@ -210,15 +214,6 @@ impl TakoApp {
                 now.as_str().unwrap_or_default(),
                 back
             ))),
-            Kind::Theme => {
-                let names = self.theme_names();
-                let refs: Vec<&str> = names.iter().map(String::as_str).collect();
-                Some(json!(model::cycle(
-                    &refs,
-                    now.as_str().unwrap_or_default(),
-                    back
-                )))
-            }
             Kind::Font => {
                 let names = font_choices(key.key, &self.settings_ui.fonts);
                 let refs: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -407,7 +402,7 @@ impl TakoApp {
     }
 
     /// Asks takod for a preview when the body on show changed.
-    fn settings_ask_preview(&mut self) {
+    pub(crate) fn settings_ask_preview(&mut self) {
         let Some(body) = self.preview_body() else {
             return;
         };
@@ -486,21 +481,20 @@ impl TakoApp {
             return false;
         };
         let section = self.pane();
+        if let Some(by) = list_step(ks) {
+            self.settings_move(by);
+            self.settings_ask_preview();
+            cx.notify();
+            return true;
+        }
         match key.as_str() {
-            n if n.len() == 1 && n.chars().all(|c| c.is_ascii_digit()) => {
-                let n = n.parse::<usize>().unwrap_or(1);
-                self.settings_go(if n == 0 { 9 } else { n - 1 });
+            n if n.len() == 1 && ("1"..="9").contains(&n) => {
+                self.settings_go(n.parse::<usize>().unwrap_or(1) - 1);
             }
             "]" => self.settings_go(section + 1),
             "[" => self.settings_go(section.saturating_sub(1)),
-            "j" | "down" | "k" | "up" => {
-                let down = matches!(key.as_str(), "j" | "down");
-                self.settings_move(down);
-            }
-            "h" | "left" | "l" | "right" if section == model::THEMES => {
-                let down = matches!(key.as_str(), "l" | "right");
-                self.settings_move(down);
-            }
+            "l" | "right" if section == model::THEMES => self.settings_move(1),
+            "h" | "left" if section == model::THEMES => self.settings_move(-1),
             "t" if section == model::CLIS => self.settings_test_adapter(cx),
             "enter" | "c" if section == model::KEYS => self.settings_change_key(),
             "x" if section == model::KEYS => self.settings_toggle_key(cx),
@@ -557,17 +551,12 @@ impl TakoApp {
         true
     }
 
-    fn settings_move(&mut self, down: bool) {
-        let step = |at: usize, n: usize| {
-            if down {
-                (at + 1).min(n.saturating_sub(1))
-            } else {
-                at.saturating_sub(1)
-            }
-        };
+    fn settings_move(&mut self, by: isize) {
+        self.settings_ui.reveal.follow(by);
+        let step = |at: usize, n: usize| crate::keys::wrap(at, by, n);
         match self.pane() {
-            model::TYPES => self.types_move(down),
-            model::SOURCES => self.sources_move(down),
+            model::TYPES => self.types_move(by),
+            model::SOURCES => self.sources_move(by),
             model::TEMPLATES => {
                 let all = self.settings_templates();
                 let at = self
@@ -609,10 +598,21 @@ impl TakoApp {
         self.go(crate::shell::nav::Destination::Settings, cx);
     }
 
+    /// Shows the section `by` rows down the list.
+    pub(crate) fn settings_section(&mut self, by: isize) {
+        self.settings_go(crate::keys::wrap(
+            self.settings_ui.section,
+            by,
+            SECTIONS.len(),
+        ));
+        self.settings_ask_preview();
+    }
+
     /// Shows section `at` from its top.
     fn settings_go(&mut self, at: usize) {
         self.settings_ui.section = at.min(SECTIONS.len() - 1);
         self.settings_ui.row = 0;
+        self.settings_ui.reveal.top();
         self.settings_ui.recording = None;
         self.workflows.typing = None;
         if at == model::DATA {
@@ -697,6 +697,7 @@ impl TakoApp {
                 .id("settings-main")
                 .size_full()
                 .overflow_y_scroll()
+                .track_scroll(self.settings_ui.reveal.handle())
                 .child(
                     div()
                         .flex()
@@ -720,9 +721,11 @@ impl TakoApp {
             .size_full()
             .flex()
             .flex_row()
-            .bg(hsla(c.content))
-            .child(self.settings_nav(&t, at))
-            .child(div().flex_1().min_w_0().h_full().child(main))
+            .child(self.part(
+                Part::List,
+                div().flex_none().h_full().child(self.settings_nav(&t, at)),
+            ))
+            .child(self.part(Part::Detail, div().flex_1().min_w_0().h_full().child(main)))
             .into_any_element()
     }
 
@@ -732,9 +735,8 @@ impl TakoApp {
         for (i, s) in SECTIONS.iter().enumerate() {
             let on = i == at;
             let pick = self.settings_click(move |app, _| app.settings_go(i));
-            list =
-                list.child(
-                    div()
+            list = list.child(
+                div()
                         .id(("settings-section", i))
                         .flex()
                         .flex_row()
@@ -762,14 +764,16 @@ impl TakoApp {
                                 .text_color(hsla(if on { c.accent_fg } else { c.fg }))
                                 .child(s.name),
                         )
-                        .child(div().text_size(px(11.0)).text_color(hsla(c.fg3)).child(
-                            if i < 10 {
-                                ((i + 1) % 10).to_string()
-                            } else {
-                                String::new()
-                            },
-                        )),
-                );
+                        // 0 goes to the first item, so the tenth has no key of its own.
+                        .when(i < 9, |d| {
+                            d.child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(hsla(c.fg3))
+                                    .child((i + 1).to_string()),
+                            )
+                        }),
+            );
         }
         div()
             .flex()
@@ -777,7 +781,7 @@ impl TakoApp {
             .flex_none()
             .w(px(210.0))
             .h_full()
-            .bg(hsla(c.win))
+            .bg(t.glass.pane(c.win))
             .border_r_1()
             .border_color(hsla(c.line))
             .px(px(10.0))
@@ -947,43 +951,6 @@ impl TakoApp {
                     next,
                 )
             }
-            Kind::Theme => {
-                let names = self.theme_names();
-                let now = value.as_str().unwrap_or_default().to_owned();
-                let label = self
-                    .themes
-                    .get(&now)
-                    .map_or_else(|| now.clone(), |th| th.display_name.clone());
-                let names_for_click = names.clone();
-                let next = self.settings_click(move |app, cx| {
-                    let refs: Vec<&str> = names_for_click.iter().map(String::as_str).collect();
-                    let to = model::cycle(&refs, &now, false).to_owned();
-                    app.settings_write(&key_copy, json!(to), cx);
-                });
-                div()
-                    .id(("settings-theme", index))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(8.0))
-                    .px(px(10.0))
-                    .py(px(4.0))
-                    .rounded(px(t.radii.input))
-                    .bg(hsla(c.raised2))
-                    .border_1()
-                    .border_color(hsla(c.line))
-                    .hover(|s| s.bg(hsla(c.hover)))
-                    .cursor_pointer()
-                    .on_click(next)
-                    .child(div().text_color(hsla(c.fg)).child(label))
-                    .child(
-                        div()
-                            .text_size(px(10.0))
-                            .text_color(hsla(c.fg3))
-                            .child("⌃⌄"),
-                    )
-                    .into_any_element()
-            }
             Kind::Text => self.text_setting_cell(t, k, &value, index),
             Kind::Font => {
                 let now = value.as_str().unwrap_or_default().to_owned();
@@ -1045,6 +1012,7 @@ impl TakoApp {
             })
             .child(key_row(t, k, note, control, last))
             .children(picker)
+            .children(self.settings_ui.reveal.mark(focused))
             .into_any_element()
     }
 
@@ -1129,7 +1097,8 @@ impl TakoApp {
             let pick =
                 self.settings_click(move |app, _| app.settings_ui.template = Some(id.clone()));
             let badge = x.active.then(|| pill(t, "Active", c.green));
-            list = list.child(list_row(
+            let on = x.id == tpl.id;
+            let row = list_row(
                 t,
                 ("settings-template", i),
                 x.name.clone(),
@@ -1140,9 +1109,10 @@ impl TakoApp {
                 }
                 .to_owned(),
                 badge,
-                x.id == tpl.id,
+                on,
                 pick,
-            ));
+            );
+            list = list.child(div().child(row).children(self.settings_ui.reveal.mark(on)));
         }
         let activate = self.settings_click(|app, cx| app.settings_activate(cx));
         let weak = self.settings_ui.weak.clone();
@@ -1529,7 +1499,7 @@ impl TakoApp {
                             .flex_1()
                             .text_size(px(12.0))
                             .text_color(hsla(c.fg3))
-                            .child("Tab moves between fields · ⇧⏎ new line"),
+                            .child("Tab moves between fields · ⇧⏎ new line · ⌃G your editor"),
                     )
                     .child(
                         Button::new(t, "settings-form-cancel", "Cancel")
@@ -1652,7 +1622,7 @@ fn key_row(t: &Arc<Theme>, k: &Key, note: &str, control: AnyElement, last: bool)
 }
 
 /// A template body as code.
-fn code_block(t: &Arc<Theme>, text: &str) -> AnyElement {
+pub(crate) fn code_block(t: &Arc<Theme>, text: &str) -> AnyElement {
     let c = &t.c;
     let mut body = div().flex().flex_col();
     for line in text.lines() {

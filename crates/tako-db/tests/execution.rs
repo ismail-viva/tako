@@ -233,6 +233,7 @@ fn stage(track: WorkspaceExecutionId, key: &str, attempt: u32, agent: AgentId) -
         started_at: None,
         finished_at: None,
         deadline_at: None,
+        received: String::new(),
     }
 }
 
@@ -601,11 +602,19 @@ fn a_version_13_database_moves_own_worktrees_to_the_task_worktree() {
         let r = run(&conn, f.task, 1, RunStatus::Running).unwrap();
         let tr = track(&conn, r.id, f.tws[0]).unwrap().id;
         let live = session(&conn, &f, f.task, Some(f.tws[0]), f.agents[0]).unwrap();
-        let mut data = stage(tr, "implement", 1, f.agents[0]);
-        data.session_id = Some(live);
-        let attempt = repo::insert(&conn, new_id!(StageExecutionId), &data)
-            .unwrap()
-            .id;
+        // By hand: the row type has columns this old schema doesn't.
+        let attempt = new_id!(StageExecutionId);
+        conn.execute(
+            "INSERT INTO stage_execution (id, workspace_execution_id, stage_key, attempt, \
+             agent_id, session_id, status) VALUES (?1, ?2, 'implement', 1, ?3, ?4, 'running')",
+            params![
+                attempt.to_string(),
+                tr.to_string(),
+                f.agents[0].to_string(),
+                live.to_string()
+            ],
+        )
+        .unwrap();
         conn.execute(
             "INSERT INTO task_workspace_agent (id, task_workspace_id, agent_id, role, is_lead,              worktree_mode) VALUES ('X1', ?1, ?2, 'developer', 1, 'own')",
             params![f.tws[0].to_string(), f.agents[0].to_string()],

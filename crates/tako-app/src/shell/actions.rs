@@ -85,6 +85,10 @@ actions!(
         ListNext,
         /// The previous row in a list (k).
         ListPrev,
+        /// The first row in a list (0).
+        ListFirst,
+        /// The last row in a list ($).
+        ListLast,
         /// Opens the selected task (Enter).
         OpenTask,
         /// Shows only active tasks, or every task again (A).
@@ -114,13 +118,15 @@ actions!(
         /// Tasks: lower the selected task's priority (-).
         PriorityDown,
         /// Task detail: resume the task's agents (a).
-        LaunchAgents,
-        /// Task detail: a shell in the task's worktrees (s).
+        AttachAgents,
+        /// Your shell in a task's workspaces (s; t on Sessions).
         OpenShell,
         /// Task detail: show the task's worktree in Finder or the file manager (o).
         RevealWorktree,
         /// Task detail: open the task's worktree in an editor (e).
         OpenInEditor,
+        /// Open the text field that has the keys in your editor (Ctrl+G).
+        EditField,
         /// Needs you and the Dashboard: approve, allow, answer or acknowledge (a).
         Approve,
         /// Needs you and the Dashboard: ask for changes (c).
@@ -141,14 +147,26 @@ actions!(
         TerminalLeave,
         /// Terminal: detach the pane (x).
         PaneDetach,
-        /// Terminal: switch watch and attach (w).
+        /// Sessions: switch the agents on screen between Attach and Watch (w).
         SessionWatch,
         /// Terminal: search the terminal (/).
         TerminalSearch,
+        ScrollUp,
+        ScrollDown,
+        ScrollHalfUp,
+        ScrollHalfDown,
+        ScrollPageUp,
+        ScrollPageDown,
+        ScrollTop,
+        ScrollBottom,
         /// Terminal: copy the selection.
         TerminalCopy,
         /// Terminal: paste into the session.
         TerminalPaste,
+        /// Sessions: the card, or button, to the left (h).
+        SessionPrev,
+        /// Sessions: the card, or button, to the right (l).
+        SessionNext,
         /// Sessions: open or close the selected session's pane (enter).
         SessionToggle,
         /// Sessions: show only the selected session (o).
@@ -177,14 +195,16 @@ actions!(
         ResumeSession,
         /// Sessions: restart the focused pane's session (R).
         RestartSession,
-        /// Sessions: watch the focused pane's terminal read-only (W).
+        /// Sessions: watch the focused pane alone, or attach (W).
         PaneReadOnly,
-        /// Leader g w: Watch mode for the focused or selected session.
+        /// T on Sessions, and leader g w: the transcript of the focused or selected session.
         GoWatch,
         /// Watch: minimal or everything (m).
         WatchToggleView,
-        /// Watch: the next session tab (g t).
+        /// Watch: the next session tab (l, g t).
         WatchNextTab,
+        /// Watch: the previous session tab (h).
+        WatchPrevTab,
         /// Watch: show or fold the selected entry's body (z a, enter).
         WatchFold,
         /// Watch: follow live entries or pause (F).

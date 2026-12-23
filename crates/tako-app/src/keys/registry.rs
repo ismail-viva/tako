@@ -6,23 +6,25 @@ use gpui::Action;
 use serde_json::Value;
 
 use crate::shell::actions::{
-    About, Approve, ArchiveSelected, CloseWindow, ColumnNext, ColumnPrev, CycleSidePanel,
-    CycleSidebar, CycleSort, Deny, FilterList, GoActivity, GoAgents, GoBack, GoDashboard,
-    GoForward, GoInbox, GoNeedsYou, GoProjects, GoSessions, GoSettings, GoTasks, GoUsage, Hide,
-    HideOthers, LaunchAgents, ListNext, ListPrev, Minimize, NewTask, OpenApproval, OpenInEditor,
-    OpenLeader, OpenPalette, OpenShell, OpenTask, PickOption1, PickOption2, PickTheme,
-    PriorityDown, PriorityUp, QueueDown, QueueUp, Quit, RequestChanges, RevealWorktree, ShowAll,
-    StartDaemon, SwitchProject, ToggleActiveOnly, ToggleArchived, ToggleBoardView, WriteNote, Zoom,
+    About, Approve, ArchiveSelected, AttachAgents, CloseWindow, ColumnNext, ColumnPrev,
+    CycleSidePanel, CycleSidebar, CycleSort, Deny, EditField, FilterList, GoActivity, GoAgents,
+    GoBack, GoDashboard, GoForward, GoInbox, GoNeedsYou, GoProjects, GoSessions, GoSettings,
+    GoTasks, GoUsage, Hide, HideOthers, ListFirst, ListLast, ListNext, ListPrev, Minimize, NewTask,
+    OpenApproval, OpenInEditor, OpenLeader, OpenPalette, OpenShell, OpenTask, PickOption1,
+    PickOption2, PickTheme, PriorityDown, PriorityUp, QueueDown, QueueUp, Quit, RequestChanges,
+    RevealWorktree, ScrollBottom, ScrollDown, ScrollHalfDown, ScrollHalfUp, ScrollPageDown,
+    ScrollPageUp, ScrollTop, ScrollUp, ShowAll, StartDaemon, SwitchProject, ToggleActiveOnly,
+    ToggleArchived, ToggleBoardView, WriteNote, Zoom,
 };
 use crate::shell::actions::{
     GoWatch, PaneReadOnly, WatchAttach, WatchCopy, WatchFold, WatchFollow, WatchKinds,
-    WatchNextTab, WatchOpenFile, WatchPath, WatchSearch, WatchToggleView, WatchTool,
+    WatchNextTab, WatchOpenFile, WatchPath, WatchPrevTab, WatchSearch, WatchToggleView, WatchTool,
 };
 use crate::shell::actions::{
     LayoutCycle, PaneDetach, PaneDown, PaneEarlier, PaneLater, PaneLeft, PaneRight, PaneUp,
-    PaneZoom, RestartSession, ResumeSession, SessionFilter, SessionOnly, SessionToggle,
-    SessionWatch, StopSession, TerminalCopy, TerminalInsert, TerminalLeave, TerminalPaste,
-    TerminalSearch,
+    PaneZoom, RestartSession, ResumeSession, SessionFilter, SessionNext, SessionOnly, SessionPrev,
+    SessionToggle, SessionWatch, StopSession, TerminalCopy, TerminalInsert, TerminalLeave,
+    TerminalPaste, TerminalSearch,
 };
 use crate::shell::nav::Destination;
 
@@ -182,6 +184,12 @@ pub(crate) const COMMANDS: &[Command] = &[
     cmd("nav.forward", "Go forward", "Go to", || Box::new(GoForward)),
     cmd("theme.pick", "Pick a theme", "View", || Box::new(PickTheme)),
     cmd(
+        crate::editor::COMMAND,
+        "Open the text field in your editor",
+        "View",
+        || Box::new(EditField),
+    ),
+    cmd(
         "palette.open",
         "Open the command palette",
         "Commands",
@@ -234,6 +242,10 @@ pub(crate) const COMMANDS: &[Command] = &[
     on("dashboard", "list.prev", "Previous task", || {
         Box::new(ListPrev)
     }),
+    on("dashboard", "list.first", "First task", || {
+        Box::new(ListFirst)
+    }),
+    on("dashboard", "list.last", "Last task", || Box::new(ListLast)),
     on("dashboard", "task.open", "Open the selected task", || {
         Box::new(OpenTask)
     }),
@@ -247,6 +259,10 @@ pub(crate) const COMMANDS: &[Command] = &[
     on("task_list", "list.prev", "Previous task", || {
         Box::new(ListPrev)
     }),
+    on("task_list", "list.first", "First task", || {
+        Box::new(ListFirst)
+    }),
+    on("task_list", "list.last", "Last task", || Box::new(ListLast)),
     on("task_list", "task.open", "Open the selected task", || {
         Box::new(OpenTask)
     }),
@@ -304,12 +320,39 @@ pub(crate) const COMMANDS: &[Command] = &[
     on("task", "task.archive", "Archive or un-archive", || {
         Box::new(ArchiveSelected)
     }),
-    on("task", "session.attach", "Launch agents", || {
-        Box::new(LaunchAgents)
+    on(
+        "task_list",
+        "session.attach",
+        "Attach to its agents",
+        || Box::new(AttachAgents),
+    ),
+    on("task", "session.attach", "Attach to its agents", || {
+        Box::new(AttachAgents)
     }),
-    on("task", "session.shell", "Open a shell", || {
-        Box::new(OpenShell)
-    }),
+    on(
+        "task",
+        "session.shell",
+        "Open terminals in its workspaces",
+        || Box::new(OpenShell),
+    ),
+    on(
+        "task_list",
+        "session.shell",
+        "Open terminals in its workspaces",
+        || Box::new(OpenShell),
+    ),
+    on(
+        "terminal",
+        "session.attach",
+        "Attach to the task's agents",
+        || Box::new(AttachAgents),
+    ),
+    on(
+        "terminal",
+        "session.shell",
+        "Open the task's terminals",
+        || Box::new(OpenShell),
+    ),
     on("task", "worktree.reveal", "Reveal the worktree", || {
         Box::new(RevealWorktree)
     }),
@@ -345,6 +388,12 @@ pub(crate) const COMMANDS: &[Command] = &[
     }),
     on("approval", "list.prev", "Previous approval", || {
         Box::new(ListPrev)
+    }),
+    on("approval", "list.first", "First approval", || {
+        Box::new(ListFirst)
+    }),
+    on("approval", "list.last", "Last approval", || {
+        Box::new(ListLast)
     }),
     on("approval", "approval.approve", "Approve", || {
         Box::new(Approve)
@@ -385,17 +434,79 @@ pub(crate) const COMMANDS: &[Command] = &[
     on(
         "terminal",
         "terminal.insert",
-        "Type into the session",
+        "Insert mode: keys go to the agent",
         || Box::new(TerminalInsert),
     ),
-    on("terminal", "terminal.leave", "Stop typing", || {
+    on("terminal", "terminal.leave", "Back to Normal mode", || {
         Box::new(TerminalLeave)
     }),
+    with(
+        "terminal",
+        "terminal.scroll",
+        ("by", "up"),
+        "Scroll up a line",
+        || Box::new(ScrollUp),
+    ),
+    with(
+        "terminal",
+        "terminal.scroll",
+        ("by", "down"),
+        "Scroll down a line",
+        || Box::new(ScrollDown),
+    ),
+    with(
+        "terminal",
+        "terminal.scroll",
+        ("by", "half_up"),
+        "Scroll up half a screen",
+        || Box::new(ScrollHalfUp),
+    ),
+    with(
+        "terminal",
+        "terminal.scroll",
+        ("by", "half_down"),
+        "Scroll down half a screen",
+        || Box::new(ScrollHalfDown),
+    ),
+    with(
+        "terminal",
+        "terminal.scroll",
+        ("by", "page_up"),
+        "Scroll up a screen",
+        || Box::new(ScrollPageUp),
+    ),
+    with(
+        "terminal",
+        "terminal.scroll",
+        ("by", "page_down"),
+        "Scroll down a screen",
+        || Box::new(ScrollPageDown),
+    ),
+    with(
+        "terminal",
+        "terminal.scroll",
+        ("by", "top"),
+        "Scroll to the oldest line",
+        || Box::new(ScrollTop),
+    ),
+    with(
+        "terminal",
+        "terminal.scroll",
+        ("by", "bottom"),
+        "Scroll to the newest line",
+        || Box::new(ScrollBottom),
+    ),
     on(
         "terminal",
         "session.watch",
-        "Watch the session's transcript",
+        "Watch or attach, in place",
         || Box::new(SessionWatch),
+    ),
+    on(
+        "terminal",
+        "session.transcript",
+        "The session's transcript",
+        || Box::new(GoWatch),
     ),
     on("terminal", "pane.detach", "Detach the pane", || {
         Box::new(PaneDetach)
@@ -412,11 +523,29 @@ pub(crate) const COMMANDS: &[Command] = &[
         "Paste into the session",
         || Box::new(TerminalPaste),
     ),
-    on("terminal", "list.next", "Next session", || {
-        Box::new(ListNext)
+    on(
+        "terminal",
+        "list.next",
+        "Between the sessions and Attach, Watch, Terminal",
+        || Box::new(ListNext),
+    ),
+    on(
+        "terminal",
+        "list.prev",
+        "Back between the sessions and Attach, Watch, Terminal",
+        || Box::new(ListPrev),
+    ),
+    on("terminal", "list.first", "First session", || {
+        Box::new(ListFirst)
     }),
-    on("terminal", "list.prev", "Previous session", || {
-        Box::new(ListPrev)
+    on("terminal", "list.last", "Last session", || {
+        Box::new(ListLast)
+    }),
+    on("terminal", "session.next", "Next session", || {
+        Box::new(SessionNext)
+    }),
+    on("terminal", "session.prev", "Previous session", || {
+        Box::new(SessionPrev)
     }),
     on(
         "terminal",
@@ -454,28 +583,28 @@ pub(crate) const COMMANDS: &[Command] = &[
         "terminal",
         "pane.focus",
         ("direction", "left"),
-        "Focus the pane to the left",
+        "Move the keys to the part on the left",
         || Box::new(PaneLeft),
     ),
     with(
         "terminal",
         "pane.focus",
         ("direction", "down"),
-        "Focus the pane below",
+        "Move the keys to the part below",
         || Box::new(PaneDown),
     ),
     with(
         "terminal",
         "pane.focus",
         ("direction", "up"),
-        "Focus the pane above",
+        "Move the keys to the part above",
         || Box::new(PaneUp),
     ),
     with(
         "terminal",
         "pane.focus",
         ("direction", "right"),
-        "Focus the pane to the right",
+        "Move the keys to the part on the right",
         || Box::new(PaneRight),
     ),
     on("terminal", "session.stop", "Stop the session", || {
@@ -490,13 +619,13 @@ pub(crate) const COMMANDS: &[Command] = &[
     on(
         "terminal",
         "pane.read_only",
-        "Watch the terminal read-only",
+        "Watch or attach this pane",
         || Box::new(PaneReadOnly),
     ),
     Command {
         command: "nav.go",
         arg: Some(("screen", "watch")),
-        title: "Sessions in watch mode",
+        title: "The session's transcript",
         group: "Go to",
         context: "global",
         destination: None,
@@ -519,6 +648,9 @@ pub(crate) const COMMANDS: &[Command] = &[
     ),
     on("watch", "watch.next_tab", "Next session tab", || {
         Box::new(WatchNextTab)
+    }),
+    on("watch", "watch.prev_tab", "Previous session tab", || {
+        Box::new(WatchPrevTab)
     }),
     on(
         "watch",
@@ -550,10 +682,10 @@ pub(crate) const COMMANDS: &[Command] = &[
     on("watch", "session.attach", "Back to the terminals", || {
         Box::new(WatchAttach)
     }),
-    on("watch", "list.next", "Next entry", || Box::new(ListNext)),
-    on("watch", "list.prev", "Previous entry", || {
-        Box::new(ListPrev)
-    }),
+    on("watch", "list.next", "Scroll down", || Box::new(ListNext)),
+    on("watch", "list.prev", "Scroll up", || Box::new(ListPrev)),
+    on("watch", "list.first", "First entry", || Box::new(ListFirst)),
+    on("watch", "list.last", "Last entry", || Box::new(ListLast)),
 ];
 
 /// The registry entry a keybinding row names, if the app has that command yet.

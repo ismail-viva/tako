@@ -121,8 +121,8 @@ pub(super) fn seed(conn: &Connection) -> Result<usize, DbError> {
     Ok(added)
 }
 
-/// Puts the built-in agent `id` back as Tako ships it: its name, role, title, colour and
-/// rules. Its CLI, model and limits stay yours. False when `id` isn't a built-in.
+/// Puts the built-in agent `id` back as Tako ships it: its name, role, title, avatar,
+/// colour and rules. Its CLI, model and limits stay yours. False when `id` isn't a built-in.
 ///
 /// # Errors
 ///
@@ -143,7 +143,8 @@ pub fn reset(conn: &Connection, id: AgentId) -> Result<bool, DbError> {
         return Ok(false);
     };
     conn.execute(
-        "UPDATE agent SET name = ?2, role = ?3, title = ?4, color = ?5, instructions = ?6
+        "UPDATE agent SET name = ?2, role = ?3, title = ?4, color = ?5, instructions = ?6,
+             icon = NULL
          WHERE id = ?1",
         params![
             id.to_string(),

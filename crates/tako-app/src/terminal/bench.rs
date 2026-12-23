@@ -13,7 +13,7 @@ use gpui::{Keystroke, Modifiers};
 use tako_pty::{Pty, SpawnSpec};
 use tokio::sync::broadcast::error::TryRecvError;
 
-use super::model::{self, Term};
+use super::model::Term;
 use super::{Frame, TermPane};
 
 const KEYS: usize = 300;
@@ -86,12 +86,14 @@ fn typing_latency_meets_the_budget() {
         };
         let before = pane.term.as_ref().unwrap().cursor;
         let start = Instant::now();
-        let text = model::encode(&ks).unwrap();
+        let text = super::input::encode(&ks, &tako_pty::Modes::default()).unwrap();
         pty.write_input(text.as_bytes()).unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             match updates.try_recv() {
-                Ok(u) => pane.term.as_mut().unwrap().apply(&u),
+                Ok(u) => {
+                    pane.term.as_mut().unwrap().apply(&u);
+                }
                 Err(TryRecvError::Empty) => {
                     assert!(
                         Instant::now() < deadline,

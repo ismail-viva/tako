@@ -81,7 +81,7 @@ Agents run these inside their Tako session, which gives them their own token.
 | --- | --- |
 | `tako whoami`, `tako who` | This session, and the team on its task |
 | `tako intake submit JSON` | Submit the written task: title, description, goals, criteria, type, workspaces, workflow and agents, priority, questions |
-| `tako stage done TEXT [--result NAME] [--artifact PATH]` | Finish the running workflow stage |
+| `tako stage done TEXT [--pass KEY=TEXT] [--result NAME] [--artifact PATH]` | Finish the running workflow stage; `--pass` fills in a field the stage passes on |
 | `tako stage fail TEXT` | Fail it; the workflow retries or follows its fail path |
 | `tako send`, `ask`, `inbox`, `ack`, `reply` | Messages between agents and you |
 | `tako status`, `note`, `done` | Progress notes |

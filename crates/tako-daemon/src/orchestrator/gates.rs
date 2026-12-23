@@ -48,7 +48,7 @@ pub(crate) fn open(
     at: &At<'_>,
     now: UnixMs,
 ) -> Result<Vec<Change>> {
-    let (attempt, lines) = executor::open_manual(c, track, graph, stage, now)?;
+    let attempt = executor::open_manual(c, track, graph, stage, now)?;
     let title = if stage.stage_type == StageType::HumanApproval {
         format!(
             "Approve {} on {} of {}",
@@ -68,7 +68,12 @@ pub(crate) fn open(
         body.push("Done when:".to_owned());
         body.extend(stage.success_criteria.iter().map(|c| format!("- {c}")));
     }
-    body.extend(lines);
+    if !attempt.data.received.is_empty() {
+        if !body.is_empty() {
+            body.push(String::new());
+        }
+        body.push(attempt.data.received.clone());
+    }
     let approval = ApprovalId::from_parts(now, random_u128());
     repo::insert(
         c,

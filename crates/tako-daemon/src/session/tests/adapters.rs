@@ -232,6 +232,18 @@ async fn walk(cli: &Cli) {
     l.wait_status(id, SessionStatus::Idle).await;
     l.registry.input(id, "go\r", false).unwrap();
     l.wait_status(id, SessionStatus::WaitingApproval).await;
+    // Scrolling over the prompt isn't an answer to it.
+    let wheel = serde_json::json!({
+        "session": id.to_string(), "text": "\u{1b}[<64;1;1M", "quiet": true
+    });
+    crate::session::attach::call(
+        &l.registry,
+        "session.input",
+        Some(wheel),
+        tako_proto::methods::SubscriptionId(1),
+    )
+    .unwrap();
+    assert_eq!(l.row(id).status, SessionStatus::WaitingApproval);
     let asked = l.approvals(id);
     assert_eq!(asked.len(), 1, "{}", cli.code);
     assert_eq!(asked[0].approval_type, ApprovalType::Permission);

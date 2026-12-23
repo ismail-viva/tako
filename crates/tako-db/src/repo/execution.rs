@@ -90,6 +90,8 @@ table_row! {
         finished_at: Option<UnixMs>,
         /// When a running attempt counts as failed.
         deadline_at: Option<UnixMs>,
+        /// The handoff it was given, as it read it.
+        received: String,
     }
 }
 

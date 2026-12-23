@@ -48,6 +48,8 @@ tokio = { version = "1", default-features = false, features = ["rt", "macros", "
 tracing = { version = "0.1", default-features = false, features = ["std", "attributes"] }
 tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std", "registry"] }
+# Markdown in agents' transcripts, for Watch mode (tako-app). Parser only: no HTML renderer, no CLI.
+pulldown-cmark = { version = "0.13", default-features = false }
 # macOS only: the Dock tile's badge (tako-app). Already in the graph through gpui_platform_macos.
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSDockTile", "NSResponder"] }
@@ -82,6 +84,9 @@ tako-testkit = { path = "crates/tako-testkit" }
 # gpui_platform picks the platform backend and is released in lockstep with gpui.
 gpui = { version = "=0.3.0", default-features = false, features = ["font-kit", "wayland", "x11", "windows-manifest"] }
 gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "wayland", "x11"] }
+
+# The built-in agents' avatars (tako-app). Already in the graph through gpui.
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 # Terminal layer (docs/adr/0002-stack.md): PTYs (ConPTY on Windows) and the terminal grid.
 portable-pty = "0.9"

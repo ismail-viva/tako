@@ -1,12 +1,16 @@
 //! The terminal pane (step 7.6): one session's terminal on the Sessions screen, drawn from
 //! takod's attach stream with the theme's mono font and terminal colours. It has a cursor,
 //! mouse selection with copy and paste, scrollback, search, links and input-method typing,
-//! and follows the pane's size. Attach types into the session (after `i`, until ctrl-space);
-//! watch is read-only and leaves the program's size alone. `x` detaches.
+//! and follows the pane's size. An attached pane has two modes: Normal, where keys are Tako's,
+//! and Insert (`i`), where every key but ctrl-space goes to the program. The wheel scrolls back
+//! through the output, or scrolls a full-screen program. A read-only pane (`W`) leaves the
+//! program's keys and mouse alone. `x` detaches.
 
 #[cfg(test)]
 mod bench;
-mod chrome;
+pub(crate) mod chrome;
+pub(crate) mod embed;
+mod input;
 pub(crate) mod layout;
 pub(crate) mod model;
 pub(crate) mod sessions;
@@ -14,6 +18,7 @@ pub(crate) mod sessions;
 use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -23,8 +28,10 @@ use gpui::{
     Styled as _, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, anchored, canvas,
     deferred, div, fill, point, px, size,
 };
-use tako_pty::{Line, Screen, Update as GridUpdate};
+use tako_proto::session::SHELL_PREFIX;
+use tako_pty::{Line, Modes, Mouse, Screen, Update as GridUpdate};
 
+use self::input::MouseAct;
 use self::model::{Hit, Pos, Selection, Term, flags};
 use crate::app::TakoApp;
 use crate::components::badge::Kbd;
@@ -62,6 +69,8 @@ pub(crate) enum TermRequest {
         text: String,
         /// A paste (bracketed when the program asked).
         paste: bool,
+        /// Nobody typed it: a mouse report or a scroll.
+        quiet: bool,
     },
     /// `session.stop`.
     Stop(String),
@@ -126,6 +135,11 @@ pub(crate) enum TermEvent {
         /// The stream.
         subscription: u64,
     },
+    /// The shell on the stream ended.
+    Ended {
+        /// The stream.
+        subscription: u64,
+    },
     /// A fresh screen with its scrollback.
     Screen {
         /// The session.
@@ -173,14 +187,27 @@ pub(crate) struct TermPane {
     pub(crate) term: Option<Term>,
     /// The grid stream while live.
     pub(crate) subscription: Option<u64>,
-    /// Read-only: keys and size stay with the program.
+    /// Read-only: the program gets no keys and no mouse, only the pane's size.
     pub(crate) watch: bool,
     /// The worktree is gone, so the session can only be watched.
     pub(crate) watch_only: bool,
-    /// Keys go to the program (after `i`, until ctrl-space).
+    /// Insert mode: keys go to the program (after `i`, until ctrl-space).
     pub(crate) insert: bool,
+    /// Whether the pane was read-only before its session ended.
+    was_watch: bool,
+    /// The session ended while you typed: keys are dropped until you pause, so the rest of a
+    /// sentence doesn't run Tako's shortcuts.
+    lost: Option<Instant>,
     /// Lines scrolled back from the bottom.
     pub(crate) scroll: usize,
+    /// Part of a line the wheel or trackpad has moved so far.
+    wheel: f32,
+    /// When the screen was last asked for again, until it comes.
+    reading: Option<Instant>,
+    /// The mouse button the program was told is down.
+    held: Option<u8>,
+    /// The cell of the last mouse report.
+    cell: Option<(usize, usize)>,
     /// The mouse selection.
     pub(crate) selection: Option<Selection>,
     /// The search box, while open, with its query.
@@ -211,7 +238,13 @@ impl TermPane {
             watch,
             watch_only: false,
             insert: false,
+            was_watch: watch,
+            lost: None,
             scroll: 0,
+            wheel: 0.0,
+            reading: None,
+            held: None,
+            cell: None,
             selection: None,
             search: None,
             hit: 0,
@@ -221,6 +254,19 @@ impl TermPane {
             geom: Rc::new(Cell::new(Geom::default())),
             sent: Rc::new(Cell::new((0, 0))),
         }
+    }
+
+    /// Whether the pane is one of your own shells, not an agent's session.
+    #[must_use]
+    pub(crate) fn shell(&self) -> bool {
+        self.session.starts_with(SHELL_PREFIX)
+    }
+
+    /// Whether the pane shows an agent's session that has no program: its last screen is all
+    /// there is here, and what it did before is in its transcript.
+    #[must_use]
+    pub(crate) fn over(&self) -> bool {
+        !self.live && !self.shell()
     }
 
     /// The call that fills the pane: attach when live, else the saved screen.
@@ -233,10 +279,16 @@ impl TermPane {
         }
     }
 
-    /// Whether keys and the size go to the program.
+    /// Whether keys go to the program.
     #[must_use]
     pub(crate) fn typing(&self) -> bool {
         self.insert && !self.watch && self.subscription.is_some()
+    }
+
+    /// Whether keys are still dropped because the session ended while you typed.
+    #[must_use]
+    pub(crate) fn lost(&self) -> bool {
+        self.lost.is_some()
     }
 
     /// The search hits for the current query.
@@ -248,9 +300,104 @@ impl TermPane {
         }
     }
 
-    /// Applies a pane event; answers whether the pane changed. `again` is set when the pane
-    /// has to attach again (its stream fell behind).
-    pub(crate) fn apply(&mut self, event: TermEvent, again: &mut bool) -> bool {
+    /// Watches the session read-only, or attaches: it gets the keys and the mouse again.
+    pub(crate) fn set_watch(&mut self, on: bool) {
+        self.watch = on;
+        self.insert = false;
+        self.marked = None;
+        self.held = None;
+    }
+
+    /// Whether the pane may send to the program: attached to a live session, not read-only.
+    #[must_use]
+    pub(crate) fn attached(&self) -> bool {
+        !self.watch && self.subscription.is_some()
+    }
+
+    /// What the program asked of keys and the mouse.
+    #[must_use]
+    pub(crate) fn modes(&self) -> Modes {
+        self.term.as_ref().map(|t| t.modes).unwrap_or_default()
+    }
+
+    /// Where the wheel goes. In Insert mode, and on a full-screen program, it is the program's
+    /// when it takes the mouse; a full-screen program that doesn't gets arrow keys.
+    #[must_use]
+    fn wheel_to(&self) -> Wheel {
+        let m = self.modes();
+        if !self.attached() || self.scroll > 0 {
+            Wheel::Scrollback
+        } else if m.mouse != Mouse::Off && (self.insert || m.alt_screen) {
+            Wheel::Reports
+        } else if m.alt_screen && m.alternate_scroll {
+            Wheel::Arrows
+        } else {
+            Wheel::Scrollback
+        }
+    }
+
+    /// Whether clicks and drags are the program's: it asked for them, you type into it and
+    /// nothing is scrolled back.
+    #[must_use]
+    fn mouse_to_program(&self) -> bool {
+        self.typing() && self.scroll == 0 && self.modes().mouse != Mouse::Off
+    }
+
+    /// The session has no program any more: the pane keeps its last screen to read.
+    pub(crate) fn ended(&mut self, status: String) {
+        if self.typing() {
+            self.lost = Some(Instant::now());
+        }
+        if self.subscription.is_some() {
+            self.was_watch = self.watch;
+        }
+        self.status = status;
+        self.subscription = None;
+        self.live = false;
+        self.watch = true;
+        self.insert = false;
+        self.marked = None;
+        self.held = None;
+        if let Some(t) = &mut self.term {
+            t.modes = Modes::default();
+        }
+    }
+
+    /// The session runs: the pane attaches, read-only when it was before.
+    pub(crate) fn revive(&mut self) -> TermRequest {
+        self.live = true;
+        self.watch = self.was_watch;
+        self.error = None;
+        self.lost = None;
+        self.connect()
+    }
+
+    /// Moves the scrollback by `lines` (up is more than 0). Answers whether the screen must be
+    /// read again first, because lines are missing.
+    fn scroll_by(&mut self, lines: isize) -> bool {
+        let Some(t) = &self.term else { return false };
+        let max = t.back().len();
+        let stale = t.stale && !t.modes.alt_screen && self.subscription.is_some();
+        self.scroll = self.scroll.min(max).saturating_add_signed(lines).min(max);
+        if stale && lines > 0 {
+            // Not at the bottom any more, whatever the fresh screen brings.
+            self.scroll = self.scroll.max(1);
+        }
+        stale && (self.scroll > 0) && self.read_again()
+    }
+
+    /// Whether to ask for the screen now: not while an answer is on its way.
+    fn read_again(&mut self) -> bool {
+        if self.reading.is_some_and(|at| at.elapsed() < READ_EVERY) {
+            return false;
+        }
+        self.reading = Some(Instant::now());
+        true
+    }
+
+    /// Applies a pane event; answers whether the pane changed. `next` is what the pane has to
+    /// ask takod for because of it.
+    pub(crate) fn apply(&mut self, event: TermEvent, next: &mut Next) -> bool {
         match event {
             TermEvent::Attached { session, result } if session == self.session => {
                 match result {
@@ -263,9 +410,18 @@ impl TermPane {
                             self.watch = true;
                             self.insert = false;
                         }
-                        self.term = a.screen.map(|s| Term::new(*s));
+                        self.term = a.screen.map(|s| {
+                            if self.live {
+                                Term::new(*s)
+                            } else {
+                                Term::saved(*s)
+                            }
+                        });
                         self.sent.set((0, 0));
+                        self.reading = None;
+                        self.held = None;
                         self.error = None;
+                        self.clamp();
                     }
                     Err(e) => self.error = Some(e),
                 }
@@ -275,33 +431,47 @@ impl TermPane {
                 subscription,
                 update,
             } if Some(subscription) == self.subscription => {
-                if let Some(t) = &mut self.term {
-                    t.apply(&update);
-                } else {
-                    *again = true;
+                let Some(t) = &mut self.term else {
+                    *next = Next::Attach;
+                    return true;
+                };
+                let moved = t.apply(&update);
+                if t.modes.alt_screen {
+                    self.scroll = 0;
+                } else if self.scroll > 0 {
+                    // What you read stays put while output goes on below it.
+                    self.scroll += moved.added;
+                }
+                let stale = t.stale && !t.modes.alt_screen;
+                self.shift(-(moved.trimmed as isize));
+                if !stale {
+                    self.clamp();
+                } else if (self.scroll > 0 || self.search.is_some()) && self.read_again() {
+                    *next = Next::Read;
                 }
                 true
             }
             TermEvent::Lagged { subscription } if Some(subscription) == self.subscription => {
-                *again = true;
+                *next = Next::Attach;
                 false
             }
             TermEvent::Screen { session, screen } if session == self.session => {
+                self.reading = None;
                 match (&mut self.term, screen) {
-                    (Some(t), Some(s)) => t.refresh(*s),
-                    (None, Some(s)) => self.term = Some(Term::new(*s)),
+                    (Some(t), Some(s)) if self.subscription.is_some() => {
+                        let by = t.refresh(*s);
+                        self.shift(by);
+                    }
+                    (_, Some(s)) => self.term = Some(Term::saved(*s)),
                     _ => {}
                 }
+                self.clamp();
                 true
             }
             TermEvent::Stopped { session, result } if session == self.session => {
                 match result {
                     Ok(status) => {
-                        self.status = status;
-                        self.subscription = None;
-                        self.live = false;
-                        self.watch = true;
-                        self.insert = false;
+                        self.ended(status);
                         self.error = None;
                     }
                     Err(e) => self.error = Some(e),
@@ -309,12 +479,99 @@ impl TermPane {
                 true
             }
             TermEvent::Failed { session, error } if session == self.session => {
+                self.reading = None;
                 self.error = Some(error);
                 true
             }
             _ => false,
         }
     }
+
+    /// Moves the selection by `by` lines, as the lines it names moved.
+    fn shift(&mut self, by: isize) {
+        if by == 0 {
+            return;
+        }
+        if let Some(s) = &mut self.selection {
+            s.anchor.row = s.anchor.row.saturating_add_signed(by);
+            s.head.row = s.head.row.saturating_add_signed(by);
+        }
+    }
+
+    fn clamp(&mut self) {
+        let max = self.term.as_ref().map_or(0, |t| t.back().len());
+        self.scroll = self.scroll.min(max);
+    }
+}
+
+/// How often a pane that shows its scrollback reads the screen again while output floods past.
+const READ_EVERY: Duration = Duration::from_millis(400);
+/// How long typing must pause after its session ended before keys are Tako's again.
+const LOST_PAUSE: Duration = Duration::from_millis(2000);
+/// The most lines one wheel event scrolls a program by.
+const MAX_WHEEL: isize = 60;
+
+/// Where the wheel goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Wheel {
+    /// The pane's own scrollback.
+    Scrollback,
+    /// The program, as mouse reports.
+    Reports,
+    /// The program, as arrow keys.
+    Arrows,
+}
+
+/// Whole lines to scroll after the wheel moved `by` lines more. A trackpad sends a few pixels
+/// at a time, so what is less than a line is kept in `rest` for the next event.
+fn wheel_lines(rest: &mut f32, by: f32) -> isize {
+    if by * *rest < 0.0 {
+        // The other way: what was left over no longer counts.
+        *rest = 0.0;
+    }
+    *rest += by;
+    let lines = rest.trunc();
+    *rest -= lines;
+    lines as isize
+}
+
+/// Whether `ks` is the terminal's clipboard key for `key`: ⌘ on a Mac, Ctrl+Shift elsewhere
+/// (Ctrl alone is the program's).
+fn clipboard(ks: &Keystroke, key: &str) -> bool {
+    let m = ks.modifiers;
+    ks.key.eq_ignore_ascii_case(key)
+        && !m.alt
+        && ((m.platform && !m.control && !m.shift && cfg!(target_os = "macos"))
+            || (m.control && m.shift && !m.platform))
+}
+
+/// A scroll key: up when `true`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Scroll {
+    /// One line.
+    Line(bool),
+    /// Half a screen.
+    Half(bool),
+    /// A screen, less one line.
+    Page(bool),
+    /// To the oldest line, or back to the newest.
+    End(bool),
+}
+
+fn sign(up: bool) -> isize {
+    if up { 1 } else { -1 }
+}
+
+/// What a pane asks takod for after an event.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Next {
+    /// Nothing.
+    #[default]
+    Nothing,
+    /// Attach again: the stream fell behind.
+    Attach,
+    /// Read the screen: the scrollback misses lines.
+    Read,
 }
 
 /// What the pane's right-click menu does.
@@ -353,6 +610,7 @@ impl TakoApp {
         handle: String,
         cx: &mut Context<Self>,
     ) {
+        self.drop_watch();
         self.open_pane(session, handle, false);
         self.go(Destination::Sessions, cx);
     }
@@ -360,7 +618,7 @@ impl TakoApp {
     /// Opens a pane (attaching) or focuses the open one; saves the layout.
     pub(crate) fn open_pane(&mut self, session: String, handle: String, watch: bool) {
         if let Some(i) = self.sessions.find(&session) {
-            self.sessions.focus = i;
+            self.focus_pane(i);
         } else {
             let status = self
                 .store
@@ -379,7 +637,7 @@ impl TakoApp {
             }
             self.term_send(p.connect());
             self.sessions.panes.push(p);
-            self.sessions.focus = self.sessions.panes.len() - 1;
+            self.focus_pane(self.sessions.panes.len() - 1);
         }
         self.sessions.save();
     }
@@ -415,7 +673,9 @@ impl TakoApp {
     /// Takes a pane event from the connection: to the pane it is about.
     pub(crate) fn term_event(&mut self, event: TermEvent, cx: &mut Context<Self>) {
         let target = match &event {
-            TermEvent::Grid { subscription, .. } | TermEvent::Lagged { subscription } => self
+            TermEvent::Grid { subscription, .. }
+            | TermEvent::Lagged { subscription }
+            | TermEvent::Ended { subscription } => self
                 .sessions
                 .panes
                 .iter()
@@ -429,12 +689,35 @@ impl TakoApp {
         let Some(p) = target.and_then(|i| self.sessions.panes.get_mut(i)) else {
             return;
         };
-        let mut again = false;
-        let changed = p.apply(event, &mut again);
-        if again {
-            let session = p.session.clone();
+        let over = matches!(
+            event,
+            TermEvent::Ended { .. } | TermEvent::Stopped { result: Ok(_), .. }
+        );
+        if over && p.shell() {
+            // A shell that ended leaves nothing to resume: its pane goes, as a terminal's does.
             p.subscription = None;
-            self.term_send(TermRequest::Attach(session));
+            if let Some(i) = target {
+                self.close_pane(i);
+            }
+            cx.notify();
+            return;
+        }
+        let mut next = Next::Nothing;
+        let changed = p.apply(event, &mut next);
+        let session = p.session.clone();
+        match next {
+            Next::Nothing => {}
+            Next::Read => self.term_send(TermRequest::Screen(session)),
+            Next::Attach => {
+                // The old stream ends first, or takod would go on sending both.
+                if let Some(subscription) = p.subscription.take() {
+                    self.term_send(TermRequest::Detach {
+                        session: session.clone(),
+                        subscription,
+                    });
+                }
+                self.term_send(TermRequest::Attach(session));
+            }
         }
         if changed {
             cx.notify();
@@ -457,57 +740,160 @@ impl TakoApp {
         }
     }
 
-    /// `i`: types into the session.
+    /// `i`: Insert mode, where keys go to the session.
     pub(crate) fn term_insert(&mut self, cx: &mut Context<Self>) {
         let Some(p) = self.sessions.cur_mut() else {
             return;
         };
-        if p.watch {
-            let text = if p.watch_only {
-                "This session's worktree is gone, so it can only be watched"
-            } else {
-                "Read-only pane. Press w for attach mode"
-            };
-            self.toast(text.into(), cx);
+        if !p.attached() {
+            let text = self.why_read_only();
+            self.toast(text, cx);
             return;
         }
         p.insert = true;
         p.scroll = 0;
+        p.selection = None;
         cx.notify();
     }
 
-    /// ctrl-space: stops typing into the session.
+    /// Why the focused pane takes no typing, and what changes that.
+    fn why_read_only(&self) -> String {
+        let Some(p) = self.sessions.cur() else {
+            return "Open a session first".into();
+        };
+        if p.watch_only {
+            "This session's worktree is gone, so it can only be read".into()
+        } else if p.subscription.is_none() && p.live {
+            "Still attaching".into()
+        } else if p.subscription.is_none() {
+            format!(
+                "This session isn't running. Press {} to resume it",
+                self.hint_or("session.resume@terminal", "r")
+            )
+        } else {
+            format!(
+                "This pane is in Watch mode. Press {} to attach",
+                if p.shell() {
+                    self.hint_or("pane.read_only@terminal", "W")
+                } else {
+                    self.hint_or("session.watch@terminal", "w")
+                }
+            )
+        }
+    }
+
+    /// ctrl-space: back to Normal mode.
     pub(crate) fn term_leave(&mut self, cx: &mut Context<Self>) {
         if let Some(p) = self.sessions.cur_mut() {
             p.insert = false;
             p.marked = None;
+            p.held = None;
             cx.notify();
         }
     }
 
-    /// `w`: switches between watching and attaching.
+    /// `w`: the agents on screen switch between Attach and Watch, by the focused one.
+    pub(crate) fn panes_watch_key(&mut self, cx: &mut Context<Self>) {
+        let can = |p: &TermPane| !p.shell() && p.live && !p.watch_only;
+        let on = match self.sessions.cur().filter(|p| can(p) || p.over()) {
+            Some(p) => p.over() || !p.watch,
+            // With no pane open, the one that opens is watched.
+            None => {
+                self.sessions.panes.is_empty()
+                    || self.sessions.panes.iter().any(|p| can(p) && !p.watch)
+            }
+        };
+        self.panes_watch(on, cx);
+    }
+
+    /// Watches every agent on screen read-only (`on`), or attaches to them all. The panes, their
+    /// layout, the focus and what is scrolled back stay; so do your own shells. With no pane open
+    /// the selected session's opens. Watching a session that isn't running reads its transcript.
+    pub(crate) fn panes_watch(&mut self, on: bool, cx: &mut Context<Self>) {
+        if on && self.sessions.cur().is_some_and(TermPane::over) {
+            self.go_watch(cx);
+            return;
+        }
+        if self.sessions.panes.is_empty() {
+            match self.selected_row() {
+                Some((id, handle)) => {
+                    self.open_pane(id, handle, on);
+                    if on && self.sessions.cur().is_some_and(TermPane::over) {
+                        self.go_watch(cx);
+                    }
+                }
+                None => self.toast("No session to watch yet".into(), cx),
+            }
+            cx.notify();
+            return;
+        }
+        let (mut agents, mut changed) = (0, 0);
+        for p in self.sessions.panes.iter_mut().filter(|p| !p.shell()) {
+            if p.watch_only || !p.live {
+                // Read-only as it is; it comes back the way the others are.
+                p.was_watch = on;
+                continue;
+            }
+            agents += 1;
+            if p.watch != on {
+                p.set_watch(on);
+                changed += 1;
+            }
+        }
+        if agents == 0 {
+            let text = match self.sessions.cur() {
+                Some(p) if p.shell() => format!(
+                    "Only agents have a Watch mode. Press {} to make this terminal read-only",
+                    self.hint_or("pane.read_only@terminal", "W")
+                ),
+                _ => format!(
+                    "{}. Press {} for its transcript",
+                    self.why_read_only(),
+                    self.hint_or("session.transcript@terminal", "T")
+                ),
+            };
+            self.toast(text, cx);
+            return;
+        }
+        self.sessions.save();
+        if changed > 0 {
+            let who = if agents == 1 {
+                String::new()
+            } else {
+                format!(" {agents} agents")
+            };
+            let key = self.hint_or("session.watch@terminal", "w");
+            let text = match (on, agents) {
+                (true, _) => format!("Watching{who}, read-only. Press {key} to attach"),
+                (false, 1) => "Attached".to_owned(),
+                (false, _) => format!("Attached to{who}"),
+            };
+            self.toast(text, cx);
+        }
+        cx.notify();
+    }
+
+    /// `W`: switches the focused pane alone between watching and attaching.
     pub(crate) fn term_toggle_watch(&mut self, cx: &mut Context<Self>) {
+        if self.sessions.cur().is_some_and(TermPane::over) {
+            self.go_watch(cx);
+            return;
+        }
         let Some(p) = self.sessions.cur_mut() else {
             return;
         };
         if p.watch_only || p.subscription.is_none() {
-            let text = if p.watch_only {
-                "This session's worktree is gone, so it can only be watched"
-            } else {
-                "This session isn't running, so it can only be watched"
-            };
-            self.toast(text.into(), cx);
+            let text = self.why_read_only();
+            self.toast(text, cx);
             return;
         }
-        p.watch = !p.watch;
-        p.insert = false;
-        // Attaching takes the pane's size again.
-        p.sent.set((0, 0));
+        p.set_watch(!p.watch);
         let text = if p.watch {
-            "Watching (read-only)"
+            "Watching this pane, read-only"
         } else {
             "Attached"
         };
+        self.sessions.save();
         self.toast(text.into(), cx);
     }
 
@@ -569,12 +955,28 @@ impl TakoApp {
         let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) else {
             return;
         };
-        let Some(p) = self.sessions.cur() else { return };
-        if p.watch || p.subscription.is_none() {
-            self.toast("Read-only pane. Press w for attach mode".into(), cx);
-            return;
+        self.term_paste_text(&text, cx);
+    }
+
+    fn term_paste_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        if self.sessions.cur().is_some_and(TermPane::attached) {
+            self.term_type(text, true, cx);
+        } else {
+            let text = self.why_read_only();
+            self.toast(text, cx);
         }
-        self.term_type(&text, true, cx);
+    }
+
+    /// Sends what nobody typed (a mouse report, a scroll) to pane `i`'s program.
+    fn term_report(&self, i: usize, text: String) {
+        if let Some(p) = self.sessions.panes.get(i).filter(|_| !text.is_empty()) {
+            self.term_send(TermRequest::Input {
+                session: p.session.clone(),
+                text,
+                paste: false,
+                quiet: true,
+            });
+        }
     }
 
     /// Sends text to the session and follows the bottom again.
@@ -591,26 +993,85 @@ impl TakoApp {
             session,
             text,
             paste,
+            quiet: false,
         });
         cx.notify();
     }
 
-    fn term_scroll(&mut self, lines: isize, cx: &mut Context<Self>) {
-        let Some(p) = self.sessions.cur_mut() else {
+    /// Scrolls pane `i` by `lines` (up is more than 0), at the cell under the pointer: its
+    /// scrollback, or its full-screen program. `own` keeps it to the scrollback. Up from the last
+    /// screen of a session that isn't running goes on in its transcript: a full-screen program
+    /// leaves no scrollback.
+    fn term_scroll(
+        &mut self,
+        i: usize,
+        lines: isize,
+        at: Option<(usize, usize)>,
+        own: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(p) = self.sessions.panes.get_mut(i).filter(|_| lines != 0) else {
             return;
         };
-        let max = p.term.as_ref().map_or(0, |t| t.scrollback.len());
-        let was = p.scroll;
-        p.scroll = p.scroll.saturating_add_signed(lines).min(max);
-        if was == 0 && lines > 0 {
-            // The stream has no scrollback: read it when scrolling starts.
+        if lines > 0 && p.over() && p.term.as_ref().is_none_or(|t| t.back().is_empty()) {
+            self.focus_pane(i);
+            self.go_watch(cx);
+            return;
+        }
+        let modes = p.modes();
+        let one = match p.wheel_to() {
+            _ if own => None,
+            Wheel::Scrollback => None,
+            Wheel::Reports => {
+                let middle = p.term.as_ref().map_or((0, 0), |t| {
+                    (usize::from(t.cols / 2), usize::from(t.rows / 2))
+                });
+                input::mouse(
+                    MouseAct::Wheel(lines > 0),
+                    at.unwrap_or(middle),
+                    &gpui::Modifiers::default(),
+                    &modes,
+                )
+            }
+            Wheel::Arrows => {
+                let key = if lines > 0 { "up" } else { "down" };
+                Keystroke::parse(key)
+                    .ok()
+                    .and_then(|ks| input::encode(&ks, &modes))
+            }
+        };
+        if let Some(one) = one {
+            let n = lines.unsigned_abs().min(MAX_WHEEL.unsigned_abs());
+            self.term_report(i, one.repeat(n));
+            return;
+        }
+        if p.scroll_by(lines) {
             let session = p.session.clone();
             self.term_send(TermRequest::Screen(session));
-            if let Some(p) = self.sessions.cur_mut() {
-                p.scroll = p.scroll.max(1);
-            }
         }
         cx.notify();
+    }
+
+    /// Normal mode's scroll keys, on the focused pane.
+    pub(crate) fn term_scroll_key(&mut self, by: Scroll, cx: &mut Context<Self>) {
+        let i = self.sessions.focus;
+        let Some(p) = self.sessions.cur() else { return };
+        let rows = p
+            .term
+            .as_ref()
+            .map_or(24, |t| isize::try_from(t.rows.max(2)).unwrap_or(24));
+        let far = isize::try_from(p.term.as_ref().map_or(0, |t| t.back().len())).unwrap_or(0);
+        let ends = p.wheel_to() == Wheel::Scrollback;
+        let lines = match by {
+            Scroll::Line(up) => sign(up),
+            Scroll::Half(up) => sign(up) * (rows / 2).max(1),
+            Scroll::Page(up) => sign(up) * (rows - 1),
+            // A full-screen program has no top or bottom Tako knows of.
+            Scroll::End(_) if !ends => return,
+            Scroll::End(true) => far.max(1),
+            Scroll::End(false) => -isize::try_from(p.scroll).unwrap_or(isize::MAX),
+        };
+        self.term_scroll(i, lines, None, false, cx);
     }
 
     fn term_jump_to_hit(&mut self, step: isize) {
@@ -625,10 +1086,18 @@ impl TakoApp {
         p.hit = (p.hit as isize + step).rem_euclid(n as isize) as usize;
         let row = hits[p.hit].at.row;
         if let Some(t) = &p.term {
-            let bottom = t.scrollback.len();
+            let bottom = t.back().len();
             // Scroll so the hit's line is on screen.
             p.scroll = bottom.saturating_sub(row.min(bottom));
         }
+    }
+
+    /// The search box's text was replaced: goes to its first hit.
+    pub(crate) fn term_search_again(&mut self) {
+        if let Some(p) = self.sessions.cur_mut() {
+            p.hit = 0;
+        }
+        self.term_jump_to_hit(0);
     }
 
     fn term_search_key(&mut self, ks: &Keystroke, cx: &mut Context<Self>) -> bool {
@@ -645,7 +1114,7 @@ impl TakoApp {
                 q.pop();
                 p.hit = 0;
             }
-            _ if model::is_text(ks) => {
+            _ if input::is_text(ks) => {
                 q.push_str(ks.key_char.as_deref().unwrap_or_default());
                 p.hit = 0;
                 self.term_jump_to_hit(0);
@@ -656,66 +1125,103 @@ impl TakoApp {
         true
     }
 
-    /// The pane's keys ahead of the bindings: the search box, copy and paste, scrolling and,
-    /// while typing, every key the program takes. Plain text is left to the input method.
+    /// The pane's keys ahead of the bindings: the search box; in Insert mode every key; in
+    /// Normal mode copying, scrolling and dropping the selection.
     pub(crate) fn terminal_key(&mut self, ks: &Keystroke, cx: &mut Context<Self>) -> bool {
         if !self.on_terminal() {
             return false;
+        }
+        if self.sessions.menu.take().is_some() {
+            cx.notify();
+            if ks.key == "escape" {
+                return true;
+            }
+        }
+        if self.term_typing() {
+            return self.term_insert_key(ks, cx);
+        }
+        if let Some(p) = self.sessions.cur_mut()
+            && let Some(at) = p.lost
+        {
+            if at.elapsed() < LOST_PAUSE {
+                p.lost = Some(Instant::now());
+                return true;
+            }
+            p.lost = None;
         }
         if self.sessions.cur().is_some_and(|p| p.search.is_some()) {
             return self.term_search_key(ks, cx);
         }
         let m = ks.modifiers;
         let key = ks.key.as_str();
-        let copy = (m.platform && key == "c") || (m.control && m.shift && key == "c");
-        let paste = (m.platform && key == "v") || (m.control && m.shift && key == "v");
-        let select_all = (m.platform && key == "a") || (m.control && m.shift && key == "a");
-        if select_all {
+        // On the buttons Enter is theirs, whatever the preset binds it to.
+        if key == "enter" && !m.modified() && self.sessions.zone == sessions::Zone::Modes {
+            self.session_mode_open(cx);
+            return true;
+        }
+        if clipboard(ks, "a") {
             self.term_select_all(cx);
             return true;
         }
-        if copy && self.sessions.cur().is_some_and(|p| p.selection.is_some()) {
+        let selected = self.sessions.cur().is_some_and(|p| p.selection.is_some());
+        if selected && clipboard(ks, "c") {
             self.term_copy(cx);
             return true;
         }
-        if paste && self.term_typing() {
-            self.term_paste(cx);
-            return true;
-        }
         if m.shift && !m.control && (key == "pageup" || key == "pagedown") {
-            let rows = self
-                .sessions
-                .cur()
-                .and_then(|p| p.term.as_ref())
-                .map_or(10, |t| isize::try_from(t.rows.max(2)).unwrap_or(24) - 1);
-            self.term_scroll(if key == "pageup" { rows } else { -rows }, cx);
+            self.term_scroll_key(Scroll::Page(key == "pageup"), cx);
             return true;
         }
-        if !self.term_typing() {
-            if key == "escape" && self.sessions.cur().is_some_and(|p| p.selection.is_some()) {
-                if let Some(p) = self.sessions.cur_mut() {
-                    p.selection = None;
-                }
-                cx.notify();
-                return true;
+        if key == "escape" && selected {
+            if let Some(p) = self.sessions.cur_mut() {
+                p.selection = None;
             }
-            return false;
+            cx.notify();
+            return true;
         }
+        false
+    }
+
+    /// A key in Insert mode. Everything is the program's but the way out (ctrl-space) and what
+    /// a terminal window keeps for itself: copy and paste, and on a Mac the system's own ⌘ keys.
+    /// Tako's shortcuts never run. False only for keys the platform still has to handle: text
+    /// for its input method, and those ⌘ keys.
+    fn term_insert_key(&mut self, ks: &Keystroke, cx: &mut Context<Self>) -> bool {
         if self.keymap.is_bound(ks, "terminal", "terminal.leave") {
             self.term_leave(cx);
             return true;
         }
-        if model::is_text(ks) {
-            // The input method delivers it (replace_text_in_range), composed or not.
-            return false;
+        let m = ks.modifiers;
+        if clipboard(ks, "c") {
+            // Without a selection it does nothing: as ctrl-c it would interrupt the agent.
+            self.term_copy(cx);
+            return true;
         }
-        match model::encode(ks) {
-            Some(text) => {
-                self.term_type(&text, false, cx);
-                true
+        if clipboard(ks, "v") || (m.shift && !m.control && !m.alt && ks.key == "insert") {
+            self.term_paste(cx);
+            return true;
+        }
+        if m.platform && ks.key == "a" && cfg!(target_os = "macos") {
+            self.term_select_all(cx);
+            return true;
+        }
+        if m.platform && matches!(ks.key.as_str(), "q" | "h" | "m" | "`") {
+            return !cfg!(target_os = "macos");
+        }
+        let modes = self.sessions.cur().map(TermPane::modes).unwrap_or_default();
+        if input::is_text(ks) && !input::reports_text(&modes) {
+            let composing = self.sessions.cur().is_some_and(|p| p.marked.is_some());
+            if !cfg!(target_os = "linux") || composing {
+                // The input method delivers it (replace_text_in_range), composed or not.
+                return false;
             }
-            None => false,
+            // On Linux the key already holds what it types (dead keys and Compose included),
+            // and going around the input handler loses nothing typed before the first frame.
         }
+        if let Some(text) = input::encode(ks, &modes) {
+            self.term_type(&text, false, cx);
+        }
+        true
     }
 
     /// The pane's right-click menu at `at`: Copy, Paste, Select All, Clear Selection.
@@ -777,11 +1283,51 @@ impl TakoApp {
         })
     }
 
+    /// The cell of the focused pane's screen under the pointer, kept inside it.
+    fn term_cell(&self, i: usize, at: Point<Pixels>) -> Option<(usize, usize)> {
+        let p = self.sessions.panes.get(i)?;
+        let t = p.term.as_ref()?;
+        let g = p.geom.get();
+        if g.cell <= 0.0 || g.line <= 0.0 {
+            return None;
+        }
+        let x = (f32::from(at.x - g.origin.x).max(0.0) / g.cell) as usize;
+        let y = (f32::from(at.y - g.origin.y).max(0.0) / g.line) as usize;
+        Some((
+            x.min(usize::from(t.cols).saturating_sub(1)),
+            y.min(usize::from(t.rows).saturating_sub(1)),
+        ))
+    }
+
+    /// Reports `act` to the focused pane's program, when it asked for it.
+    fn term_mouse(&mut self, act: MouseAct, at: Point<Pixels>, m: &gpui::Modifiers) {
+        let i = self.sessions.focus;
+        let Some(cell) = self.term_cell(i, at) else {
+            return;
+        };
+        let Some(p) = self.sessions.cur_mut() else {
+            return;
+        };
+        if matches!(act, MouseAct::Move(_)) && p.cell == Some(cell) {
+            return;
+        }
+        p.cell = Some(cell);
+        match act {
+            MouseAct::Press(b) => p.held = Some(b),
+            MouseAct::Release(_) => p.held = None,
+            _ => {}
+        }
+        if let Some(text) = input::mouse(act, cell, m, &p.modes()) {
+            self.term_report(i, text);
+        }
+    }
+
     fn term_mouse_down(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
         let Some(pos) = self.term_pos(e.position) else {
             return;
         };
+        self.sessions.menu = None;
         let Some(p) = self.sessions.cur_mut() else {
             return;
         };
@@ -795,18 +1341,22 @@ impl TakoApp {
             cx.open_url(&url);
             return;
         }
+        // Shift selects text even when the program takes the mouse, as in any terminal.
+        if p.mouse_to_program() && !e.modifiers.shift {
+            p.selection = None;
+            self.term_mouse(MouseAct::Press(0), e.position, &e.modifiers);
+            cx.notify();
+            return;
+        }
         let picked = match (e.click_count, p.term.as_ref()) {
             (2, Some(t)) => Selection::word(t, pos),
             (n, Some(t)) if n >= 3 => Selection::line(t, pos),
             _ => None,
         };
-        self.sessions.menu = None;
         if let Some(sel) = picked {
-            if let Some(p) = self.sessions.cur_mut() {
-                p.selection = Some(sel);
-            }
+            p.selection = Some(sel);
             self.term_copy(cx);
-        } else if let Some(p) = self.sessions.cur_mut() {
+        } else {
             p.selection = Some(Selection {
                 anchor: pos,
                 head: pos,
@@ -815,8 +1365,33 @@ impl TakoApp {
         cx.notify();
     }
 
-    fn term_mouse_move(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
-        if e.pressed_button != Some(MouseButton::Left) {
+    /// The middle button: the program's when it takes the mouse, else it pastes the primary
+    /// selection, where there is one (Linux).
+    fn term_middle_down(&mut self, e: &MouseDownEvent, cx: &mut Context<Self>) {
+        if self.sessions.cur().is_some_and(TermPane::mouse_to_program) && !e.modifiers.shift {
+            self.term_mouse(MouseAct::Press(1), e.position, &e.modifiers);
+            return;
+        }
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        if self.term_typing()
+            && let Some(text) = cx.read_from_primary().and_then(|c| c.text())
+        {
+            self.term_paste_text(&text, cx);
+        }
+        cx.notify();
+    }
+
+    fn term_mouse_move(&mut self, i: usize, e: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if i != self.sessions.focus {
+            return;
+        }
+        let Some(p) = self.sessions.cur() else { return };
+        if p.held.is_some() || (p.mouse_to_program() && e.pressed_button.is_none()) {
+            let held = p.held;
+            self.term_mouse(MouseAct::Move(held), e.position, &e.modifiers);
+            return;
+        }
+        if e.pressed_button != Some(MouseButton::Left) || p.selection.is_none() {
             return;
         }
         let Some(pos) = self.term_pos(e.position) else {
@@ -830,8 +1405,12 @@ impl TakoApp {
         }
     }
 
-    fn term_mouse_up(&mut self, clicks: usize, cx: &mut Context<Self>) {
-        if clicks > 1 {
+    fn term_mouse_up(&mut self, e: &MouseUpEvent, cx: &mut Context<Self>) {
+        if let Some(b) = self.sessions.cur().and_then(|p| p.held) {
+            self.term_mouse(MouseAct::Release(b), e.position, &e.modifiers);
+            return;
+        }
+        if e.button != MouseButton::Left || e.click_count > 1 {
             // A double or triple click already selected and copied.
             return;
         }
@@ -843,22 +1422,23 @@ impl TakoApp {
         if selected {
             // A finished selection is copied.
             self.term_copy(cx);
-        } else if let Some(p) = self.sessions.cur_mut() {
-            p.selection = None;
+        } else if let Some(p) = self.sessions.cur_mut()
+            && p.selection.take().is_some()
+        {
             cx.notify();
         }
     }
 
-    fn term_wheel(&mut self, e: &ScrollEvent, cx: &mut Context<Self>) {
-        let line = self
-            .sessions
-            .cur()
-            .map_or(16.0, |p| p.geom.get().line.max(1.0));
-        let dy = f32::from(e.delta.pixel_delta(px(line)).y);
-        let lines = (dy / line).round() as isize;
-        if lines != 0 {
-            self.term_scroll(lines, cx);
-        }
+    /// The wheel or a trackpad over pane `i`, whichever pane has the focus.
+    fn term_wheel(&mut self, i: usize, e: &ScrollEvent, cx: &mut Context<Self>) {
+        let at = self.term_cell(i, e.position);
+        let Some(p) = self.sessions.panes.get_mut(i) else {
+            return;
+        };
+        let line = p.geom.get().line.max(1.0);
+        let dy = f32::from(e.delta.pixel_delta(px(line)).y) / line;
+        let lines = wheel_lines(&mut p.wheel, dy);
+        self.term_scroll(i, lines, at, e.modifiers.shift, cx);
     }
 
     /// The Sessions screen with its pane, or how to open one.
@@ -869,21 +1449,26 @@ impl TakoApp {
     ) -> AnyElement {
         let t = std::sync::Arc::clone(&self.theme);
         let c = &t.c;
-        let strip = self.session_strip(cx);
-        let bar = self.sessions_toolbar(cx);
+        let room = window.viewport_size();
+        let fit = chrome::Fit::of(room.width.into(), room.height.into(), self.sides_width());
+        self.sessions.tall = f32::from(room.height) > f32::from(room.width) * 1.1;
+        let strip = self.session_strip(fit, cx);
+        let bar = (!fit.tiny || self.sessions.zone == sessions::Zone::Modes)
+            .then(|| self.sessions_toolbar(fit, cx));
         let Some(p) = self.sessions.cur() else {
             return div()
                 .flex()
                 .flex_col()
                 .size_full()
                 .child(strip)
+                .children(bar)
                 .child(div().flex_1().min_h_0().child(
                     crate::components::feedback::StateView::empty(
                         &t,
                         "No pane open",
                         crate::shell::actions::key(
                             "Pick a session above and press Enter, or open one from ⌘K.",
-                            "Pick a session above and press Enter, or open one from ⌃K.",
+                            "Pick a session above and press Enter, or open one from ⌃P.",
                         ),
                     ),
                 ))
@@ -903,9 +1488,12 @@ impl TakoApp {
         let leave_key = self
             .key_hint("terminal.leave@terminal")
             .unwrap_or_else(|| "⌃Space".into());
-        let watch_key = self
-            .key_hint("pane.read_only@terminal")
-            .unwrap_or_else(|| "W".into());
+        let watch_key = if p.shell() {
+            self.hint_or("pane.read_only@terminal", "W")
+        } else {
+            self.hint_or("session.watch@terminal", "w")
+        };
+        let transcript_key = self.hint_or("session.transcript@terminal", "T");
         let detach_key = self
             .key_hint("pane.detach@terminal")
             .unwrap_or_else(|| "x".into());
@@ -913,21 +1501,40 @@ impl TakoApp {
             .key_hint("terminal.search@terminal")
             .unwrap_or_else(|| "/".into());
         let typing = p.typing();
+        // Room for the keys' words in this window: the most used first.
+        let room = f32::from(room.width);
         let hints = if typing {
-            div().flex().gap_3().child(hint(&leave_key, "stop typing"))
+            div()
+                .flex()
+                .flex_none()
+                .gap_3()
+                .child(hint(&leave_key, "Normal mode"))
         } else {
             div()
                 .flex()
+                .flex_none()
                 .gap_3()
-                .when(!p.watch, |d| d.child(hint(&insert_key, "type")))
-                .when(!p.watch_only && p.subscription.is_some(), |d| {
-                    d.child(hint(&watch_key, if p.watch { "attach" } else { "watch" }))
+                .when(p.attached(), |d| d.child(hint(&insert_key, "insert")))
+                .when(
+                    p.over() || (!p.watch_only && p.subscription.is_some()),
+                    |d| {
+                        d.child(hint(
+                            &watch_key,
+                            match (p.watch && !p.over(), p.shell()) {
+                                (true, _) => "attach",
+                                (false, true) => "read-only",
+                                (false, false) => "watch",
+                            },
+                        ))
+                    },
+                )
+                .when(room > 760.0 && !p.shell(), |d| {
+                    d.child(hint(&transcript_key, "transcript"))
                 })
-                .child(hint(&search_key, "search"))
-                .child(hint(
-                    &detach_key,
-                    if p.watch { "stop watching" } else { "detach" },
-                ))
+                .when(room > 620.0, |d| {
+                    d.child(hint(&search_key, "search"))
+                        .child(hint(&detach_key, "detach"))
+                })
         };
         let hits = p.hits();
         let search = p.search.clone().map(|q| {
@@ -964,13 +1571,10 @@ impl TakoApp {
         let footer = if let Some(e) = &p.error {
             Some((e.clone(), c.red))
         } else if p.typing() {
-            Some((
-                format!("INSERT · keys go to the session · {leave_key} to stop"),
-                c.accent,
-            ))
+            Some((format!("INSERT · every key goes to {}", p.handle), c.green))
         } else if p.watch_only {
             Some((
-                "Watch only: this session's worktree is gone.".to_owned(),
+                "Read-only: this session's worktree is gone.".to_owned(),
                 c.fg3,
             ))
         } else if p.status == "closed" {
@@ -980,19 +1584,22 @@ impl TakoApp {
                 .key_hint("session.resume@terminal")
                 .unwrap_or_else(|| "r".into());
             Some((
-                format!("This session isn't running. Press {resume} to resume it"),
+                format!(
+                    "This session isn't running. Press {watch_key} or scroll up to read it, {resume} to resume it"
+                ),
                 c.fg3,
             ))
         } else if p.watch {
             Some((
-                format!("Read-only pane. Press {watch_key} for attach mode"),
+                "WATCH · read-only: the agent gets no keys or clicks".to_owned(),
                 c.fg3,
             ))
-        } else if p.scroll > 0 {
-            Some((format!("Scrolled back {} lines", p.scroll), c.fg3))
+        } else if p.subscription.is_none() {
+            Some((format!("Attaching to {}…", p.handle), c.fg3))
         } else {
-            None
+            Some(("NORMAL · keys are Tako's".to_owned(), c.fg3))
         };
+        let shell = p.shell();
         let grid = self.panes_view(window, cx);
         let (text, color) = footer.unwrap_or_default();
         let stop_key = self.hint_or("session.stop@terminal", "s");
@@ -1001,22 +1608,22 @@ impl TakoApp {
         let actions = div()
             .flex()
             .gap_3()
-            .child(hint(&stop_key, "stop"))
-            .child(hint(&resume_key, "resume"))
+            .child(hint(&stop_key, if shell { "end" } else { "stop" }))
+            .when(!shell, |d| d.child(hint(&resume_key, "resume")))
             .child(hint(&restart_key, "restart"));
         div()
             .flex()
             .flex_col()
             .size_full()
             .child(strip)
-            .child(bar)
+            .children(bar)
             .children(search)
             .child(
                 div()
                     .flex_1()
                     .min_h_0()
-                    .px(px(12.0))
-                    .pb(px(8.0))
+                    .px(px(if fit.low { 4.0 } else { 12.0 }))
+                    .pb(px(if fit.low { 2.0 } else { 8.0 }))
                     .child(grid),
             )
             .child(
@@ -1038,7 +1645,7 @@ impl TakoApp {
                             .child(text),
                     )
                     .child(hints)
-                    .when(!typing, |d| d.child(actions)),
+                    .when(!typing && room > 860.0, |d| d.child(actions)),
             )
             .into_any_element()
     }
@@ -1070,7 +1677,7 @@ impl TakoApp {
         let geom = Rc::clone(&p.geom);
         let sent = Rc::clone(&p.sent);
         let session = p.session.clone();
-        let resizes = !p.watch && p.subscription.is_some();
+        let resizes = p.subscription.is_some();
         let typing = p.typing() && i == self.sessions.focus;
         let marked = p.marked.clone().filter(|_| typing);
         let menu = self
@@ -1082,7 +1689,7 @@ impl TakoApp {
             .id(("terminal", i))
             .size_full()
             .p(px(PAD))
-            .bg(hsla(palette.background))
+            // The pane around it paints the background, so glass isn't tinted twice.
             .cursor_text()
             .on_mouse_down(
                 MouseButton::Left,
@@ -1094,10 +1701,35 @@ impl TakoApp {
                     app.term_mouse_down(e, window, cx);
                 }),
             )
-            .on_mouse_move(cx.listener(|app, e: &MouseMoveEvent, _, cx| app.term_mouse_move(e, cx)))
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(move |app, e: &MouseDownEvent, window, cx| {
+                    window.focus(&app.focus, cx);
+                    app.focus_pane(i);
+                    app.term_middle_down(e, cx);
+                }),
+            )
+            .on_mouse_move(cx.listener(move |app, e: &MouseMoveEvent, _, cx| {
+                app.term_mouse_move(i, e, cx);
+            }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|app, e: &MouseUpEvent, _, cx| app.term_mouse_up(e.click_count, cx)),
+                cx.listener(|app, e: &MouseUpEvent, _, cx| app.term_mouse_up(e, cx)),
+            )
+            .on_mouse_up(
+                MouseButton::Middle,
+                cx.listener(|app, e: &MouseUpEvent, _, cx| app.term_mouse_up(e, cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(move |app, e: &MouseUpEvent, _, cx| {
+                    // Let go outside the pane: the program still hears of it.
+                    if i == app.sessions.focus
+                        && app.sessions.cur().is_some_and(|p| p.held.is_some())
+                    {
+                        app.term_mouse_up(e, cx);
+                    }
+                }),
             )
             .on_mouse_down(
                 MouseButton::Right,
@@ -1110,8 +1742,7 @@ impl TakoApp {
                 }),
             )
             .on_scroll(cx.listener(move |app, e: &ScrollEvent, _, cx| {
-                app.focus_pane(i);
-                app.term_wheel(e, cx);
+                app.term_wheel(i, e, cx);
             }))
             .children(menu)
             .child(
@@ -1211,6 +1842,8 @@ pub(crate) struct Frame {
     hits: Vec<Hit>,
     current: Option<usize>,
     links: Vec<(usize, usize, usize)>,
+    /// While scrolled back: where the view starts and ends, as shares of everything.
+    bar: Option<(f32, f32)>,
     palette: Palette,
 }
 
@@ -1227,6 +1860,7 @@ impl Frame {
                 hits: Vec::new(),
                 current: None,
                 links: Vec::new(),
+                bar: None,
                 palette: palette.clone(),
             };
         };
@@ -1243,7 +1877,7 @@ impl Frame {
                     .map(move |k| (r, k.start, k.end))
             })
             .collect();
-        let shown = t.scrollback.len() + usize::from(t.cursor.line);
+        let shown = t.back().len() + usize::from(t.cursor.line);
         let cursor = (t.cursor.visible && (top..top + count).contains(&shown))
             .then(|| (shown - top, usize::from(t.cursor.col)));
         let hits = p.hits();
@@ -1256,6 +1890,10 @@ impl Frame {
             hits,
             current,
             links,
+            bar: (p.scroll > 0 && t.total() > count).then(|| {
+                let total = t.total() as f32;
+                (top as f32 / total, (top + count) as f32 / total)
+            }),
             palette: palette.clone(),
         }
     }
@@ -1361,6 +1999,27 @@ impl Frame {
                 let _ = shaped.paint(at(r, s.col), lh, TextAlign::Left, None, window, cx);
             }
         }
+        if let Some((from, to)) = self.bar {
+            // A thin overlay scrollbar, like the system's.
+            let h = f32::from(bounds.size.height);
+            let long = ((to - from) * h).max(24.0);
+            let y = (from * h).min(h - long);
+            let mut c = fg;
+            c.a = 0.35;
+            window.paint_quad(
+                fill(
+                    Bounds::new(
+                        point(
+                            bounds.origin.x + bounds.size.width + px(PAD - 7.0),
+                            bounds.origin.y + px(y),
+                        ),
+                        size(px(5.0), px(long)),
+                    ),
+                    c,
+                )
+                .corner_radii(px(2.5)),
+            );
+        }
         if let Some((row, col)) = self.cursor {
             let mut c: Hsla = self.palette.cursor.into();
             if !focused {
@@ -1416,6 +2075,25 @@ impl Frame {
     }
 }
 
+impl TakoApp {
+    /// The pane the input method types into: the editor's while a text field is open in one.
+    fn input_pane(&self) -> Option<&TermPane> {
+        match self.embedded() {
+            Some(e) => Some(e.pane()),
+            None => self.sessions.cur(),
+        }
+    }
+
+    fn input_pane_mut(&mut self) -> Option<&mut TermPane> {
+        // Asked first: a borrow returned from one arm would last through the other.
+        if self.embedded().is_some() {
+            self.embedded_mut().map(embed::Embedded::pane_mut)
+        } else {
+            self.sessions.cur_mut()
+        }
+    }
+}
+
 /// Typing through the platform's input method: text comes here, composed or not.
 impl EntityInputHandler for TakoApp {
     fn text_for_range(
@@ -1425,7 +2103,7 @@ impl EntityInputHandler for TakoApp {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<String> {
-        self.sessions.cur().and_then(|p| p.marked.clone())
+        self.input_pane().and_then(|p| p.marked.clone())
     }
 
     fn selected_text_range(
@@ -1435,8 +2113,7 @@ impl EntityInputHandler for TakoApp {
         _cx: &mut Context<Self>,
     ) -> Option<UTF16Selection> {
         let len = self
-            .sessions
-            .cur()
+            .input_pane()
             .and_then(|p| p.marked.as_ref())
             .map_or(0, |m| m.encode_utf16().count());
         Some(UTF16Selection {
@@ -1450,14 +2127,13 @@ impl EntityInputHandler for TakoApp {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<Range<usize>> {
-        self.sessions
-            .cur()
+        self.input_pane()
             .and_then(|p| p.marked.as_ref())
             .map(|m| 0..m.encode_utf16().count())
     }
 
     fn unmark_text(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(p) = self.sessions.cur_mut() {
+        if let Some(p) = self.input_pane_mut() {
             p.marked = None;
             cx.notify();
         }
@@ -1470,10 +2146,16 @@ impl EntityInputHandler for TakoApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(p) = self.sessions.cur_mut() {
+        if let Some(p) = self.input_pane_mut() {
             p.marked = None;
         }
-        if self.term_typing() && !text.is_empty() {
+        if text.is_empty() {
+            return;
+        }
+        if let Some(e) = self.embedded_mut() {
+            e.send(text);
+            cx.notify();
+        } else if self.term_typing() {
             self.term_type(text, false, cx);
         }
     }
@@ -1486,7 +2168,7 @@ impl EntityInputHandler for TakoApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(p) = self.sessions.cur_mut() {
+        if let Some(p) = self.input_pane_mut() {
             p.marked = (!text.is_empty()).then(|| text.to_owned());
             cx.notify();
         }
@@ -1500,10 +2182,10 @@ impl EntityInputHandler for TakoApp {
         _cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
         // The input method's window goes at the cursor.
-        let p = self.sessions.cur()?;
+        let p = self.input_pane()?;
         let t = p.term.as_ref()?;
         let g = p.geom.get();
-        let row = t.scrollback.len() + usize::from(t.cursor.line);
+        let row = t.back().len() + usize::from(t.cursor.line);
         let row = row.checked_sub(g.top)?;
         Some(Bounds::new(
             point(
@@ -1532,7 +2214,7 @@ mod tests {
     use gpui::{Entity, TestAppContext, VisualTestContext};
     use tako_pty::Cursor;
 
-    use super::model::tests::{line, screen};
+    use super::model::tests::{line, screen, scrolled};
     use super::*;
 
     fn term_requests(asked: &mut UnboundedReceiver<Request>) -> Vec<TermRequest> {
@@ -1666,6 +2348,7 @@ mod tests {
                         },
                         full: false,
                         lines: vec![(2, line("$ "))],
+                        ..scrolled(1, &[])
                     }),
                 },
                 cx,
@@ -1702,10 +2385,10 @@ mod tests {
         assert!(view.read_with(cx, |app, _| app.sessions.cur().unwrap().watch));
         cx.simulate_keystrokes("W");
 
-        // Search finds hits in the scrollback too (read fresh with session.screen).
+        // Search finds hits in the scrollback too.
         cx.simulate_keystrokes("/");
         draw(cx);
-        // Attaching again sent the size again; the search box takes a row from the grid.
+        // The search box takes a row from the grid.
         let sent: Vec<TermRequest> = term_requests(&mut asked)
             .into_iter()
             .filter(|r| !matches!(r, TermRequest::Resize { .. }))
@@ -1782,7 +2465,7 @@ mod tests {
             app.go(Destination::Sessions, cx);
         });
         vcx.run_until_parked();
-        vcx.simulate_keystrokes("enter j enter j enter j enter");
+        vcx.simulate_keystrokes("enter l enter l enter l enter");
         let attaches: Vec<_> = (1..=4)
             .map(|i| TermRequest::Attach(format!("s{i}")))
             .collect();
@@ -1833,8 +2516,19 @@ mod tests {
         vcx.simulate_keystrokes("Z");
         assert_eq!(view.read_with(vcx, |app, _| app.sessions.rects().len()), 4);
 
-        // Stop, resume and restart the focused session.
+        // Stop, resume and restart the focused session, each only after the popup.
         vcx.simulate_keystrokes("s");
+        assert_eq!(
+            view.read_with(vcx, |app, _| app.confirm.as_ref().unwrap().title.clone()),
+            "Stop agent3@SHOP-1?"
+        );
+        vcx.simulate_keystrokes("escape");
+        assert!(calls(&mut asked).is_empty(), "Esc leaves it running");
+        // The popup's session stops, even when the focus has moved.
+        vcx.simulate_keystrokes("s");
+        view.update(vcx, |app, _| app.focus_pane(0));
+        vcx.simulate_keystrokes("enter");
+        view.update(vcx, |app, _| app.focus_pane(2));
         assert_eq!(calls(&mut asked), [TermRequest::Stop("s3".into())]);
         view.update(vcx, |app, cx| {
             app.term_event(
@@ -1847,10 +2541,14 @@ mod tests {
         });
         assert!(view.read_with(vcx, |app, _| app.sessions.cur().unwrap().watch));
         vcx.simulate_keystrokes("r");
+        assert!(calls(&mut asked).is_empty(), "r asks first");
+        vcx.simulate_keystrokes("enter");
         assert_eq!(calls(&mut asked), [TermRequest::Attach("s3".into())]);
         attach_live(&view, vcx, 3);
         assert!(view.read_with(vcx, |app, _| !app.sessions.cur().unwrap().watch));
         vcx.simulate_keystrokes("R");
+        assert!(calls(&mut asked).is_empty(), "R asks first");
+        vcx.simulate_keystrokes("enter");
         assert_eq!(calls(&mut asked), [TermRequest::Restart("s3".into())]);
         attach_live(&view, vcx, 3);
 
@@ -1890,6 +2588,490 @@ mod tests {
             assert_eq!(app.sessions.focus, 3);
             assert!(!app.sessions.zoom);
         });
+    }
+
+    /// h and l go round the session cards, j and k go to Attach, Watch and Terminal and back, and
+    /// Enter there opens the button for the selected session.
+    #[gpui::test]
+    fn h_and_l_pick_a_session_and_j_and_k_jump_to_its_buttons(cx: &mut TestAppContext) {
+        use super::sessions::{Mode, Zone};
+        use crate::shell::nav::Destination;
+
+        let (view, cx, mut asked) = crate::tasks::tests::open(1, cx);
+        view.update(cx, |app, cx| {
+            app.store.finder.rows = (1..=3).map(row).collect();
+            app.store.finder.rows[2].task_key = "SHOP-2".into();
+            app.go(Destination::Sessions, cx);
+        });
+        cx.run_until_parked();
+        let at = |cx: &mut VisualTestContext| {
+            view.read_with(cx, |app, _| {
+                (app.sessions.zone, app.sessions.cursor, app.sessions.mode)
+            })
+        };
+        cx.simulate_keystrokes("l l");
+        assert_eq!(at(cx).1, 2);
+        cx.simulate_keystrokes("l");
+        assert_eq!(at(cx).1, 0, "after the last card comes the first");
+        cx.simulate_keystrokes("h");
+        assert_eq!(at(cx).1, 2, "before the first card comes the last");
+
+        // j goes to the buttons and on to the cards again, and so does k.
+        for keys in ["j", "k"] {
+            cx.simulate_keystrokes(keys);
+            assert_eq!(at(cx), (Zone::Modes, 2, Mode::Attach));
+            cx.simulate_keystrokes(keys);
+            assert_eq!(at(cx).0, Zone::Strip);
+        }
+        cx.simulate_keystrokes("j h");
+        assert_eq!(at(cx), (Zone::Modes, 2, Mode::Terminal));
+        cx.simulate_keystrokes("l");
+        assert_eq!(at(cx).2, Mode::Attach);
+
+        // Enter attaches to the selected session, and a second time leaves it attached.
+        cx.simulate_keystrokes("enter");
+        assert_eq!(calls(&mut asked), [TermRequest::Attach("s3".into())]);
+        attach_live(&view, cx, 3);
+        cx.simulate_keystrokes("enter");
+        assert!(view.read_with(cx, |app, _| {
+            app.sessions.panes.len() == 1 && app.sessions.panes[0].attached()
+        }));
+        // Read-only, it takes the keys again.
+        cx.simulate_keystrokes("W enter");
+        assert!(view.read_with(cx, |app, _| app.sessions.panes[0].attached()));
+
+        // Terminal is for the selected card's task, not the open pane's.
+        cx.simulate_keystrokes("k h j h enter");
+        assert_eq!(at(cx), (Zone::Modes, 1, Mode::Terminal));
+        let mut shells = Vec::new();
+        while let Ok(r) = asked.try_recv() {
+            if let Request::Shells(task) = r {
+                shells.push(task);
+            }
+        }
+        assert_eq!(shells, ["SHOP-1"]);
+        let shell = |code: &str| tako_proto::session::ShellInfo {
+            session: format!("{SHELL_PREFIX}SHOP-1:{code}"),
+            handle: format!("terminal@SHOP-1.{code}"),
+            workspace: code.into(),
+            path: "/shop".into(),
+            worktree: false,
+            running: false,
+        };
+        view.update(cx, |app, cx| {
+            app.shells_listed("SHOP-1", Ok(vec![shell("be"), shell("fe")]), cx);
+            assert!(app.picker.take().is_some());
+        });
+
+        // Watch opens it too, read-only.
+        cx.simulate_keystrokes("h enter");
+        attach_live(&view, cx, 2);
+        view.read_with(cx, |app, _| {
+            assert!(app.on_terminal());
+            let p = app.sessions.cur().unwrap();
+            assert_eq!((p.session.as_str(), p.watch), ("s2", true));
+        });
+    }
+
+    /// w and the Watch button switch every agent on screen between Attach and Watch where it is:
+    /// no pane, size, focus or stream changes, and T is the way to the transcript.
+    #[gpui::test]
+    fn w_watches_the_same_panes_and_attaches_again(cx: &mut TestAppContext) {
+        use super::layout::Layout;
+        use crate::shell::nav::Destination;
+
+        let (view, cx, mut asked) = crate::tasks::tests::open(1, cx);
+        view.update(cx, |app, cx| {
+            app.store.finder.rows = (1..=3).map(row).collect();
+            app.go(Destination::Sessions, cx);
+            let picked: Vec<_> = (1..=2)
+                .map(|i| (format!("s{i}"), format!("agent{i}@SHOP-1")))
+                .collect();
+            app.attach_sessions(&picked, false, cx);
+            app.open_pane(
+                format!("{SHELL_PREFIX}SHOP-1:be"),
+                "terminal@SHOP-1.be".into(),
+                false,
+            );
+            app.sessions.layout = Layout::Rows;
+            app.focus_pane(1);
+        });
+        for i in 1..=2 {
+            attach_live(&view, cx, i);
+        }
+        draw(cx);
+        term_requests(&mut asked);
+        let screen = |cx: &mut VisualTestContext| {
+            view.read_with(cx, |app, _| {
+                assert!(app.on_terminal());
+                let s = &app.sessions;
+                let panes: Vec<_> = s
+                    .panes
+                    .iter()
+                    .map(|p| (p.session.clone(), p.subscription, p.scroll))
+                    .collect();
+                (panes, s.focus, s.layout, s.zoom)
+            })
+        };
+        let watch = |cx: &mut VisualTestContext| {
+            view.read_with(cx, |app, _| {
+                app.sessions
+                    .panes
+                    .iter()
+                    .map(|p| p.watch)
+                    .collect::<Vec<_>>()
+            })
+        };
+        let before = screen(cx);
+
+        cx.simulate_keystrokes("w");
+        draw(cx);
+        assert_eq!(watch(cx), [true, true, false], "your shell stays yours");
+        assert_eq!(screen(cx), before);
+        assert_eq!(calls(&mut asked), [], "nothing attaches or detaches");
+        cx.simulate_keystrokes("i");
+        assert!(!view.read_with(cx, |app, _| app.term_typing()));
+        cx.simulate_keystrokes("w");
+        draw(cx);
+        assert_eq!(watch(cx), [false; 3]);
+        assert_eq!(screen(cx), before);
+
+        // W is the focused pane alone; w then goes by the focused one.
+        cx.simulate_keystrokes("W");
+        assert_eq!(watch(cx), [false, true, false]);
+        cx.simulate_keystrokes("w");
+        assert_eq!(watch(cx), [false; 3]);
+
+        // The buttons do the same, from Insert mode too.
+        let click = |cx: &mut VisualTestContext, id: &'static str| {
+            draw(cx);
+            let at = cx.debug_bounds(id).expect(id).center();
+            cx.simulate_click(at, gpui::Modifiers::none());
+        };
+        cx.simulate_keystrokes("i");
+        click(cx, "mode-watch");
+        assert_eq!(watch(cx), [true, true, false]);
+        click(cx, "mode-watch");
+        assert_eq!(watch(cx), [true, true, false], "Watch stays Watch");
+        click(cx, "mode-attach");
+        assert_eq!(watch(cx), [false; 3]);
+        assert_eq!(screen(cx), before);
+
+        // T opens the focused session's transcript, and w there comes back to the same panes.
+        for open in ["T", "click"] {
+            if open == "T" {
+                cx.simulate_keystrokes("T");
+            } else {
+                click(cx, "toolbar-transcript");
+            }
+            view.read_with(cx, |app, _| {
+                assert!(app.on_watch());
+                assert_eq!(app.watch.as_ref().unwrap().session().unwrap().id, "s2");
+            });
+            cx.simulate_keystrokes("w");
+            assert_eq!(screen(cx), before);
+        }
+    }
+
+    /// With no pane open, w opens the selected session read-only; one that isn't running reads as
+    /// its transcript, without resuming it.
+    #[gpui::test]
+    fn a_session_that_is_not_running_is_watched_without_resuming(cx: &mut TestAppContext) {
+        let (view, cx, mut asked) = crate::tasks::tests::open(1, cx);
+        view.update(cx, |app, cx| {
+            app.store.finder.rows = vec![row(1)];
+            app.go(crate::shell::nav::Destination::Sessions, cx);
+        });
+        cx.run_until_parked();
+        cx.simulate_keystrokes("w");
+        attach_live(&view, cx, 1);
+        assert!(view.read_with(cx, |app, _| app.sessions.panes[0].watch));
+        // Stopped: w, W, the button and scrolling up all read its transcript, and w comes back to
+        // its last screen. Nothing starts it.
+        view.update(cx, |app, cx| {
+            app.store.finder.rows[0].status = "completed".into();
+            app.sessions_sync(cx);
+        });
+        term_requests(&mut asked);
+        for open in ["w", "W", "ctrl-u", "wheel", "click"] {
+            draw(cx);
+            match open {
+                "wheel" => view.update(cx, |app, cx| app.term_scroll(0, 1, None, false, cx)),
+                "click" => {
+                    let at = cx.debug_bounds("mode-watch").expect(open).center();
+                    cx.simulate_click(at, gpui::Modifiers::none());
+                }
+                keys => cx.simulate_keystrokes(keys),
+            }
+            view.read_with(cx, |app, _| {
+                assert!(app.on_watch(), "{open}");
+                assert_eq!(app.watch.as_ref().unwrap().session().unwrap().id, "s1");
+            });
+            cx.simulate_keystrokes("w");
+            view.read_with(cx, |app, _| {
+                assert!(app.on_terminal(), "{open}");
+                assert_eq!(app.sessions.panes.len(), 1);
+            });
+        }
+        // The same with no pane open yet.
+        cx.simulate_keystrokes("x w");
+        assert!(view.read_with(cx, |app, _| app.on_watch()));
+        let asked = term_requests(&mut asked);
+        assert!(
+            !asked.iter().any(|r| matches!(r, TermRequest::Attach(_))),
+            "{asked:?}"
+        );
+    }
+
+    /// The pane's screen and a stream whose program asked for `modes`.
+    fn with_modes(view: &Entity<TakoApp>, cx: &mut VisualTestContext, modes: Modes) {
+        view.update(cx, |app, cx| {
+            app.term_event(
+                TermEvent::Grid {
+                    subscription: 7,
+                    update: Box::new(GridUpdate {
+                        modes,
+                        ..scrolled(1, &[])
+                    }),
+                },
+                cx,
+            );
+        });
+        draw(cx);
+    }
+
+    /// What the program got that nobody typed.
+    fn reported(asked: &mut UnboundedReceiver<Request>) -> String {
+        term_requests(asked)
+            .into_iter()
+            .filter_map(|r| match r {
+                TermRequest::Input {
+                    text, quiet: true, ..
+                } => Some(text),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn one_pane(
+        cx: &mut TestAppContext,
+    ) -> (
+        Entity<TakoApp>,
+        &mut VisualTestContext,
+        UnboundedReceiver<Request>,
+    ) {
+        let (view, cx, mut asked) = crate::tasks::tests::open(1, cx);
+        view.update(cx, |app, cx| {
+            app.store.finder.rows = vec![crate::store::SessionRow {
+                id: "s1".into(),
+                handle: "nova@SHOP-1".into(),
+                status: "running".into(),
+                ..Default::default()
+            }];
+            app.open_terminal("s1".into(), "nova@SHOP-1".into(), cx);
+        });
+        attach(&view, cx, Some(7));
+        term_requests(&mut asked);
+        (view, cx, asked)
+    }
+
+    /// In Insert mode Tako's own shortcuts go to the program like any other key.
+    #[gpui::test]
+    fn insert_mode_gives_the_program_every_key(cx: &mut TestAppContext) {
+        let (view, cx, mut asked) = one_pane(cx);
+        cx.simulate_keystrokes("i");
+        draw(cx);
+        cx.simulate_keystrokes("escape tab shift-tab ctrl-c ctrl-g ctrl-w ctrl-q");
+        assert_eq!(typed(&mut asked), "\x1b\t\x1b[Z\x03\x07\x17\x11");
+        // The palette, the screens, the sidebar, back, the leader.
+        cx.simulate_keystrokes("ctrl-k ctrl-1 ctrl-, ctrl-b alt-left space f5");
+        assert_eq!(typed(&mut asked), "\x0b1,\x02\x1b[1;3D \x1b[15~");
+        view.read_with(cx, |app, _| {
+            assert!(app.term_typing() && app.palette.is_none() && app.leader.is_none());
+        });
+        // Copying with nothing selected must not interrupt the agent.
+        let (copy, paste) = if cfg!(target_os = "macos") {
+            ("cmd-c", "cmd-v")
+        } else {
+            ("ctrl-shift-c", "ctrl-shift-v")
+        };
+        cx.simulate_keystrokes(copy);
+        assert_eq!(typed(&mut asked), "");
+        cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("two\nlines".into())));
+        cx.simulate_keystrokes(paste);
+        assert!(matches!(
+            term_requests(&mut asked).as_slice(),
+            [TermRequest::Input { text, paste: true, quiet: false, .. }] if text == "two\nlines"
+        ));
+        // The right-click menu goes away with the next key; Escape only closes it.
+        view.update(cx, |app, _| app.sessions.menu = Some(Point::default()));
+        cx.simulate_keystrokes("escape");
+        assert_eq!(typed(&mut asked), "");
+        assert!(view.read_with(cx, |app, _| app.sessions.menu.is_none()));
+        // ctrl-space is the one way out; then keys are Tako's again.
+        cx.simulate_keystrokes("ctrl-space q");
+        assert_eq!(typed(&mut asked), "");
+        // A program in application mode gets the arrows it asked for.
+        with_modes(
+            &view,
+            cx,
+            Modes {
+                app_cursor: true,
+                ..Modes::default()
+            },
+        );
+        cx.simulate_keystrokes("i");
+        draw(cx);
+        cx.simulate_keystrokes("up");
+        assert_eq!(typed(&mut asked), "\x1bOA");
+    }
+
+    #[test]
+    fn small_trackpad_moves_add_up_to_lines() {
+        let mut rest = 0.0;
+        let moved: Vec<isize> = (0..10).map(|_| wheel_lines(&mut rest, 0.3)).collect();
+        assert_eq!(moved.iter().sum::<isize>(), 3, "{moved:?}");
+        // Turning around doesn't first undo what was left over.
+        assert_eq!(wheel_lines(&mut rest, -0.9), 0);
+        assert_eq!(wheel_lines(&mut rest, -0.2), -1);
+        assert_eq!(wheel_lines(&mut rest, 3.0), 3, "a wheel's notch");
+    }
+
+    /// Scrolled back, the text stays put while output goes on, and typing goes to the bottom.
+    #[gpui::test]
+    fn the_scrollback_stays_put_while_output_goes_on(cx: &mut TestAppContext) {
+        let (view, cx, mut asked) = one_pane(cx);
+        let grid = |n: u64, history: &[&str]| TermEvent::Grid {
+            subscription: 7,
+            update: Box::new(scrolled(n, history)),
+        };
+        let top = |view: &Entity<TakoApp>, cx: &VisualTestContext| {
+            view.read_with(cx, |app, _| {
+                let p = app.sessions.cur().unwrap();
+                let t = p.term.as_ref().unwrap();
+                (t.row(t.top(p.scroll)).unwrap().text(), p.scroll)
+            })
+        };
+        view.update(cx, |app, cx| {
+            app.term_event(grid(4, &["l2", "l3", "l4"]), cx);
+        });
+        cx.simulate_keystrokes("up up");
+        assert_eq!(top(&view, cx), ("l3".into(), 2));
+        assert!(
+            term_requests(&mut asked).is_empty(),
+            "nothing to read again"
+        );
+        view.update(cx, |app, cx| app.term_event(grid(5, &["l5"]), cx));
+        assert_eq!(top(&view, cx), ("l3".into(), 3));
+        // The keys: top, bottom, a screen.
+        cx.simulate_keystrokes("g g");
+        assert_eq!(top(&view, cx).0, "older output");
+        cx.simulate_keystrokes("G");
+        assert_eq!(top(&view, cx).1, 0);
+        cx.simulate_keystrokes("pageup");
+        assert_eq!(top(&view, cx).1, 3);
+        // A flood leaves a gap, which a fresh screen fills.
+        view.update(cx, |app, cx| app.term_event(grid(400, &["l400"]), cx));
+        assert_eq!(
+            term_requests(&mut asked),
+            [TermRequest::Screen("s1".into())]
+        );
+        cx.simulate_keystrokes("i");
+        assert_eq!(top(&view, cx).1, 0);
+    }
+
+    /// A full-screen program is scrolled, not its (missing) scrollback: by mouse reports when it
+    /// takes the mouse, else by arrow keys. A read-only pane sends nothing.
+    #[gpui::test]
+    fn full_screen_programs_get_the_wheel(cx: &mut TestAppContext) {
+        let (view, cx, mut asked) = one_pane(cx);
+        let alt = Modes {
+            alt_screen: true,
+            alternate_scroll: true,
+            ..Modes::default()
+        };
+        with_modes(&view, cx, alt);
+        term_requests(&mut asked);
+        let wheel = |view: &Entity<TakoApp>, cx: &mut VisualTestContext, lines| {
+            view.update(cx, |app, cx| {
+                app.term_scroll(0, lines, Some((2, 1)), false, cx);
+            });
+        };
+        wheel(&view, cx, -2);
+        assert_eq!(reported(&mut asked), "\x1b[B\x1b[B");
+        with_modes(
+            &view,
+            cx,
+            Modes {
+                mouse: Mouse::Click,
+                sgr_mouse: true,
+                ..alt
+            },
+        );
+        term_requests(&mut asked);
+        wheel(&view, cx, 2);
+        assert_eq!(reported(&mut asked), "\x1b[<64;3;2M\x1b[<64;3;2M");
+        // Normal mode's keys scroll it too.
+        cx.simulate_keystrokes("down");
+        assert!(reported(&mut asked).starts_with("\x1b[<65;"));
+        cx.simulate_keystrokes("W");
+        wheel(&view, cx, 2);
+        assert_eq!(reported(&mut asked), "");
+    }
+
+    /// A session that ends while you type stops taking keys without running shortcuts; when it
+    /// runs again, or its conversation was cleared, the pane follows.
+    #[gpui::test]
+    fn panes_follow_their_sessions(cx: &mut TestAppContext) {
+        let (view, cx, mut asked) = one_pane(cx);
+        let status = |view: &Entity<TakoApp>, cx: &mut VisualTestContext, id: &str, s: &str| {
+            view.update(cx, |app, cx| {
+                app.store.finder.rows[0].id = id.into();
+                app.store.finder.rows[0].status = s.into();
+                app.sessions_sync(cx);
+            });
+        };
+        cx.simulate_keystrokes("i");
+        draw(cx);
+        status(&view, cx, "s1", "completed");
+        view.read_with(cx, |app, _| {
+            let p = app.sessions.cur().unwrap();
+            assert!(!app.term_typing() && p.subscription.is_none());
+            assert_eq!(p.status, "completed");
+        });
+        // The rest of the word: x would detach the pane, s stop it.
+        cx.simulate_keystrokes("x s");
+        assert!(term_requests(&mut asked).is_empty());
+        assert_eq!(
+            visible(&view, cx)[1],
+            "ok: 3 passed",
+            "its last screen stays"
+        );
+        // It runs again (resumed elsewhere): the pane attaches as before.
+        status(&view, cx, "s1", "running");
+        assert_eq!(
+            term_requests(&mut asked),
+            [TermRequest::Attach("s1".into())]
+        );
+        attach(&view, cx, Some(8));
+        assert!(view.read_with(cx, |app, _| app.sessions.cur().unwrap().attached()));
+        term_requests(&mut asked);
+        // Cleared: the same agent goes on in a new session.
+        status(&view, cx, "s2", "running");
+        assert_eq!(
+            term_requests(&mut asked),
+            [
+                TermRequest::Detach {
+                    session: "s1".into(),
+                    subscription: 8
+                },
+                TermRequest::Attach("s2".into())
+            ]
+        );
+        assert_eq!(
+            view.read_with(cx, |app, _| app.sessions.cur().unwrap().session.clone()),
+            "s2"
+        );
     }
 
     /// A stopped session with nothing live shows its saved screen, watch only.

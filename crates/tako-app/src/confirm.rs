@@ -45,8 +45,28 @@ pub(crate) enum ConfirmAction {
         /// The backup file.
         path: String,
     },
+    /// Stop, resume or restart a session.
+    Session {
+        /// Which of the three.
+        act: SessionAct,
+        /// The session asked about, whatever pane has the focus by then.
+        id: String,
+    },
+    /// Close the panel under the editor a text field is open in.
+    CloseEditor,
     /// A setup call that archives or removes something (a task type, a source, a mapping).
     Setup(SetupCall),
+}
+
+/// What to do to a session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SessionAct {
+    /// End its program.
+    Stop,
+    /// Start its program again.
+    Resume,
+    /// Both.
+    Restart,
 }
 
 /// An open question.
@@ -107,6 +127,8 @@ impl TakoApp {
             ConfirmAction::RestoreBackup { path } => {
                 self.projects_send(SetupCall::Restore(RestoreParams { path }), cx);
             }
+            ConfirmAction::Session { act, id } => self.session_run(act, &id, cx),
+            ConfirmAction::CloseEditor => self.field_edit_end(),
             ConfirmAction::Setup(call) => {
                 self.projects_send(call, cx);
             }

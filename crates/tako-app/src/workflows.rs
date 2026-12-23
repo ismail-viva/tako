@@ -10,7 +10,7 @@
 //! Keys: j k move, Enter opens a workflow, Esc goes back to the list; in the builder Tab and
 //! Shift+Tab pick a field, ← → change it, Enter edits a text field, a adds a stage, c copies it,
 //! x deletes it (asks first), o marks it optional, Alt+↑ Alt+↓ reorder, t runs the dry run,
-//! x in the list archives a workflow or brings it back, D duplicates the workflow, X drops the draft (asks first), u and U use a template.
+//! Ctrl+Shift+H shows the handoffs, x in the list archives a workflow or brings it back, D duplicates the workflow, X drops the draft (asks first), u and U use a template.
 
 use std::sync::Arc;
 
@@ -20,6 +20,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use serde_json::Value;
+use tako_core::workflow::handoff;
 use tako_core::workflow::{ExecutionMode, FailureAction, Stage, StageType, WorkflowGraph};
 use tako_proto::setup::{DryRun, WorkflowDuplicateParams, WorkflowSaveParams, WorkflowView};
 
@@ -61,10 +62,11 @@ pub(crate) enum Field {
     Retries,
     Timeout,
     OnFailure,
+    Passes,
 }
 
 impl Field {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 11] = [
         Self::Name,
         Self::Type,
         Self::Role,
@@ -75,6 +77,7 @@ impl Field {
         Self::Retries,
         Self::Timeout,
         Self::OnFailure,
+        Self::Passes,
     ];
 
     const fn label(self) -> &'static str {
@@ -89,15 +92,28 @@ impl Field {
             Self::Retries => "Retry limit",
             Self::Timeout => "Timeout",
             Self::OnFailure => "On failure",
+            Self::Passes => "Passes on",
         }
     }
 
     const fn text(self) -> bool {
         matches!(
             self,
-            Self::Name | Self::Role | Self::Instructions | Self::Criteria
+            Self::Name | Self::Role | Self::Instructions | Self::Criteria | Self::Passes
         )
     }
+}
+
+/// How the builder shows a workflow.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Mode {
+    /// The stage list.
+    #[default]
+    List,
+    /// The graph (step 11.6).
+    Graph,
+    /// What each stage receives ([`crate::workflow_handoffs`]).
+    Handoffs,
 }
 
 /// What the Workflows pane remembers.
@@ -119,8 +135,10 @@ pub(crate) struct WorkflowsUi {
     pub(crate) typing: Option<String>,
     /// The last dry run.
     pub(crate) dry: Option<DryRun>,
-    /// Graph mode (step 11.6) instead of the stage list.
-    pub(crate) graph_mode: bool,
+    /// The stage list, the graph or the handoffs.
+    pub(crate) mode: Mode,
+    /// Where Handoffs mode is.
+    pub(crate) hand: crate::workflow_handoffs::HandoffsUi,
     /// The focused node in graph mode.
     pub(crate) node: usize,
     /// The focused edge of that node, if any.
@@ -212,6 +230,7 @@ fn shown(s: &Stage, f: Field) -> String {
             FailureAction::Block => "Block the task".into(),
             FailureAction::Skip => "Skip and go on".into(),
         },
+        Field::Passes => handoff::passes_text(&handoff::passes(s)),
     }
 }
 
@@ -273,6 +292,14 @@ fn write(s: &mut Stage, f: Field, text: &str) {
                 .map(str::to_owned)
                 .collect();
         }
+        Field::Passes => {
+            // The type's own list stays the type's, so it follows a change of type.
+            s.passes = None;
+            let typed = handoff::parse_passes(text);
+            if *handoff::passes(s) != *typed {
+                s.passes = Some(typed);
+            }
+        }
         _ => {}
     }
 }
@@ -313,6 +340,8 @@ pub(crate) fn remove(g: &mut WorkflowGraph, at: usize) {
     g.parallel.retain(|p| p.stages.len() >= 2);
     g.transitions
         .retain(|t| !gone.contains(&t.from) && !gone.contains(&t.to));
+    g.handoffs
+        .retain(|h| h.from != key && h.to != key && !gone.contains(&h.from));
 }
 
 impl TakoApp {
@@ -349,6 +378,19 @@ impl TakoApp {
         }
     }
 
+    /// Shows the open workflow as `mode`. Graph mode and the list keep the same stage focused.
+    pub(crate) fn wf_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
+        if mode == self.workflows.mode {
+            return;
+        }
+        if mode == Mode::Graph || self.workflows.mode == Mode::Graph {
+            self.wf_toggle_graph(cx);
+        }
+        self.workflows.typing = None;
+        self.workflows.mode = mode;
+        cx.notify();
+    }
+
     fn wf_open(&mut self, cx: &mut Context<Self>) {
         let list = self.wf_entries();
         let Some(e) = list.get(self.workflows.row) else {
@@ -358,6 +400,7 @@ impl TakoApp {
         self.workflows.editing = true;
         self.workflows.stage = 0;
         self.workflows.field = 0;
+        self.workflows.hand = crate::workflow_handoffs::HandoffsUi::default();
         self.workflows.dry = None;
         self.wf_send(Request::WorkflowGet(e.id.clone()), cx);
         cx.notify();
@@ -502,6 +545,9 @@ impl TakoApp {
     pub(crate) fn workflows_key(&mut self, ks: &Keystroke, cx: &mut Context<Self>) -> bool {
         let m = ks.modifiers;
         let k = ks.key.as_str();
+        if self.workflows.mode == Mode::Handoffs && self.hand_typing_key(ks, cx) {
+            return true;
+        }
         // Typing into a text field takes every key but the shortcuts (Ctrl or Cmd with a key
         // that types nothing): those end the typing and go on as usual, so a field left open
         // never holds the keyboard.
@@ -543,6 +589,13 @@ impl TakoApp {
             }
             return true;
         }
+        if (m.platform || m.control) && m.shift && k == "h" {
+            if self.workflows.open.is_some() {
+                self.workflows.editing = true;
+                self.wf_toggle_handoffs(cx);
+            }
+            return true;
+        }
         if (m.platform || m.control) && k == "enter" {
             if let Some(id) = self.workflows.open.as_ref().map(|o| o.id.clone()) {
                 self.wf_send(Request::Workflow(Call::Publish(id)), cx);
@@ -553,12 +606,14 @@ impl TakoApp {
             return false;
         }
         if !self.workflows.editing {
-            let n = self.wf_entries().len();
+            if let Some(by) = crate::keys::list_step(ks) {
+                let n = self.wf_entries().len();
+                self.workflows.row = crate::keys::wrap(self.workflows.row, by, n);
+                self.settings_ui.reveal.follow(by);
+                cx.notify();
+                return true;
+            }
             match k {
-                "j" | "down" => {
-                    self.workflows.row = (self.workflows.row + 1).min(n.saturating_sub(1))
-                }
-                "k" | "up" => self.workflows.row = self.workflows.row.saturating_sub(1),
                 "enter" | "l" | "right" => self.wf_open(cx),
                 "u" => self.wf_use_template(false, cx),
                 "U" => self.wf_use_template(true, cx),
@@ -568,8 +623,12 @@ impl TakoApp {
             cx.notify();
             return true;
         }
-        if self.workflows.graph_mode {
-            if self.graph_key(ks, cx) {
+        if self.workflows.mode != Mode::List {
+            let used = match self.workflows.mode {
+                Mode::Graph => self.graph_key(ks, cx),
+                _ => self.hand_key(ks, cx),
+            };
+            if used {
                 return true;
             }
             if !matches!(k, "t" | "D" | "u" | "U" | "X") {
@@ -577,6 +636,12 @@ impl TakoApp {
             }
         }
         let stages = self.workflows.graph.as_ref().map_or(0, |g| g.stages.len());
+        if let Some(by) = crate::keys::list_step(ks) {
+            self.workflows.stage = crate::keys::wrap(self.workflows.stage, by, stages);
+            self.settings_ui.reveal.follow(by);
+            cx.notify();
+            return true;
+        }
         let field = Field::ALL[self.workflows.field];
         match (k, m.alt, m.shift) {
             ("escape", _, _) => {
@@ -585,10 +650,6 @@ impl TakoApp {
             }
             ("up", true, _) => self.wf_edit(cx, |g, at| *at = reorder(g, *at, true)),
             ("down", true, _) => self.wf_edit(cx, |g, at| *at = reorder(g, *at, false)),
-            ("j" | "down", false, _) => {
-                self.workflows.stage = (self.workflows.stage + 1).min(stages.saturating_sub(1));
-            }
-            ("k" | "up", false, _) => self.workflows.stage = self.workflows.stage.saturating_sub(1),
             ("tab", _, false) => {
                 self.workflows.field = (self.workflows.field + 1) % Field::ALL.len()
             }
@@ -689,7 +750,7 @@ impl TakoApp {
         self.ask(
             Confirm {
                 title: format!("Delete {}?", s.name).into(),
-                body: "Its branches, loops and the inputs that name it go too. The draft keeps the change until you publish or drop it.".into(),
+                body: "Its branches, loops, handoffs and the inputs that name it go too. The draft keeps the change until you publish or drop it.".into(),
                 label: "Delete".into(),
                 danger: true,
                 action: ConfirmAction::DeleteStage { at },
@@ -747,6 +808,7 @@ impl TakoApp {
             let on = i == self.workflows.row;
             div()
                 .id(("wf", i))
+                .children(self.settings_ui.reveal.mark(on && focused_list))
                 .flex()
                 .flex_row()
                 .items_center()
@@ -908,15 +970,13 @@ impl TakoApp {
         let mode = crate::components::segmented::Segmented::new(
             t,
             "wf-mode",
-            ["List", "Graph"],
-            usize::from(self.workflows.graph_mode),
+            ["List", "Graph", "Handoffs"],
+            self.workflows.mode as usize,
         )
         .on_select(move |i, _, cx| {
             let _gone = weak.update(cx, |app, cx| {
-                if (i == 1) != app.workflows.graph_mode {
-                    app.workflows.editing = true;
-                    app.wf_toggle_graph(cx);
-                }
+                app.workflows.editing = true;
+                app.wf_mode([Mode::List, Mode::Graph, Mode::Handoffs][i.min(2)], cx);
             });
         });
         let actions = div()
@@ -928,9 +988,9 @@ impl TakoApp {
             .child(mode)
             .child(div().text_size(px(11.0)).text_color(hsla(c.fg3)).child(
                 if cfg!(target_os = "macos") {
-                    "⌘⇧G"
+                    "⌘⇧G ⌘⇧H"
                 } else {
-                    "Ctrl+Shift+G"
+                    "Ctrl+Shift+G, H"
                 },
             ))
             .child(div().w(px(6.0)))
@@ -1014,6 +1074,7 @@ impl TakoApp {
                 }
                 div()
                     .id(("wf-stage", i))
+                    .children(self.settings_ui.reveal.mark(on && self.workflows.editing))
                     .flex()
                     .flex_row()
                     .items_center()
@@ -1082,8 +1143,10 @@ impl TakoApp {
                     .text_color(hsla(c.fg3))
                     .child("a add · c copy · x delete · Alt+↑↓ move"),
             );
-        let main = if self.workflows.graph_mode {
+        let main = if self.workflows.mode == Mode::Graph {
             self.graph_view(t, g, cx)
+        } else if self.workflows.mode == Mode::Handoffs {
+            self.handoffs_view(t, g, cx)
         } else {
             let panel = self.stage_panel_view(t, g);
             div()
@@ -1351,6 +1414,10 @@ mod tests {
         assert_ne!(s.stage_type, StageType::Build);
         write(&mut s, Field::Criteria, "builds; no warnings ;");
         assert_eq!(s.success_criteria, ["builds", "no warnings"]);
+        write(&mut s, Field::Passes, "how to run!: Steps");
+        assert_eq!(shown(&s, Field::Passes), "how_to_run!: Steps");
+        write(&mut s, Field::Passes, "");
+        assert_eq!(shown(&s, Field::Passes), "", "only its summary");
         write(&mut s, Field::Name, "  ");
         assert_eq!(s.name, "Build", "a name can't be blank");
         write(&mut s, Field::Role, "Developer");
