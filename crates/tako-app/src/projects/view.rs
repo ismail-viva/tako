@@ -29,11 +29,12 @@ use crate::theme::Theme;
 
 /// Narrower windows show the project list as a rail of key tiles.
 pub(super) const NAV_ROOM: f32 = 900.0;
-/// With this much room beside the list, a project's details and agents go beside its workspaces.
-pub(super) const COLUMNS_ROOM: f32 = 1000.0;
+/// With this much room beside the list, the Status card goes beside the fields and workspace
+/// cards go two a row.
+const PAIR_ROOM: f32 = 780.0;
 
-/// A workspace card is at least this wide before another goes beside it.
-const CARD_BASIS: f32 = 380.0;
+/// How high a project's fields are.
+const FIELD_HEIGHT: f32 = 34.0;
 
 /// The project list's width.
 pub(super) const fn nav_width(small: bool) -> f32 {
@@ -101,10 +102,14 @@ impl TakoApp {
                                         .child(if r.archived {
                                             "Archived".to_owned()
                                         } else {
-                                            format!("{} workspace{plural}", r.workspaces)
+                                            format!(
+                                                "{} · {} workspace{plural}",
+                                                r.key, r.workspaces
+                                            )
                                         }),
                                 ),
                         )
+                        .children((!r.archived).then(|| self.progress_dot(t, &r.id, i)))
                     }),
             );
         }
@@ -169,15 +174,7 @@ impl TakoApp {
                                 .child("Projects"),
                         )
                         .child(div().text_color(hsla(c.fg3)).child(rows.len().to_string()))
-                        .child(div().flex_1())
-                        .child(Kbd::new(
-                            t,
-                            if self.projects_ui.tab == Tab::Overview {
-                                "j k"
-                            } else {
-                                "[ ]"
-                            },
-                        )),
+                        .child(div().flex_1()),
                 )
             })
             .child(
@@ -248,8 +245,9 @@ impl TakoApp {
             .into_any_element()
     }
 
-    /// The chosen project: its card, workspaces and default agents, in two `columns` or one.
-    pub(super) fn projects_main(&self, t: &Arc<Theme>, d: &Detail, columns: bool) -> AnyElement {
+    /// The chosen project: its card, workspaces and default agents, in
+    /// `room` px.
+    pub(super) fn projects_main(&self, t: &Arc<Theme>, d: &Detail, room: f32) -> AnyElement {
         let c = &t.c;
         let banner = (d.workspaces.is_empty() && !d.id.is_empty()).then(|| {
             div()
@@ -296,57 +294,47 @@ impl TakoApp {
                     .on_click(move |e, w, cx| archive(e, w, cx)),
                 )
         });
-        let stack = || div().flex().flex_col().gap(px(14.0));
-        let workspaces = stack()
-            .child(section_title(
-                t,
-                path::FOLDER_OPEN,
-                "Workspaces",
-                "one git checkout each",
-                &[("[ ]", "pick"), ("v", "edit"), ("w", "add")],
-            ))
-            .child(self.workspace_grid(t, d));
-        let agents = stack()
-            .child(section_title(
-                t,
-                path::AGENTS,
-                "Default agents",
-                "",
-                &[("r", "row"), ("1–9", "toggle")],
-            ))
-            .child(self.agent_card(t, d));
-        let card = self.project_card(t, d);
-        let body = if columns {
-            let details = stack()
-                .child(section_title(t, path::PROJECTS, "Details", "", &[]))
-                .child(card);
-            div()
-                .flex()
-                .flex_row()
-                .items_start()
-                .gap(px(20.0))
-                .child(
-                    stack()
-                        .flex_none()
-                        .w(relative(0.33))
-                        .min_w(px(380.0))
-                        .gap(px(24.0))
-                        .child(details)
-                        .child(agents),
-                )
-                .child(workspaces.flex_1().min_w_0())
-        } else {
-            stack()
-                .gap(px(24.0))
-                .child(card)
-                .child(workspaces)
-                .child(agents)
-        };
+        let pair = room >= PAIR_ROOM;
+        let mut head = div()
+            .flex()
+            .gap(px(16.0))
+            .when(!pair, |d| d.flex_col())
+            .child(
+                self.project_fields(t, d)
+                    .when(pair, |f| f.flex_1())
+                    .when(d.id.is_empty(), |f| f.max_w(px(748.0))),
+            );
+        // A new project has nothing to count yet.
+        if !d.id.is_empty() {
+            head = head.child(
+                self.status_card(t, d)
+                    .when(pair, |d| d.w(px(360.0)).flex_none()),
+            );
+        }
         div()
             .id("project-detail")
             .size_full()
             .overflow_y_scroll()
-            .child(page().children(top).children(banner).child(body))
+            .child(
+                page()
+                    .children(top)
+                    .children(banner)
+                    .child(head)
+                    .child(section_title(
+                        t,
+                        path::FOLDER_OPEN,
+                        "Workspaces",
+                        "one git checkout each",
+                    ))
+                    .child(self.workspace_grid(t, d, pair))
+                    .child(section_title(
+                        t,
+                        path::AGENTS,
+                        "Default agents for this project",
+                        "",
+                    ))
+                    .child(self.agent_card(t, d)),
+            )
             .into_any_element()
     }
 
@@ -386,9 +374,8 @@ impl TakoApp {
         div().id(id).cursor_text().on_click(focus_it).child(text)
     }
 
-    /// The project's card: name, key prefix and description as fields (a click edits them in
-    /// place), then how many tasks run at once.
-    fn project_card(&self, t: &Arc<Theme>, d: &Detail) -> Div {
+    /// Name, key prefix and description as fields; a click edits them in place.
+    fn project_fields(&self, t: &Arc<Theme>, d: &Detail) -> Div {
         let c = &t.c;
         let editing = self.editing_project(d);
         let value = |field: Field, saved: &str| editing.map_or(saved, |f| f.get(field)).to_owned();
@@ -406,7 +393,8 @@ impl TakoApp {
                     focused(Field::Name),
                     false,
                 )
-                .font_weight(FontWeight::SEMIBOLD),
+                .text_size(px(16.0))
+                .font_weight(FontWeight::BOLD),
             );
         let key = match editing.filter(|f| f.kind == FormKind::NewProject) {
             Some(f) => self.form_cell(t, f, Field::KeyPrefix, "pj-key".into(), false),
@@ -421,24 +409,27 @@ impl TakoApp {
         };
         let description = div()
             .id("pj-desc")
+            .flex()
+            .flex_col()
+            .flex_1()
             .cursor_text()
             .on_click(edit(Field::Description))
-            .child(input(
-                t,
-                &value(Field::Description, &d.description),
-                "What agents should know about this project",
-                focused(Field::Description),
-                false,
-            ));
+            .child(
+                input(
+                    t,
+                    &value(Field::Description, &d.description),
+                    "What agents should know about this project",
+                    focused(Field::Description),
+                    false,
+                )
+                .flex_1()
+                .min_h(px(FIELD_HEIGHT)),
+            );
         div()
             .flex()
             .flex_col()
+            .min_w_0()
             .gap(px(14.0))
-            .p(px(16.0))
-            .rounded(px(t.radii.window))
-            .bg(hsla(c.raised))
-            .border_1()
-            .border_color(hsla(c.line))
             .child(
                 div()
                     .flex()
@@ -446,14 +437,30 @@ impl TakoApp {
                     .flex_wrap()
                     .gap(px(12.0))
                     .child(
-                        labeled(t, "Project name", Some("e"), name)
+                        labeled(t, "Project name", name)
                             .flex_1()
                             .flex_basis(px(180.0))
                             .min_w_0(),
                     )
-                    .child(labeled(t, "Key prefix", None, key).w(px(120.0)).flex_none()),
+                    .child(labeled(t, "Key prefix", key).w(px(120.0)).flex_none()),
             )
-            .child(labeled(t, "Description", None, description))
+            // This row takes up any height the Status card has over the fields, so the two end
+            // on one line.
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_1()
+                    .gap(px(12.0))
+                    .child(labeled(t, "Description", description).flex_1().min_w_0())
+                    .when(!d.id.is_empty(), |row| {
+                        row.child(
+                            labeled(t, "Tasks at once", self.parallel_field(t, d))
+                                .w(px(120.0))
+                                .flex_none(),
+                        )
+                    }),
+            )
             .when(
                 editing.is_some_and(|f| f.kind == FormKind::NewProject),
                 |d| {
@@ -465,8 +472,6 @@ impl TakoApp {
                 },
             )
             .children(editing.map(|f| self.edit_bar(t, f, "pj")))
-            // A new project starts with the default; it is set once the project is saved.
-            .when(!d.id.is_empty(), |card| card.child(self.parallel_row(t, d)))
     }
 
     /// Save and Cancel under a form edited in place, with its refusal if any.
@@ -517,10 +522,120 @@ impl TakoApp {
             )
     }
 
-    /// Tasks at once: what it means on the left, − n + on the right.
-    fn parallel_row(&self, t: &Arc<Theme>, d: &Detail) -> Div {
+    /// The Status card: how far the project's tasks are, as a bar and as counts.
+    fn status_card(&self, t: &Arc<Theme>, d: &Detail) -> Div {
         let c = &t.c;
-        let step = |label: &'static str, n: u32, ix: &'static str| {
+        let p = self.project_progress(&d.id);
+        let total = p.total();
+        // In the order the bar fills up.
+        let parts = [
+            (p.done, c.green),
+            (p.running, c.blue),
+            (p.you, c.orange),
+            (p.blocked, c.red),
+            (p.queued, c.yellow),
+            (p.backlog, c.gray),
+        ];
+        let mut bar = div()
+            .flex()
+            .flex_row()
+            .w_full()
+            .h(px(6.0))
+            .gap(px(2.0))
+            .rounded_full()
+            .when(total == 0, |d| d.bg(hsla(c.raised2)));
+        for (n, colour) in parts.iter().filter(|x| x.0 > 0) {
+            #[allow(clippy::cast_precision_loss)]
+            let share = *n as f32 / total as f32;
+            bar = bar.child(
+                div()
+                    .h_full()
+                    .flex_basis(relative(share))
+                    // One task among hundreds still shows.
+                    .min_w(px(4.0))
+                    .flex_shrink_1()
+                    .rounded_full()
+                    .bg(hsla(*colour)),
+            );
+        }
+        let chip = |n: usize, what: &'static str, colour: gpui::Rgba| {
+            let on = n > 0;
+            div()
+                .flex()
+                .flex_row()
+                .flex_none()
+                .items_center()
+                .gap(px(5.0))
+                .h(px(22.0))
+                .px(px(7.0))
+                .rounded_full()
+                .border_1()
+                .text_size(px(12.0))
+                .border_color(if on {
+                    wash(colour, 0.35)
+                } else {
+                    hsla(c.line2)
+                })
+                .bg(if on {
+                    wash(colour, 0.15)
+                } else {
+                    hsla(c.raised2)
+                })
+                .text_color(hsla(if on { colour } else { c.fg3 }))
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(n.to_string()))
+                .child(what)
+        };
+        let agents = if p.agents == 1 {
+            "agent running"
+        } else {
+            "agents running"
+        };
+        let you = if p.you == 1 { "needs you" } else { "need you" };
+        let caption = || div().text_size(px(11.5)).text_color(hsla(c.fg2));
+        div()
+            .flex()
+            .flex_col()
+            .justify_between()
+            .gap(px(10.0))
+            .px(px(14.0))
+            .py(px(12.0))
+            .rounded(px(t.radii.window))
+            .bg(hsla(c.raised))
+            .border_1()
+            .border_color(hsla(c.line))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .justify_between()
+                    .child(caption().font_weight(FontWeight::MEDIUM).child("Status"))
+                    .child(caption().child(if total == 0 {
+                        "No tasks yet".to_owned()
+                    } else {
+                        format!("{} of {total} completed", p.done)
+                    })),
+            )
+            .child(bar)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .gap(px(5.0))
+                    .child(chip(p.running, "running", c.blue))
+                    .child(chip(p.done, "completed", c.green))
+                    .child(chip(p.agents, agents, c.violet))
+                    .child(chip(p.you, you, c.orange))
+                    .child(chip(p.blocked, "blocked", c.red))
+                    .child(chip(p.queued, "queued", c.yellow))
+                    .child(chip(p.backlog, "backlog", c.gray)),
+            )
+    }
+
+    /// Tasks at once as a field: − n + joined in one box, as high as the inputs.
+    fn parallel_field(&self, t: &Arc<Theme>, d: &Detail) -> Div {
+        let c = &t.c;
+        let step = |label: &'static str, n: u32, ix: &'static str, tip: &'static str| {
             let id = d.id.clone();
             let set = self.projects_click(move |app, cx| {
                 app.projects_send(model::update(&id, "max_parallel_tasks", json!(n)), cx);
@@ -528,15 +643,15 @@ impl TakoApp {
             let b = div()
                 .id(ix)
                 .flex()
+                .flex_1()
                 .items_center()
                 .justify_center()
-                .w(px(30.0))
-                .h_full()
-                .text_size(px(15.0))
+                .bg(hsla(c.raised2))
+                .tooltip(Tooltip::with_shortcut(t, tip, Some(label)))
                 .child(label);
             // At its limit the button does nothing.
             if n == d.parallel {
-                b.text_color(hsla(c.fg3)).opacity(0.5)
+                b.text_color(hsla(c.fg3))
             } else {
                 b.text_color(hsla(c.fg))
                     .hover(|s| s.bg(hsla(c.hover)))
@@ -547,71 +662,62 @@ impl TakoApp {
         div()
             .flex()
             .flex_row()
-            .flex_wrap()
-            .items_center()
-            .gap(px(12.0))
-            .pt(px(14.0))
-            .border_t_1()
-            .border_color(hsla(c.line))
-            .child(
-                div()
-                    .flex_1()
-                    .flex_basis(px(160.0))
-                    .min_w_0()
-                    .child(
-                        div()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(hsla(c.fg))
-                            .child("Tasks at once"),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.5))
-                            .text_color(hsla(c.fg2))
-                            .child("More tasks than this wait in the queue."),
-                    ),
-            )
+            .flex_1()
+            .min_h(px(FIELD_HEIGHT))
+            .rounded(px(7.0))
+            .overflow_hidden()
+            .bg(hsla(c.content))
+            .border_1()
+            .border_color(hsla(c.line2))
+            .child(step(
+                "−",
+                d.parallel.saturating_sub(1).max(1),
+                "par-less",
+                "One fewer",
+            ))
             .child(
                 div()
                     .flex()
-                    .flex_none()
+                    .flex_1()
                     .items_center()
-                    .gap(px(12.0))
-                    .child(Kbd::new(t, "+ −"))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .flex_none()
-                            .items_center()
-                            .h(px(30.0))
-                            .rounded(px(t.radii.input))
-                            .overflow_hidden()
-                            .bg(hsla(c.content))
-                            .border_1()
-                            .border_color(hsla(c.line2))
-                            .child(step("−", d.parallel.saturating_sub(1).max(1), "par-less"))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .w(px(36.0))
-                                    .h_full()
-                                    .border_l_1()
-                                    .border_r_1()
-                                    .border_color(hsla(c.line2))
-                                    .font(t.fonts.mono.clone())
-                                    .text_color(hsla(c.fg))
-                                    .child(d.parallel.to_string()),
-                            )
-                            .child(step("+", (d.parallel + 1).min(50), "par-more")),
-                    ),
+                    .justify_center()
+                    .border_l_1()
+                    .border_r_1()
+                    .border_color(hsla(c.line2))
+                    .font(t.fonts.mono.clone())
+                    .text_color(hsla(c.fg))
+                    .child(d.parallel.to_string()),
             )
+            .child(step("+", (d.parallel + 1).min(50), "par-more", "One more"))
     }
 
-    /// The workspace cards, two a row where they fit, then the add button.
-    fn workspace_grid(&self, t: &Arc<Theme>, d: &Detail) -> AnyElement {
+    /// A project's dot in the list: what matters most in it now, or nothing when it rests.
+    fn progress_dot(&self, t: &Arc<Theme>, id: &str, i: usize) -> AnyElement {
+        let c = &t.c;
+        let p = self.project_progress(id);
+        let (colour, what) = if p.you > 0 {
+            (c.orange, format!("{} need you", p.you))
+        } else if p.blocked > 0 {
+            (c.red, format!("{} blocked", p.blocked))
+        } else if p.running > 0 {
+            (c.blue, format!("{} running", p.running))
+        } else if p.queued > 0 {
+            (c.yellow, format!("{} queued", p.queued))
+        } else {
+            return div().into_any_element();
+        };
+        div()
+            .id(("project-dot", i))
+            .flex_none()
+            .size(px(8.0))
+            .rounded_full()
+            .bg(hsla(colour))
+            .tooltip(Tooltip::text(t, what))
+            .into_any_element()
+    }
+
+    /// The workspace cards and the add button, two a row when `pair`.
+    fn workspace_grid(&self, t: &Arc<Theme>, d: &Detail, pair: bool) -> AnyElement {
         let c = &t.c;
         if d.id.is_empty() {
             return after_saved(t);
@@ -643,7 +749,6 @@ impl TakoApp {
                 div()
                     .id("ws-add")
                     .flex_1()
-                    .flex_basis(px(CARD_BASIS))
                     .min_w_0()
                     .self_start()
                     .flex()
@@ -651,7 +756,7 @@ impl TakoApp {
                     .items_center()
                     .gap(px(10.0))
                     .px(px(16.0))
-                    .h(px(48.0))
+                    .h(px(52.0))
                     .rounded(px(t.radii.window))
                     .border_1()
                     .border_dashed()
@@ -660,7 +765,7 @@ impl TakoApp {
                     .hover(|s| s.bg(hsla(c.hover)).text_color(hsla(c.fg)))
                     .cursor_pointer()
                     .on_click(add)
-                    .child(Icon::new(path::PLUS, c.fg2).size(14.0))
+                    .child(Icon::new(path::PLUS, c.fg2).size(18.0))
                     .child(
                         div()
                             .flex_none()
@@ -669,7 +774,6 @@ impl TakoApp {
                     )
                     .child(
                         div()
-                            .flex_1()
                             .min_w_0()
                             .truncate()
                             .text_size(px(12.0))
@@ -680,13 +784,29 @@ impl TakoApp {
                     .into_any_element(),
             );
         }
-        div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .gap(px(12.0))
-            .children(tiles)
-            .into_any_element()
+        let mut grid = div().flex().flex_col().gap(px(12.0));
+        // Padding would make a tile wider than its neighbour, so equal cells hold them.
+        let cell = || div().flex_1().min_w_0().flex().flex_row();
+        let editing = self
+            .projects_ui
+            .form
+            .as_ref()
+            .is_some_and(|f| matches!(f.kind, FormKind::Workspace { .. }));
+        let mut tiles = tiles.into_iter();
+        while let Some(first) = tiles.next() {
+            let mut row = div()
+                .flex()
+                .flex_row()
+                // The card being edited is longer; the one beside it stays as it is.
+                .when(editing, |d| d.items_start())
+                .gap(px(12.0))
+                .child(cell().child(first));
+            if pair {
+                row = row.child(cell().children(tiles.next()));
+            }
+            grid = grid.child(row);
+        }
+        grid.into_any_element()
     }
 
     /// The card that adds a workspace, in the grid: the form's fields, Browse…, Save, Cancel.
@@ -726,7 +846,6 @@ impl TakoApp {
         div()
             .id("ws-new")
             .flex_1()
-            .flex_basis(px(CARD_BASIS))
             .min_w_0()
             .self_start()
             .flex()
@@ -797,27 +916,131 @@ impl TakoApp {
             .child(ws_row(t, "Path", fixed(&w.path, "", true, None, "path")))
             .child(ws_row(
                 t,
-                "Name",
-                self.ws_field(t, w, i, Field::WorkspaceName, &w.name, true),
-            ))
-            .child(ws_row(
-                t,
-                "About",
-                self.ws_field(t, w, i, Field::About, &w.about, true),
-            ))
-            .child(ws_row(
-                t,
                 "Branch",
-                self.ws_field(t, w, i, Field::Branch, &w.branch, true),
+                self.ws_field(t, w, i, Field::Branch, &w.branch, true)
+                    .max_w(px(160.0)),
             ))
             .child(ws_row(
                 t,
                 "Verify",
                 self.ws_field(t, w, i, Field::Verify, &w.verify, w.verify_own),
             ))
-            .child(ws_row(t, "Colour", self.colour_swatches(t, w, i)))
-            .child(ws_group(t, "Branches and merge"));
-        let mut grid = grid;
+            .child(ws_row(
+                t,
+                "About",
+                self.ws_field(t, w, i, Field::About, &w.about, true),
+            ))
+            .child(ws_row(t, "Colour", self.colour_swatches(t, w, i)));
+        let editing = self
+            .projects_ui
+            .form
+            .as_ref()
+            .filter(|f| matches!(&f.kind, FormKind::Workspace { id, .. } if *id == w.id));
+        // The form's fields go on into these, so an open form shows them.
+        let more = self.projects_ui.more || editing.is_some();
+        let grid = if more {
+            grid.child(self.workspace_more(t, w, i))
+        } else {
+            grid
+        };
+        let toggle = self.projects_click(|app, _| app.projects_ui.more = !app.projects_ui.more);
+        div()
+            .id(("ws-card", i))
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .on_click(pick)
+            // The workspace's colour shows past the card's left edge and follows its corners.
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .bottom_0()
+                    .w(px(t.radii.window * 2.0))
+                    .rounded_l(px(t.radii.window))
+                    .bg(hsla(colour)),
+            )
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .ml(px(3.0))
+                    .px(px(14.0))
+                    .py(px(14.0))
+                    .rounded(px(t.radii.window))
+                    .bg(hsla(c.raised))
+                    .border_1()
+                    .border_color(hsla(if picked { c.accent_ring } else { c.line }))
+                    .child(self.workspace_head(t, w, i, colour))
+                    .child(grid)
+                    .children(editing.map(|f| div().mt(px(8.0)).child(self.edit_bar(t, f, "ws"))))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.0))
+                            .mt(px(10.0))
+                            .text_size(px(11.0))
+                            .text_color(hsla(c.fg3))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_row()
+                                    .font(t.fonts.mono.clone())
+                                    .child("Handles look like ")
+                                    .child(div().min_w_0().truncate().text_color(hsla(colour)).child(
+                                        format!("{agent}@{}-12.{}", d.key, w.short_code),
+                                    )),
+                            )
+                            .when(editing.is_none(), |row| {
+                                row.child(
+                                    div()
+                                        .id(("ws-more", i))
+                                        .flex()
+                                        .flex_row()
+                                        .flex_none()
+                                        .items_center()
+                                        .gap(px(4.0))
+                                        .text_size(px(11.5))
+                                        .text_color(hsla(c.fg2))
+                                        .hover(|s| s.text_color(hsla(c.fg)))
+                                        .cursor_pointer()
+                                        .on_click(toggle)
+                                        .child(if more { "Less" } else { "More settings" })
+                                        .child(
+                                            Icon::new(
+                                                if more { path::UP } else { path::DOWN },
+                                                c.fg2,
+                                            )
+                                            .size(12.0),
+                                        ),
+                                )
+                            }),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// A card's settings most workspaces leave alone: its name, merging, deploying, workflows.
+    fn workspace_more(&self, t: &Arc<Theme>, w: &WorkspaceCard, i: usize) -> Div {
+        let mut grid = div()
+            .flex()
+            .flex_col()
+            .gap(px(7.0))
+            .child(ws_group(t, "Name and merge"))
+            .child(ws_row(
+                t,
+                "Name",
+                self.ws_field(t, w, i, Field::WorkspaceName, &w.name, true),
+            ));
         for (field, value, own) in &w.extra {
             if *field == Field::Health {
                 grid = grid.child(ws_group(t, "After merge"));
@@ -841,7 +1064,7 @@ impl TakoApp {
                 .collect::<Vec<_>>()
                 .join(" · ")
         };
-        let grid = grid.child(ws_group(t, "Workflows")).child(ws_row(
+        grid.child(ws_group(t, "Workflows")).child(ws_row(
             t,
             "Per type",
             div()
@@ -872,57 +1095,7 @@ impl TakoApp {
                     .kind(ButtonKind::Secondary)
                     .on_click(move |e, w, cx| open_types(e, w, cx)),
                 ),
-        ));
-        let editing = self
-            .projects_ui
-            .form
-            .as_ref()
-            .filter(|f| matches!(&f.kind, FormKind::Workspace { id, .. } if *id == w.id));
-        div()
-            .id(("ws-card", i))
-            .relative()
-            .flex_1()
-            .flex_basis(px(CARD_BASIS))
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .px(px(16.0))
-            .py(px(14.0))
-            .rounded(px(t.radii.window))
-            .bg(hsla(c.raised))
-            .border_1()
-            .border_color(hsla(if picked { c.accent_ring } else { c.line }))
-            .on_click(pick)
-            .child(
-                div()
-                    .absolute()
-                    // Between the rounded corners, which would not clip it.
-                    .left_0()
-                    .top(px(t.radii.window))
-                    .bottom(px(t.radii.window))
-                    .w(px(3.0))
-                    .rounded_r(px(3.0))
-                    .bg(hsla(colour)),
-            )
-            .child(self.workspace_head(t, w, i, colour))
-            .child(grid)
-            .children(editing.map(|f| div().mt(px(8.0)).child(self.edit_bar(t, f, "ws"))))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .mt(px(10.0))
-                    .font(t.fonts.mono.clone())
-                    .text_size(px(11.0))
-                    .text_color(hsla(c.fg3))
-                    .child("Handles look like ")
-                    .child(
-                        div()
-                            .text_color(hsla(colour))
-                            .child(format!("{agent}@{}-12.{}", d.key, w.short_code)),
-                    ),
-            )
-            .into_any_element()
+        ))
     }
 
     /// A card's top line: colour square, name, status pill, remove.
@@ -1114,38 +1287,30 @@ impl TakoApp {
             return after_saved(t);
         }
         let focused = self.projects_ui.role;
-        // The label and its note over the chips, so the chips get the whole width.
         let row = |ix: usize, label: &'static str, items: Div, note: Option<String>| {
             div()
                 .flex()
-                .flex_col()
-                .gap(px(6.0))
+                .flex_row()
+                .items_start()
+                .gap(px(12.0))
                 .py(px(10.0))
                 .border_b_1()
                 .border_color(hsla(c.line))
                 .child(
                     div()
                         .flex()
-                        .flex_row()
-                        .items_baseline()
-                        .gap(px(8.0))
-                        .child(
-                            div()
-                                .flex_none()
-                                .text_size(px(12.0))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(hsla(if focused == ix { c.accent_fg } else { c.fg2 }))
-                                .child(label),
-                        )
-                        .children(note.map(|n| {
-                            div()
-                                .min_w_0()
-                                .text_size(px(11.5))
-                                .text_color(hsla(c.fg3))
-                                .child(n)
-                        })),
+                        .flex_none()
+                        .items_center()
+                        .w(px(110.0))
+                        .h(px(24.0))
+                        .text_size(px(12.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(hsla(if focused == ix { c.accent_fg } else { c.fg2 }))
+                        .child(label),
                 )
-                .child(items)
+                .child(items.flex_1().min_w_0().items_center().children(
+                    note.map(|n| div().text_size(px(11.5)).text_color(hsla(c.fg3)).child(n)),
+                ))
         };
         let mut lead = div().flex().flex_row().flex_wrap().gap(px(6.0));
         for (i, a) in d.agents.iter().enumerate() {
@@ -1216,21 +1381,22 @@ impl TakoApp {
         pill_chip(t, on)
             .id(SharedString::from(id))
             .h(px(24.0))
-            .pl(px(3.0))
+            .pl_0()
             .text_size(px(12.0))
-            .child(self.agent_avatar(&a.code, 18.0))
+            .child(self.agent_avatar(&a.code, 24.0))
             .child(a.name.clone())
             .children(key.map(|n| Kbd::new(t, n.to_string())))
     }
 }
 
-/// The column every tab draws in: as wide as the window leaves it.
+/// The column every tab draws in, beside the project list.
 fn page() -> Div {
     div()
         .flex()
         .flex_col()
         .gap(px(14.0))
         .w_full()
+        .max_w(px(1180.0))
         .px(px(28.0))
         .pt(px(16.0))
         .pb(px(30.0))
@@ -1317,7 +1483,7 @@ fn input(t: &Theme, text: &str, placeholder: &str, focused: bool, small: bool) -
         .min_w_0()
         .overflow_hidden()
         .px(px(if small { 8.0 } else { 10.0 }))
-        .h(px(if small { 28.0 } else { 34.0 }))
+        .h(px(if small { 28.0 } else { FIELD_HEIGHT }))
         .rounded(px(if small { 6.0 } else { 7.0 }))
         .bg(hsla(c.content))
         .border_1()
@@ -1347,13 +1513,8 @@ fn input(t: &Theme, text: &str, placeholder: &str, focused: bool, small: bool) -
     }
 }
 
-/// A field's caption over it (the design's `.fl`), with its key when it has one.
-fn labeled(
-    t: &Arc<Theme>,
-    label: &'static str,
-    keys: Option<&'static str>,
-    field: impl IntoElement,
-) -> Div {
+/// A field's caption over it (the design's `.fl`).
+fn labeled(t: &Arc<Theme>, label: &'static str, field: impl IntoElement) -> Div {
     div()
         .flex()
         .flex_col()
@@ -1367,8 +1528,7 @@ fn labeled(
                 .text_size(px(11.5))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(hsla(t.c.fg2))
-                .child(label)
-                .children(keys.map(|k| Kbd::new(t, k))),
+                .child(label),
         )
         .child(field)
 }
@@ -1403,21 +1563,15 @@ fn ws_row(t: &Theme, label: &'static str, control: impl IntoElement) -> Div {
         .child(div().flex_1().min_w_0().flex().flex_row().child(control))
 }
 
-/// A section heading (the design's `.ctitle`): icon, title, a dim note, its keys at the right.
-fn section_title(
-    t: &Arc<Theme>,
-    icon: Glyph,
-    title: &'static str,
-    note: &'static str,
-    keys: &[(&'static str, &'static str)],
-) -> Div {
+/// A section heading (the design's `.ctitle`): icon, title and a dim note.
+fn section_title(t: &Arc<Theme>, icon: Glyph, title: &'static str, note: &'static str) -> Div {
     let c = &t.c;
-    let mut row = div()
+    div()
         .flex()
         .flex_row()
         .items_center()
         .gap(px(8.0))
-        .h(px(20.0))
+        .mt(px(10.0))
         .text_size(px(11.5))
         .child(Icon::new(icon, c.fg2).size(14.0))
         .child(
@@ -1434,13 +1588,7 @@ fn section_title(
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(hsla(c.fg3))
                 .child(note),
-        );
-    for (k, what) in keys {
-        row = row
-            .child(Kbd::new(t, *k))
-            .child(div().text_color(hsla(c.fg3)).child(*what));
-    }
-    row
+        )
 }
 
 #[cfg(test)]

@@ -153,9 +153,12 @@ pub(crate) fn hints(app: &TakoApp) -> &'static [(&'static str, &'static str)] {
                 ("a", "add project"),
                 ("w", "add workspace"),
                 ("e", "edit"),
+                ("+ −", "tasks at once"),
+                ("[ ]", "workspace"),
+                ("v", "verify"),
                 ("r", "agent row"),
+                ("1–9", "agent"),
                 ("x", "archive"),
-                ("⌘K", "commands"),
             ],
             crate::projects::Tab::Sources => &[
                 ("j k", "source"),

@@ -9,6 +9,8 @@ use tako_proto::setup::{
     CreateParams, IdParams, SettingSetParams, UpdateParams, WorkspaceAddParams,
 };
 
+use tako_proto::setup::{SummarySession, SummaryTask};
+
 use crate::connection::SetupCall;
 use crate::store::Setup;
 
@@ -87,6 +89,63 @@ pub(crate) fn list(setup: &Setup, archived: bool) -> Vec<ListRow> {
             }
         })
         .collect()
+}
+
+/// Where a project's work stands: its tasks, each counted once, and its agents at work.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Progress {
+    /// Waiting for your answer or approval.
+    pub(crate) you: usize,
+    /// Being worked on.
+    pub(crate) running: usize,
+    /// Blocked.
+    pub(crate) blocked: usize,
+    /// Ready, waiting for a slot.
+    pub(crate) queued: usize,
+    /// Not planned yet (the Inbox and the Backlog).
+    pub(crate) backlog: usize,
+    /// Done.
+    pub(crate) done: usize,
+    /// Agent sessions working now (an idle one isn't).
+    pub(crate) agents: usize,
+}
+
+impl Progress {
+    /// Every task counted.
+    pub(crate) fn total(&self) -> usize {
+        self.you + self.running + self.blocked + self.queued + self.backlog + self.done
+    }
+}
+
+/// `project`'s progress, from the board and the dashboard's sessions.
+pub(crate) fn progress(
+    project: &str,
+    tasks: &[SummaryTask],
+    sessions: &[SummarySession],
+) -> Progress {
+    let mut p = Progress {
+        agents: sessions
+            .iter()
+            .filter(|s| s.project_id == project)
+            .filter(|s| matches!(s.status.as_str(), "starting" | "running"))
+            .count(),
+        ..Progress::default()
+    };
+    for t in tasks.iter().filter(|t| t.project_id == project) {
+        let slot = match t.lifecycle.as_str() {
+            "done" => &mut p.done,
+            "archived" => continue,
+            // What waits for you comes first: nothing else moves it on.
+            _ if t.pending > 0 || t.needs_answer => &mut p.you,
+            "awaiting_approval" => &mut p.you,
+            "in_progress" => &mut p.running,
+            "blocked" => &mut p.blocked,
+            "ready" => &mut p.queued,
+            _ => &mut p.backlog,
+        };
+        *slot += 1;
+    }
+    p
 }
 
 /// An agent a project can pick.
@@ -592,10 +651,10 @@ impl Form {
     /// The workspace sheet's form for `w`, focused on `focus`.
     pub(crate) fn workspace(w: &WorkspaceCard, focus: Field) -> Self {
         let mut fields = vec![
-            (Field::WorkspaceName, w.name.clone()),
-            (Field::About, w.about.clone()),
             (Field::Branch, w.branch.clone()),
             (Field::Verify, w.verify.clone()),
+            (Field::About, w.about.clone()),
+            (Field::WorkspaceName, w.name.clone()),
         ];
         for (field, value, _) in &w.extra {
             fields.push((*field, value.clone()));
@@ -964,6 +1023,52 @@ mod tests {
             agents: vec![],
             roles: vec![],
         }
+    }
+
+    #[test]
+    fn progress_counts_each_task_of_the_project_once() {
+        let task = |project: &str, lifecycle: &str, pending: u32| SummaryTask {
+            project_id: project.into(),
+            lifecycle: lifecycle.into(),
+            pending,
+            ..SummaryTask::default()
+        };
+        let session = |project: &str, status: &str| SummarySession {
+            project_id: project.into(),
+            status: status.into(),
+            ..SummarySession::default()
+        };
+        let tasks = [
+            task("p1", "in_progress", 0),
+            task("p1", "in_progress", 2),
+            task("p1", "awaiting_approval", 1),
+            task("p1", "blocked", 0),
+            task("p1", "ready", 0),
+            task("p1", "inbox", 0),
+            task("p1", "backlog", 0),
+            task("p1", "done", 0),
+            task("p1", "archived", 0),
+            task("p2", "done", 0),
+        ];
+        let sessions = [
+            session("p1", "running"),
+            session("p1", "idle"),
+            session("p2", "running"),
+        ];
+        let p = progress("p1", &tasks, &sessions);
+        assert_eq!(
+            p,
+            Progress {
+                you: 2,
+                running: 1,
+                blocked: 1,
+                queued: 1,
+                backlog: 2,
+                done: 1,
+                agents: 1,
+            }
+        );
+        assert_eq!(p.total(), 8);
     }
 
     #[test]

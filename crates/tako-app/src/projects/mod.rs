@@ -76,6 +76,8 @@ pub(crate) struct ProjectsState {
     pub(crate) workspace: usize,
     /// The focused agent row: 0 is the lead, then the roles.
     pub(crate) role: usize,
+    /// The workspace cards show their merge, deploy and workflow settings too.
+    pub(crate) more: bool,
     /// The open form.
     pub(crate) form: Option<Form>,
     /// The window's app, for click handlers.
@@ -97,6 +99,15 @@ impl TakoApp {
             .as_deref()
             .map(|s| model::list(s, self.show_archived))
             .unwrap_or_default()
+    }
+
+    /// Where a project's tasks and agents stand now.
+    fn project_progress(&self, id: &str) -> model::Progress {
+        model::progress(
+            id,
+            self.store.board.as_ref().map_or(&[], |b| &b.tasks),
+            self.store.summary.as_ref().map_or(&[], |s| &s.sessions),
+        )
     }
 
     /// The chosen project: the one picked here, a new one once it shows, else the one on show.
@@ -488,11 +499,11 @@ impl TakoApp {
         let picked = detail.as_ref().filter(|_| new_project.is_none());
         let width = f32::from(window.viewport_size().width);
         let small = width < view::NAV_ROOM;
-        let columns = width - self.sidebar_width() - view::nav_width(small) >= view::COLUMNS_ROOM;
+        let room = width - self.sidebar_width() - view::nav_width(small);
         let nav = self.projects_nav(&t, &rows, picked, small);
         let main = match (&self.store.setup, &detail, new_project) {
             (None, _, _) => StateView::loading(&t, "Reading projects…").into_any_element(),
-            (Some(_), _, Some(_)) => self.projects_main(&t, &Detail::blank(), columns),
+            (Some(_), _, Some(_)) => self.projects_main(&t, &Detail::blank(), room),
             (Some(_), None, None) => StateView::empty(
                 &t,
                 "No projects yet",
@@ -508,7 +519,7 @@ impl TakoApp {
             )
             .into_any_element(),
             (Some(_), Some(d), None) => match self.projects_ui.tab {
-                Tab::Overview => self.projects_main(&t, d, columns),
+                Tab::Overview => self.projects_main(&t, d, room),
                 Tab::Sources => self.projects_pane(&t, self.sources_view(&t)),
                 Tab::Delivery => {
                     let rows = self.settings_keys_view(&t, crate::settings::model::DELIVERY);

@@ -347,8 +347,10 @@ Tako doesn't have yet, so Usage shows tokens only.
 ## Projects
 
 Projects is where a project and its git repos are set up. The list on the left shows each
-project with its key and workspace count; the right side shows the chosen project: how
-many of its tasks run at once, its workspaces (one git checkout each) and the
+project with its key and workspace count, and a dot when something needs you, is blocked, runs or
+waits in the queue; the right side shows the chosen project: how many of its tasks run at once, a
+Status card (its tasks by state, how many are completed and how many agents are running), its workspaces
+(one git checkout each; More settings has the name, merge, deploy and workflow settings) and the
 agents it tries first for each role, with who leads and who writes its tasks. Its Sources tab holds
 where its tasks come from, and its Delivery tab what happens after a merge. A project needs at least one workspace before its first
 task, and a banner says so until it has one.
