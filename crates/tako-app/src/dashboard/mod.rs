@@ -111,8 +111,8 @@ impl TakoApp {
                 (
                     "No tasks yet",
                     crate::shell::actions::key(
-                        "Add one with ⌘N or `tako task create`.",
-                        "Add one with ⌃N or `tako task create`.",
+                        "Add one with ⌘N or `tako task new`.",
+                        "Add one with ⌃N or `tako task new`.",
                     ),
                 )
             };

@@ -788,7 +788,7 @@ impl Render for TakoApp {
             Screen::Stopped => StateView::empty(
                 &t,
                 "takod is stopped",
-                "It was stopped with `tako daemon stop`. Start it here or with `tako daemon start`.",
+                "It was stopped on purpose. Start it here or with `tako daemon restart`.",
             )
             .action(self.start_button(cx))
             .into_any_element(),
@@ -806,12 +806,8 @@ impl Render for TakoApp {
             Screen::Counts(_) | Screen::Empty if to == Destination::Settings => {
                 self.settings_view(cx)
             }
-            Screen::Counts(_) | Screen::Empty if to == Destination::Agents => {
-                self.agents_view(cx)
-            }
-            Screen::Counts(_) | Screen::Empty if to == Destination::NeedsYou => {
-                self.needs_view(cx)
-            }
+            Screen::Counts(_) | Screen::Empty if to == Destination::Agents => self.agents_view(cx),
+            Screen::Counts(_) | Screen::Empty if to == Destination::NeedsYou => self.needs_view(cx),
             Screen::Counts(_) | Screen::Empty if to == Destination::Sessions => {
                 self.terminal_view(window, cx)
             }

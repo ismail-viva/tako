@@ -4,7 +4,7 @@
 //!
 //! When the connection drops because takod crashed or was killed, the thread reconnects,
 //! starting takod again, with a short back-off between failed tries. When takod was stopped on
-//! purpose (`tako daemon stop`, which leaves a marker file) it stays stopped: the thread waits
+//! purpose (the `daemon.stop` call or a stop signal, which leaves a marker file) it stays stopped: the thread waits
 //! until takod is started some other way or the user asks the app to start it
 //! ([`Control::start`]). It ends once the window side drops the receiver.
 
@@ -1834,7 +1834,7 @@ mod tests {
         stop(&paths);
     }
 
-    /// `tako daemon stop` leaves takod stopped: the app shows it stopped and starts nothing
+    /// A `daemon.stop` call leaves takod stopped: the app shows it stopped and starts nothing
     /// until asked, then starts it.
     #[test]
     fn a_manual_stop_stays_stopped_until_the_user_starts_takod() {

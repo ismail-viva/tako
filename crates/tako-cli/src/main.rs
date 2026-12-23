@@ -143,4 +143,57 @@ mod tests {
     fn the_command_line_is_well_formed() {
         Cli::command().debug_assert();
     }
+
+    /// Every `tako ...` command the app's source names exists (the app told people to run
+    /// `tako daemon stop` and `tako task create`, which were never commands).
+    #[test]
+    fn the_app_names_only_real_commands() {
+        fn sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    sources(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    out.push(path);
+                }
+            }
+        }
+        let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tako-app/src");
+        let mut files = Vec::new();
+        sources(&app, &mut files);
+        let cli = Cli::command();
+        let mut seen = 0;
+        for file in files {
+            let text = std::fs::read_to_string(&file).unwrap();
+            for named in text.split("`tako ").skip(1) {
+                // The words up to the closing backtick; an argument ends the command's name.
+                let words: Vec<&str> = named
+                    .split('`')
+                    .next()
+                    .unwrap_or_default()
+                    .split(' ')
+                    .take_while(|w| {
+                        !w.is_empty() && w.chars().all(|c| c.is_ascii_lowercase() || c == '-')
+                    })
+                    .collect();
+                let mut at = &cli;
+                for word in words {
+                    if at.get_subcommands().next().is_none() {
+                        break;
+                    }
+                    at = at.find_subcommand(word).unwrap_or_else(|| {
+                        panic!(
+                            "{} names `tako ... {word}`, which isn't a command",
+                            file.display()
+                        )
+                    });
+                    seen += 1;
+                }
+            }
+        }
+        assert!(
+            seen > 0,
+            "the app names no command: has the check lost its files?"
+        );
+    }
 }

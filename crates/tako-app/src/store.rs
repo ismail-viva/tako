@@ -28,7 +28,7 @@ pub(crate) enum Link {
         /// Why the last try failed.
         error: String,
     },
-    /// takod was stopped on purpose (`tako daemon stop`); the app leaves it stopped until the
+    /// takod was stopped on purpose (a `daemon.stop` call or a stop signal); the app leaves it stopped until the
     /// user starts it.
     Stopped,
 }

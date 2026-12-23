@@ -116,7 +116,7 @@ impl Paths {
         self.data_dir.join("takod.lock")
     }
 
-    /// Written by takod when it stops cleanly (`tako daemon stop` or a stop signal) and removed
+    /// Written by takod when it stops cleanly (the `daemon.stop` call or a stop signal) and removed
     /// when it starts, so the app can tell a deliberate stop from a crash and leave takod
     /// stopped.
     #[must_use]
