@@ -195,9 +195,14 @@ pub(crate) fn roster(setup: &Setup, work: Option<&WorkRows>, archived: bool) -> 
                 title
             };
             let live = work.map_or(0, |w| {
+                // Read in place: the sidebar counts on every frame, over every session ever.
+                let field = |s: &Value, k: &str| s.get(k).and_then(Value::as_str) == Some(&id);
                 w.sessions
                     .iter()
-                    .filter(|s| text(s, "agent_id") == id && is_live(&text(s, "status")))
+                    .filter(|s| {
+                        field(s, "agent_id")
+                            && s.get("status").and_then(Value::as_str).is_some_and(is_live)
+                    })
                     .count()
             });
             let look = character(&text(a, "icon"), &text(a, "builtin"), &code);

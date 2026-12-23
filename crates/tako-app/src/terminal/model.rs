@@ -430,14 +430,17 @@ pub(crate) struct Link {
 /// The http and https addresses on a line.
 #[must_use]
 pub(crate) fn links(line: &Line) -> Vec<Link> {
+    // Every pane on show runs this for each of its rows on every frame: nothing is allocated
+    // for a row with no address on it.
+    const HTTPS: [char; 8] = ['h', 't', 't', 'p', 's', ':', '/', '/'];
+    const HTTP: [char; 7] = ['h', 't', 't', 'p', ':', '/', '/'];
     let cells = columns(line);
-    let text: String = cells.iter().map(|(_, c)| *c).collect();
-    let chars: Vec<char> = text.chars().collect();
+    let chars: Vec<char> = cells.iter().map(|(_, c)| *c).collect();
     let mut out = Vec::new();
     let mut i = 0;
     while i < chars.len() {
-        let rest: String = chars[i..].iter().take(8).collect();
-        if !(rest.starts_with("https://") || rest.starts_with("http://")) {
+        let rest = &chars[i..];
+        if !(rest.starts_with(&HTTPS) || rest.starts_with(&HTTP)) {
             i += 1;
             continue;
         }
