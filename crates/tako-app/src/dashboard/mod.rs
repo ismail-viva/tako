@@ -92,12 +92,13 @@ impl TakoApp {
             return StateView::loading(&t, "Loading the dashboard…").into_any_element();
         };
         let selected = self.dashboard_selected(&m);
+        let cols = Columns::of(&m);
         let mut index = 0;
         let mut list = div().flex().flex_col();
         for g in &m.groups {
             list = list.child(group_head(&t, g.kind, g.rows.len()));
             for row in &g.rows {
-                list = list.child(self.task_row(row, index, selected == Some(index), cx));
+                list = list.child(self.task_row(row, index, selected == Some(index), cols, cx));
                 index += 1;
             }
         }
@@ -144,6 +145,7 @@ impl TakoApp {
         row: &TaskRow,
         index: usize,
         selected: bool,
+        cols: Columns,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = &self.theme;
@@ -164,7 +166,7 @@ impl TakoApp {
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(10.0))
+            .gap(px(ROW_GAP))
             .min_h(px(36.0))
             .px(px(12.0))
             .rounded(px(7.0))
@@ -202,7 +204,7 @@ impl TakoApp {
             .child(
                 div()
                     .flex_1()
-                    .min_w(px(140.0))
+                    .min_w(px(cols.title_min()))
                     .truncate()
                     .font_weight(FontWeight::MEDIUM)
                     .child(row.title.clone()),
@@ -217,23 +219,27 @@ impl TakoApp {
                     .text_color(hsla(t.c.fg2))
                     .child(row.meta.clone()),
             )
-            .child(
-                div()
-                    .w(px(62.0))
-                    .flex()
-                    .flex_row()
-                    .flex_none()
-                    .gap(px(4.0))
-                    .children(chips),
-            )
-            .child(
-                div()
-                    .w(px(74.0))
-                    .flex()
-                    .flex_row()
-                    .flex_none()
-                    .children(avatars),
-            )
+            .when(cols.workspaces, |d| {
+                d.child(
+                    div()
+                        .w(px(WORKSPACES_W))
+                        .flex()
+                        .flex_row()
+                        .flex_none()
+                        .gap(px(4.0))
+                        .children(chips),
+                )
+            })
+            .when(cols.agents, |d| {
+                d.child(
+                    div()
+                        .w(px(AGENTS_W))
+                        .flex()
+                        .flex_row()
+                        .flex_none()
+                        .children(avatars),
+                )
+            })
             .child(
                 div()
                     .w(px(128.0))
@@ -252,6 +258,41 @@ impl TakoApp {
                     .child(row.age.clone()),
             )
             .into_any_element()
+    }
+}
+
+const WORKSPACES_W: f32 = 62.0;
+const AGENTS_W: f32 = 74.0;
+const ROW_GAP: f32 = 10.0;
+
+/// Which of a row's optional columns the list shows: one that is empty in every row is left
+/// out, and the title gets its width (a list of new tasks has no workspaces or agents yet, and
+/// their titles were cut short beside two blank columns).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Columns {
+    workspaces: bool,
+    agents: bool,
+}
+
+impl Columns {
+    fn of(m: &Model) -> Self {
+        Self {
+            workspaces: m.rows().any(|r| !r.workspaces.is_empty()),
+            agents: m.rows().any(|r| !r.agents.is_empty()),
+        }
+    }
+
+    /// The least the title keeps before the note beside it gives way: it shares a left-out
+    /// column's width with the note.
+    fn title_min(self) -> f32 {
+        let mut w = 140.0;
+        if !self.workspaces {
+            w += (WORKSPACES_W + ROW_GAP) / 2.0;
+        }
+        if !self.agents {
+            w += (AGENTS_W + ROW_GAP) / 2.0;
+        }
+        w
     }
 }
 
@@ -422,6 +463,34 @@ mod tests {
 
     use super::*;
     use crate::store::{ProjectInfo, Update};
+
+    /// A column that is empty in every row is left out, and the title shares its width.
+    #[test]
+    fn empty_columns_are_left_out() {
+        let mut summary = model::tests::summary();
+        let full = Columns::of(&model::build(&summary, None, false));
+        assert_eq!(
+            full,
+            Columns {
+                workspaces: true,
+                agents: true
+            }
+        );
+        assert!((full.title_min() - 140.0).abs() < f32::EPSILON);
+        for t in &mut summary.tasks {
+            t.workspaces.clear();
+            t.agents.clear();
+        }
+        let bare = Columns::of(&model::build(&summary, None, false));
+        assert_eq!(
+            bare,
+            Columns {
+                workspaces: false,
+                agents: false
+            }
+        );
+        assert!(bare.title_min() > 200.0);
+    }
 
     /// The dashboard draws takod's summary; j/k move, A filters, Enter opens.
     #[gpui::test]

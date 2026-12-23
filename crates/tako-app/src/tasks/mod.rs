@@ -815,6 +815,8 @@ impl TakoApp {
         selected: Option<&str>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // A column no task in scope has anything for is left out: the title gets its width.
+        let cols = (!m.workspaces.is_empty(), !m.agents.is_empty());
         let header = div()
             .flex()
             .flex_row()
@@ -832,8 +834,8 @@ impl TakoApp {
             .child(cell(LIST_KEY).child("Key"))
             .child(div().flex_1().min_w_0().child("Title"))
             .child(cell(LIST_STAGE).child("Stage"))
-            .child(cell(LIST_WHERE).child("Where"))
-            .child(cell(LIST_AGENTS).child("Agents"))
+            .when(cols.0, |d| d.child(cell(LIST_WHERE).child("Where")))
+            .when(cols.1, |d| d.child(cell(LIST_AGENTS).child("Agents")))
             .child(cell(LIST_PRIO).child("Prio"))
             .child(cell(LIST_NOTE).child("Note"))
             .child(cell(LIST_AGE).flex().justify_end().child("Age"));
@@ -851,7 +853,7 @@ impl TakoApp {
                             Item::Row(r) => {
                                 let c = m2.rows.get(*r)?;
                                 let on = selected.as_deref() == Some(c.id.as_str());
-                                list_row(app, &theme, c, i, on, cx)
+                                list_row(app, &theme, c, i, on, cols, cx)
                             }
                         })
                     })
@@ -1194,6 +1196,7 @@ fn list_row(
     c: &Card,
     line: usize,
     selected: bool,
+    cols: (bool, bool),
     cx: &mut Context<TakoApp>,
 ) -> AnyElement {
     let dim = |w: f32, col| cell(w).truncate().text_size(px(12.0)).text_color(hsla(col));
@@ -1235,19 +1238,27 @@ fn list_row(
                 .font_weight(FontWeight::MEDIUM)
                 .child(c.title.clone()),
         )
+        // The cells are rows so a pill is as wide as its text, not as its column.
         .child(
             cell(LIST_STAGE)
+                .flex()
                 .child(StatusBadge::new(t, c.lifecycle.clone()).label(c.status_label.clone())),
         )
+        .when(cols.0, |d| {
+            d.child(
+                cell(LIST_WHERE)
+                    .flex()
+                    .flex_row()
+                    .gap(px(4.0))
+                    .children(c.workspaces.iter().take(2).map(|w| ws_chip(app, t, w))),
+            )
+        })
+        .when(cols.1, |d| d.child(cell(LIST_AGENTS).child(avatars(app, c, 4))))
         .child(
-            cell(LIST_WHERE)
+            cell(LIST_PRIO)
                 .flex()
-                .flex_row()
-                .gap(px(4.0))
-                .children(c.workspaces.iter().take(2).map(|w| ws_chip(app, t, w))),
+                .child(PriorityBadge::new(t, u8::try_from(c.priority).unwrap_or(4))),
         )
-        .child(cell(LIST_AGENTS).child(avatars(app, c, 4)))
-        .child(cell(LIST_PRIO).child(PriorityBadge::new(t, u8::try_from(c.priority).unwrap_or(4))))
         .child(dim(LIST_NOTE, t.c.fg2).child(c.meta.clone()))
         .child(
             dim(LIST_AGE, t.c.fg3)
