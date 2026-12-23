@@ -356,6 +356,10 @@ impl TakoApp {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let e = self.embedded()?;
+        // The input method types only into what has the focus.
+        if !self.focus.is_focused(window) {
+            window.focus(&self.focus, cx);
+        }
         let t = &self.theme;
         let mono = installed(&t.fonts.mono, window);
         let font_size = px(t.sizes.mono);

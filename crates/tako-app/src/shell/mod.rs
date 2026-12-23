@@ -290,6 +290,8 @@ impl TakoApp {
         let mut root = div()
             .id("tako-app")
             .key_context(match to.key_context() {
+                // Over any screen, whose own keys must not run.
+                _ if self.embedded().is_some() => "TakoApp terminal_insert",
                 _ if self.on_watch() => "TakoApp watch",
                 _ if self.on_detail() => "TakoApp task",
                 _ if self.term_typing() => "TakoApp terminal_insert",
