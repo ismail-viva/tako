@@ -110,20 +110,21 @@ impl TakoApp {
         Some(ws_color(&self.theme, &text(w, "color")))
     }
 
+    /// The row of the agent called `who`: its name, code name, id, or a handle that starts with
+    /// its code name.
+    pub(crate) fn agent_row(&self, who: &str) -> Option<&serde_json::Value> {
+        let code = who.split('@').next().unwrap_or(who);
+        self.store.setup.as_deref()?.agents.iter().find(|a| {
+            text(a, "name").eq_ignore_ascii_case(code)
+                || text(a, "code_name").eq_ignore_ascii_case(code)
+                || text(a, "id") == who
+        })
+    }
+
     /// The avatar of the agent called `who` (its name, code name, or a handle that starts with
     /// its code name), ringed in its colour; a grey stand-in for anyone else.
     pub(crate) fn agent_avatar(&self, who: &str, size: f32) -> Avatar {
-        let code = who.split('@').next().unwrap_or(who);
-        let found = self.store.setup.as_deref().and_then(|s| {
-            s.agents.iter().find(|a| {
-                let name = text(a, "name");
-                let code_name = text(a, "code_name");
-                name.eq_ignore_ascii_case(code)
-                    || code_name.eq_ignore_ascii_case(code)
-                    || text(a, "id") == who
-            })
-        });
-        match found {
+        match self.agent_row(who) {
             Some(a) => {
                 let code_name = text(a, "code_name");
                 let look = crate::agents::model::character(

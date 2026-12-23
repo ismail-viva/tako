@@ -23,6 +23,7 @@ use crate::components::hsla;
 use crate::components::icon::{Icon, path};
 use crate::components::look;
 use crate::components::tooltip::Tooltip;
+use crate::session_tabs::lineage;
 use crate::store::SessionRow;
 use crate::theme::Theme;
 
@@ -345,6 +346,7 @@ impl TakoApp {
             }));
         div()
             .id(("session-card", i))
+            .debug_selector(|| format!("session-card-{}", r.id))
             .flex_none()
             .w(px(if fit.low { 212.0 } else { 236.0 }))
             .flex()
@@ -367,11 +369,15 @@ impl TakoApp {
                 MouseButton::Left,
                 cx.listener(move |app, e: &gpui::MouseDownEvent, _, cx| {
                     app.sessions.cursor = i;
+                    if let Some((id, _)) = app.selected_row()
+                        && let Some(at) = app.sessions.find(&id)
+                    {
+                        app.focus_pane(at);
+                    }
                     if e.click_count >= 2 {
                         app.session_only(cx);
-                    } else {
-                        app.session_toggle(cx);
                     }
+                    cx.notify();
                 }),
             )
             .child(
@@ -403,7 +409,23 @@ impl TakoApp {
                             }),
                     )
                     .when(fit.low, |d| d.child(StatusBadge::new(&t, r.status.clone())))
-                    .child(check),
+                    .child(
+                        div()
+                            .id(("session-check", i))
+                            .debug_selector(|| format!("session-check-{}", r.id))
+                            .p(px(4.0))
+                            .m(px(-4.0))
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |app, _, _, cx| {
+                                    cx.stop_propagation();
+                                    app.sessions.cursor = i;
+                                    app.session_toggle(cx);
+                                }),
+                            )
+                            .child(check),
+                    ),
             )
             .when(!fit.low, |d| d.child(mini).child(foot))
             .into_any_element()
@@ -584,6 +606,13 @@ impl TakoApp {
         let ws = self.handle_color(&p.handle);
         let status = self.pane_status(p);
         let wait = waiting(&status).then(|| self.wait_bar(i, cx));
+        let tabs = (!p.shell())
+            .then(|| lineage(self.store.work.as_deref(), &p.handle))
+            .and_then(|all| {
+                self.session_tabs(&format!("pane-{i}"), &all, &p.session, |app, s, cx| {
+                    app.pane_tab(s, cx);
+                })
+            });
         Some(
             div()
                 .size_full()
@@ -591,10 +620,14 @@ impl TakoApp {
                 .flex_col()
                 .overflow_hidden()
                 .rounded(px(10.0))
-                .bg(hsla(c.term))
+                // On window glass the grid's own tint is the only one, and a shadow would show
+                // through the pane.
+                .when(!t.glass.window(), |d| d.bg(hsla(c.term)))
                 .map(|d| {
                     if on {
-                        d.border(px(2.0)).border_color(hsla(ws)).shadow_lg()
+                        d.border(px(2.0))
+                            .border_color(hsla(ws))
+                            .when(!t.glass.window(), gpui::Styled::shadow_lg)
                     } else {
                         // The padding makes up for the thinner border: moving the focus must
                         // not resize the grids, or every program would draw itself again.
@@ -604,13 +637,14 @@ impl TakoApp {
                     }
                 })
                 .child(self.pane_head(i, p, &status, cx))
+                .children(tabs)
                 // Only the text fades, over the terminal's own color: a light theme must not wash
                 // the whole pane out.
                 .child(
                     div()
                         .flex_1()
                         .min_h_0()
-                        .bg(hsla(t.terminal.background))
+                        .bg(t.glass.pane(t.terminal.background))
                         .child(
                             div()
                                 .size_full()

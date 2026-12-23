@@ -32,6 +32,7 @@ use crate::components::{hsla, wash};
 use crate::confirm::{Confirm, ConfirmAction};
 use crate::connection::Request;
 use crate::dashboard::model::age;
+use crate::refs::Ref;
 use crate::selection::SelectText as _;
 use crate::theme::Theme;
 
@@ -121,6 +122,8 @@ pub(crate) struct Attempt {
     pub(crate) n: u32,
     /// Its status.
     pub(crate) status: String,
+    /// Its session's id and handle.
+    pub(crate) session: Option<(String, String)>,
     /// Who ran it.
     pub(crate) agent: String,
     /// When it ended (or started).
@@ -144,8 +147,8 @@ pub(crate) struct Panel {
     pub(crate) status: String,
     /// Its agent.
     pub(crate) agent: Option<String>,
-    /// Its session's handle.
-    pub(crate) session: Option<String>,
+    /// Its session's id and handle.
+    pub(crate) session: Option<(String, String)>,
     /// `started 5m ago · took 3m`.
     pub(crate) times: String,
     /// `attempt 2 · 1 retry allowed`.
@@ -160,6 +163,8 @@ pub(crate) struct Panel {
     pub(crate) error: Option<String>,
     /// The handoff note into it, with who handed off.
     pub(crate) handoff: Option<String>,
+    /// What it received, as its agent read it.
+    pub(crate) received: String,
     /// Every attempt, newest first.
     pub(crate) history: Vec<Attempt>,
     /// Retry or resume may run (the run is going).
@@ -307,6 +312,10 @@ fn lines(json: &str) -> Vec<String> {
     }
 }
 
+fn session_of(a: &DetailAttempt) -> Option<(String, String)> {
+    a.session_id.clone().zip(a.session.clone())
+}
+
 fn stage_panel(now: i64, t: &DetailTrack, key: &str, running: bool) -> Panel {
     let stage = t.stages.iter().find(|s| s.key == key);
     let all: Vec<&DetailAttempt> = t.attempts.iter().filter(|a| a.stage_key == key).collect();
@@ -352,6 +361,7 @@ fn stage_panel(now: i64, t: &DetailTrack, key: &str, running: bool) -> Panel {
         .map(|a| Attempt {
             n: a.attempt,
             status: a.status.clone(),
+            session: session_of(a),
             agent: a.agent.clone().unwrap_or_else(|| "Tako".into()),
             when: a
                 .finished_at
@@ -390,7 +400,7 @@ fn stage_panel(now: i64, t: &DetailTrack, key: &str, running: bool) -> Panel {
         workspace: t.workspace.clone(),
         status: status.clone(),
         agent: last.and_then(|a| a.agent.clone()),
-        session: last.and_then(|a| a.session.clone()),
+        session: last.and_then(session_of),
         times,
         retries,
         inputs: last.map(|a| lines(&a.inputs_json)).unwrap_or_default(),
@@ -398,6 +408,7 @@ fn stage_panel(now: i64, t: &DetailTrack, key: &str, running: bool) -> Panel {
         artifacts,
         error: last.and_then(|a| a.error.clone()),
         handoff,
+        received: last.map(|a| a.received.clone()).unwrap_or_default(),
         history,
         can_retry: running,
         can_resume: running
@@ -1235,9 +1246,21 @@ impl TakoApp {
             )
             .child(div().flex_1())
             .child(buttons);
-        let session = p.session.clone().unwrap_or_else(|| "none yet".into());
-        let session_el = div()
-            .id("stage-session")
+        let session = p
+            .session
+            .as_ref()
+            .map_or_else(|| "none yet".to_owned(), |(_, handle)| handle.clone());
+        let session_el = match &p.session {
+            Some((id, handle)) => self.link(
+                "stage-session",
+                Ref::Session {
+                    id: id.clone(),
+                    handle: handle.clone(),
+                },
+            ),
+            None => div().id("stage-session"),
+        };
+        let session_el = session_el
             .font(t.fonts.mono.clone())
             .text_size(px(12.0))
             .text_color(hsla(if p.session.is_some() {
@@ -1245,13 +1268,29 @@ impl TakoApp {
             } else {
                 t.c.fg3
             }))
-            .when(p.session.is_some(), |d| {
-                d.cursor_pointer()
-                    .on_click(cx.listener(|app, _, _, cx| app.watch_key(cx)))
-            })
             .child(session);
+        let task = self.detail_model().and_then(Result::ok).map(|m| m.key);
+        let agent = match &p.agent {
+            Some(who) => self.agent_link(
+                "stage-agent",
+                who,
+                task.as_deref(),
+                div().child(who.clone()),
+            ),
+            None => div().child("not assigned yet").into_any_element(),
+        };
         let history = p.history.iter().map(|a| {
-            div()
+            let row = match &a.session {
+                Some((id, handle)) => self.link(
+                    format!("attempt-{}", a.n),
+                    Ref::Session {
+                        id: id.clone(),
+                        handle: handle.clone(),
+                    },
+                ),
+                None => div().id(("attempt", a.n as usize)),
+            };
+            row.rounded_none()
                 .flex()
                 .flex_row()
                 .items_center()
@@ -1290,11 +1329,7 @@ impl TakoApp {
             .flex_col()
             .gap(px(7.0))
             .child(head)
-            .child(field(
-                t,
-                "Agent",
-                p.agent.clone().unwrap_or_else(|| "not assigned yet".into()),
-            ))
+            .child(field(t, "Agent", agent))
             .child(field(t, "Session", session_el))
             .child(field(t, "Times", p.times.clone()))
             .child(field(t, "Retries", p.retries.clone()))
@@ -1316,6 +1351,13 @@ impl TakoApp {
                 t,
                 "Handoff",
                 div().whitespace_normal().child(h.clone()),
+            ));
+        }
+        if !p.received.is_empty() {
+            body = body.child(field(
+                t,
+                "Received",
+                div().whitespace_normal().child(p.received.clone()),
             ));
         }
         body = body
@@ -1591,6 +1633,7 @@ pub(crate) mod tests {
             stage_key: key.into(),
             attempt: n,
             agent: Some(agent.into()),
+            session_id: Some(format!("s-{id}")),
             session: Some(format!("{}@SHOP-42.be", agent.to_lowercase())),
             status: status.into(),
             inputs_json: "{}".into(),
@@ -1707,7 +1750,7 @@ pub(crate) mod tests {
 
         let p = m.panel.unwrap();
         assert_eq!(p.key, "test");
-        assert_eq!(p.session.as_deref(), Some("rex@SHOP-42.be"));
+        assert_eq!(p.session.as_ref().unwrap().1, "rex@SHOP-42.be");
         assert_eq!(
             p.handoff.as_deref(),
             Some("Nova → Rex: Fixed the token expiry; re-run the auth suite")

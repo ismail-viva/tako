@@ -1148,11 +1148,19 @@ async fn read_look(client: &mut Client) -> Result<Look, ClientError> {
     if let Some(v) = setting(client, "ui.font_size").await?.as_u64() {
         text.size = u8::try_from(v.clamp(11, 16)).unwrap_or(13);
     }
+    let mut glass = crate::glass::GlassSettings::default();
+    if let Some(v) = setting(client, "ui.glass").await?.as_str() {
+        glass.mode = crate::glass::Mode::parse(v);
+    }
+    if let Some(v) = setting(client, "ui.glass_opacity").await?.as_u64() {
+        glass.opacity = u8::try_from(v.clamp(40, 100)).unwrap_or(85);
+    }
     Ok(Look {
         themes,
         choice,
         native,
         text,
+        glass,
     })
 }
 

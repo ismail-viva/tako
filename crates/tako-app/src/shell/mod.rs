@@ -73,6 +73,7 @@ impl TakoApp {
     /// Goes to `to`.
     pub(crate) fn go(&mut self, to: Destination, cx: &mut Context<Self>) {
         self.switcher_open = false;
+        self.picked = None;
         // A half-typed workflow field never follows you to another screen: it would take
         // every key there, with nothing on show to say so.
         self.workflows.typing = None;
@@ -243,6 +244,7 @@ impl TakoApp {
             .min_w_0()
             .flex()
             .flex_col()
+            .bg(t.glass.content(t.c.content))
             .children(banner)
             .child(
                 div()
@@ -250,8 +252,8 @@ impl TakoApp {
                     .min_h_0()
                     .flex()
                     .flex_row()
-                    .bg(hsla(t.c.content))
-                    .child(div().flex_1().min_w_0().child(main))
+                    // Clipped, or a screen too wide for its room shows through a glass side panel.
+                    .child(div().flex_1().min_w_0().overflow_hidden().child(main))
                     .children(side_panel),
             );
         let mut root = div()
@@ -273,7 +275,7 @@ impl TakoApp {
             .size_full()
             .font(t.fonts.ui.clone())
             .text_size(px(t.sizes.ui))
-            .when(!chrome::GLASS, |d| d.bg(hsla(t.c.content)))
+            .when(!t.glass.on(), |d| d.bg(hsla(t.c.content)))
             .text_color(hsla(t.c.fg))
             .on_action(
                 cx.listener(|app, _: &GoDashboard, _, cx| app.go_main(Destination::Dashboard, cx)),
@@ -456,6 +458,12 @@ impl TakoApp {
             .on_action(|_: &Minimize, window, _| window.minimize_window())
             .on_action(|_: &Zoom, window, _| window.zoom_window())
             .on_action(|_: &CloseWindow, window, _| window.remove_window());
+        // Before the click reaches what is under it, which may select another.
+        root = root.capture_any_mouse_down(cx.listener(|app, _, _, cx| {
+            if app.picked.take().is_some() {
+                cx.notify();
+            }
+        }));
         root = self.session_actions(root, cx);
         root = self.watch_actions(root, cx);
         let body = div()
@@ -510,7 +518,7 @@ impl TakoApp {
             .gap(px(8.0))
             .p(px(if full { 16.0 } else { 10.0 }))
             .items_center()
-            .bg(hsla(t.c.win))
+            .bg(t.glass.pane(t.c.win))
             .border_l_1()
             .border_color(hsla(t.c.line))
             .when(to == Destination::Dashboard, |d| {

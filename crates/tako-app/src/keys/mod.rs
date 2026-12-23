@@ -219,6 +219,9 @@ impl TakoApp {
         if self.on_watch() && self.watch.as_ref().is_some_and(|w| w.typing) {
             return self.watch_search_key(ks, cx);
         }
+        if !self.term_typing() && self.ref_key(ks, cx) {
+            return true;
+        }
         if self.on_terminal() {
             if self.terminal_key(ks, cx) {
                 return true;

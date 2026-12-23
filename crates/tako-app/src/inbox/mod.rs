@@ -232,7 +232,7 @@ impl TakoApp {
             .p(px(10.0))
             .border_r_1()
             .border_color(hsla(t.c.line))
-            .bg(hsla(t.c.win));
+            .bg(t.glass.pane(t.c.win));
         for (i, item) in rows.iter().enumerate() {
             list = list.child(list_row(&t, item, i == at, cx));
         }
@@ -516,7 +516,7 @@ impl TakoApp {
             .py(px(12.0))
             .border_t_1()
             .border_color(hsla(c.line))
-            .bg(hsla(c.win))
+            .bg(t.glass.pane(c.win))
             .child(
                 Button::new(t, "inbox-approve", "Approve")
                     .kind(ButtonKind::Primary)
@@ -576,7 +576,7 @@ fn list_row(t: &Arc<Theme>, item: &Item, picked: bool, cx: &mut Context<TakoApp>
         Status::NeedsInfo => c.orange,
     };
     let color = item.color.as_deref().and_then(hex_color).unwrap_or(c.fg2);
-    let id = item.id.clone();
+    let (id, key) = (item.id.clone(), item.key.clone());
     div()
         .id(SharedString::from(format!("inbox-row-{}", item.id)))
         .flex()
@@ -592,7 +592,12 @@ fn list_row(t: &Arc<Theme>, item: &Item, picked: bool, cx: &mut Context<TakoApp>
                 .border_color(hsla(c.accent_ring))
         })
         .when(!picked, |d| d.hover(|s| s.bg(hsla(c.hover))))
-        .on_click(cx.listener(move |app, _, _, cx| app.inbox_select(Some(id.clone()), cx)))
+        .on_click(cx.listener(move |app, e: &gpui::ClickEvent, _, cx| {
+            app.inbox_select(Some(id.clone()), cx);
+            if e.click_count() > 1 {
+                app.open_detail(key.clone(), cx);
+            }
+        }))
         .child(
             div()
                 .flex()

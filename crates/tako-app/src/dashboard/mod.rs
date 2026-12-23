@@ -151,9 +151,12 @@ impl TakoApp {
             ws_tag(t, w, c)
         });
         let avatars = row.agents.iter().take(4).enumerate().map(|(i, a)| {
-            div()
-                .when(i > 0, |d| d.ml(px(-5.0)))
-                .child(self.agent_avatar(a, 20.0))
+            div().when(i > 0, |d| d.ml(px(-5.0))).child(self.agent_link(
+                format!("dash-agent-{}-{a}", row.id),
+                a,
+                Some(&row.key),
+                self.agent_avatar(a, 20.0),
+            ))
         });
         div()
             .id(SharedString::from(format!("task-{}", row.id)))

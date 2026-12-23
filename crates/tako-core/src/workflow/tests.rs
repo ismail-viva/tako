@@ -325,3 +325,181 @@ fn unknown_json_fields_are_refused() {
     let ok = r#"{"format":1,"stages":[{"key":"a","name":"A","type":"build"}]}"#;
     assert_eq!(WorkflowGraph::from_json(ok).unwrap().problems(), []);
 }
+
+// ---------- handoffs ----------
+
+use super::handoff::{self, START};
+
+fn route_pairs(g: &WorkflowGraph) -> Vec<(String, String, bool)> {
+    handoff::routes(g)
+        .into_iter()
+        .map(|r| (r.from, r.to, r.used))
+        .collect()
+}
+
+fn pair(from: &str, to: &str, used: bool) -> (String, String, bool) {
+    (from.into(), to.into(), used)
+}
+
+#[test]
+fn every_way_into_a_stage_is_a_route() {
+    let g = templates::tdd();
+    assert_eq!(
+        route_pairs(&g),
+        [
+            pair(START, "analyze", true),
+            pair("analyze", "generate_tests", true),
+            pair("generate_tests", "build", true),
+            pair("build", "test", true),
+            pair("fix", "test", true),
+            pair("test", "fix", true),
+            pair("test", "review", true),
+        ]
+    );
+    // Each member of a group is handed its own, and the stage after it gets one from them all.
+    let mut g = seq(&["a", "b", "c", "d"]);
+    g.parallel = vec![ParallelGroup {
+        key: "both".into(),
+        name: "Both".into(),
+        stages: vec!["b".into(), "c".into()],
+    }];
+    g.handoffs = vec![Handoff {
+        from: "a".into(),
+        to: "d".into(),
+        template: "old".into(),
+    }];
+    assert_eq!(
+        route_pairs(&g),
+        [
+            pair(START, "a", true),
+            pair("a", "b", true),
+            pair("a", "c", true),
+            pair("both", "d", true),
+            pair("a", "d", false),
+        ]
+    );
+    assert_eq!(g.problems(), [], "a template no route uses does no harm");
+}
+
+#[test]
+fn default_templates_are_valid_and_only_the_first_stage_gets_the_whole_task() {
+    for t in templates::ALL.iter().chain([&templates::LEGACY]) {
+        let g = (t.graph)();
+        for r in handoff::routes(&g) {
+            let text = handoff::default_template(&g, &r.from, &r.to);
+            let used = handoff::check(&g, &r.from, &text)
+                .unwrap_or_else(|e| panic!("{} {r:?}: {e}", t.code));
+            assert_eq!(
+                used.contains(&"task.brief"),
+                r.from == START,
+                "{} {r:?}",
+                t.code
+            );
+            assert!(!handoff::preview(&g, &r.from, &text).unwrap().is_empty());
+        }
+    }
+    // An approval in front hands on what it approved; one that comes first, the whole task.
+    let mut gate = s("gate", StageType::HumanApproval);
+    gate.mode = ExecutionMode::Manual;
+    let g = WorkflowGraph::sequential(vec![
+        gate.clone(),
+        s("plan", StageType::Plan),
+        Stage {
+            key: "ok".into(),
+            ..gate
+        },
+        s("test", StageType::Test),
+    ]);
+    assert!(handoff::default_template(&g, "gate", "plan").contains("{{task.brief}}"));
+    let test = handoff::default_template(&g, "ok", "test");
+    assert!(test.contains("{{stages.plan.summary}}") && !test.contains("{{task.brief}}"));
+}
+
+#[test]
+fn handoffs_and_passed_fields_are_checked() {
+    let with = |template: &str| {
+        let mut g = seq(&["a", "b"]);
+        g.handoffs = vec![Handoff {
+            from: "a".into(),
+            to: "b".into(),
+            template: template.into(),
+        }];
+        g.problems()
+    };
+    assert_eq!(with(""), []);
+    assert_eq!(with("{{ from.changes }} {{stages.a.how_to_test}}"), []);
+    for bad in ["{{from.nope}}", "{{stages.zed.summary}}", "{{task.key"] {
+        assert!(
+            matches!(with(bad)[..], [GraphError::BadHandoff { .. }]),
+            "{bad}"
+        );
+    }
+    let mut g = seq(&["a", "b"]);
+    let h = |from: &str, to: &str| Handoff {
+        from: from.into(),
+        to: to.into(),
+        template: String::new(),
+    };
+    g.handoffs = vec![h("a", "b"), h("a", "b"), h("gone", "b"), h(START, "a")];
+    assert!(matches!(
+        g.problems()[..],
+        [
+            GraphError::DuplicateHandoff { .. },
+            GraphError::UnknownKey { .. }
+        ]
+    ));
+    let mut g = seq(&["a"]);
+    g.stages[0].passes = Some(handoff::parse_passes(
+        "How to run!: Steps; summary: x; how_to_run",
+    ));
+    assert!(matches!(
+        g.problems()[..],
+        [
+            GraphError::BadOutput { .. },
+            GraphError::DuplicateOutput { .. }
+        ]
+    ));
+}
+
+#[test]
+fn passed_fields_read_back_as_typed() {
+    let text = "how_to_run!: Steps to run it; risks: What to watch";
+    let fields = handoff::parse_passes(text);
+    assert!(fields[0].required && !fields[1].required);
+    assert_eq!(handoff::passes_text(&fields), text);
+    assert_eq!(handoff::parse_passes(" ; "), []);
+}
+
+#[test]
+fn rendering_leaves_out_empty_paragraphs_and_never_expands_values() {
+    let value = |name: &str| match name {
+        "from.name" => Some("Build".to_owned()),
+        "from.summary" => Some("see {{task.brief}}".to_owned()),
+        _ => None,
+    };
+    let out = handoff::render(
+        "Hello.\n\nFrom {{from.name}}:\n{{from.summary}}\n\n\nRisks:\n{{task.risks}}\n\n\
+         {{from.name}} is done",
+        value,
+    )
+    .unwrap();
+    assert_eq!(
+        out,
+        "Hello.\n\nFrom Build:\nsee {{task.brief}}\n\nBuild is done"
+    );
+}
+
+#[test]
+fn toggling_a_placeholder_adds_and_removes_its_paragraph() {
+    let g = seq(&["a", "b"]);
+    let vars = handoff::variables(&g, "a");
+    let var = |name: &str| vars.iter().find(|v| v.name == name).unwrap();
+    let text = handoff::default_template(&g, "a", "b");
+    let less = handoff::toggle(&text, var("task.acceptance_criteria")).unwrap();
+    assert!(!less.contains("Acceptance criteria"));
+    let more = handoff::toggle(&less, var("task.risks")).unwrap();
+    assert!(more.ends_with("{{task.risks}}"), "{more}");
+    assert_eq!(handoff::toggle(&more, var("task.risks")).unwrap(), less);
+    let shared = "{{task.goal}} and {{task.scope}}";
+    assert_eq!(handoff::toggle(shared, var("task.goal")), None);
+}

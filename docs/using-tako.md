@@ -49,6 +49,13 @@ screen's own keys come first and do what the panel says, so in Projects Space a 
 app-wide key that the screen also uses moves to its capital there (in Projects e edits and E opens
 Activity), and the Panes keys show only on Sessions.
 
+## Opening what you see
+
+Every task, agent and session named on a screen can be opened from there: a card, a row, an avatar,
+a dependency, a line of recent activity. The first click selects it and shows a ring around it; a
+second click, or Enter, opens it. A task opens in its detail view and an agent opens its session. A
+session that has ended opens as its saved transcript.
+
 ## Selecting and copying text
 
 Drag the mouse over any text, on any screen, to select it; it is copied as soon as you let go
@@ -125,9 +132,10 @@ A workflow task's detail has three tabs: Overview (1), Runs (2) and Delivery (3,
 shows one lane per workspace with its stages left to right (stages that run together stack, and
 a loop shows how often it went back). Pick a run with [ and ], move between stages with j and k
 (or click one) and read its agent, session, times, inputs, outputs, artifacts, attempts and the
-handoff note it got. r retries the stage, Shift+R gives it to another agent, x skips an optional
-stage and u resumes a blocked track; Tako asks first when that would stop an attempt that is
-still running. Delivery lists each workspace's branch, checks, merge, deploy, release and cleanup,
+handoff note it got, and what it received. r retries the stage, Shift+R gives it to another
+agent, x skips an optional stage and u resumes a blocked track; Tako asks first when that would
+stop an attempt that is still running. Delivery lists each workspace's branch, checks, merge,
+deploy, release and cleanup,
 then the steps the whole task shares (changes ready, merge approval, release, cleanup, complete).
 The Overview timeline also shows the task's lifecycle moves and who decided what: the Writer or you.
 
@@ -166,6 +174,15 @@ marked SHOP-1 done.
 Every agent runs in its own terminal. The Sessions screen (Ctrl+4) lists the sessions by task
 and agent, with their status, at the top. Open several and they share the screen side by side;
 Tako keeps the panes and their layout when you quit and opens them again next time.
+
+Click a session's card to select it, tick its checkbox to add or remove its pane, and double-click
+it to open it alone.
+
+When an agent has had more than one session, because the last one ended or its conversation was
+cleared, its earlier sessions are tabs above its terminal. The current one is open and carries a dot
+in its status color. An earlier tab shows that session's transcript; click the current tab to come
+back to the terminal. Tako notices a cleared conversation by the agent CLI's Clear setting
+(Settings, Agent CLIs), which only Claude Code has set by default.
 
 An attached pane is a real terminal with two modes, shown at its bottom left:
 
@@ -243,16 +260,23 @@ can also open a session from the palette (Ctrl+K, then its name, like atlas@SHOP
 
 ## Watch mode
 
-Watch mode shows what an agent did as a list of entries instead of a terminal: prompts,
-replies, tool calls, file edits, commands and their results, each with the time since the
-session started. Press w on a task (Dashboard, Tasks or Task detail) to watch its agents, or on
+Watch mode shows what an agent did as one page to read instead of a terminal. Each kind of entry
+has its own look: a prompt is a tinted card, the agent's words are plain text, a summary is a
+green card, an edit is a diff, a command is a small terminal with its output below, a failure is
+red, and reads and searches take one quiet line. The agent's last reply before you prompt it
+again, or before it stops, shows as its summary. A line separates each prompt from what came
+before. Long entries are folded; Enter or "Show more" opens them. Times count from the first
+entry shown. Press w on a task (Dashboard, Tasks or Task detail) to watch its agents, or on
 a session in Sessions. When several agents run, Tako asks which to watch, as Attach does. Each
-session is a tab. It reads Tako's own copy of the
+agent is a tab, and an agent with several sessions has a tab for each, with a dot on the current
+one. It reads Tako's own copy of the
 transcript, so finished sessions stay readable after their worktrees are gone.
+
+![Watch mode](screenshots/watch.png)
 
 | Key | Does |
 | --- | --- |
-| j, k | Move through the entries (k pauses following) |
+| j, k | Scroll the page; the mark on the left follows and shows which entry the other keys act on (k and the mouse wheel pause following) |
 | Enter, z a | Show or hide the entry's full text |
 | m | Minimal (prompts, replies, summaries) or every entry |
 | f | Next kind: messages, tool calls, edits, commands, results, then all |
@@ -473,8 +497,8 @@ fields are left out.
 
 Workflows lists the built-in templates (read only) and your own workflows. Enter opens one: its
 stages as cards on the left and the selected stage's settings on the right (name, type, agent
-role, whether it starts by itself, optional, instructions, success criteria, retry limit, timeout
-and what happens on failure). On a template, u makes a global copy and U one for the current
+role, whether it starts by itself, optional, instructions, success criteria, retry limit, timeout,
+what happens on failure and what it passes on). On a template, u makes a global copy and U one for the current
 project. In your own workflow, j and k pick a stage, Tab picks a setting, ← and → change it and
 Enter types a new name, role, instructions or criteria (separate criteria with ;). a adds a
 stage, c copies it, x deletes it (Tako asks first) and Alt+↑ or Alt+↓ moves it. Every change is
@@ -492,6 +516,12 @@ Shift+G splits a group again, e adds an edge (on fail first), and on a picked ed
 where it goes, c changes when it is taken (on pass, on fail or on a named result) and − + change
 a loop's limit. a adds an approval gate after the box and x deletes the picked edge or stage
 (Tako asks first). Switching between list and graph never changes the workflow.
+
+Ctrl+Shift+H (Cmd+Shift+H on a Mac), or Handoffs above the stages, shows what each stage receives
+from the one before it, one row for every way into a stage. j and k pick a row, Tab goes to the
+context list, and Space there switches a piece of context on or off. e edits the template's text
+(Shift+Enter starts a new line, Enter saves, Esc drops it) and r goes back to Tako's own template.
+The preview shows what the agent reads. See [Handoffs](workflows.md#handoffs).
 
 ## On your desktop
 
@@ -511,6 +541,13 @@ Tako fits in with the rest of your system:
   link goes to that window.
 - **Accent colour:** Auto follows your system's accent (macOS, Windows and GNOME), or pick one
   of Tako's own in Settings, General.
+- **Glass effect:** lets the blurred desktop show through Tako. In Settings, General, pick
+  sidebar, window (every screen, terminals and the status bar too) or off; auto uses the sidebar
+  where the system is known to blur (macOS, Windows, and Hyprland or KDE on Wayland). Glass
+  opacity goes from 40 to 100 percent; lower lets more through. Changes show at once. From the
+  command line: `tako config set ui.glass window` and `tako config set ui.glass_opacity 65`.
+  On Linux the compositor does the blur (on Hyprland, `decoration:blur`); without it the
+  desktop shows through sharp.
 
 Tako registers its links and login item only for a normal install; with `TAKO_HOME` set (test
 and development runs) it leaves your system alone.

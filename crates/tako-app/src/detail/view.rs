@@ -18,6 +18,7 @@ use crate::components::card::Card;
 use crate::components::icon::{Glyph, Icon, path};
 use crate::components::look::handle;
 use crate::components::{hsla, wash};
+use crate::refs::Ref;
 use crate::selection::SelectText as _;
 use crate::theme::Theme;
 
@@ -145,6 +146,10 @@ impl TakoApp {
                 d.child(self.agent_avatar(who, 18.0))
             })
             .child(format!("Lead: {}", m.lead.as_deref().unwrap_or("none yet")));
+        let lead = match m.lead.as_deref() {
+            Some(who) => self.agent_link("detail-lead", who, Some(&m.key), lead),
+            None => lead.into_any_element(),
+        };
         let meta = div()
             .flex()
             .flex_row()
@@ -201,7 +206,7 @@ impl TakoApp {
         out.push(checks(t, &m.iterations).into_any_element());
         out.push(pair(done_card(t, &m.done), risks_card(t, m)).into_any_element());
         out.push(approvals_card(t, &m.approvals).into_any_element());
-        out.push(self.detail_timeline(&m.timeline).into_any_element());
+        out.push(self.detail_timeline(&m.key, &m.timeline).into_any_element());
         out
     }
 
@@ -217,7 +222,7 @@ impl TakoApp {
                     .into_any_element(),
             ]
         } else {
-            m.items.iter().map(|i| self.item_row(i)).collect()
+            m.items.iter().map(|i| self.item_row(&m.key, i)).collect()
         };
         div()
             .flex()
@@ -233,7 +238,7 @@ impl TakoApp {
             )
     }
 
-    fn item_row(&self, i: &Item) -> AnyElement {
+    fn item_row(&self, task: &str, i: &Item) -> AnyElement {
         let t = &self.theme;
         let kind = div().w(px(72.0)).flex_none().flex().justify_center().child(
             div()
@@ -275,13 +280,16 @@ impl TakoApp {
             .w(px(96.0))
             .flex_none()
             .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(6.0))
-            .when_some(i.agent.as_deref(), |d, who| {
-                d.child(self.agent_avatar(who, 18.0))
-                    .child(div().truncate().text_size(px(12.0)).child(who.to_owned()))
-            });
+            .children(i.agent.as_deref().map(|who| {
+                let face = div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(self.agent_avatar(who, 18.0))
+                    .child(div().truncate().text_size(px(12.0)).child(who.to_owned()));
+                self.agent_link(format!("item-agent-{}", i.n), who, Some(task), face)
+            }));
         div()
             .flex()
             .flex_row()
@@ -331,11 +339,12 @@ impl TakoApp {
     }
 
     /// The timeline: age, avatar, who and what, and the raw action.
-    fn detail_timeline(&self, events: &[Event]) -> impl IntoElement {
+    fn detail_timeline(&self, task: &str, events: &[Event]) -> impl IntoElement {
         let t = &self.theme;
         let rows: Vec<AnyElement> = events
             .iter()
-            .map(|e| {
+            .enumerate()
+            .map(|(i, e)| {
                 div()
                     .flex()
                     .flex_row()
@@ -349,7 +358,12 @@ impl TakoApp {
                             .text_color(hsla(t.c.fg2))
                             .child(e.age.clone()),
                     )
-                    .child(self.agent_avatar(&e.who, 18.0))
+                    .child(self.agent_link(
+                        format!("event-agent-{i}"),
+                        &e.who,
+                        Some(task),
+                        self.agent_avatar(&e.who, 18.0),
+                    ))
                     .child(
                         div()
                             .flex_1()
@@ -404,7 +418,7 @@ impl TakoApp {
             .overflow_y_scroll()
             .border_l_1()
             .border_color(hsla(t.c.line))
-            .bg(hsla(t.c.win))
+            .bg(t.glass.pane(t.c.win))
             .child(
                 div()
                     .flex()
@@ -420,10 +434,10 @@ impl TakoApp {
                             .child("Task details"),
                     )
                     .child(self.side_workspaces(&m.workspaces))
-                    .child(self.side_people(&m.people))
-                    .child(side_deps(t, &m.deps))
-                    .child(self.side_notes(&m.notes))
-                    .child(side_facts(t, &m.facts)),
+                    .child(self.side_people(&m.key, &m.people))
+                    .child(self.side_deps(&m.deps))
+                    .child(self.side_notes(&m.key, &m.notes))
+                    .child(self.side_facts(&m.facts)),
             )
     }
 
@@ -484,9 +498,9 @@ impl TakoApp {
             .child(div().flex().flex_col().gap(px(10.0)).children(cards))
     }
 
-    fn side_people(&self, list: &[Person]) -> impl IntoElement {
+    fn side_people(&self, task: &str, list: &[Person]) -> impl IntoElement {
         let t = &self.theme;
-        let rows = list.iter().map(|p| {
+        let rows = list.iter().enumerate().map(|(i, p)| {
             let label = if p.is_handle {
                 handle(self, &p.label)
             } else {
@@ -497,7 +511,17 @@ impl TakoApp {
                     .child(p.label.clone())
                     .into_any_element()
             };
-            div()
+            let to = match &p.session {
+                Some(id) => Ref::Session {
+                    id: id.clone(),
+                    handle: p.label.clone(),
+                },
+                None => Ref::Agent {
+                    who: p.who.clone(),
+                    task: Some(task.to_owned()),
+                },
+            };
+            self.link(format!("person-{i}"), to)
                 .flex()
                 .flex_row()
                 .items_center()
@@ -545,9 +569,9 @@ impl TakoApp {
             )
     }
 
-    fn side_notes(&self, notes: &[Note]) -> impl IntoElement {
+    fn side_notes(&self, task: &str, notes: &[Note]) -> impl IntoElement {
         let t = &self.theme;
-        let cards = notes.iter().map(|n| {
+        let cards = notes.iter().enumerate().map(|(i, n)| {
             let kind = match n.kind.as_str() {
                 "Decision" => t.c.violet,
                 "Feedback" => t.c.orange,
@@ -566,7 +590,12 @@ impl TakoApp {
                             .flex_row()
                             .items_center()
                             .gap(px(8.0))
-                            .child(self.agent_avatar(&n.who, 18.0))
+                            .child(self.agent_link(
+                                format!("note-agent-{i}"),
+                                &n.who,
+                                Some(task),
+                                self.agent_avatar(&n.who, 18.0),
+                            ))
                             .child(div().font_weight(FontWeight::MEDIUM).child(n.who.clone()))
                             .child(pill(t, n.kind.clone(), kind))
                             .child(
@@ -839,77 +868,90 @@ fn approvals_card(t: &Arc<Theme>, list: &[Line]) -> impl IntoElement {
         .child(div().flex().flex_col().text_size(px(12.5)).children(rows))
 }
 
-fn side_deps(t: &Arc<Theme>, deps: &[Dep]) -> impl IntoElement {
-    let rows = deps.iter().map(|d| {
+impl TakoApp {
+    /// The tasks this one depends on or blocks; each opens its detail.
+    fn side_deps(&self, deps: &[Dep]) -> impl IntoElement {
+        let t = &self.theme;
+        let rows = deps.iter().map(|d| {
+            self.link(format!("dep-{}-{}", d.rel, d.key), Ref::Task(d.key.clone()))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .px(px(2.0))
+                .py(px(4.0))
+                .text_size(px(12.0))
+                .child(
+                    div()
+                        .w(px(68.0))
+                        .flex_none()
+                        .text_color(hsla(t.c.fg2))
+                        .child(d.rel),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .font(t.fonts.mono.clone())
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(d.key.clone()),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(hsla(t.c.fg2))
+                        .child(d.title.clone()),
+                )
+                .child(status_pill(t, &d.status))
+        });
         div()
             .flex()
-            .flex_row()
-            .items_center()
+            .flex_col()
             .gap(px(8.0))
-            .px(px(2.0))
-            .py(px(4.0))
-            .text_size(px(12.0))
-            .child(
-                div()
-                    .w(px(68.0))
-                    .flex_none()
-                    .text_color(hsla(t.c.fg2))
-                    .child(d.rel),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .font(t.fonts.mono.clone())
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(d.key.clone()),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(hsla(t.c.fg2))
-                    .child(d.title.clone()),
-            )
-            .child(status_pill(t, &d.status))
-    });
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(8.0))
-        .child(ctitle(t, path::LINK, "Depends on"))
-        .when(deps.is_empty(), |d| {
-            d.child(empty(t, "No task dependencies."))
-        })
-        .child(div().flex().flex_col().gap(px(4.0)).children(rows))
-}
+            .child(ctitle(t, path::LINK, "Depends on"))
+            .when(deps.is_empty(), |d| {
+                d.child(empty(t, "No task dependencies."))
+            })
+            .child(div().flex().flex_col().gap(px(4.0)).children(rows))
+    }
 
-fn side_facts(t: &Arc<Theme>, facts: &[(&'static str, String)]) -> impl IntoElement {
-    let rows = facts.iter().map(|(label, value)| {
+    /// What the header leaves out, as label and value pairs.
+    fn side_facts(&self, facts: &[(&'static str, String)]) -> impl IntoElement {
+        let t = &self.theme;
+        let rows = facts.iter().map(|(label, value)| {
+            div()
+                .flex()
+                .flex_row()
+                .gap(px(8.0))
+                .text_size(px(12.0))
+                .child(
+                    div()
+                        .w(px(96.0))
+                        .flex_none()
+                        .text_color(hsla(t.c.fg3))
+                        .child(*label),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .text_color(hsla(t.c.fg2))
+                        .child(if *label == "Parent" {
+                            self.link("detail-parent", Ref::Task(value.clone()))
+                                .child(value.clone())
+                                .into_any_element()
+                        } else {
+                            div().child(value.clone()).into_any_element()
+                        }),
+                )
+        });
         div()
             .flex()
-            .flex_row()
+            .flex_col()
             .gap(px(8.0))
-            .text_size(px(12.0))
-            .child(
-                div()
-                    .w(px(96.0))
-                    .flex_none()
-                    .text_color(hsla(t.c.fg3))
-                    .child(*label),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_color(hsla(t.c.fg2))
-                    .child(value.clone()),
-            )
-    });
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(8.0))
-        .child(ctitle(t, path::INFO, "Details"))
-        .child(div().flex().flex_col().gap(px(4.0)).children(rows))
+            .child(ctitle(t, path::INFO, "Details"))
+            .child(div().flex().flex_col().gap(px(4.0)).children(rows))
+    }
 }

@@ -29,6 +29,7 @@ use crate::components::{hsla, wash};
 use crate::confirm::{Confirm, ConfirmAction};
 use crate::selection::SelectText as _;
 use crate::theme::Theme;
+use crate::workflows::Mode;
 
 /// A node as the canvas draws it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -142,6 +143,18 @@ fn retarget(g: &mut WorkflowGraph, from: &str, to: &str) {
             to.clone_into(&mut t.to);
         }
     }
+    for h in &mut g.handoffs {
+        if h.from == from {
+            to.clone_into(&mut h.from);
+        }
+    }
+    let mut kept: Vec<(String, String)> = Vec::new();
+    g.handoffs.retain(|h| {
+        let k = (h.from.clone(), h.to.clone());
+        let new = !kept.contains(&k);
+        kept.push(k);
+        new
+    });
     let mut seen: Vec<(String, Condition)> = Vec::new();
     g.transitions.retain(|t| {
         if t.from == t.to && t.max_attempts.is_none() {
@@ -224,6 +237,11 @@ pub(crate) fn split(g: &mut WorkflowGraph, at: usize) -> bool {
         }
         if t.to == p.key {
             t.to.clone_from(&first);
+        }
+    }
+    for h in &mut g.handoffs {
+        if h.from == p.key {
+            h.from.clone_from(&last);
         }
     }
     true
@@ -338,12 +356,16 @@ impl TakoApp {
     /// Flips list and graph mode (Cmd/Ctrl+Shift+G).
     pub(crate) fn wf_toggle_graph(&mut self, cx: &mut Context<Self>) {
         let w = &mut self.workflows;
-        w.graph_mode = !w.graph_mode;
+        w.mode = if w.mode == Mode::Graph {
+            Mode::List
+        } else {
+            Mode::Graph
+        };
         w.edge = None;
         w.typing = None;
         // Keep the focus on the same stage across modes.
         if let Some(g) = &w.graph {
-            if w.graph_mode {
+            if w.mode == Mode::Graph {
                 let key = g.stages.get(w.stage).map(|s| {
                     g.group_of(&s.key)
                         .map_or_else(|| s.key.clone(), |p| p.key.clone())
@@ -823,12 +845,12 @@ mod tests {
         };
         cx.simulate_keystrokes(toggle);
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        view.read_with(cx, |app, _| assert!(app.workflows.graph_mode));
+        view.read_with(cx, |app, _| assert_eq!(app.workflows.mode, Mode::Graph));
         cx.simulate_keystrokes("right left");
         cx.simulate_keystrokes(toggle);
         cx.update(|window, cx| window.draw(cx).clear(cx));
         view.read_with(cx, |app, _| {
-            assert!(!app.workflows.graph_mode);
+            assert_eq!(app.workflows.mode, Mode::List);
             assert_eq!(
                 app.workflows.graph.as_ref().unwrap(),
                 &original,

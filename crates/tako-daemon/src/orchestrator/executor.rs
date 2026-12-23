@@ -4,7 +4,7 @@
 //! [`start`] claims the stage by inserting its `stage_execution` row (the next attempt; the
 //! unique key refuses a duplicate start), finds or creates the session ([`scope`]), gathers the
 //! outputs of the stages it takes input from, writes a handoff when the previous stage ran with
-//! another agent, and sends the session its whole prompt ([`brief::stage`]) as a stored message
+//! another agent, keeps what the route into it hands over ([`brief::received`]) and sends the session its whole prompt ([`brief::stage`]) as a stored message
 //! from Tako, which the session's actor types at its next idle prompt. [`finish`] is `tako stage done|fail`: it closes the
 //! caller's running stage with its outputs, artifacts and result, and moves the track to the
 //! stage the graph names next (or ends it).
@@ -18,6 +18,8 @@
 //! (Human Approval, or any stage set to manual) gets no agent: [`open_manual`] opens a waiting
 //! attempt and [`settle`] ends it when you decide (see [`super::gates`]).
 
+use std::collections::BTreeMap;
+
 use anyhow::{Result, anyhow};
 use rusqlite::{Connection, OptionalExtension as _, params};
 use serde_json::{Map, Value, json};
@@ -29,6 +31,7 @@ use tako_core::ids::{
 use tako_core::machine::Guards;
 use tako_core::machine::lifecycle::{self, LifecycleEvent};
 use tako_core::status::{EntityType, MessageKind, StageStatus, TrackStatus, TransitionActor};
+use tako_core::workflow::handoff;
 use tako_core::workflow::{Condition, END, FailureAction, Stage, WorkflowGraph};
 use tako_db::repo::execution::{AgentHandoff, StageExecution, WorkspaceExecution};
 use tako_db::repo::task_flow::{self, TaskTransition};
@@ -67,6 +70,8 @@ pub(crate) struct Finish {
     pub(crate) result: Option<String>,
     /// Files or links it produced.
     pub(crate) artifacts: Vec<String>,
+    /// The named fields it passes on besides the summary.
+    pub(crate) fields: BTreeMap<String, String>,
 }
 
 fn bad(message: impl Into<String>) -> anyhow::Error {
@@ -186,8 +191,9 @@ pub(crate) fn start(
         started_at: Some(at),
         finished_at: None,
         deadline_at: deadline,
+        received: String::new(),
     };
-    let stage_row = repo::insert(c, id, &data)?;
+    let mut stage_row = repo::insert(c, id, &data)?;
 
     // A different agent than the last finished stage's gets a handoff.
     let previous = history.iter().find(|s| s.data.finished_at.is_some());
@@ -218,6 +224,9 @@ pub(crate) fn start(
     )?;
 
     let project = session.session().data.project_id;
+    // What the route into this stage hands over, kept as the agent reads it.
+    stage_row.data.received = brief::received(c, &stage_row, &graph)?;
+    repo::update(c, id, &stage_row.data)?;
     // The whole job, stored as a message: it survives a restart and waits for the idle prompt.
     let text = brief::stage(c, id)?;
     changes.extend(send::prompt(c, session_id, MessageKind::Prompt, &text)?);
@@ -419,12 +428,19 @@ pub(crate) fn finish(
     } else {
         Ending::Failed
     };
+    let (_, graph) = track_graph(c, stage.data.workspace_execution_id)?;
+    handoff::check_passed(
+        stage_of(&graph, &stage.data.stage_key)?,
+        &f.fields,
+        f.passed,
+    )
+    .map_err(bad)?;
     close(c, stage, ending, f, at)
 }
 
 /// Opens the waiting attempt of the manual stage `stage` on `track` (the next attempt, with
-/// its inputs) and puts the track in `waiting` on it. Answers the attempt and the input
-/// summaries, one line each. [`super::gates`] asks you through an approval.
+/// its inputs) and puts the track in `waiting` on it. Answers the attempt with the handoff you
+/// read. [`super::gates`] asks you through an approval.
 ///
 /// # Errors
 ///
@@ -435,7 +451,7 @@ pub(crate) fn open_manual(
     graph: &WorkflowGraph,
     stage: &Stage,
     at: UnixMs,
-) -> Result<(Record<StageExecution>, Vec<String>)> {
+) -> Result<Record<StageExecution>> {
     let history = latest(c, track)?;
     let attempt = history
         .iter()
@@ -445,13 +461,6 @@ pub(crate) fn open_manual(
         .unwrap_or(0)
         + 1;
     let given = inputs(stage, &history)?;
-    let lines = given
-        .iter()
-        .filter_map(|(key, value)| {
-            let summary = value.get("summary").and_then(Value::as_str).unwrap_or("");
-            (!summary.is_empty()).then(|| format!("From {key}: {summary}"))
-        })
-        .collect();
     let data = StageExecution {
         workspace_execution_id: track,
         stage_key: stage.key.clone(),
@@ -467,8 +476,11 @@ pub(crate) fn open_manual(
         started_at: Some(at),
         finished_at: None,
         deadline_at: None,
+        received: String::new(),
     };
-    let row = repo::insert(c, StageExecutionId::from_parts(at, random_u128()), &data)?;
+    let mut row = repo::insert(c, StageExecutionId::from_parts(at, random_u128()), &data)?;
+    row.data.received = brief::received(c, &row, graph)?;
+    repo::update(c, row.id, &row.data)?;
     let node = graph
         .group_of(&stage.key)
         .map_or_else(|| stage.key.clone(), |g| g.key.clone());
@@ -477,7 +489,7 @@ pub(crate) fn open_manual(
            started_at = ifnull(started_at, ?3) WHERE id = ?1",
         params![track.to_string(), node, at.as_millis()],
     )?;
-    Ok((row, lines))
+    Ok(row)
 }
 
 /// Ends a manual stage's waiting attempt as you decided: passed (approved) or failed (changes
@@ -630,6 +642,7 @@ pub(crate) fn skip(
                 started_at: None,
                 finished_at: None,
                 deadline_at: None,
+                received: String::new(),
             };
             repo::insert(c, StageExecutionId::from_parts(at, random_u128()), &data)?
         }
@@ -681,7 +694,11 @@ fn close(
     let track = stage.data.workspace_execution_id;
     let (_, graph) = track_graph(c, track)?;
     let def = stage_of(&graph, &stage.data.stage_key)?.clone();
-    let mut outputs = Map::new();
+    let mut outputs: Map<String, Value> = f
+        .fields
+        .iter()
+        .map(|(k, v)| (k.clone(), Value::String(v.trim().to_owned())))
+        .collect();
     if ending == Ending::Passed {
         outputs.insert("summary".to_owned(), Value::String(f.text.clone()));
     }

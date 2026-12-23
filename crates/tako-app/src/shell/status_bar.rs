@@ -114,7 +114,7 @@ pub(crate) fn hints(app: &TakoApp) -> &'static [(&'static str, &'static str)] {
             ("⏎", "open"),
         ],
         Destination::Sessions if app.on_watch() => &[
-            ("j k", "entry"),
+            ("j k", "scroll"),
             ("g t", "next tab"),
             ("/", "search"),
             ("w", "terminals"),
@@ -203,7 +203,7 @@ impl TakoApp {
             .items_center()
             .gap(px(12.0))
             .px(px(12.0))
-            .bg(hsla(c.win))
+            .bg(t.glass.bar(c.win))
             .border_t_1()
             .border_color(hsla(c.line))
             .text_size(px(11.5))

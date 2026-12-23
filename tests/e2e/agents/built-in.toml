@@ -176,7 +176,7 @@ expect_code = 0
 
 [[step]]
 action = "run"
-argv = ["$TAKO", "stage", "done", "Wrote export.txt"]
+argv = ["$TAKO", "stage", "done", "Wrote export.txt", "--pass", "how_to_test=open export.txt"]
 expect_code = 0
 
 [[step]]

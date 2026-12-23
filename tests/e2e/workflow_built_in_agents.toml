@@ -2,10 +2,10 @@
 # the Analyst asks one question before it writes the task (goal mode), you approve it, the Lead
 # starts first, and every stage hands over to the next by itself. A Human Approval stage still
 # waits for you, and fe waits for be before it starts. Every agent acts only when the last line of
-# its prompt has arrived, and each prompt is checked for the whole task, the workflow and the
-# rules. Headless and offline: a real takod, the real `tako` CLI and one scripted fake agent
+# its prompt has arrived, and each prompt is checked for its rules and for only the context its
+# stage needs (one handoff, Build to Test, has a template of its own). Headless and offline: a real takod, the real `tako` CLI and one scripted fake agent
 # (tests/e2e/agents/built-in.toml). Run it with `cargo xtask e2e workflow_built_in_agents`.
-description = "Built-in agents end to end: goal mode, Lead first, automatic handoffs with full prompts, a human approval, two workspaces in order"
+description = "Built-in agents end to end: goal mode, Lead first, automatic handoffs with only the context each stage needs, a human approval, two workspaces in order"
 kind = "daemon"
 time_limit_secs = 240
 
@@ -127,7 +127,7 @@ params = { id = "SELECT id FROM workflow_definition WHERE name = 'Quick Task'", 
 
 [[step]]
 rpc = "workflow.save"
-params = { id = "SELECT id FROM workflow_definition WHERE name = 'Team'", graph = { format = 1, stages = [ { key = "analyze", name = "Analyze", type = "analyze", role = "planner" }, { key = "approval", name = "Go ahead", type = "human_approval", mode = "manual" }, { key = "build", name = "Build", type = "build", role = "developer", instructions = "Keep the old export working" }, { key = "test", name = "Test", type = "test", role = "tester" }, { key = "review", name = "Review", type = "review", role = "reviewer" }, { key = "validate", name = "Validate", type = "validate", role = "tester" } ] } }
+params = { id = "SELECT id FROM workflow_definition WHERE name = 'Team'", graph = { format = 1, stages = [ { key = "analyze", name = "Analyze", type = "analyze", role = "planner" }, { key = "approval", name = "Go ahead", type = "human_approval", mode = "manual" }, { key = "build", name = "Build", type = "build", role = "developer", instructions = "Keep the old export working", passes = [ { key = "how_to_test", about = "How to check it", required = true } ] }, { key = "test", name = "Test", type = "test", role = "tester" }, { key = "review", name = "Review", type = "review", role = "reviewer" }, { key = "validate", name = "Validate", type = "validate", role = "tester" } ], handoffs = [ { from = "build", to = "test", template = "Check {{task.key}} this way: {{from.how_to_test}}" } ] } }
 
 [[step]]
 rpc = "workflow.publish"
@@ -200,20 +200,21 @@ wait = """SELECT w.short_code, group_concat(s.stage_key || ':' || ifnull(s.code_
           GROUP BY w.short_code ORDER BY w.short_code"""
 equals = "be analyze:lead:passed approval:you:passed build:developer:passed test:tester:passed review:reviewer:passed validate:tester:passed\nfe analyze:lead:passed approval:you:passed build:developer:passed test:tester:passed review:reviewer:passed validate:tester:passed"
 
-# Ten agent stages, ten prompts, all delivered, each with the task, its fields, the workflow, the
-# agent's own rules and how to finish.
+# Ten agent stages, ten prompts, all delivered, each with the agent's own rules, what it receives
+# and how to finish. Only the two Leads read the whole task and the workflow: the description goes
+# to them and Build, the definition of done to them and Validate, and the criteria to all but
+# Test, whose own template hands it just what Build passed on.
 [[step]]
 wait = """SELECT count(*), sum(d.state IN ('delivered', 'read')),
-            sum(m.body LIKE '%SHOP-1: Export reports as CSV%' AND m.body LIKE '%Reports can only be read on screen.%'
-                AND m.body LIKE '%Reports open in a spreadsheet%' AND m.body LIKE '%The file has a header row%'
-                AND m.body LIKE '%Export is covered by a test%' AND m.body LIKE '%# The workflow%'
-                AND m.body LIKE '%<- you are here%' AND m.body LIKE '%Own rule of the%'
+            sum(m.body LIKE '%SHOP-1%' AND m.body LIKE '%# What you receive%' AND m.body LIKE '%Own rule of the%'
                 AND m.body LIKE '%# Working with the team%' AND m.body LIKE '%tako stage done%'),
-            sum(m.body LIKE '%Keep the old export working%')
+            sum(m.body LIKE '%Keep the old export working%'), sum(m.body LIKE '%<- you are here%'),
+            sum(m.body LIKE '%Reports can only be read on screen.%'), sum(m.body LIKE '%Export is covered by a test%'),
+            sum(m.body LIKE '%The file has a header row%'), sum(m.body LIKE '%Check SHOP-1 this way: open export.txt%')
           FROM message m JOIN delivery d ON d.message_id = m.id
           JOIN agent_session s ON s.id = d.recipient_session_id
           WHERE m.kind = 'prompt' AND s.task_workspace_id IS NOT NULL"""
-equals = "10 10 10 2"
+equals = "10 10 10 2 2 4 4 8 2"
 
 # No one was asked for help and no nudge was needed.
 [[step]]

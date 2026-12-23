@@ -1,22 +1,24 @@
-//! What an agent is told when it starts a stage: the whole job, every time.
+//! What an agent is told when it starts a stage: who it is, its job, and only the context that
+//! job needs.
 //!
 //! [`stage`] builds the prompt from the database alone, so the same text can be sent when the
 //! stage starts, when its session is relaunched without its conversation, and after you clear
 //! it. It has four parts:
-//! 1. the `launch` template: who the agent is, where it works, the task ([`task_text`]) and its
-//!    own rules. A template that doesn't show the task (an edited or older one) gets it added;
-//! 2. the workflow: every stage of this track with who runs it and how it stands, and the
-//!    task's other workspaces;
-//! 3. the stage: what this kind of stage means ([`guidance`]), its own instructions and success
-//!    criteria, the handoff, what earlier stages said and the failure it has to fix;
-//! 4. how to work with the team and how to finish ([`team_rules`]).
+//! 1. the `launch` template: who the agent is, where it works and its own rules;
+//! 2. the stage: what this kind of stage means ([`guidance`]), its own instructions and success
+//!    criteria;
+//! 3. what it receives ([`received`]): the handoff template of the route into the stage
+//!    ([`tako_core::workflow::handoff`]), filled in. Nothing else about the task or the other
+//!    stages goes in;
+//! 4. how to work with the team, what to pass on and how to finish ([`team_rules`]).
 
 use anyhow::{Result, anyhow};
-use rusqlite::{Connection, OptionalExtension as _, params};
+use rusqlite::Connection;
 use serde_json::Value;
 use tako_config::lookup::{self, Context};
-use tako_core::ids::{SessionId, StageExecutionId, TaskId};
+use tako_core::ids::{SessionId, StageExecutionId, TaskId, WorkspaceExecutionId};
 use tako_core::status::{LifecycleState, StageStatus};
+use tako_core::workflow::handoff::{self, START};
 use tako_core::workflow::{Condition, END, ExecutionMode, Stage, StageType, WorkflowGraph};
 use tako_db::repo::execution::StageExecution;
 use tako_db::repo::session::AgentSession;
@@ -26,65 +28,127 @@ use tako_db::repo::{self, Record};
 use super::executor;
 use crate::session::launch;
 
-/// The task as an agent reads it: every field that has something in it, under its own heading.
+/// The parts of a task an agent can be shown.
+struct TaskParts {
+    task: Task,
+    kind: Option<String>,
+    /// Its own, else the project's once it has left the Inbox.
+    definition_of_done: Option<String>,
+    pinned: String,
+}
+
+impl TaskParts {
+    fn read(c: &Connection, id: TaskId) -> Result<Self> {
+        let task = repo::get::<Task>(c, id)?
+            .ok_or_else(|| anyhow!("no task {id}"))?
+            .data;
+        let (kind, state): (Option<String>, String) = c.query_row(
+            "SELECT tt.name, t.lifecycle_state FROM task t
+             LEFT JOIN task_type tt ON tt.id = t.task_type_id WHERE t.id = ?1",
+            [id.to_string()],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let definition_of_done = match filled(task.definition_of_done.as_deref()) {
+            Some(own) => Some(own.to_owned()),
+            None if state == LifecycleState::Inbox.as_str() => None,
+            None => {
+                let ctx = Context {
+                    project: Some(task.project_id),
+                    ..Context::default()
+                };
+                lookup::get(c, "task.definition_of_done", ctx)?
+                    .value
+                    .as_str()
+                    .map(str::to_owned)
+            }
+        };
+        let pinned = repo::list_by::<TaskNote>(c, "task_id", &id)?
+            .into_iter()
+            .filter(|n| n.data.pinned)
+            .map(|n| format!("- {}", n.data.body))
+            .collect::<Vec<_>>()
+            .join("\n");
+        Ok(Self {
+            task,
+            kind,
+            definition_of_done,
+            pinned,
+        })
+    }
+
+    fn kind(&self) -> &str {
+        self.kind.as_deref().unwrap_or("not set")
+    }
+
+    /// A task typed as one line has the same text as its title and its goal.
+    fn goal(&self) -> Option<&str> {
+        filled(self.task.goal.as_deref()).filter(|g| *g != self.task.title)
+    }
+
+    /// Every field that has something in it, under its own heading.
+    fn text(&self) -> String {
+        let t = &self.task;
+        let mut out = format!("{}: {}\n", t.key, t.title);
+        out.push_str(&format!(
+            "Type: {}. Priority: {}.\n",
+            self.kind(),
+            priority(t.priority)
+        ));
+        for (heading, text) in [
+            ("Description", filled(t.description.as_deref())),
+            ("Goals", self.goal()),
+            ("Scope", filled(t.scope.as_deref())),
+            (
+                "Acceptance criteria",
+                filled(t.acceptance_criteria.as_deref()),
+            ),
+            (
+                "Definition of done",
+                filled(self.definition_of_done.as_deref()),
+            ),
+            ("Risks", filled(t.risks.as_deref())),
+            ("Pinned notes", filled(Some(&self.pinned))),
+        ] {
+            if let Some(text) = text {
+                out.push_str(&format!("\n{heading}:\n{text}\n"));
+            }
+        }
+        out.trim_end().to_owned()
+    }
+
+    /// The value of `task.<name>` in a handoff.
+    fn value(&self, name: &str) -> Option<String> {
+        let t = &self.task;
+        let own = |v: &Option<String>| v.clone();
+        match name {
+            "key" => Some(t.key.to_string()),
+            "title" => Some(t.title.clone()),
+            "ask" => self
+                .goal()
+                .or_else(|| filled(t.description.as_deref()))
+                .map(str::to_owned),
+            "description" => own(&t.description),
+            "goal" => self.goal().map(str::to_owned),
+            "scope" => own(&t.scope),
+            "acceptance_criteria" => own(&t.acceptance_criteria),
+            "definition_of_done" => self.definition_of_done.clone(),
+            "risks" => own(&t.risks),
+            "pinned_notes" => Some(self.pinned.clone()),
+            "type" => Some(self.kind().to_owned()),
+            "priority" => Some(priority(t.priority).to_owned()),
+            "brief" => Some(self.text()),
+            _ => None,
+        }
+    }
+}
+
+/// The whole task as an agent reads it: every field that has something in it.
 ///
 /// # Errors
 ///
 /// A database error, or no such task.
 pub(crate) fn task_text(c: &Connection, id: TaskId) -> Result<String> {
-    let task = repo::get::<Task>(c, id)?.ok_or_else(|| anyhow!("no task {id}"))?;
-    let t = &task.data;
-    let (kind, state): (Option<String>, String) = c.query_row(
-        "SELECT tt.name, t.lifecycle_state FROM task t
-         LEFT JOIN task_type tt ON tt.id = t.task_type_id WHERE t.id = ?1",
-        [id.to_string()],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
-    let mut out = format!("{}: {}\n", t.key, t.title);
-    out.push_str(&format!(
-        "Type: {}. Priority: {}.\n",
-        kind.as_deref().unwrap_or("not set"),
-        priority(t.priority)
-    ));
-    let done = match filled(t.definition_of_done.as_deref()) {
-        Some(own) => Some(own.to_owned()),
-        None if state == LifecycleState::Inbox.as_str() => None,
-        None => {
-            let ctx = Context {
-                project: Some(t.project_id),
-                ..Context::default()
-            };
-            lookup::get(c, "task.definition_of_done", ctx)?
-                .value
-                .as_str()
-                .map(str::to_owned)
-        }
-    };
-    let pinned = repo::list_by::<TaskNote>(c, "task_id", &id)?
-        .into_iter()
-        .filter(|n| n.data.pinned)
-        .map(|n| format!("- {}", n.data.body))
-        .collect::<Vec<_>>()
-        .join("\n");
-    // A task typed as one line has the same text as its title and its goal.
-    let goal = filled(t.goal.as_deref()).filter(|g| *g != t.title);
-    for (heading, text) in [
-        ("Description", filled(t.description.as_deref())),
-        ("Goals", goal),
-        ("Scope", filled(t.scope.as_deref())),
-        (
-            "Acceptance criteria",
-            filled(t.acceptance_criteria.as_deref()),
-        ),
-        ("Definition of done", filled(done.as_deref())),
-        ("Risks", filled(t.risks.as_deref())),
-        ("Pinned notes", filled(Some(&pinned))),
-    ] {
-        if let Some(text) = text {
-            out.push_str(&format!("\n{heading}:\n{text}\n"));
-        }
-    }
-    Ok(out.trim_end().to_owned())
+    Ok(TaskParts::read(c, id)?.text())
 }
 
 fn filled(text: Option<&str>) -> Option<&str> {
@@ -154,6 +218,7 @@ fn guidance(kind: StageType) -> &'static str {
     }
 }
 
+/// How a stage stands in `workflow.stages`.
 fn stands(status: Option<StageStatus>) -> &'static str {
     match status {
         Some(StageStatus::Passed) => " - done",
@@ -161,13 +226,6 @@ fn stands(status: Option<StageStatus>) -> &'static str {
         Some(StageStatus::Skipped) => " - skipped",
         _ => "",
     }
-}
-
-fn summary(stage: &StageExecution) -> String {
-    serde_json::from_str::<Value>(&stage.outputs_json)
-        .ok()
-        .and_then(|v| v.get("summary").and_then(Value::as_str).map(str::to_owned))
-        .unwrap_or_default()
 }
 
 /// The code name of the agent each role of the track's workspace has, for the stage list.
@@ -183,87 +241,72 @@ fn who(c: &Connection, tw: &str, stage: &Stage) -> Result<String> {
     })
 }
 
-/// Part 2: the track's stages in order and the task's other workspaces. `me` is the code name of
-/// the agent that reads it.
-fn workflow_text(
+/// `workflow.stages`: the track's stages in order, who runs them and how they stand.
+fn stages_text(
     c: &Connection,
     row: &StageExecution,
     tw: &str,
     graph: &WorkflowGraph,
     history: &[Record<StageExecution>],
-    me: &str,
 ) -> Result<String> {
-    let (name, short, run): (String, String, String) = c.query_row(
-        "SELECT d.name, w.short_code, we.run_id FROM workspace_execution we
-         JOIN workflow_version v ON v.id = we.workflow_version_id
-         JOIN workflow_definition d ON d.id = v.definition_id
-         JOIN task_workspace tw ON tw.id = we.task_workspace_id
-         JOIN workspace w ON w.id = tw.workspace_id WHERE we.id = ?1",
-        [row.workspace_execution_id.to_string()],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-    )?;
-    let mut out =
-        format!("# The workflow\n{name}, in {short}. Tako starts each stage by itself:\n");
+    let mut out = String::new();
     for (i, s) in graph.stages.iter().enumerate() {
         let newest = history
             .iter()
             .filter(|h| h.data.stage_key == s.key)
             .max_by_key(|h| h.data.attempt)
             .map(|h| h.data.status);
-        let (who, here) = if s.key == row.stage_key {
+        let (who, here) = match row.agent_id.filter(|_| s.key == row.stage_key) {
             // Whoever got the stage, also when it isn't the role's own agent.
-            let role = s.role.as_deref().unwrap_or("lead");
-            (format!("{}, {me}", role_name(role)), " <- you are here")
-        } else {
-            (who(c, tw, s)?, stands(newest))
+            Some(agent) => {
+                let me: String = c.query_row(
+                    "SELECT code_name FROM agent WHERE id = ?1",
+                    [agent.to_string()],
+                    |r| r.get(0),
+                )?;
+                let role = s.role.as_deref().unwrap_or("lead");
+                (format!("{}, {me}", role_name(role)), " <- you are here")
+            }
+            None => (who(c, tw, s)?, stands(newest)),
         };
         out.push_str(&format!("{}. {} ({who}){here}\n", i + 1, s.name));
-    }
-    let mut stmt = c.prepare(
-        "SELECT w.short_code, w.name, we.status, ifnull(we.current_stage_key, '')
-         FROM workspace_execution we JOIN task_workspace tw ON tw.id = we.task_workspace_id
-         JOIN workspace w ON w.id = tw.workspace_id
-         WHERE we.run_id = ?1 AND we.id <> ?2 ORDER BY we.rowid",
-    )?;
-    let others = stmt
-        .query_map(params![run, row.workspace_execution_id.to_string()], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, String>(3)?,
-            ))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    if !others.is_empty() {
-        out.push_str("\nThe same task also runs in:\n");
-        for (short, name, status, at) in others {
-            let at = if at.is_empty() {
-                String::new()
-            } else {
-                format!(", at {at}")
-            };
-            out.push_str(&format!("- {short} ({name}): {status}{at}\n"));
-        }
     }
     Ok(out)
 }
 
-/// Part 3: what this stage is and what came before it. `history` is oldest first.
-fn stage_text(
-    c: &Connection,
-    row: &Record<StageExecution>,
-    stage: &Stage,
-    graph: &WorkflowGraph,
-    history: &[Record<StageExecution>],
-) -> Result<String> {
+/// `workflow.others`: the task's other workspaces.
+fn others_text(c: &Connection, track: WorkspaceExecutionId) -> Result<String> {
+    let mut stmt = c.prepare(
+        "SELECT w.short_code, w.name, we.status, ifnull(we.current_stage_key, '')
+         FROM workspace_execution we JOIN task_workspace tw ON tw.id = we.task_workspace_id
+         JOIN workspace w ON w.id = tw.workspace_id
+         WHERE we.run_id = (SELECT run_id FROM workspace_execution WHERE id = ?1)
+           AND we.id <> ?1 ORDER BY we.rowid",
+    )?;
+    let lines = stmt
+        .query_map([track.to_string()], |r| {
+            let (short, name): (String, String) = (r.get(0)?, r.get(1)?);
+            let (status, at): (String, String) = (r.get(2)?, r.get(3)?);
+            let at = if at.is_empty() {
+                at
+            } else {
+                format!(", at {at}")
+            };
+            Ok(format!("- {short} ({name}): {status}{at}"))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(lines.join("\n"))
+}
+
+/// What the stage is: its kind, its own instructions and what makes it done.
+fn stage_text(row: &StageExecution, stage: &Stage) -> String {
     let mut out = format!(
         "# Your stage\nStage: {} ({})",
         stage.name,
         stage.stage_type.title()
     );
-    if row.data.attempt > 1 {
-        out.push_str(&format!(", attempt {}", row.data.attempt));
+    if row.attempt > 1 {
+        out.push_str(&format!(", attempt {}", row.attempt));
     }
     out.push('\n');
     out.push_str(guidance(stage.stage_type));
@@ -277,70 +320,229 @@ fn stage_text(
             out.push_str(&format!("- {c}\n"));
         }
     }
+    out
+}
 
+fn failed(h: &StageExecution) -> bool {
+    matches!(h.status, StageStatus::Failed | StageStatus::TimedOut)
+}
+
+/// Whether the attempt has something to say: it ended by itself, not by a skip or a reassign.
+fn ended(h: &StageExecution) -> bool {
+    h.status == StageStatus::Passed || failed(h)
+}
+
+/// What the stages of one node said, for `from.<name>` and `stages.<key>.<name>`: each stage's
+/// newest ended attempt. A failure only shows from an attempt that failed, everything else only
+/// from what the newest passed attempt reported (or a failed one's fields).
+fn said(
+    c: &Connection,
+    stages: &[&Stage],
+    history: &[&Record<StageExecution>],
+    name: &str,
+) -> Result<Option<String>> {
+    let mut parts: Vec<(&str, String)> = Vec::new();
+    for stage in stages {
+        let mine = |ok: &dyn Fn(&StageExecution) -> bool| {
+            history
+                .iter()
+                .rev()
+                .map(|h| &h.data)
+                .find(|h| h.stage_key == stage.key && ok(h))
+        };
+        let text = match name {
+            "name" => Some(stage.name.clone()),
+            "agent" => match mine(&ended) {
+                Some(h) => Some(match h.agent_id {
+                    Some(id) => c.query_row(
+                        "SELECT name FROM agent WHERE id = ?1",
+                        [id.to_string()],
+                        |r| r.get(0),
+                    )?,
+                    None => "the user".to_owned(),
+                }),
+                None => None,
+            },
+            // Only while it stands: a failure that was fixed since is no news.
+            "failure" => mine(&ended)
+                .filter(|h| failed(h))
+                .and_then(|h| h.error.clone()),
+            "result" => mine(&ended).and_then(|h| h.result.clone()),
+            "artifacts" => mine(&ended).map(|h| {
+                serde_json::from_str::<Vec<String>>(&h.artifacts_json)
+                    .unwrap_or_default()
+                    .join(", ")
+            }),
+            field => mine(&|h| h.status == StageStatus::Passed)
+                .into_iter()
+                .chain(mine(&ended))
+                .find_map(|h| {
+                    serde_json::from_str::<Value>(&h.outputs_json)
+                        .ok()?
+                        .get(field)?
+                        .as_str()
+                        .map(str::to_owned)
+                }),
+        };
+        if let Some(text) = text.filter(|t| !t.trim().is_empty()) {
+            parts.push((&stage.name, text));
+        }
+    }
+    Ok(match (parts.len(), name) {
+        (0, _) => None,
+        (1, _) => parts.pop().map(|(_, t)| t),
+        (_, "name" | "agent") => {
+            let mut all: Vec<String> = Vec::new();
+            for (_, t) in parts {
+                if !all.contains(&t) {
+                    all.push(t);
+                }
+            }
+            Some(all.join(" + "))
+        }
+        _ => Some(
+            parts
+                .iter()
+                .map(|(who, t)| format!("{who}: {t}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ),
+    })
+}
+
+/// The node the track came from: the newest one before `row` that ended outside `row`'s own
+/// node (a retry keeps what the stage was given first). A skipped stage counts only when you
+/// wrote a handoff from it; otherwise the one before it hands over.
+fn came_from<'g>(
+    graph: &'g WorkflowGraph,
+    row: &StageExecution,
+    before: &[&'g Record<StageExecution>],
+) -> &'g str {
+    let here = handoff::node_of(graph, &row.stage_key);
+    before
+        .iter()
+        .rev()
+        .map(|h| (handoff::node_of(graph, &h.data.stage_key), &h.data))
+        .find(|(node, h)| {
+            *node != here
+                && (ended(h)
+                    || (h.status == StageStatus::Skipped
+                        && handoff::template(graph, node, &row.stage_key).1))
+        })
+        .map_or(START, |(node, _)| node)
+}
+
+/// Part 3: what the stage attempt `row` receives, by the handoff template of the route the
+/// track took into it. A retry gets the same again and why it failed.
+///
+/// # Errors
+///
+/// A database error, or a template that doesn't parse (publishing checks that).
+pub(crate) fn received(
+    c: &Connection,
+    row: &Record<StageExecution>,
+    graph: &WorkflowGraph,
+) -> Result<String> {
+    let mut history = repo::list_by::<StageExecution>(
+        c,
+        "workspace_execution_id",
+        &row.data.workspace_execution_id,
+    )?;
+    history.sort_by_key(|h| (h.data.finished_at, h.data.started_at));
     let before: Vec<&Record<StageExecution>> = history
         .iter()
         .filter(|h| h.id != row.id && h.data.finished_at.is_some())
         .collect();
-    let handoff: Option<(String, String, String, String)> = c
-        .query_row(
-            "SELECT s.stage_key, ifnull(a.name, 'you'), h.summary, h.artifacts_json
-             FROM agent_handoff h JOIN stage_execution s ON s.id = h.from_stage_execution_id
-             LEFT JOIN agent a ON a.id = h.from_agent_id
-             WHERE h.to_stage_execution_id = ?1 ORDER BY h.rowid DESC LIMIT 1",
-            [row.id.to_string()],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-        )
-        .optional()?;
-    let mut told = None;
-    if let Some((key, from, text, artifacts)) = handoff {
-        if !text.is_empty() {
-            out.push_str(&format!("\nHandoff from {from} ({key}):\n{text}\n"));
-            told = Some(key);
-        }
-        let artifacts: Vec<String> = serde_json::from_str(&artifacts).unwrap_or_default();
-        if !artifacts.is_empty() {
-            out.push_str(&format!("Files and links: {}\n", artifacts.join(", ")));
-        }
+    let from = came_from(graph, &row.data, &before);
+    let (tw, task): (String, String) = c.query_row(
+        "SELECT tw.id, tw.task_id FROM workspace_execution we
+         JOIN task_workspace tw ON tw.id = we.task_workspace_id WHERE we.id = ?1",
+        [row.data.workspace_execution_id.to_string()],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let parts = TaskParts::read(c, task.parse()?)?;
+    let last_failure = before
+        .iter()
+        .rev()
+        .find(|h| h.data.stage_key == row.data.stage_key && failed(&h.data))
+        .and_then(|h| h.data.error.clone());
+    let value = |name: &str| -> Result<Option<String>> {
+        let Some((area, field)) = name.split_once('.') else {
+            return Ok(None);
+        };
+        Ok(match (area, field) {
+            ("task", f) => parts.value(f),
+            ("project", "name") => Some(c.query_row(
+                "SELECT name FROM project WHERE id = ?1",
+                [parts.task.project_id.to_string()],
+                |r| r.get(0),
+            )?),
+            ("workspace", f) => {
+                let sql = match f {
+                    "name" => "w.name",
+                    "path" => "ifnull(tw.shared_worktree_path, w.path)",
+                    "branch" => "tw.branch",
+                    "base" => "tw.base_commit",
+                    _ => return Ok(None),
+                };
+                Some(c.query_row(
+                    &format!(
+                        "SELECT {sql} FROM task_workspace tw
+                         JOIN workspace w ON w.id = tw.workspace_id WHERE tw.id = ?1"
+                    ),
+                    [&tw],
+                    |r| r.get(0),
+                )?)
+            }
+            ("workflow", "stages") => Some(stages_text(c, &row.data, &tw, graph, &history)?),
+            ("workflow", "others") => Some(others_text(c, row.data.workspace_execution_id)?),
+            ("stage", "name") => Some(executor::stage_of(graph, &row.data.stage_key)?.name.clone()),
+            ("stage", "attempt") => Some(row.data.attempt.to_string()),
+            ("stage", "last_failure") => last_failure.clone(),
+            ("from", f) => {
+                let stages: Vec<&Stage> = graph
+                    .stages
+                    .iter()
+                    .filter(|s| handoff::node_of(graph, &s.key) == from)
+                    .collect();
+                said(c, &stages, &before, f)?
+            }
+            ("stages", f) => match f.split_once('.') {
+                Some((key, f)) => {
+                    let stages: Vec<&Stage> =
+                        graph.stages.iter().filter(|s| s.key == key).collect();
+                    said(c, &stages, &before, f)?
+                }
+                None => None,
+            },
+            _ => None,
+        })
+    };
+    let (template, _) = handoff::template(graph, from, &row.data.stage_key);
+    let mut error = None;
+    let mut out = handoff::render(&template, |name| {
+        value(name).unwrap_or_else(|e| {
+            error.get_or_insert(e);
+            None
+        })
+    })?;
+    if let Some(e) = error {
+        return Err(e);
     }
-    // The last word of every stage that passed, in workflow order.
-    let mut results = String::new();
-    for s in &graph.stages {
-        if told.as_deref() == Some(s.key.as_str()) {
-            continue;
-        }
-        let passed = before
-            .iter()
-            .rev()
-            .find(|h| h.data.stage_key == s.key && h.data.status == StageStatus::Passed);
-        if let Some(text) = passed.map(|h| summary(&h.data)).filter(|t| !t.is_empty()) {
-            results.push_str(&format!("- {}: {text}\n", s.name));
-        }
-    }
-    if !results.is_empty() {
-        out.push_str(&format!("\nWhat earlier stages said:\n{results}"));
-    }
-    if let Some(last) = before.last()
-        && matches!(
-            last.data.status,
-            StageStatus::Failed | StageStatus::TimedOut
-        )
-        && let Some(why) = filled(last.data.error.as_deref())
+    // Sent straight back to itself: without the reason it would only fail the same way.
+    let retry = before
+        .last()
+        .is_some_and(|h| h.data.stage_key == row.data.stage_key && failed(&h.data));
+    if retry
+        && !template.contains("stage.last_failure")
+        && let Some(why) = filled(last_failure.as_deref())
     {
-        let name = graph
-            .stages
-            .iter()
-            .find(|s| s.key == last.data.stage_key)
-            .map_or(last.data.stage_key.as_str(), |s| s.name.as_str());
-        out.push_str(&format!(
-            "\n{name} (attempt {}) failed, and that is why you are here:\n{why}\n",
-            last.data.attempt
-        ));
+        out.push_str(&format!("\n\nYour last attempt failed:\n{why}"));
     }
-    Ok(out)
+    Ok(out.trim().to_owned())
 }
 
-/// Part 4: how agents talk, ask and finish. The same for every stage.
+/// Part 4: how agents talk, ask, what this stage passes on and how it finishes.
 fn team_rules(c: &Connection, tw: &str, stage: &Stage, graph: &WorkflowGraph) -> Result<String> {
     let node = graph
         .group_of(&stage.key)
@@ -351,14 +553,28 @@ fn team_rules(c: &Connection, tw: &str, stage: &Stage, graph: &WorkflowGraph) ->
         .and_then(|n| graph.stages.iter().find(|s| s.key == n));
     let after = match next {
         Some(s) => format!(
-            "Tako then starts {} ({}) with your summary.",
+            "Tako then starts {} ({}) with what you pass on.",
             s.name,
             who(c, tw, s)?
         ),
         None => "It is the last stage here; Tako then takes the work to delivery.".to_owned(),
     };
+    let outputs = handoff::passes(stage);
+    let mut passes = String::new();
+    if !outputs.is_empty() {
+        passes.push_str(
+            "# What you pass on\nAfter the summary, add each of these that you have something for:\n",
+        );
+        for o in outputs.iter() {
+            let must = if o.required { " (required)" } else { "" };
+            passes.push_str(&format!("- `--pass {}=\"...\"` {}{must}\n", o.key, o.about));
+        }
+        passes.push('\n');
+    }
     Ok(format!(
         "# Working with the team\n\
+         - You get only what this stage needs. If something is missing, ask the agent who had \
+         the work before you, or @lead.\n\
          - Do this stage only. Don't start other stages or other agents; Tako does the handoffs.\n\
          - Commit what you change on the task branch, in this folder. Don't push or merge.\n\
          - `tako status \"...\"` says what you are doing. `tako who` lists the team.\n\
@@ -367,14 +583,14 @@ fn team_rules(c: &Connection, tw: &str, stage: &Stage, graph: &WorkflowGraph) ->
          - `tako approval clarify \"question\"` asks the user something only they can answer; \
          `tako approval blocker \"why\"` says you are stuck. The answer comes back here.\n\
          - Never stop and wait without one of these commands: nobody is watching this terminal.\n\n\
-         # When you finish\n\
+         {passes}# When you finish\n\
          Run `tako stage done \"summary\"`. {after} Write the summary for whoever comes next: \
          what you did, what you decided and what to watch out for. If the stage can't pass, run \
          `tako stage fail \"what is wrong and where\"`.\n"
     ))
 }
 
-/// The whole prompt for the stage attempt `id`, which has its session.
+/// The whole prompt for the stage attempt `id`, which has its session and what it received.
 ///
 /// # Errors
 ///
@@ -388,35 +604,31 @@ pub(crate) fn stage(c: &Connection, id: StageExecutionId) -> Result<String> {
     let (track, graph) = executor::track_graph(c, row.data.workspace_execution_id)?;
     let tw = track.data.task_workspace_id.to_string();
     let stage = executor::stage_of(&graph, &row.data.stage_key)?;
-    let mut history = repo::list_by::<StageExecution>(c, "workspace_execution_id", &track.id)?;
-    history.sort_by_key(|h| (h.data.finished_at, h.data.started_at));
-
     let s =
         repo::get::<AgentSession>(c, session)?.ok_or_else(|| anyhow!("no session {session}"))?;
-    let task = s
-        .data
-        .task_id
-        .ok_or_else(|| anyhow!("no task for {session}"))?;
-    let about = task_text(c, task)?;
-    let me: String = c.query_row(
-        "SELECT code_name FROM agent WHERE id = ?1",
-        [s.data.agent_id.to_string()],
-        |r| r.get(0),
-    )?;
     let intro = launch::intro(c, &s.data)?;
     // An agent without rules of its own gets no empty heading.
     let intro = intro.trim_end().trim_end_matches("# Your rules");
     let mut out = intro.trim_end().to_owned();
-    if !out.contains(&about) {
-        out.push_str(&format!("\n\n# The task\n{about}"));
-    }
+    // A stage started before handoffs were kept has none stored.
+    let given = match row.data.received.as_str() {
+        "" => received(c, &row, &graph)?,
+        text => text.to_owned(),
+    };
+    let given = if given.is_empty() {
+        given
+    } else {
+        format!("# What you receive\n{given}")
+    };
     for part in [
-        workflow_text(c, &row.data, &tw, &graph, &history, &me)?,
-        stage_text(c, &row, stage, &graph, &history)?,
+        stage_text(&row.data, stage),
+        given,
         team_rules(c, &tw, stage, &graph)?,
     ] {
-        out.push_str("\n\n");
-        out.push_str(part.trim_end());
+        if !part.is_empty() {
+            out.push_str("\n\n");
+            out.push_str(part.trim_end());
+        }
     }
     Ok(out)
 }

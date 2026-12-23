@@ -720,7 +720,6 @@ impl TakoApp {
             .size_full()
             .flex()
             .flex_row()
-            .bg(hsla(c.content))
             .child(self.settings_nav(&t, at))
             .child(div().flex_1().min_w_0().h_full().child(main))
             .into_any_element()
@@ -777,7 +776,7 @@ impl TakoApp {
             .flex_none()
             .w(px(210.0))
             .h_full()
-            .bg(hsla(c.win))
+            .bg(t.glass.pane(c.win))
             .border_r_1()
             .border_color(hsla(c.line))
             .px(px(10.0))
@@ -1652,7 +1651,7 @@ fn key_row(t: &Arc<Theme>, k: &Key, note: &str, control: AnyElement, last: bool)
 }
 
 /// A template body as code.
-fn code_block(t: &Arc<Theme>, text: &str) -> AnyElement {
+pub(crate) fn code_block(t: &Arc<Theme>, text: &str) -> AnyElement {
     let c = &t.c;
     let mut body = div().flex().flex_col();
     for line in text.lines() {

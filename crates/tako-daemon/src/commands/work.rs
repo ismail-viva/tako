@@ -108,6 +108,7 @@ pub(crate) fn call(
                 text: p.text,
                 result: p.result,
                 artifacts: p.artifacts,
+                fields: p.fields,
             };
             run(&|c| executor::finish(c, session, &finish, now()))
         }

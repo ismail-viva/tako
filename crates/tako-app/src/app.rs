@@ -23,6 +23,7 @@ use crate::components::button::{Button, ButtonKind};
 use crate::components::feedback::{Banner, StateView};
 use crate::components::hsla;
 use crate::connection::{self, Control};
+use crate::glass::GlassSettings;
 use crate::keys::bindings::Keymap;
 use crate::keys::palette::PaletteState;
 use crate::platform::deeplink::{self, DeepLink};
@@ -214,15 +215,9 @@ pub(crate) fn run(started: Instant, first_frame: bool, link: Option<DeepLink>) {
                 traffic_light_position: Some(point(px(18.0), px(18.0))),
             }),
             app_id: Some("tako".into()),
-            // Glass behind the sidebar and title bar where the OS can blur; Linux draws its
-            // own frame so the window looks the same as on macOS.
-            window_background: if cfg!(target_os = "macos") {
-                gpui::WindowBackgroundAppearance::Blurred
-            } else if cfg!(target_os = "windows") {
-                gpui::WindowBackgroundAppearance::MicaBackdrop
-            } else {
-                gpui::WindowBackgroundAppearance::Opaque
-            },
+            // The default glass until takod's settings arrive; `restyle` keeps it current.
+            window_background: GlassSettings::default().resolve().background(),
+            // Linux draws its own frame so the window looks the same as on macOS.
             window_decorations: Some(gpui::WindowDecorations::Client),
             ..Default::default()
         };
@@ -372,6 +367,8 @@ pub(crate) struct TakoApp {
     pub(crate) sessions: crate::terminal::sessions::Sessions,
     /// Watch mode, while open.
     pub(crate) watch: Option<crate::watch::WatchState>,
+    /// The selected reference to a task, agent or session.
+    pub(crate) picked: Option<crate::refs::Picked>,
     /// The OS integration (absent in tests, so they never touch the system).
     pub(crate) native: Option<&'static dyn Native>,
     /// The OS's accent and reduced-motion setting, once read.
@@ -468,9 +465,13 @@ impl TakoApp {
                     let approvals = matches!(update, Update::Approvals(_));
                     let board = matches!(update, Update::Board(_));
                     let sessions = matches!(update, Update::Finder(_));
+                    let work = matches!(update, Update::Work(_));
                     if app.store.apply(update) {
                         if sessions {
                             app.sessions_sync(cx);
+                        }
+                        if work {
+                            app.watch_sync(cx);
                         }
                         if keys && let Some((rows, leader)) = app.store.keys.clone() {
                             app.set_keymap(Keymap::load(rows, &leader), cx);
@@ -515,10 +516,11 @@ impl TakoApp {
             async {}
         });
         let themes = Themes::builtin();
-        let theme = themes.resolve(
+        let mut theme = themes.resolve(
             &crate::theme::Choice::default(),
             Appearance::of_window(window.appearance()),
         );
+        Arc::make_mut(&mut theme).glass = GlassSettings::default().resolve();
         cx.set_global(ActiveTheme(Arc::clone(&theme)));
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
@@ -584,6 +586,7 @@ impl TakoApp {
             menu_count: None,
             sessions: crate::terminal::sessions::Sessions::default(),
             watch: None,
+            picked: None,
             native: None,
             prefs: Prefs::default(),
             announced: None,
@@ -619,11 +622,17 @@ impl TakoApp {
             .as_ref()
             .map(|l| l.text.clone())
             .unwrap_or_default();
-        let theme = Arc::new((*theme).clone().with_text(
-            &text.ui,
-            &text.mono,
-            f32::from(text.size),
-        ));
+        let mut theme = (*theme)
+            .clone()
+            .with_text(&text.ui, &text.mono, f32::from(text.size));
+        theme.glass = self
+            .store
+            .look
+            .as_ref()
+            .map(|l| l.glass)
+            .unwrap_or_default()
+            .resolve();
+        let theme = Arc::new(theme);
         let theme = match accent {
             Some(accent) => {
                 let mut t = (*theme).clone();
@@ -637,6 +646,9 @@ impl TakoApp {
             None => theme,
         };
         if theme != self.theme {
+            if theme.glass.background() != self.theme.glass.background() {
+                window.set_background_appearance(theme.glass.background());
+            }
             self.theme = Arc::clone(&theme);
             cx.set_global(ActiveTheme(theme));
             cx.notify();
@@ -800,7 +812,7 @@ impl Render for TakoApp {
             )
             .action(self.start_button(cx))
             .into_any_element(),
-            Screen::Counts(_) | Screen::Empty if self.on_watch() => self.watch_view(cx),
+            Screen::Counts(_) | Screen::Empty if self.on_watch() => self.watch_view(window, cx),
             Screen::Counts(_) | Screen::Empty if self.on_detail() => self.detail_view(cx),
             Screen::Counts(_) | Screen::Empty if to == Destination::Tasks => self.tasks_view(cx),
             Screen::Counts(_) | Screen::Empty if to == Destination::Inbox => self.inbox_view(cx),
@@ -1010,10 +1022,18 @@ mod tests {
                 ..Default::default()
             },
             text: crate::store::TextSettings::default(),
+            glass: GlassSettings {
+                mode: crate::glass::Mode::Window,
+                opacity: 60,
+            },
         }))
         .unwrap();
         cx.run_until_parked();
-        view.read_with(cx, |app, _| assert_eq!(app.theme.name, "tokyo-night"));
+        view.read_with(cx, |app, _| {
+            assert_eq!(app.theme.name, "tokyo-night");
+            assert_eq!(app.theme.glass.area, crate::glass::Area::Window);
+            assert!((app.theme.glass.opacity - 0.6).abs() < 1e-6);
+        });
 
         tx.unbounded_send(Update::Stopped).unwrap();
         cx.run_until_parked();

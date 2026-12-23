@@ -32,7 +32,7 @@ The tables the workflow engine adds (migrations 0006 to 0009 in `crates/tako-db/
 | --- | --- |
 | `execution_run` | One attempt at the whole task (a new one after you request changes). At most one active run per task. |
 | `workspace_execution` | A track: one task workspace in a run, with the workflow version it snapshotted, the level it resolved from, status, progress and current stage. |
-| `stage_execution` | One attempt of one stage on a track: agent, session, inputs, outputs, artifacts, result, deadline. Retries and loops add attempts. |
+| `stage_execution` | One attempt of one stage on a track: agent, session, inputs, outputs, artifacts, result, deadline, and the handoff it received (0023). Retries and loops add attempts. |
 | `agent_handoff` | The summary passed when the next stage on a track runs with another agent. |
 | `delivery_run` | Delivery of a finished run: the pipeline snapshot (merge approval, release tag, cleanup, per-workspace health and deploy) and its status. |
 | `delivery_step` | One step of a delivery run (changes ready, merge approval, a merge per workspace, deploy, release, cleanup, complete) with its result. |

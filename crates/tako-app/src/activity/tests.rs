@@ -112,7 +112,7 @@ fn the_feed_filters_groups_and_opens(cx: &mut TestAppContext) {
     assert_eq!(sent(&mut asked).last(), Some(&None));
 }
 
-/// Enter on a closed session's row says so; a row with no screen yet says when it comes.
+/// Enter on a closed session's row opens its transcript; a row with no screen yet says when it comes.
 #[gpui::test]
 fn rows_without_a_place_say_why(cx: &mut TestAppContext) {
     let (view, cx, mut asked) = crate::tasks::tests::open(1, cx);
@@ -120,7 +120,11 @@ fn rows_without_a_place_say_why(cx: &mut TestAppContext) {
     let p = last(&mut asked);
     answer(&view, cx, &p, feed());
     cx.simulate_keystrokes("j enter");
+    assert!(view.read_with(cx, |app, _| app.on_watch()));
+    view.update(cx, |app, cx| app.close_watch(cx));
     assert!(view.read_with(cx, |app, _| app.on_activity()));
+    let p = last(&mut asked);
+    answer(&view, cx, &p, feed());
     cx.simulate_keystrokes("j enter");
     assert!(view.read_with(cx, |app, _| app.on_activity()));
     // An error shows its reason.

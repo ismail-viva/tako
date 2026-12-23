@@ -134,6 +134,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "builtin_agent_colors",
         sql: include_str!("../migrations/0022_builtin_agent_colors.sql"),
     },
+    Migration {
+        version: 23,
+        name: "stage_received",
+        sql: include_str!("../migrations/0023_stage_received.sql"),
+    },
 ];
 
 /// The current time in unix ms, as SQL.

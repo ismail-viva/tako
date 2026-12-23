@@ -70,7 +70,7 @@ impl TakoApp {
             .h_full()
             .flex()
             .flex_col()
-            .bg(super::chrome::glass(t.c.side, 0.78))
+            .bg(t.glass.sidebar(t.c.side))
             .border_r_1()
             .border_color(hsla(t.c.line))
             .child(
@@ -298,7 +298,11 @@ impl TakoApp {
                     .cursor_pointer()
                     .hover(|s| s.bg(hsla(t.c.hover)))
                     .debug_selector(|| format!("side-agent-{}", a.id))
-                    .on_click(cx.listener(move |app, _, _, cx| {
+                    .on_click(cx.listener(move |app, e: &gpui::ClickEvent, _, cx| {
+                        if e.click_count() > 1 {
+                            app.open_agent(&id, None, cx);
+                            return;
+                        }
                         app.agents_pick(&id);
                         app.go_main(Destination::Agents, cx);
                     }))

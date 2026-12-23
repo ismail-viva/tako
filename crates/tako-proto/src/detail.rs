@@ -439,6 +439,9 @@ pub struct DetailAttempt {
     pub started_at: Option<i64>,
     /// Unix ms.
     pub finished_at: Option<i64>,
+    /// The handoff it was given, as it read it.
+    #[serde(default)]
+    pub received: String,
 }
 
 /// A handoff from one attempt to the next.

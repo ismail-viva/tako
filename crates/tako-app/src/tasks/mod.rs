@@ -998,23 +998,30 @@ fn ws_chip(app: &TakoApp, t: &Theme, code: &str) -> AnyElement {
     card::ws_chip(t, code, c).into_any_element()
 }
 
-/// Agents' avatars, overlapping (the design's `.avs`), at most `max`.
-fn avatars(app: &TakoApp, names: &[String], max: usize) -> gpui::Div {
+/// A task's agents' avatars, overlapping (the design's `.avs`), at most `max`; each opens its
+/// agent's session.
+fn avatars(app: &TakoApp, c: &Card, max: usize) -> gpui::Div {
     div().flex().flex_row().flex_none().items_center().children(
-        names.iter().take(max).enumerate().map(|(i, name)| {
+        c.agents.iter().take(max).enumerate().map(|(i, name)| {
             div()
                 .flex_none()
                 .when(i > 0, |d| d.ml(px(-5.0)))
-                .child(app.agent_avatar(name, 16.0))
+                .child(app.agent_link(
+                    format!("card-agent-{}-{name}", c.id),
+                    name,
+                    Some(&c.key),
+                    app.agent_avatar(name, 16.0),
+                ))
         }),
     )
 }
 
-fn select<T: 'static>(
+/// A click on a task: the first selects it, the second opens its detail.
+fn select(
     selected_line: usize,
     col: Option<usize>,
-) -> impl Fn(&mut TakoApp, &T, &mut Window, &mut Context<TakoApp>) + 'static {
-    move |app, _, _, cx| {
+) -> impl Fn(&mut TakoApp, &ClickEvent, &mut Window, &mut Context<TakoApp>) + 'static {
+    move |app, e, _, cx| {
         match col {
             Some(c) => {
                 app.tasks.col = c;
@@ -1023,6 +1030,9 @@ fn select<T: 'static>(
             None => app.tasks.line = selected_line,
         }
         cx.notify();
+        if e.click_count() > 1 {
+            app.tasks_open(cx);
+        }
     }
 }
 
@@ -1052,15 +1062,16 @@ fn board_card(
         c,
         selected,
         &|code| app.ws_color_of(code).unwrap_or(fallback),
-        avatars(app, &c.agents, 4).into_any_element(),
+        avatars(app, c, 4).into_any_element(),
     );
     let mut card = div()
         .id(SharedString::from(format!("card-{}", c.id)))
+        .debug_selector(|| format!("card-{}", c.key))
         .h(px(CARD_H))
         .px(px(4.0))
         .pb(px(8.0))
         .cursor_pointer()
-        .on_click(cx.listener(select::<ClickEvent>(i, Some(ci))))
+        .on_click(cx.listener(select(i, Some(ci))))
         .child(inner);
     if queue {
         card = card
@@ -1140,7 +1151,7 @@ fn list_row(
                 .gap(px(4.0))
                 .children(c.workspaces.iter().take(2).map(|w| ws_chip(app, t, w))),
         )
-        .child(cell(LIST_AGENTS).child(avatars(app, &c.agents, 4)))
+        .child(cell(LIST_AGENTS).child(avatars(app, c, 4)))
         .child(cell(LIST_PRIO).child(PriorityBadge::new(t, u8::try_from(c.priority).unwrap_or(4))))
         .child(dim(LIST_NOTE, t.c.fg2).child(c.meta.clone()))
         .child(
@@ -1151,11 +1162,12 @@ fn list_row(
         );
     div()
         .id(SharedString::from(format!("row-{}", c.id)))
+        .debug_selector(|| format!("row-{}", c.key))
         .w_full()
         .h(px(ROW_H))
         .px(px(20.0))
         .cursor_pointer()
-        .on_click(cx.listener(select::<ClickEvent>(line, None)))
+        .on_click(cx.listener(select(line, None)))
         .child(row)
         .into_any_element()
 }
