@@ -23,6 +23,10 @@ Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
 
+### Glass on every board stage - 2026-12-23 - see the step report for the commit - no tag
+Verified: cargo xtask ci on Linux; checked by eye under Xvfb, dark and light. No compositor blur there.
+Notes: Ismail: glass on all stages, and an active mark. Each column is a see-through gradient in its stage's colour (`stage_glass`); the current one has its name on an accent pill, a bar along its top and an accent outline.
+
 ### Watch takes the mouse, and w watches in place - 2026-12-23 - see the step report for the commit - no tag
 Verified: cargo xtask ci on Linux; used by hand under Xvfb with stand-in agent CLIs, dark and light, wide and narrow. New tests: terminal (w, W, the Attach and Watch buttons and T keep the panes, layout, focus and streams), watch (a click on every control).
 Notes: Ismail asked for w to switch Attach to Watch with nothing else on screen changing. `TakoApp::panes_watch` makes every agent pane read-only or attaches it; W does the focused pane alone, and your own shells keep their keys. The transcript moved from w to T on Sessions (`session.transcript`) and a Transcript button; w on a task still opens it. A watched pane now gives its program the pane's size, so layouts and zoom work in Watch. watch/bar.rs holds the transcript's header, filters and footer: a filter's key still picks the next value, its click opens the list. Not tested: real agent CLIs, macOS and Windows windows, Hyprland.

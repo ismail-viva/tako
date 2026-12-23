@@ -107,8 +107,8 @@ Awaiting Approval, Blocked and Done. An eighth, Archived, shows when you turn ar
 never become columns: each card shows its type icon, one chip per workspace with that
 workspace's stage and a progress line, the overall progress bar, and flags for AI decisions (AI),
 a task it waits for (lock) and a question for you (?). The Filters menu narrows by type,
-workspace, priority, label, source and agent. The current column is outlined, with its name in
-the accent colour; h and l go to the next column that has tasks, past the empty ones. Switch between Board and List with v, filter with
+workspace, priority, label, source and agent. Each column is tinted in its stage's colour. The current one has its name
+on a filled pill, a bar along its top and an outline; h and l go to the next column that has tasks, past the empty ones. Switch between Board and List with v, filter with
 /, and drag queued cards in Ready (or use the queue keys) to change what starts next. Ctrl+N (Cmd+N on a Mac,
 or Space n) opens the New task form in place of the current screen; Ctrl+Enter creates the task.
 

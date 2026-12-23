@@ -18,10 +18,11 @@ use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, FontWeight, InteractiveElement as _,
-    IntoElement, Keystroke, Pixels, Point, Render, ScrollHandle, ScrollStrategy, SharedString,
-    StatefulInteractiveElement as _, Styled as _, UniformListScrollHandle, Window, anchored,
-    deferred, div, point, px, uniform_list,
+    AnyElement, App, AppContext as _, Background, ClickEvent, Context, FontWeight,
+    InteractiveElement as _, IntoElement, Keystroke, Pixels, Point, Render, ScrollHandle,
+    ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _,
+    UniformListScrollHandle, Window, anchored, deferred, div, linear_color_stop, linear_gradient,
+    point, px, uniform_list,
 };
 use tako_proto::setup::{TaskPriorityParams, TaskQueueMoveParams};
 
@@ -780,14 +781,15 @@ impl TakoApp {
                 .flex()
                 .flex_col()
                 .rounded(px(11.0))
+                .relative()
+                .bg(stage_glass(t, col.id))
                 .border_1()
-                .map(|d| {
-                    if current {
-                        d.bg(wash(t.c.accent, 0.1)).border_color(hsla(t.c.accent))
-                    } else {
-                        d.bg(wash(t.c.raised2, 0.55)).border_color(hsla(t.c.line))
-                    }
+                .border_color(if current {
+                    hsla(t.c.accent)
+                } else {
+                    wash(t.lifecycle_color(col.id), 0.24)
                 })
+                .when(current, |d| d.child(current_mark(t)))
                 .child(column_head(t, col.id, col.label, n, current))
                 .child(div().flex_1().min_h_0().flex().flex_col().child(cards));
             if queue {
@@ -988,8 +990,36 @@ fn heading(t: &Theme, ci: usize, n: usize) -> impl IntoElement {
         )
 }
 
+/// A board column's fill: tinted glass in its stage's colour, lit from the top. What is behind the
+/// column shows through, the blurred desktop too when the window is glass.
+fn stage_glass(t: &Theme, id: &str) -> Background {
+    let c = t.lifecycle_color(id);
+    let (top, bottom) = if t.is_dark() {
+        (0.14, 0.04)
+    } else {
+        (0.13, 0.04)
+    };
+    linear_gradient(
+        180.0,
+        linear_color_stop(wash(c, top), 0.0),
+        linear_color_stop(wash(c, bottom), 1.0),
+    )
+}
+
+/// The bar along the top edge of the current column.
+fn current_mark(t: &Theme) -> impl IntoElement {
+    div()
+        .absolute()
+        .top_0()
+        .left(px(14.0))
+        .right(px(14.0))
+        .h(px(3.0))
+        .rounded_b(px(3.0))
+        .bg(hsla(t.c.accent))
+}
+
 /// A board column's heading (the design's `.khead`): status dot, name and count. The `current`
-/// column's name is in the accent colour, with its count on a pill.
+/// column's name is on a solid accent pill; its room is always there, so nothing moves.
 fn column_head(
     t: &Theme,
     id: &str,
@@ -1002,35 +1032,35 @@ fn column_head(
         .flex_row()
         .flex_none()
         .items_center()
-        .gap(px(7.0))
-        .px(px(12.0))
-        .pt(px(10.0))
-        .pb(px(8.0))
+        .gap(px(6.0))
+        .px(px(6.0))
+        .pt(px(9.0))
+        .pb(px(6.0))
         .text_size(px(12.0))
         .font_weight(FontWeight::SEMIBOLD)
         .child(
             div()
-                .size(px(7.0))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(7.0))
+                .h(px(22.0))
+                .px(px(9.0))
                 .rounded_full()
-                .bg(hsla(t.lifecycle_color(id))),
-        )
-        .child(
-            div()
-                .when(current, |d| d.text_color(hsla(t.c.accent_fg)))
+                .when(current, |d| {
+                    d.bg(hsla(t.c.accent)).text_color(gpui::white())
+                })
+                .child(div().size(px(7.0)).rounded_full().bg(if current {
+                    gpui::white()
+                } else {
+                    hsla(t.lifecycle_color(id))
+                }))
                 .child(label),
         )
         .child(
             div()
-                .px(px(6.0))
-                .rounded_full()
                 .font_weight(FontWeight::MEDIUM)
-                .map(|d| {
-                    if current {
-                        d.bg(hsla(t.c.accent_soft)).text_color(hsla(t.c.accent_fg))
-                    } else {
-                        d.text_color(hsla(t.c.fg3))
-                    }
-                })
+                .text_color(hsla(if current { t.c.accent_fg } else { t.c.fg2 }))
                 .child(n.to_string()),
         )
 }
