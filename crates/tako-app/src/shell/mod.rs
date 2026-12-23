@@ -61,6 +61,15 @@ pub(crate) fn state_file(paths: &Paths) -> PathBuf {
     paths.data_dir.join("app").join("shell.json")
 }
 
+/// The side panel's width; the Dashboard's is wider.
+fn side_panel_width(mode: PanelMode) -> f32 {
+    match mode {
+        PanelMode::Full => 280.0,
+        PanelMode::Icons => 52.0,
+        PanelMode::Hidden => 0.0,
+    }
+}
+
 impl TakoApp {
     /// Moves the selection of the screen on show (j, k, 0 and $).
     fn list_move(&mut self, by: isize, cx: &mut Context<Self>) {
@@ -509,12 +518,17 @@ impl TakoApp {
         root.child(crate::selection::tracker(cx.entity()))
     }
 
+    /// How much of the window's width the sidebar and the side panel take.
+    pub(crate) fn sides_width(&self) -> f32 {
+        self.sidebar_width() + side_panel_width(self.shell.side_panel)
+    }
+
     fn side_panel(&self, to: Destination) -> impl IntoElement {
         let t = &self.theme;
         let full = self.shell.side_panel == PanelMode::Full;
         div()
             .id("side-panel")
-            .w(px(if full { 280.0 } else { 52.0 }))
+            .w(px(side_panel_width(self.shell.side_panel)))
             .flex_none()
             .h_full()
             .flex()

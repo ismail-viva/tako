@@ -157,6 +157,7 @@ pub(crate) fn command_icon(c: &Command) -> Glyph {
         "session.restart" | "session.resume" => Some(path::REFRESH),
         "session.watch" | "watch.follow_live" => Some(path::WATCH),
         "session.attach" | "session.shell" | "terminal.insert" => Some(path::SESSIONS),
+        "session.transcript" => Some(path::BOOK),
         "terminal.copy" | "watch.copy_entry" => Some(path::DOC),
         "terminal.paste" => Some(path::ATTACH),
         "terminal.scroll" => Some(path::UPDOWN),

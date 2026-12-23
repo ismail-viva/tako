@@ -499,8 +499,14 @@ pub(crate) const COMMANDS: &[Command] = &[
     on(
         "terminal",
         "session.watch",
-        "Watch the session's transcript",
+        "Watch or attach, in place",
         || Box::new(SessionWatch),
+    ),
+    on(
+        "terminal",
+        "session.transcript",
+        "The session's transcript",
+        || Box::new(GoWatch),
     ),
     on("terminal", "pane.detach", "Detach the pane", || {
         Box::new(PaneDetach)
@@ -613,13 +619,13 @@ pub(crate) const COMMANDS: &[Command] = &[
     on(
         "terminal",
         "pane.read_only",
-        "Read-only or attached",
+        "Watch or attach this pane",
         || Box::new(PaneReadOnly),
     ),
     Command {
         command: "nav.go",
         arg: Some(("screen", "watch")),
-        title: "Sessions in watch mode",
+        title: "The session's transcript",
         group: "Go to",
         context: "global",
         destination: None,

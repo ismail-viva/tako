@@ -39,16 +39,22 @@ pub(crate) struct Fit {
     pub(crate) tiny: bool,
     /// The toolbar's buttons are icons.
     pub(crate) narrow: bool,
+    /// The layouts are icons, with no count of the panes beside them.
+    pub(crate) snug: bool,
 }
 
+/// The toolbar's width with every label.
+const TOOLBAR: f32 = 1140.0;
+
 impl Fit {
-    /// For a window of this size.
+    /// For a window of this size, with `sides` of its width taken by the sidebar and the panel.
     #[must_use]
-    pub(crate) fn of(width: f32, height: f32) -> Self {
+    pub(crate) fn of(width: f32, height: f32, sides: f32) -> Self {
         Self {
             low: height < 760.0,
             tiny: height < 480.0,
             narrow: width < PANEL_ROOM,
+            snug: width - sides < TOOLBAR,
         }
     }
 }
@@ -79,7 +85,7 @@ pub(crate) fn mode_label(p: &TermPane) -> &'static str {
     } else if p.subscription.is_none() {
         "Not running"
     } else {
-        "Read-only"
+        "Watch"
     }
 }
 
@@ -104,6 +110,7 @@ fn seg_option(
     let c = &t.c;
     div()
         .id(id)
+        .debug_selector(move || id.into())
         .flex()
         .flex_none()
         .items_center()
@@ -146,6 +153,7 @@ fn small_button(
     let c = &t.c;
     div()
         .id(id)
+        .debug_selector(move || id.into())
         .flex()
         .flex_none()
         .items_center()
@@ -472,8 +480,8 @@ impl TakoApp {
                 .on_click(cx.listener(|app, _, _, cx| {
                     if app.sessions.cur().is_some_and(TermPane::shell) {
                         app.attach_key(cx);
-                    } else if app.sessions.cur().is_some_and(|p| p.watch) {
-                        app.term_toggle_watch(cx);
+                    } else if !app.sessions.panes.is_empty() {
+                        app.panes_watch(false, cx);
                     }
                     cx.notify();
                 })),
@@ -488,7 +496,12 @@ impl TakoApp {
                 )
                 .border_1()
                 .border_color(ring(Mode::Watch))
-                .on_click(cx.listener(|app, _, _, cx| app.go_watch(cx))),
+                .tooltip(tip(
+                    "Watch these agents here, read-only",
+                    "session.watch@terminal",
+                    "w",
+                ))
+                .on_click(cx.listener(|app, _, _, cx| app.panes_watch(true, cx))),
             )
             .child(
                 seg_option(
@@ -520,7 +533,7 @@ impl TakoApp {
                 id,
                 l == current && !zoom,
                 Some(layout_icon(l)),
-                if fit.narrow { "" } else { l.label() },
+                if fit.snug { "" } else { l.label() },
             )
             .tooltip(Tooltip::text(&t, l.label()))
             .on_click(cx.listener(move |app, _, _, cx| app.set_layout(l, cx)))
@@ -541,7 +554,19 @@ impl TakoApp {
             .border_t_1()
             .border_color(hsla(c.line))
             .child(attach)
-            .when(!fit.narrow, |d| {
+            .child(
+                small_button(
+                    &t,
+                    "toolbar-transcript",
+                    false,
+                    Some(path::BOOK),
+                    if fit.narrow { "" } else { "Transcript" },
+                    self.hint_or("session.transcript@terminal", "T"),
+                )
+                .tooltip(Tooltip::text(&t, "What the agent did, as one page"))
+                .on_click(cx.listener(|app, _, _, cx| app.go_watch(cx))),
+            )
+            .when(!fit.snug, |d| {
                 d.child(
                     div()
                         .text_size(px(12.0))
@@ -786,11 +811,7 @@ impl TakoApp {
                             .text_size(px(11.5))
                             .text_color(hsla(c.fg2))
                             .child(Icon::new(path::WATCH, c.fg2).size(11.0))
-                            .child(if p.watch_only {
-                                "Watch only"
-                            } else {
-                                "Read-only"
-                            }),
+                            .child(if p.watch_only { "Watch only" } else { "Watch" }),
                     )
                 },
             )

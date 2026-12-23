@@ -52,10 +52,13 @@ impl RenderOnce for Segmented {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let t = &self.theme;
         let c = &t.c;
+        let selector = self.id.to_string();
         let options = self.options.into_iter().enumerate().map(|(i, label)| {
             let on = i == self.selected;
+            let selector = format!("{selector}-{i}");
             let mut seg = div()
                 .id(i)
+                .debug_selector(move || selector)
                 .flex()
                 .items_center()
                 .h(px(22.0))

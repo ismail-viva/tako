@@ -258,6 +258,9 @@ impl TakoApp {
         if self.needs.typing && self.on_needs() {
             return self.needs_note_key(ks, cx);
         }
+        if self.watch_menu_key(ks, cx) {
+            return true;
+        }
         if self.on_watch() && self.watch.as_ref().is_some_and(|w| w.typing) {
             return self.watch_search_key(ks, cx);
         }

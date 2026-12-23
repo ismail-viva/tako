@@ -98,7 +98,7 @@ pub(crate) enum Mode {
     /// Its terminal.
     #[default]
     Attach,
-    /// Its transcript.
+    /// Its terminal, read-only.
     Watch,
     /// Your shell in its task's workspaces.
     Terminal,
@@ -334,9 +334,8 @@ impl TakoApp {
                 continue;
             };
             if p.subscription.is_some() && p.watch {
-                // It was open read-only: attaching takes the keys and the size again.
-                p.watch = false;
-                p.sent.set((0, 0));
+                // It was open read-only: attaching takes the keys again.
+                p.set_watch(false);
             } else if start && !p.live {
                 p.was_watch = false;
                 let call = p.revive();
@@ -459,11 +458,16 @@ impl TakoApp {
             format!("{} · {}", row.task_key, row.task)
         };
         let to = (!row.task_key.is_empty()).then(|| Ref::Task(row.task_key.clone()));
+        let hint = |id: &str, or: &str| self.hint_or(id, or);
         let keys = [
-            ("i", "Insert mode: type to the agent"),
-            ("s", "Stop"),
-            ("r", "Resume"),
-            ("w", "Watch the transcript"),
+            (
+                hint("terminal.insert@terminal", "i"),
+                "Insert mode: type to the agent",
+            ),
+            (hint("session.watch@terminal", "w"), "Watch or attach"),
+            (hint("session.transcript@terminal", "T"), "Transcript"),
+            (hint("session.stop@terminal", "s"), "Stop"),
+            (hint("session.resume@terminal", "r"), "Resume"),
         ];
         div()
             .flex()
@@ -633,7 +637,7 @@ impl TakoApp {
             (_, None) => self.toast("Pick a session first".into(), cx),
             (Mode::Attach, Some((id, handle))) => {
                 self.open_pane(id, handle, false);
-                // Open read-only: attaching takes the keys and the size again.
+                // Open read-only: attaching takes the keys again.
                 if self
                     .sessions
                     .cur()
@@ -644,7 +648,11 @@ impl TakoApp {
                 cx.notify();
             }
             (Mode::Watch, Some((id, handle))) => {
-                self.open_watch(crate::watch::Target::Session { id, handle }, Vec::new(), cx);
+                self.open_pane(id, handle, true);
+                if self.sessions.cur().is_some_and(TermPane::attached) {
+                    self.term_toggle_watch(cx);
+                }
+                cx.notify();
             }
             (Mode::Terminal, Some(_)) => {
                 let task = self.mode_task();

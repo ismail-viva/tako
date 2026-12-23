@@ -316,6 +316,136 @@ fn j_and_k_scroll_the_page(cx: &mut TestAppContext) {
     view.read_with(cx, |app, _| assert!(!app.watch.as_ref().unwrap().follow));
 }
 
+/// Everything the keys do in Watch mode a click does too: following, the view, each filter's
+/// list, the search field, the entry's buttons and the ways out.
+#[gpui::test]
+fn every_control_takes_the_mouse(cx: &mut TestAppContext) {
+    let (view, cx, mut asked) = crate::tasks::tests::open(60, cx);
+    view.update(cx, |app, cx| {
+        let (id, handle) = ("s1".into(), "nova@SHOP-1.be".into());
+        app.open_watch(Target::Session { id, handle }, Vec::new(), cx);
+        app.watch.as_mut().unwrap().sessions = vec![info("s1", 1, "closed"), info("s2", 2, "idle")];
+    });
+    let sample = model::tests::sample();
+    let q = sent(&mut asked);
+    answer(&view, cx, &q, Ok(result(&sample, &q.params)));
+    let click = |cx: &mut VisualTestContext, id: &'static str| {
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let at = cx.debug_bounds(id).expect(id).center();
+        cx.simulate_click(at, gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+    // What the click asked takod for, answered.
+    let asks = |cx: &mut VisualTestContext, asked: &mut UnboundedReceiver<Request>| {
+        let q = sent(asked);
+        answer(&view, cx, &q, Ok(result(&sample, &q.params)));
+        q
+    };
+    macro_rules! watch {
+        ($f:expr) => {
+            view.read_with(cx, |app, _| {
+                let f: fn(&WatchState) -> _ = $f;
+                f(app.watch.as_ref().unwrap())
+            })
+        };
+    }
+
+    click(cx, "watch-follow");
+    assert!(!asks(cx, &mut asked).follow);
+    click(cx, "watch-follow");
+    assert!(asks(cx, &mut asked).follow);
+
+    click(cx, "watch-view-1");
+    assert_eq!(asks(cx, &mut asked).params.kinds, model::MINIMAL);
+    click(cx, "watch-view-0");
+    assert!(asks(cx, &mut asked).params.kinds.is_empty());
+
+    // A filter's list: a pick narrows, the first row is every value again.
+    click(cx, "watch-kinds");
+    assert_eq!(watch!(|w| w.menu), Some(bar::Pick::Kind));
+    click(cx, "watch-option-3");
+    asks(cx, &mut asked);
+    assert_eq!(watch!(|w| w.filters.group), Some(model::Group::Edit));
+    assert_eq!(watch!(|w| w.menu), None);
+    assert_eq!(entries(&view, cx), ["e3"]);
+    click(cx, "watch-kinds");
+    click(cx, "watch-option-0");
+    asks(cx, &mut asked);
+    assert_eq!(watch!(|w| w.filters.group), None);
+    click(cx, "watch-tool");
+    click(cx, "watch-option-1");
+    let q = asks(cx, &mut asked);
+    assert_eq!(q.params.tool.as_deref(), Some("Bash"));
+    click(cx, "watch-file");
+    click(cx, "watch-option-1");
+    let q = asks(cx, &mut asked);
+    assert_eq!(q.params.path.as_deref(), Some("src/export.rs"));
+    click(cx, "watch-clear");
+    let q = asks(cx, &mut asked);
+    assert_eq!((q.params.tool, q.params.path), (None, None));
+
+    // A press beside the list, or Escape, only closes it.
+    click(cx, "watch-kinds");
+    click(cx, "watch-follow");
+    assert_eq!(watch!(|w| (w.menu, w.follow)), (None, true));
+    click(cx, "watch-tool");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(watch!(|w| w.menu), None);
+    assert!(view.read_with(cx, |app, _| app.on_watch()));
+
+    // The search field takes the keys on a click, and its cross clears it.
+    click(cx, "watch-search");
+    cx.simulate_keystrokes("c o");
+    cx.run_until_parked();
+    while asked.try_recv().is_ok() {}
+    assert_eq!(watch!(|w| w.filters.search.clone()), "co");
+    click(cx, "watch-search-clear");
+    let q = asks(cx, &mut asked);
+    assert_eq!(q.params.search, None);
+    assert!(!watch!(|w| w.typing));
+
+    // The selected entry's buttons.
+    view.update(cx, |app, _| {
+        let w = app.watch.as_mut().unwrap();
+        w.sel = w.rows.iter().position(|r| r.id == "e3").unwrap();
+    });
+    click(cx, "watch-fold");
+    assert!(watch!(|w| w.open.contains("e3")));
+    click(cx, "watch-fold");
+    assert!(watch!(|w| w.open.is_empty()));
+    click(cx, "watch-copy");
+    let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
+    assert!(copied.is_some_and(|t| !t.is_empty()));
+    click(cx, "watch-open-file");
+    let q = asks(cx, &mut asked);
+    assert_eq!(q.params.path.as_deref(), Some("src/export.rs"));
+
+    click(cx, "watch-next-tab");
+    let q = asks(cx, &mut asked);
+    assert_eq!(q.params.session.as_deref(), Some("s2"));
+
+    // Out: to the session's terminal, or back to where it opened from.
+    click(cx, "watch-terminals");
+    assert!(view.read_with(cx, |app, _| app.on_terminal()));
+    view.update(cx, |app, cx| {
+        app.go(Destination::Tasks, cx);
+        let (id, handle) = ("s1".into(), "nova@SHOP-1.be".into());
+        app.open_watch(Target::Session { id, handle }, Vec::new(), cx);
+    });
+    let q = loop {
+        if let Ok(Request::Watch(Some(q))) = asked.try_recv() {
+            break q;
+        }
+    };
+    answer(&view, cx, &q, Ok(result(&sample, &q.params)));
+    click(cx, "watch-back");
+    view.read_with(cx, |app, _| {
+        assert!(app.watch.is_none());
+        assert_eq!(app.shell.destination, Destination::Tasks);
+    });
+}
+
 /// takod's refusal shows, and a task with no sessions says so.
 #[gpui::test]
 fn errors_and_empty_tasks_show(cx: &mut TestAppContext) {

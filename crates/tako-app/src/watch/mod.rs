@@ -1,16 +1,20 @@
 //! Watch mode (step 7.8): a session's saved transcript, read-only, from `transcript_entry`
 //! through takod's `transcript.query`. It opens over the Sessions screen: `w` on the Dashboard,
 //! Tasks or a task's detail watches that task's sessions (a tab for each agent, and under it one for
-//! each of its sessions; with several agents running, `crate::picker` asks which), and `w` on Sessions watches the focused or selected session. It reads takod, never
-//! the worktree, so a finished session reads the same after its worktree is gone.
+//! each of its sessions; with several agents running, `crate::picker` asks which), and `T` on
+//! Sessions opens the focused or selected session's. (`w` on Sessions watches the terminals where
+//! they are: `TakoApp::panes_watch_key`.) It reads takod, never the worktree, so a finished
+//! session reads the same after its worktree is gone.
 //!
-//! The transcript reads as one page (`flow`): j/k scroll it and the selection follows.
+//! The transcript reads as one page (`flow`): j/k scroll it and the selection follows. The
+//! controls around it (`bar`) take the mouse as well as their keys.
 //!
 //! Keys (watch context): j/k scroll, enter or `z a` show or fold the entry, m minimal or
 //! everything, f kind, t tool and p file filters, / search (FTS5 in takod), F follow live
 //! entries, `g t` next session tab, o open the edited file, y copy, w back to the terminals,
 //! Escape back to where it opened from.
 
+mod bar;
 mod flow;
 pub(crate) mod model;
 mod text;
@@ -22,16 +26,17 @@ use std::time::Instant;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, ClipboardItem, Context, FollowMode, FontWeight, InteractiveElement as _,
-    IntoElement, Keystroke, ListAlignment, ListOffset, ListState, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, list, px,
+    AnyElement, ClipboardItem, Context, FollowMode, InteractiveElement as _, IntoElement,
+    Keystroke, ListAlignment, ListOffset, ListState, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, list, px,
 };
 use tako_proto::transcript::{Item, QueryParams, QueryResult, SessionInfo};
 
 use self::model::{Filters, Row, View};
 use self::text::Content;
 use crate::app::TakoApp;
-use crate::components::badge::{Kbd, StatusBadge};
+use crate::components::badge::Kbd;
+use crate::components::button::Button;
 use crate::components::feedback::StateView;
 use crate::components::hsla;
 use crate::connection::{Request, WatchQuery};
@@ -40,7 +45,6 @@ use crate::refs::with_app;
 use crate::selection::SelectText as _;
 use crate::session_tabs;
 use crate::shell::nav::Destination;
-use crate::theme::Theme;
 
 /// How far j and k scroll: three lines.
 const STEP: f32 = 3.0 * flow::LINE;
@@ -87,6 +91,8 @@ pub(crate) struct WatchState {
     pub(crate) follow: bool,
     /// Keys go to the search box.
     pub(crate) typing: bool,
+    /// The filter whose list is open, after a click.
+    pub(crate) menu: Option<bar::Pick>,
     /// The rows on show, oldest first.
     rows: Vec<Row>,
     /// Entries takod answered with.
@@ -147,6 +153,7 @@ impl WatchState {
             filters: Filters::default(),
             follow: true,
             typing: false,
+            menu: None,
             rows: Vec::new(),
             answered: 0,
             loaded: false,
@@ -401,10 +408,13 @@ impl TakoApp {
         cx.notify();
     }
 
-    /// w: Watch mode for what the screen has selected: a session, or a task's agents.
+    /// w: on Sessions the panes switch between Attach and Watch where they are; elsewhere Watch
+    /// mode opens for the selected task's agents.
     pub(crate) fn watch_key(&mut self, cx: &mut Context<Self>) {
-        if self.shell.destination == Destination::Sessions {
-            self.go_watch(cx);
+        if self.on_watch() {
+            // Already there.
+        } else if self.shell.destination == Destination::Sessions {
+            self.panes_watch_key(cx);
         } else if let Some(task) = self.current_task() {
             self.watch_task(&task, cx);
         } else {
@@ -412,7 +422,7 @@ impl TakoApp {
         }
     }
 
-    /// Leader g w: Watch mode for the focused or selected session.
+    /// T on Sessions, and leader g w: the transcript of the focused or selected session.
     pub(crate) fn go_watch(&mut self, cx: &mut Context<Self>) {
         // A shell has no transcript: its task's agents do.
         if self
@@ -578,6 +588,7 @@ impl TakoApp {
             return;
         };
         f(w);
+        w.menu = None;
         w.sel = 0;
         w.fresh = true;
         w.glide.take();
@@ -759,10 +770,24 @@ impl TakoApp {
                         .child(div().flex_1())
                         .child(
                             div()
+                                .id("watch-next-tab")
+                                .debug_selector(|| "watch-next-tab".into())
+                                .flex()
                                 .flex_none()
+                                .items_center()
+                                .gap(px(5.0))
+                                .px(px(5.0))
+                                .py(px(2.0))
+                                .rounded(px(5.0))
+                                .cursor_pointer()
                                 .text_size(px(t.sizes.small))
                                 .text_color(hsla(t.c.fg3))
-                                .child(format!("{hint} next tab")),
+                                .hover(|s| s.bg(hsla(t.c.hover)).text_color(hsla(t.c.fg)))
+                                .on_click(with_app(|app, _: &gpui::ClickEvent, cx| {
+                                    app.watch_tab_step(1, cx);
+                                }))
+                                .child(Kbd::new(t, hint))
+                                .child("next tab"),
                         ),
                 )
                 .into_any_element(),
@@ -798,6 +823,8 @@ impl TakoApp {
     fn watch_select(&mut self, ix: usize, cx: &mut Context<Self>) {
         if let Some(w) = self.watch.as_mut() {
             w.sel = ix.min(w.rows.len().saturating_sub(1));
+            // The search stays; its box gives the keys back.
+            w.typing = false;
             cx.notify();
         }
     }
@@ -898,6 +925,71 @@ impl TakoApp {
         true
     }
 
+    /// m: the other view.
+    pub(crate) fn watch_toggle_view(&mut self, cx: &mut Context<Self>) {
+        let minimal = self
+            .watch
+            .as_ref()
+            .is_some_and(|w| w.filters.view == View::Minimal);
+        let next = if minimal {
+            View::Everything
+        } else {
+            View::Minimal
+        };
+        self.watch_set_view(next, cx);
+    }
+
+    /// Prompts, replies and summaries only, or every entry.
+    pub(crate) fn watch_set_view(&mut self, view: View, cx: &mut Context<Self>) {
+        self.watch_change(cx, |w| {
+            w.typing = false;
+            w.filters.view = view;
+            w.filters.group = None;
+        });
+    }
+
+    /// F: follows new entries, or pauses.
+    pub(crate) fn watch_toggle_follow(&mut self, cx: &mut Context<Self>) {
+        let follow = self.watch.as_mut().map(|w| {
+            w.typing = false;
+            w.set_follow(!w.follow);
+            w.follow
+        });
+        self.watch_send(cx);
+        let text = if follow == Some(true) {
+            "Following new entries"
+        } else {
+            "Paused: new entries wait until you follow again (F)"
+        };
+        self.toast(text.into(), cx);
+    }
+
+    /// /: types in the search box.
+    pub(crate) fn watch_search(&mut self, cx: &mut Context<Self>) {
+        if let Some(w) = self.watch.as_mut() {
+            w.menu = None;
+            w.typing = true;
+        }
+        cx.notify();
+    }
+
+    /// Every filter off, the search and the minimal view with them.
+    pub(crate) fn watch_clear(&mut self, cx: &mut Context<Self>) {
+        self.watch_change(cx, |w| {
+            w.typing = false;
+            w.filters = Filters::default();
+        });
+    }
+
+    /// A key while a filter's list is open closes it; Escape does nothing more.
+    pub(crate) fn watch_menu_key(&mut self, ks: &Keystroke, cx: &mut Context<Self>) -> bool {
+        let shut = self.on_watch() && self.watch.as_mut().is_some_and(|w| w.menu.take().is_some());
+        if shut {
+            cx.notify();
+        }
+        shut && ks.key == "escape"
+    }
+
     /// Watch mode's actions.
     pub(crate) fn watch_actions(
         &self,
@@ -919,35 +1011,12 @@ impl TakoApp {
             };
         }
         let root = root.on_action(cx.listener(|app, _: &GoWatch, _, cx| app.go_watch(cx)));
-        let root = act!(root, WatchToggleView, |a, cx| a.watch_change(cx, |w| {
-            w.filters.view = match w.filters.view {
-                View::Everything => View::Minimal,
-                View::Minimal => View::Everything,
-            };
-            w.filters.group = None;
-        }));
+        let root = act!(root, WatchToggleView, |a, cx| a.watch_toggle_view(cx));
         let root = act!(root, WatchNextTab, |a, cx| a.watch_tab_step(1, cx));
         let root = act!(root, WatchPrevTab, |a, cx| a.watch_tab_step(-1, cx));
         let root = act!(root, WatchFold, |a, cx| a.watch_fold(cx));
-        let root = act!(root, WatchFollow, |a, cx| {
-            let follow = a.watch.as_mut().map(|w| {
-                w.set_follow(!w.follow);
-                w.follow
-            });
-            a.watch_send(cx);
-            let text = if follow == Some(true) {
-                "Following new entries"
-            } else {
-                "Paused: new entries wait until you follow again (F)"
-            };
-            a.toast(text.into(), cx);
-        });
-        let root = act!(root, WatchSearch, |a, cx| {
-            if let Some(w) = a.watch.as_mut() {
-                w.typing = true;
-            }
-            cx.notify();
-        });
+        let root = act!(root, WatchFollow, |a, cx| a.watch_toggle_follow(cx));
+        let root = act!(root, WatchSearch, |a, cx| a.watch_search(cx));
         let root = act!(root, WatchKinds, |a, cx| a
             .watch_change(cx, |w| w.filters.cycle_group()));
         let root = act!(root, WatchTool, |a, cx| a.watch_change(cx, |w| {
@@ -971,12 +1040,9 @@ impl TakoApp {
             return StateView::loading(&t, "Reading the transcript…").into_any_element();
         }
         if let Some(e) = &w.error {
-            return StateView::error(
-                &t,
-                "Can't read the transcript",
-                format!("{e}. Press Escape to go back."),
-            )
-            .into_any_element();
+            return StateView::error(&t, "Can't read the transcript", format!("{e}."))
+                .action(self.watch_back_button(cx))
+                .into_any_element();
         }
         let Some(s) = w.session() else {
             let what = match &w.target {
@@ -986,101 +1052,30 @@ impl TakoApp {
             return StateView::empty(
                 &t,
                 format!("{what} has no sessions yet"),
-                "Agents' sessions show here once they start. Press Escape to go back.",
+                "Agents' sessions show here once they start.",
             )
+            .action(self.watch_back_button(cx))
             .into_any_element();
         };
         w.animate(window);
-        let hint = |id: &str, fallback: &str| self.key_hint(id).unwrap_or_else(|| fallback.into());
-        let header = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(10.0))
-            .child(
-                div()
-                    .font(t.fonts.mono.clone())
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(s.handle.clone()),
-            )
-            .when(!s.status.is_empty(), |d| {
-                d.child(StatusBadge::new(&t, s.status.clone()))
-            })
-            .child(pill(&t, "Read-only"))
-            .child(div().flex_1())
-            .child(chip(
-                &t,
-                if w.follow { "Following" } else { "Paused" },
-                &hint("watch.follow_live@watch", "F"),
-                w.follow,
-            ))
-            .child(chip(
-                &t,
-                match w.filters.view {
-                    View::Minimal => "Minimal",
-                    View::Everything => "Everything",
-                },
-                &hint("watch.toggle_view@watch", "m"),
-                w.filters.view == View::Minimal,
-            ));
+        let header = self.watch_header(w, s, cx);
         let tabs = self.watch_tabs(w);
-        let search_label: SharedString = if w.typing {
-            format!("Search: {}▏", w.filters.search).into()
-        } else if w.filters.search.is_empty() {
-            "Search".into()
-        } else {
-            format!("Search: {}", w.filters.search).into()
-        };
-        let filters = div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_center()
-            .gap(px(8.0))
-            .child(chip(
-                &t,
-                &format!(
-                    "Kinds: {}",
-                    w.filters.group.map_or("all", model::Group::label)
-                ),
-                &hint("watch.pick_kinds@watch", "f"),
-                w.filters.group.is_some(),
-            ))
-            .child(chip(
-                &t,
-                &format!("Tool: {}", w.filters.tool.as_deref().unwrap_or("any")),
-                &hint("watch.filter_tool@watch", "t"),
-                w.filters.tool.is_some(),
-            ))
-            .child(chip(
-                &t,
-                &format!("File: {}", w.filters.path.as_deref().unwrap_or("any")),
-                &hint("watch.filter_path@watch", "p"),
-                w.filters.path.is_some(),
-            ))
-            .child(chip(
-                &t,
-                &search_label,
-                &hint("watch.search@watch", "/"),
-                w.typing || !w.filters.search.is_empty(),
-            ))
-            .child(div().flex_1())
-            .child(
-                div()
-                    .text_size(px(t.sizes.small))
-                    .text_color(hsla(t.c.fg3))
-                    .child(model::count_line(w.rows.len(), w.answered, w.filters.any())),
-            );
+        let filters = self.watch_filters(w, window, cx);
         let list = if w.rows.is_empty() {
-            div()
-                .p(px(40.0))
-                .text_color(hsla(t.c.fg3))
-                .child(if w.filters.any() {
-                    "No entries match these filters. Press f, t, p or m to show more, or Escape in the search box to clear it."
-                } else {
-                    "No entries yet."
-                })
-                .into_any_element()
+            let none = if w.filters.any() {
+                StateView::empty(
+                    &t,
+                    "No entries match",
+                    "Change the filters, or show them all.",
+                )
+                .action(
+                    Button::new(&t, "watch-show-all", "Show every entry")
+                        .on_click(cx.listener(|app, _, _, cx| app.watch_clear(cx))),
+                )
+            } else {
+                StateView::empty(&t, "No entries yet", "They show here as the agent works.")
+            };
+            div().flex_1().min_h_0().child(none).into_any_element()
         } else {
             let handle = s.handle.clone();
             // The status that came with the entries is as old as they are; the Sessions
@@ -1118,19 +1113,7 @@ impl TakoApp {
             .w_full()
             .into_any_element()
         };
-        let footer = div()
-            .flex()
-            .flex_row()
-            .gap(px(12.0))
-            .text_size(px(t.sizes.small))
-            .text_color(hsla(t.c.fg3))
-            .child(format!(
-                "{} show · {} open the file · {} copy · {} terminals · esc back",
-                hint("watch.toggle_fold@watch", "z a"),
-                hint("watch.open_file@watch", "o"),
-                hint("watch.copy_entry@watch", "y"),
-                hint("session.attach@watch", "w"),
-            ));
+        let footer = self.watch_footer(w, cx);
         div()
             .id("watch")
             .size_full()
@@ -1146,35 +1129,6 @@ impl TakoApp {
             .on_click(cx.listener(|_, _, _, _| {}))
             .into_any_element()
     }
-}
-
-fn pill(t: &Arc<Theme>, text: &'static str) -> impl IntoElement {
-    div()
-        .px(px(8.0))
-        .py(px(1.0))
-        .rounded(px(8.0))
-        .bg(hsla(t.c.raised2))
-        .text_size(px(t.sizes.small))
-        .text_color(hsla(t.c.fg2))
-        .child(text)
-}
-
-fn chip(t: &Arc<Theme>, label: &str, key: &str, on: bool) -> impl IntoElement {
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(6.0))
-        .px(px(9.0))
-        .py(px(3.0))
-        .rounded(px(12.0))
-        .border_1()
-        .border_color(hsla(if on { t.c.accent_ring } else { t.c.line2 }))
-        .when(on, |d| d.bg(hsla(t.c.accent_soft)))
-        .text_size(px(t.sizes.small))
-        .text_color(hsla(if on { t.c.accent_fg } else { t.c.fg2 }))
-        .child(label.to_owned())
-        .child(Kbd::new(t, key.to_owned()))
 }
 
 #[cfg(test)]

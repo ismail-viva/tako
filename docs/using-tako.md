@@ -239,6 +239,15 @@ and offers the stopped ones.
 
 ![The agent picker](screenshots/attach-picker.png)
 
+### Attach and Watch
+
+w, or the Watch button, switches the agents on screen to Watch: the same panes, layout, focus and
+sessions, now read-only. The agents get no keys and no clicks, so you can scroll, search and select
+without touching their work. w again, or Attach, gives you the keys back. Your own terminals stay as
+they are; W switches only the focused pane.
+
+![Two agents in Watch mode](screenshots/sessions-watch.png)
+
 ### Terminals
 
 A terminal is your own shell in a workspace of the task: no agent uses it. Press s on a task (t on
@@ -274,8 +283,9 @@ takod stops, and when a finished task's worktrees are removed. a goes back to th
 | Ctrl+U, Ctrl+D | Scroll half a screen (vim preset) |
 | Page Up, Page Down | Scroll a screen |
 | g g, G | Scroll to the oldest or the newest line (Home, End on the Mac preset) |
-| w | Watch mode: the session's transcript (below) |
-| W | Switch the terminal between read-only and attached |
+| w | Switch every agent on screen between Attach and Watch, in place |
+| W | The same for the focused pane alone (also a terminal of yours) |
+| T | The session's transcript, as one page (below; Shift+Cmd+Y on the Mac preset) |
 | / | Search the terminal, scrollback included (Enter next, Shift+Enter previous) |
 | x | Detach the focused pane |
 | Ctrl+C, Ctrl+V | Copy the selection, paste into the session (Cmd on a Mac; in Insert mode add Shift) |
@@ -295,19 +305,23 @@ can also open a session from the palette (Ctrl+K, then its name, like atlas@SHOP
 
 ## Watch mode
 
-Watch mode shows what an agent did as one page to read instead of a terminal. Each kind of entry
+Watch mode's transcript shows what an agent did as one page to read instead of a terminal. Each kind of entry
 has its own look: a prompt is a tinted card, the agent's words are plain text, a summary is a
 green card, an edit is a diff, a command is a small terminal with its output below, a failure is
 red, and reads and searches take one quiet line. The agent's last reply before you prompt it
 again, or before it stops, shows as its summary. A line separates each prompt from what came
 before. Long entries are folded; Enter or "Show more" opens them. Times count from the first
-entry shown. Press w on a task (Dashboard, Tasks or Task detail) to watch its agents, or on
-a session in Sessions. When several agents run, Tako asks which to watch, as Attach does. Each
+entry shown. Press w on a task (Dashboard, Tasks or Task detail) to watch its agents, or T
+on a session in Sessions (or click Transcript there). When several agents run, Tako asks which to watch, as Attach does. Each
 agent is a tab, and an agent with several sessions has a tab for each, with a dot on the current
 one. It reads Tako's own copy of the
 transcript, so finished sessions stay readable after their worktrees are gone.
 
 ![Watch mode](screenshots/watch.png)
+
+Every control takes a click as well as its key: Following and Everything or Minimal at the top, a
+list each for the kinds, tools and files, the search field, Clear for all filters at once, and the
+buttons at the bottom for the selected entry. A click on an entry selects it.
 
 | Key | Does |
 | --- | --- |
@@ -321,7 +335,7 @@ transcript, so finished sessions stay readable after their worktrees are gone.
 | o | Open the entry's file (or filter by it when the path is relative) |
 | y | Copy the entry |
 | h, l | Previous or next session tab (or click one; g t is also next; Left and Right on the Mac preset) |
-| w | Attach to the session's terminal |
+| w | The session's terminal, among the panes as you left them |
 | Esc | Back to where you were |
 
 Watch mode shows the newest 1,000 entries that match; search or filter to reach older ones.

@@ -170,13 +170,18 @@ impl Filters {
     /// The next kind filter: every kind, then each group, then every kind again. A kind
     /// filter shows everything, so it also leaves the minimal view.
     pub(crate) fn cycle_group(&mut self) {
-        self.group = match self.group {
+        self.set_group(match self.group {
             None => Some(Group::ALL[0]),
             Some(g) => Group::ALL
                 .iter()
                 .position(|x| *x == g)
                 .and_then(|i| Group::ALL.get(i + 1).copied()),
-        };
+        });
+    }
+
+    /// One kind only, or every kind.
+    pub(crate) fn set_group(&mut self, group: Option<Group>) {
+        self.group = group;
         if self.group.is_some() {
             self.view = View::Everything;
         }

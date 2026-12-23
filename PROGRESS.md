@@ -23,6 +23,10 @@ Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
 
+### Watch takes the mouse, and w watches in place - 2026-12-23 - see the step report for the commit - no tag
+Verified: cargo xtask ci on Linux; used by hand under Xvfb with stand-in agent CLIs, dark and light, wide and narrow. New tests: terminal (w, W, the Attach and Watch buttons and T keep the panes, layout, focus and streams), watch (a click on every control).
+Notes: Ismail asked for w to switch Attach to Watch with nothing else on screen changing. `TakoApp::panes_watch` makes every agent pane read-only or attaches it; W does the focused pane alone, and your own shells keep their keys. The transcript moved from w to T on Sessions (`session.transcript`) and a Transcript button; w on a task still opens it. A watched pane now gives its program the pane's size, so layouts and zoom work in Watch. watch/bar.rs holds the transcript's header, filters and footer: a filter's key still picks the next value, its click opens the list. Not tested: real agent CLIs, macOS and Windows windows, Hyprland.
+
 ### 0 and $ in every list, and a board that skips empty stages - 2026-12-23 - see the step report for the commit - no tag
 Verified: cargo xtask ci on Linux; used by hand under Xvfb, dark and light: the board, the task list, Dashboard, Sessions, Activity, Agents, Projects and Settings. New tests: keys (the ends of a list, `$` as Shift+4), tasks (h/l over empty columns, 0/$ on the board and list, typed in the filter), components/reveal.rs.
 Notes: `keys::list_step` reads j, k, 0, $, Home and End for the screens with keys of their own, and `keys::wrap` takes FIRST and LAST; the others have `list.first` and `list.last` in the keybinding table (0 and $ in Vim, Home and End in the Mac preset, where a terminal keeps them for scrolling). `components::reveal::Reveal` scrolls the selected row into view on the lists that didn't. Two keys gave way: 0 on Activity cleared the filters (Escape still does), and 0 in Settings opened Data and daemon (now `]` from Themes, or a click).

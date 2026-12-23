@@ -147,7 +147,7 @@ actions!(
         TerminalLeave,
         /// Terminal: detach the pane (x).
         PaneDetach,
-        /// Terminal: switch watch and attach (w).
+        /// Sessions: switch the agents on screen between Attach and Watch (w).
         SessionWatch,
         /// Terminal: search the terminal (/).
         TerminalSearch,
@@ -195,9 +195,9 @@ actions!(
         ResumeSession,
         /// Sessions: restart the focused pane's session (R).
         RestartSession,
-        /// Sessions: watch the focused pane's terminal read-only (W).
+        /// Sessions: watch the focused pane alone, or attach (W).
         PaneReadOnly,
-        /// Leader g w: Watch mode for the focused or selected session.
+        /// T on Sessions, and leader g w: the transcript of the focused or selected session.
         GoWatch,
         /// Watch: minimal or everything (m).
         WatchToggleView,
