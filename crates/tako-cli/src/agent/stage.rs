@@ -38,7 +38,7 @@ pub(crate) struct DecideArgs {
     pub(crate) note: Option<String>,
 }
 
-/// `tako stage done|fail <text> [--result NAME] [--artifact PATH]...`.
+/// `tako stage done|fail <text> [--pass KEY=TEXT]... [--result NAME] [--artifact PATH]...`.
 #[derive(Debug, Args)]
 pub(crate) struct StageArgs {
     /// What you did, or why it failed; `-` reads it from stdin.
@@ -50,6 +50,17 @@ pub(crate) struct StageArgs {
     /// A file or link you produced; repeatable.
     #[arg(long)]
     pub(crate) artifact: Vec<String>,
+    /// A field the workflow has this stage pass on, e.g. how_to_test="cargo test"; repeatable.
+    #[arg(long = "pass", value_name = "KEY=TEXT", value_parser = pass)]
+    pub(crate) pass: Vec<(String, String)>,
+}
+
+/// Splits `KEY=TEXT` at its first `=`.
+fn pass(arg: &str) -> Result<(String, String), String> {
+    match arg.split_once('=') {
+        Some((key, text)) if !key.trim().is_empty() => Ok((key.trim().to_owned(), text.to_owned())),
+        _ => Err("write it as KEY=TEXT".to_owned()),
+    }
 }
 
 /// The line printed for an outcome.
@@ -74,6 +85,7 @@ pub(crate) async fn run(client: &mut Client, cmd: &StageCmd, json: bool) -> Resu
         text: body(&args.text)?,
         result: args.result.clone(),
         artifacts: args.artifact.clone(),
+        fields: args.pass.iter().cloned().collect(),
     };
     let outcome = if done {
         client.call::<StageDone>(&params).await?
@@ -171,6 +183,12 @@ pub(crate) async fn decide(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn passed_fields_split_at_the_first_equals() {
+        assert_eq!(pass("run=A=1 make"), Ok(("run".into(), "A=1 make".into())));
+        assert!(pass("run").is_err() && pass("=x").is_err());
+    }
 
     #[test]
     fn outcomes_read_as_one_line() {

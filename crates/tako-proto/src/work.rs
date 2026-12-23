@@ -1,6 +1,8 @@
 //! Agent mode: reporting on the caller's task (note, status, done), finishing workflow stages
 //! and submitting intake.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::methods::Method;
@@ -129,6 +131,9 @@ pub struct StageFinishParams {
     /// Files or links produced.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub artifacts: Vec<String>,
+    /// The fields the stage passes on besides its summary, by key.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub fields: BTreeMap<String, String>,
 }
 
 /// Where the stage and its track stand after `tako stage done|fail`.

@@ -132,9 +132,10 @@ A workflow task's detail has three tabs: Overview (1), Runs (2) and Delivery (3,
 shows one lane per workspace with its stages left to right (stages that run together stack, and
 a loop shows how often it went back). Pick a run with [ and ], move between stages with j and k
 (or click one) and read its agent, session, times, inputs, outputs, artifacts, attempts and the
-handoff note it got. r retries the stage, Shift+R gives it to another agent, x skips an optional
-stage and u resumes a blocked track; Tako asks first when that would stop an attempt that is
-still running. Delivery lists each workspace's branch, checks, merge, deploy, release and cleanup,
+handoff note it got, and what it received. r retries the stage, Shift+R gives it to another
+agent, x skips an optional stage and u resumes a blocked track; Tako asks first when that would
+stop an attempt that is still running. Delivery lists each workspace's branch, checks, merge,
+deploy, release and cleanup,
 then the steps the whole task shares (changes ready, merge approval, release, cleanup, complete).
 The Overview timeline also shows the task's lifecycle moves and who decided what: the Writer or you.
 
@@ -493,8 +494,8 @@ fields are left out.
 
 Workflows lists the built-in templates (read only) and your own workflows. Enter opens one: its
 stages as cards on the left and the selected stage's settings on the right (name, type, agent
-role, whether it starts by itself, optional, instructions, success criteria, retry limit, timeout
-and what happens on failure). On a template, u makes a global copy and U one for the current
+role, whether it starts by itself, optional, instructions, success criteria, retry limit, timeout,
+what happens on failure and what it passes on). On a template, u makes a global copy and U one for the current
 project. In your own workflow, j and k pick a stage, Tab picks a setting, ← and → change it and
 Enter types a new name, role, instructions or criteria (separate criteria with ;). a adds a
 stage, c copies it, x deletes it (Tako asks first) and Alt+↑ or Alt+↓ moves it. Every change is
@@ -512,6 +513,12 @@ Shift+G splits a group again, e adds an edge (on fail first), and on a picked ed
 where it goes, c changes when it is taken (on pass, on fail or on a named result) and − + change
 a loop's limit. a adds an approval gate after the box and x deletes the picked edge or stage
 (Tako asks first). Switching between list and graph never changes the workflow.
+
+Ctrl+Shift+H (Cmd+Shift+H on a Mac), or Handoffs above the stages, shows what each stage receives
+from the one before it, one row for every way into a stage. j and k pick a row, Tab goes to the
+context list, and Space there switches a piece of context on or off. e edits the template's text
+(Shift+Enter starts a new line, Enter saves, Esc drops it) and r goes back to Tako's own template.
+The preview shows what the agent reads. See [Handoffs](workflows.md#handoffs).
 
 ## On your desktop
 

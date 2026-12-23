@@ -74,7 +74,7 @@ pub(crate) fn read(c: &Connection, id: &str) -> Result<Flow> {
                 "SELECT s.id, s.stage_key, s.attempt, a.name AS agent, s.session_id,
                    (SELECT handle FROM agent_session WHERE id = s.session_id) AS session,
                    s.status, s.result, s.inputs_json, s.outputs_json, s.artifacts_json, s.error,
-                   s.started_at, s.finished_at
+                   s.started_at, s.finished_at, s.received
                  FROM stage_execution s LEFT JOIN agent a ON a.id = s.agent_id
                  WHERE s.workspace_execution_id = ?1 ORDER BY s.rowid",
                 &[tid],

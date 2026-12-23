@@ -224,7 +224,12 @@ fn reset_restores_one_edited_row() {
         .into_iter()
         .find(|t| t.data.kind == PromptTemplateKind::Launch)
         .unwrap();
-    assert!(launch.data.body.contains("{{task.brief}}"));
+    assert!(launch.data.body.contains("{{agent.instructions}}"));
+    assert!(
+        !launch.data.body.contains("{{task.brief}}"),
+        "the handoff brings the task: {}",
+        launch.data.body
+    );
 }
 
 #[test]

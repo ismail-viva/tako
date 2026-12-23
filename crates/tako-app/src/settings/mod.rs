@@ -1651,7 +1651,7 @@ fn key_row(t: &Arc<Theme>, k: &Key, note: &str, control: AnyElement, last: bool)
 }
 
 /// A template body as code.
-fn code_block(t: &Arc<Theme>, text: &str) -> AnyElement {
+pub(crate) fn code_block(t: &Arc<Theme>, text: &str) -> AnyElement {
     let c = &t.c;
     let mut body = div().flex().flex_col();
     for line in text.lines() {

@@ -10,7 +10,9 @@ use tako_core::ids::{
     WorkspaceExecutionId, WorkspaceId,
 };
 use tako_core::status::{LifecycleState, StageStatus, TrackStatus};
-use tako_core::workflow::{Condition, END, Stage, StageType, Transition, WorkflowGraph};
+use tako_core::workflow::{
+    Condition, END, Handoff, Output, Stage, StageType, Transition, WorkflowGraph, templates,
+};
 use tako_db::repo::{self, execution::StageExecution, execution::WorkspaceExecution, task_flow};
 
 use super::super::lifecycle::NewSession;
@@ -187,9 +189,8 @@ fn build_then_test_with_one_agent_finishes_in_one_session() {
     assert_eq!(track(&conn, &r).current_stage_key.as_deref(), Some("build"));
     for part in [
         "You are Nova, the developer agent on SHOP-1.",
-        "# The task\nSHOP-1:",
-        "# The workflow",
-        "1. Build (lead, nova) <- you are here",
+        "# What you receive\nSHOP-1:",
+        "The workflow:\n1. Build (lead, nova) <- you are here",
         "2. Test (lead)",
         "Stage: Build (Build)",
         "tako stage done",
@@ -217,8 +218,7 @@ fn build_then_test_with_one_agent_finishes_in_one_session() {
     let inputs: Value = serde_json::from_str(&test.stage.data.inputs_json).unwrap();
     assert_eq!(inputs["build"]["summary"], "Login API added");
     assert!(
-        test.prompt
-            .contains("What earlier stages said:\n- Build: Login API added"),
+        test.prompt.contains("From Build (Nova):\nLogin API added"),
         "{}",
         test.prompt
     );
@@ -273,10 +273,7 @@ fn another_agent_gets_its_own_session_and_a_handoff() {
         )
         .unwrap();
     assert_eq!(summary, "Login API added");
-    assert!(
-        test.prompt
-            .contains("Handoff from Nova (build):\nLogin API added")
-    );
+    assert!(test.prompt.contains("From Build (Nova):\nLogin API added"));
 }
 
 #[test]
@@ -304,6 +301,187 @@ fn a_started_stage_cannot_start_again_and_a_failure_blocks() {
     // Nothing is running any more, so a stray done is refused.
     let tx = conn.transaction().unwrap();
     assert!(executor::finish(&tx, build.session.session().id, &Finish::default(), now()).is_err());
+}
+
+// ---------- handoffs: what each stage receives and passes on ----------
+
+fn finish_with(
+    conn: &mut Connection,
+    session: SessionId,
+    passed: bool,
+    text: &str,
+    fields: &[(&str, &str)],
+) -> anyhow::Result<Value> {
+    let tx = conn.transaction()?;
+    let f = Finish {
+        passed,
+        text: text.into(),
+        fields: fields
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect(),
+        ..Finish::default()
+    };
+    let (answer, _) = executor::finish(&tx, session, &f, now())?;
+    tx.commit()?;
+    Ok(answer)
+}
+
+/// Fills in the task, so a leak of a field into the wrong stage shows.
+fn describe(conn: &Connection, r: &Run) {
+    conn.execute(
+        "UPDATE task SET description = 'DESC', goal = 'GOAL', scope = 'SCOPE', \
+         acceptance_criteria = 'CRITERIA', definition_of_done = 'DOD', risks = 'RISKS' \
+         WHERE id = ?1",
+        [r.f.task.to_string()],
+    )
+    .unwrap();
+}
+
+#[test]
+fn each_stage_receives_only_what_its_route_hands_over() {
+    let r = setup_with(&templates::standard());
+    let mut conn = r.f.db.lock().unwrap();
+    describe(&conn, &r);
+    let mut got = Vec::new();
+    for (key, fields) in [
+        ("analyze", vec![("files", "src/login.rs")]),
+        ("plan", vec![("steps", "1. add the route")]),
+        ("build", vec![("how_to_test", "cargo test login")]),
+        ("test", vec![("checked", "wrong password")]),
+        ("review", vec![]),
+        ("validate", vec![]),
+    ] {
+        let s = start(&mut conn, &r, key, r.f.agent, "nova@SHOP-1.be").unwrap();
+        got.push(s.stage.data.received.clone());
+        assert!(s.prompt.contains(&s.stage.data.received), "{}", s.prompt);
+        let id = s.session.session().id;
+        finish_with(&mut conn, id, true, &format!("<{key} said>"), &fields).unwrap();
+    }
+    let has = |i: usize, yes: &[&str], no: &[&str]| {
+        for x in yes {
+            assert!(got[i].contains(x), "{i} lacks {x:?}:\n{}", got[i]);
+        }
+        for x in no {
+            assert!(!got[i].contains(x), "{i} has {x:?}:\n{}", got[i]);
+        }
+    };
+    // Only the first stage reads the whole task and the workflow.
+    has(0, &["DESC", "DOD", "RISKS", "The workflow:"], &[]);
+    has(
+        1,
+        &["DESC", "RISKS", "<analyze said>", "src/login.rs"],
+        &["DOD", "The workflow:"],
+    );
+    has(
+        2,
+        &[
+            "SCOPE",
+            "CRITERIA",
+            "<analyze said>",
+            "<plan said>",
+            "1. add the route",
+        ],
+        &["DOD", "RISKS", "The workflow:"],
+    );
+    has(
+        3,
+        &["GOAL", "CRITERIA", "<build said>", "cargo test login"],
+        &[
+            "DESC",
+            "SCOPE",
+            "DOD",
+            "RISKS",
+            "<analyze said>",
+            "<plan said>",
+        ],
+    );
+    has(
+        4,
+        &[
+            "SCOPE",
+            "CRITERIA",
+            "<build said>",
+            "<test said>",
+            "The work is on b, since commit abc.",
+        ],
+        &["DESC", "DOD", "<analyze said>", "<plan said>"],
+    );
+    has(
+        5,
+        &["CRITERIA", "DOD", "<build said>", "<review said>"],
+        &["DESC", "SCOPE", "RISKS", "<test said>", "<plan said>"],
+    );
+}
+
+#[test]
+fn your_own_handoff_is_all_a_stage_gets_and_required_fields_hold_the_stage() {
+    let mut g = build_test();
+    g.stages[0].passes = Some(vec![Output {
+        key: "how_to_test".into(),
+        about: "How to check it".into(),
+        required: true,
+    }]);
+    g.handoffs = vec![Handoff {
+        from: "build".into(),
+        to: "test".into(),
+        template: "Check {{task.key}} on {{workspace.branch}}:\n{{from.how_to_test}}\n\n\
+                   Links: {{from.artifacts}}"
+            .into(),
+    }];
+    let r = setup_with(&g);
+    let mut conn = r.f.db.lock().unwrap();
+    describe(&conn, &r);
+    let build = start(&mut conn, &r, "build", r.f.agent, "nova@SHOP-1.be").unwrap();
+    assert!(
+        build
+            .prompt
+            .contains("- `--pass how_to_test=\"...\"` How to check it (required)")
+    );
+    let id = build.session.session().id;
+    let e = finish_with(&mut conn, id, true, "Built", &[]).unwrap_err();
+    assert!(e.to_string().contains("--pass how_to_test="), "{e}");
+    let e = finish_with(&mut conn, id, true, "Built", &[("nope", "x")]).unwrap_err();
+    assert!(e.to_string().contains("doesn't pass on \"nope\""), "{e}");
+    // A placeholder in what an agent wrote is only text.
+    let said = [("how_to_test", "run {{task.brief}}")];
+    finish_with(&mut conn, id, true, "Built", &said).unwrap();
+    let test = start(&mut conn, &r, "test", r.rex, "rex@SHOP-1.be").unwrap();
+    assert_eq!(
+        test.stage.data.received,
+        "Check SHOP-1 on b:\nrun {{task.brief}}"
+    );
+    for leak in ["GOAL", "CRITERIA", "Built"] {
+        assert!(!test.prompt.contains(leak), "{leak} in:\n{}", test.prompt);
+    }
+}
+
+#[test]
+fn the_fail_path_and_a_retry_say_why() {
+    let mut g = fix_loop(2);
+    g.stages[2].max_retries = 1;
+    let r = setup_with(&g);
+    let mut conn = r.f.db.lock().unwrap();
+    step(&mut conn, &r, "build", true, "built");
+    step(&mut conn, &r, "test", false, "2 tests fail");
+    let fix = start(&mut conn, &r, "fix", r.f.agent, "nova@SHOP-1.be").unwrap();
+    let why = "Test failed, and that is why you are here:\n2 tests fail";
+    assert!(fix.stage.data.received.contains(why), "{}", fix.prompt);
+    assert!(!fix.stage.data.received.contains("Your last attempt"));
+    finish(&mut conn, fix.session.session().id, false, "no idea");
+    // The retry gets what the first try got, and its own reason.
+    let fix = start(&mut conn, &r, "fix", r.f.agent, "nova@SHOP-1.be").unwrap();
+    let got = &fix.stage.data.received;
+    assert!(got.contains(why), "{got}");
+    assert!(got.contains("Your last attempt failed:\nno idea"), "{got}");
+    finish(&mut conn, fix.session.session().id, true, "fixed");
+    let test = start(&mut conn, &r, "test", r.f.agent, "nova@SHOP-1.be").unwrap();
+    let got = &test.stage.data.received;
+    assert!(got.contains("From Fix (Nova):\nfixed"), "{got}");
+    assert!(
+        got.contains("Your last attempt failed:\n2 tests fail"),
+        "{got}"
+    );
 }
 
 // ---------- step 10.4: transitions, retries, loops, timeouts, reassign, skip ----------

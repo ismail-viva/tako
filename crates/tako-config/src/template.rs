@@ -3,6 +3,8 @@
 
 use std::collections::BTreeMap;
 
+use tako_core::placeholder::{self, Piece};
+
 pub use tako_db::seed::TEMPLATE_VARIABLES as VARIABLES;
 
 use crate::ConfigError;
@@ -91,39 +93,18 @@ pub fn preview(body: &str) -> Result<(String, Vec<&str>), ConfigError> {
     Ok((render(body, &values)?, used))
 }
 
-/// One piece of a parsed template.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Piece<'a> {
-    Text(&'a str),
-    Var(&'a str),
-}
-
 fn parse(body: &str) -> Result<Vec<Piece<'_>>, ConfigError> {
-    let mut pieces = Vec::new();
-    let mut rest = body;
-    let mut offset = 0;
-    while let Some(open) = rest.find("{{") {
-        if open > 0 {
-            pieces.push(Piece::Text(&rest[..open]));
-        }
-        let after = &rest[open + 2..];
-        let close = after.find("}}").ok_or(ConfigError::Unclosed {
-            offset: offset + open,
-        })?;
-        let name = after[..close].trim();
-        if !VARIABLES.contains(&name) {
+    let pieces =
+        placeholder::parse(body).map_err(|e| ConfigError::Unclosed { offset: e.offset })?;
+    for piece in &pieces {
+        if let Piece::Var { name, offset } = *piece
+            && !VARIABLES.contains(&name)
+        {
             return Err(ConfigError::UnknownVariable {
                 name: name.to_owned(),
-                offset: offset + open,
+                offset,
             });
         }
-        pieces.push(Piece::Var(name));
-        let used = open + 2 + close + 2;
-        rest = &rest[used..];
-        offset += used;
-    }
-    if !rest.is_empty() {
-        pieces.push(Piece::Text(rest));
     }
     Ok(pieces)
 }
@@ -174,7 +155,7 @@ pub fn without_retired(body: &str) -> String {
 pub fn check(body: &str) -> Result<Vec<&str>, ConfigError> {
     let mut used = Vec::new();
     for piece in parse(body)? {
-        if let Piece::Var(name) = piece
+        if let Piece::Var { name, .. } = piece
             && !used.contains(&name)
         {
             used.push(name);
@@ -194,7 +175,7 @@ pub fn render(body: &str, values: &BTreeMap<&str, String>) -> Result<String, Con
     for piece in parse(body)? {
         match piece {
             Piece::Text(text) => out.push_str(text),
-            Piece::Var(name) => {
+            Piece::Var { name, .. } => {
                 out.push_str(values.get(name).ok_or_else(|| ConfigError::MissingValue {
                     name: name.to_owned(),
                 })?)

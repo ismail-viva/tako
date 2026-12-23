@@ -163,6 +163,8 @@ pub(crate) struct Panel {
     pub(crate) error: Option<String>,
     /// The handoff note into it, with who handed off.
     pub(crate) handoff: Option<String>,
+    /// What it received, as its agent read it.
+    pub(crate) received: String,
     /// Every attempt, newest first.
     pub(crate) history: Vec<Attempt>,
     /// Retry or resume may run (the run is going).
@@ -406,6 +408,7 @@ fn stage_panel(now: i64, t: &DetailTrack, key: &str, running: bool) -> Panel {
         artifacts,
         error: last.and_then(|a| a.error.clone()),
         handoff,
+        received: last.map(|a| a.received.clone()).unwrap_or_default(),
         history,
         can_retry: running,
         can_resume: running
@@ -1348,6 +1351,13 @@ impl TakoApp {
                 t,
                 "Handoff",
                 div().whitespace_normal().child(h.clone()),
+            ));
+        }
+        if !p.received.is_empty() {
+            body = body.child(field(
+                t,
+                "Received",
+                div().whitespace_normal().child(p.received.clone()),
             ));
         }
         body = body

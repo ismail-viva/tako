@@ -17,6 +17,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::status::AgentRole;
 
+pub use handoff::{Handoff, Output};
+
 /// The graph JSON format this code writes and reads.
 pub const GRAPH_FORMAT: u32 = 1;
 /// The most retries a stage may ask for.
@@ -166,6 +168,10 @@ pub struct Stage {
     /// Stages whose outputs go into this stage's prompt.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inputs: Vec<String>,
+    /// The named fields it passes on besides its summary; `None` uses its type's
+    /// ([`handoff::passes`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passes: Option<Vec<Output>>,
 }
 
 impl Stage {
@@ -185,6 +191,7 @@ impl Stage {
             timeout_minutes: None,
             on_failure: FailureAction::Block,
             inputs: Vec::new(),
+            passes: None,
         }
     }
 }
@@ -259,6 +266,10 @@ pub struct WorkflowGraph {
     /// Stages that run together.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parallel: Vec<ParallelGroup>,
+    /// Your own handoff templates; a route without one uses
+    /// [`handoff::default_template`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub handoffs: Vec<Handoff>,
 }
 
 /// A problem in a workflow graph. Every variant names what is wrong and where.
@@ -350,6 +361,42 @@ pub enum GraphError {
     /// A transition leaves or enters a single member of a parallel group.
     #[error("transition touches {0:?} inside a parallel group; use the group key")]
     TransitionInsideGroup(String),
+    /// A field a stage passes on has a bad or reserved name.
+    #[error(
+        "stage {stage:?} can't pass on {key:?}: use lowercase letters, digits, _ and -, and not a name every stage has"
+    )]
+    BadOutput {
+        /// The stage.
+        stage: String,
+        /// The field.
+        key: String,
+    },
+    /// A stage passes the same field on twice.
+    #[error("stage {stage:?} passes on {key:?} twice")]
+    DuplicateOutput {
+        /// The stage.
+        stage: String,
+        /// The field.
+        key: String,
+    },
+    /// Two handoff templates are for the same route.
+    #[error("two handoffs go from {from:?} to {to:?}")]
+    DuplicateHandoff {
+        /// The node before.
+        from: String,
+        /// The receiving stage.
+        to: String,
+    },
+    /// A handoff template doesn't parse or uses something the stage can't receive.
+    #[error("the handoff from {from} to {to}: {message}")]
+    BadHandoff {
+        /// The node before, by name.
+        from: String,
+        /// The receiving stage, by name.
+        to: String,
+        /// What is wrong.
+        message: String,
+    },
     /// A stage or group can never run.
     #[error("{0:?} can never be reached from the start")]
     Unreachable(String),
@@ -377,6 +424,7 @@ impl WorkflowGraph {
             stages,
             transitions: Vec::new(),
             parallel: Vec::new(),
+            handoffs: Vec::new(),
         }
     }
 
@@ -457,6 +505,7 @@ impl WorkflowGraph {
         self.check_stages(&mut errors);
         self.check_groups(&mut errors);
         self.check_transitions(&mut errors);
+        self.check_handoffs(&mut errors);
         if errors.is_empty() {
             self.check_flow(&mut errors);
         }
@@ -693,6 +742,7 @@ impl WorkflowGraph {
     }
 }
 
+pub mod handoff;
 pub mod templates;
 
 #[cfg(test)]
