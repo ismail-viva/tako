@@ -939,7 +939,14 @@ impl TakoApp {
         let size = p
             .term
             .as_ref()
-            .map(|term| format!("{}×{}", term.cols, term.rows))
+            .map(|term| {
+                // Wider than the pane: say how to see the rest.
+                if p.overflow() > 0.0 {
+                    format!("{}×{} · scroll sideways for the rest", term.cols, term.rows)
+                } else {
+                    format!("{}×{}", term.cols, term.rows)
+                }
+            })
             .unwrap_or_default();
         let back = (p.scroll > 0).then(|| {
             div()

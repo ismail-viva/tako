@@ -168,10 +168,13 @@ pub(crate) enum TermEvent {
 /// Where the grid was last drawn, for the mouse and the input method.
 #[derive(Debug, Clone, Copy, Default)]
 struct Geom {
+    /// Where column 0 is: left of the pane while it is panned.
     origin: Point<Pixels>,
     cell: f32,
     line: f32,
     top: usize,
+    /// The width the pane has for the grid.
+    width: f32,
 }
 
 /// The open pane.
@@ -222,6 +225,9 @@ pub(crate) struct TermPane {
     /// program); otherwise it only reads the saved screen.
     pub(crate) live: bool,
     geom: Rc<Cell<Geom>>,
+    /// How far the grid is moved left, in pixels: a session watched at its own size can be
+    /// wider than the pane, and a sideways scroll shows the rest.
+    pan: Rc<Cell<f32>>,
     sent: Rc<Cell<(u16, u16)>>,
 }
 
@@ -252,6 +258,7 @@ impl TermPane {
             error: None,
             live: true,
             geom: Rc::new(Cell::new(Geom::default())),
+            pan: Rc::new(Cell::new(0.0)),
             sent: Rc::new(Cell::new((0, 0))),
         }
     }
@@ -289,6 +296,18 @@ impl TermPane {
     #[must_use]
     pub(crate) fn lost(&self) -> bool {
         self.lost.is_some()
+    }
+
+    /// How much wider the grid is than the pane it was last drawn in, in pixels (0 when it
+    /// fits).
+    #[must_use]
+    pub(crate) fn overflow(&self) -> f32 {
+        let g = self.geom.get();
+        let cols = self.term.as_ref().map_or(0.0, |t| f32::from(t.cols));
+        if g.width <= 0.0 {
+            return 0.0;
+        }
+        (cols * g.cell - g.width).max(0.0)
     }
 
     /// The search hits for the current query.
@@ -1436,7 +1455,16 @@ impl TakoApp {
             return;
         };
         let line = p.geom.get().line.max(1.0);
-        let dy = f32::from(e.delta.pixel_delta(px(line)).y) / line;
+        let moved = e.delta.pixel_delta(px(line));
+        // Sideways: the rest of a grid wider than its pane.
+        let room = p.overflow();
+        if room > 0.0 && f32::from(moved.x).abs() > f32::from(moved.y).abs() {
+            p.pan
+                .set((p.pan.get() - f32::from(moved.x)).clamp(0.0, room));
+            cx.notify();
+            return;
+        }
+        let dy = f32::from(moved.y) / line;
         let lines = wheel_lines(&mut p.wheel, dy);
         self.term_scroll(i, lines, at, e.modifiers.shift, cx);
     }
@@ -1675,6 +1703,8 @@ impl TakoApp {
         };
         let frame = Frame::new(p, &palette);
         let geom = Rc::clone(&p.geom);
+        let pan = Rc::clone(&p.pan);
+        let grid_cols = p.term.as_ref().map_or(0.0, |t| f32::from(t.cols));
         let sent = Rc::clone(&p.sent);
         let session = p.session.clone();
         let resizes = p.subscription.is_some();
@@ -1762,25 +1792,37 @@ impl TakoApp {
                         }
                     },
                     move |bounds, (), window, cx| {
+                        // A grid wider than the pane is drawn moved left by its pan, and cut
+                        // off at the pane's edges.
+                        let width = f32::from(bounds.size.width);
+                        let room = (grid_cols * cell - width).max(0.0);
+                        let by = pan.get().clamp(0.0, room);
+                        pan.set(by);
+                        let mut moved = bounds;
+                        moved.origin.x -= px(by);
+                        moved.size.width += px(by);
                         geom.set(Geom {
-                            origin: bounds.origin,
+                            origin: moved.origin,
                             cell,
                             line,
                             top: frame.top,
+                            width,
                         });
-                        frame.paint(
-                            &Metrics {
-                                font: &mono,
-                                size: font_size,
-                                cell,
-                                line,
-                            },
-                            bounds,
-                            focused && typing,
-                            marked.as_deref(),
-                            window,
-                            cx,
-                        );
+                        window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+                            frame.paint(
+                                &Metrics {
+                                    font: &mono,
+                                    size: font_size,
+                                    cell,
+                                    line,
+                                },
+                                moved,
+                                focused && typing,
+                                marked.as_deref(),
+                                window,
+                                cx,
+                            );
+                        });
                         if typing {
                             window.handle_input(
                                 &focus,
@@ -2271,6 +2313,25 @@ mod tests {
                 .map(|t| t.lines.iter().map(Line::text).collect())
                 .unwrap_or_default()
         })
+    }
+
+    /// A grid wider than the pane it was drawn in has that much to pan; one that fits has none.
+    #[test]
+    fn a_grid_wider_than_its_pane_can_be_panned() {
+        let mut p = TermPane::new("s1".into(), "nova@SHOP-1".into(), false);
+        p.term = Some(Term::new(screen(&["one"], &[])));
+        let cols = f32::from(p.term.as_ref().unwrap().cols);
+        assert!(p.overflow().abs() < f32::EPSILON, "not drawn yet");
+        let geom = |width: f32| Geom {
+            cell: 8.0,
+            line: 16.0,
+            width,
+            ..Geom::default()
+        };
+        p.geom.set(geom(cols * 8.0 - 100.0));
+        assert!((p.overflow() - 100.0).abs() < 0.01);
+        p.geom.set(geom(cols * 8.0 + 40.0));
+        assert!(p.overflow().abs() < f32::EPSILON);
     }
 
     /// The grid as drawn: the rows shown, the cursor, scrolling into the scrollback and the

@@ -451,6 +451,7 @@ impl TakoApp {
                             cell,
                             line,
                             top: frame.top,
+                            width: f32::from(bounds.size.width),
                         });
                         let metrics = Metrics {
                             font: &mono,

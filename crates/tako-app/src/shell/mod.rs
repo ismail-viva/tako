@@ -586,7 +586,9 @@ impl TakoApp {
             root = root.child(
                 div()
                     .absolute()
-                    .bottom(px(44.0))
+                    // Over the terminals the notes sit above the pane's row of keys, which
+                    // they covered.
+                    .bottom(px(if self.on_terminal() { 80.0 } else { 44.0 }))
                     .left_0()
                     .right_0()
                     .flex()
