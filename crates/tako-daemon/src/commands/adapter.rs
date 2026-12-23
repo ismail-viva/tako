@@ -160,7 +160,9 @@ fn run_version(program: &str) -> AdapterTest {
         };
     };
     let shown = Some(path.display().to_string());
-    let child = Command::new(&path)
+    let mut cmd = Command::new(&path);
+    tako_git::hide_own_vars(&mut cmd);
+    let child = cmd
         .arg("--version")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

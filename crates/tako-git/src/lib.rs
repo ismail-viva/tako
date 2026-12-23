@@ -130,6 +130,16 @@ const REPO_VARS: &[&str] = &[
     "GIT_OBJECT_DIRECTORY",
 ];
 
+/// Keeps takod's own `TAKO_*` variables from `cmd`: a task source's token may be among them, and
+/// `cmd` can end up running a repo's code (a hook, a test suite).
+pub fn hide_own_vars(cmd: &mut Command) {
+    for (var, _) in std::env::vars_os() {
+        if var.to_string_lossy().starts_with("TAKO_") {
+            cmd.env_remove(var);
+        }
+    }
+}
+
 /// Runs git in `dir`: its trimmed stdout, or `None` when git exits with an error.
 fn git(dir: &Path, args: &[&str]) -> Result<Option<String>, GitError> {
     let out = output(dir, args)?;
@@ -166,9 +176,15 @@ pub(crate) fn output<S: AsRef<OsStr>>(
     for var in REPO_VARS {
         cmd.env_remove(var);
     }
+    hide_own_vars(&mut cmd);
     // Never stop to ask for anything, and keep messages in one language for parsing.
     cmd.env("GIT_TERMINAL_PROMPT", "0").env("LC_ALL", "C");
-    cmd.arg("-C")
+    // A commit is what its hash says, not what a replace ref in the repo puts in its place.
+    cmd.env("GIT_NO_REPLACE_OBJECTS", "1");
+    // A file system monitor is a program the repo's own config names, and an agent can write that
+    // config: git must not start one for takod.
+    cmd.args(["-c", "core.fsmonitor=false"])
+        .arg("-C")
         .arg(dir)
         .args(args)
         .output()

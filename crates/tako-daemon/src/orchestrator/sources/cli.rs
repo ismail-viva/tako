@@ -34,7 +34,9 @@ fn run_within(
     args: &[String],
     input: Option<&str>,
 ) -> Result<String> {
-    let mut child = Command::new(program)
+    let mut cmd = Command::new(program);
+    tako_git::hide_own_vars(&mut cmd);
+    let mut child = cmd
         .args(args)
         .stdin(if input.is_some() {
             Stdio::piped()

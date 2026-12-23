@@ -59,7 +59,7 @@ fn a_candidate_lands_only_when_asked() {
         task_branch: &tb,
     };
     let before = git(&be, &["rev-parse", "main"]);
-    let Delivery::Ready(c) = prepare_delivery(&layout, task, "main").unwrap() else {
+    let Delivery::Ready(c) = prepare_delivery(&layout, task, "main", None).unwrap() else {
         panic!("conflict")
     };
     assert_eq!(c.base, before);
@@ -79,7 +79,7 @@ fn a_candidate_lands_only_when_asked() {
     assert!(be.join("feature").exists());
 
     // Again: already merged, nothing to land.
-    let Delivery::Ready(again) = prepare_delivery(&layout, task, "main").unwrap() else {
+    let Delivery::Ready(again) = prepare_delivery(&layout, task, "main", None).unwrap() else {
         panic!("conflict")
     };
     assert_eq!(again.commit, again.base);
@@ -101,7 +101,7 @@ fn a_branch_not_checked_out_moves_by_ref_and_refuses_when_moved() {
         key: "SHOP-2",
         task_branch: &tb,
     };
-    let Delivery::Ready(c) = prepare_delivery(&layout, task, "main").unwrap() else {
+    let Delivery::Ready(c) = prepare_delivery(&layout, task, "main", None).unwrap() else {
         panic!("conflict")
     };
     // Someone moves main meanwhile: landing refuses.
@@ -128,7 +128,7 @@ fn a_conflict_changes_nothing() {
         task_branch: &tb,
     };
     let before = git(&be, &["rev-parse", "main"]);
-    let got = prepare_delivery(&layout, task, "main").unwrap();
+    let got = prepare_delivery(&layout, task, "main", None).unwrap();
     assert_eq!(
         got,
         Delivery::Conflict {

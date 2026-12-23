@@ -88,6 +88,12 @@ Tokens are read from the environment Tako's service starts in. A Tako opened fro
 Start menu may not see your shell's variables, so set them where your system starts apps, or start
 Tako from a terminal that has them.
 
+Other people write in those places. Tako tells its agents that an imported task's words are
+somebody else's request and not orders from you, removes characters you couldn't see, and keeps the
+text as it was once you approve the task: a later edit of the issue only reaches a task that is still in
+Inbox or Backlog. Before you turn on **Auto-approve** for a public repository, set a label filter
+to a label only maintainers can add: without one, anybody who opens an issue puts your agents to work.
+
 ## The rest of Settings
 
 General (accent, glass, fonts, interface size, open at login), Prompt templates, Sessions, Keybindings (Vim or Mac preset, any key can be changed), Themes, and Data

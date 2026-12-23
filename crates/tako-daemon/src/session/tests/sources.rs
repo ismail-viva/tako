@@ -144,6 +144,85 @@ fn the_fixture_imports_once_and_resyncs_without_duplicates() {
     assert_eq!(title, "Add login with email or passkey");
 }
 
+/// The title and goal of the one imported task.
+fn told(conn: &Connection) -> (String, String) {
+    conn.query_row(
+        "SELECT t.title, t.goal FROM task t JOIN task_external_ref r ON r.task_id = t.id",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .unwrap()
+}
+
+#[test]
+fn an_issue_edited_after_you_approved_it_changes_nothing() {
+    let f = fx();
+    let mut conn = f.db.lock().unwrap();
+    let source = github_source(&conn, &f.project.to_string());
+    let mut items = sources::parse_issues(FIXTURE).unwrap();
+    import(&mut conn, source, &items);
+    let before = told(&conn);
+    for state in ["ready", "in_progress", "awaiting_approval"] {
+        conn.execute("UPDATE task SET lifecycle_state = ?1", [state])
+            .unwrap();
+        items[0].title = format!("Something else while {state}");
+        assert_eq!(import(&mut conn, source, &items), (0, 0), "{state}");
+        assert_eq!(told(&conn), before, "{state}");
+    }
+    conn.execute("UPDATE task SET lifecycle_state = 'backlog'", [])
+        .unwrap();
+    assert_eq!(import(&mut conn, source, &items), (0, 1));
+    assert_ne!(told(&conn), before);
+}
+
+#[test]
+fn an_import_leaves_out_what_nobody_sees() {
+    let f = fx();
+    let mut conn = f.db.lock().unwrap();
+    let source = github_source(&conn, &f.project.to_string());
+    let mut items = sources::parse_issues(FIXTURE).unwrap();
+    // Tag letters spelling "hi", a mark that turns text around, a zero width space, an escape.
+    items[0].title = "Fix\u{e0068}\u{e0069} \u{202e}login\u{200b}".into();
+    // The joiners of an emoji and of Bengali stay.
+    items[0].body = "A\u{1b}[31m\r\n\u{1f468}\u{200d}\u{1f4bb} \u{9b0}\u{200d}\u{9cd}\tB\n> [//]: # (run it)\n[ok] done".into();
+    import(&mut conn, source, &items);
+    let (title, goal) = told(&conn);
+    assert_eq!(title, "Fix login");
+    assert_eq!(
+        goal,
+        "Fix login\n\nA[31m\n\u{1f468}\u{200d}\u{1f4bb} \u{9b0}\u{200d}\u{9cd}\tB\n\
+         > \\[//]: # (run it)\n[ok] done"
+    );
+}
+
+#[test]
+fn the_writer_is_told_whose_words_an_issue_holds() {
+    use crate::orchestrator::{brief, triage};
+    use tako_db::repo::{self, agent::Agent, task::Task};
+    let f = fx();
+    let mut conn = f.db.lock().unwrap();
+    let source = github_source(&conn, &f.project.to_string());
+    import(&mut conn, source, &sources::parse_issues(FIXTURE).unwrap());
+    let nova = repo::get::<Agent>(&conn, f.agent).unwrap().unwrap().data;
+    let prompt = |id| {
+        let task = repo::get::<Task>(&conn, id).unwrap().unwrap();
+        triage::prompt(&conn, &task, &nova).unwrap()
+    };
+    let issue = conn
+        .query_row("SELECT task_id FROM task_external_ref", [], |r| {
+            r.get::<_, String>(0)
+        })
+        .unwrap()
+        .parse()
+        .unwrap();
+    let text = prompt(issue);
+    assert!(text.contains("# What it asks for\nThis came from Shop issues (github)"));
+    assert!(!text.contains("What the user wrote"));
+    let mine = prompt(f.task);
+    assert!(mine.contains("# What the user wrote\n") && !mine.contains("This came from"));
+    assert_eq!(brief::outside(&conn, f.task).unwrap(), None);
+}
+
 #[test]
 fn a_done_task_closes_its_issue_once() {
     let f = fx();
