@@ -17,6 +17,7 @@ use crate::app::TakoApp;
 use crate::components::badge::{Kbd, StatusBadge};
 use crate::components::hsla;
 use crate::components::icon::{Icon, path};
+use crate::confirm::{Confirm, ConfirmAction, SessionAct};
 use crate::refs::Ref;
 use crate::selection::SelectText as _;
 use crate::shell::actions::{
@@ -648,52 +649,90 @@ impl TakoApp {
         cx.notify();
     }
 
-    /// s: stops the focused pane's session.
-    pub(crate) fn session_stop(&mut self, cx: &mut Context<Self>) {
+    /// s, r and R: asks before the focused pane's session stops, resumes or restarts.
+    pub(crate) fn session_ask(&mut self, act: SessionAct, cx: &mut Context<Self>) {
         let Some(p) = self.sessions.cur() else {
             return;
         };
-        let session = p.session.clone();
-        let text = if p.shell() {
-            "Ending the terminal"
-        } else {
-            "Stopping the session"
-        };
-        self.term_send(TermRequest::Stop(session));
-        self.toast(text.into(), cx);
-    }
-
-    /// r: resumes the focused pane's session (attaching starts a session with no program).
-    pub(crate) fn session_resume(&mut self, cx: &mut Context<Self>) {
-        let Some(p) = self.sessions.cur_mut() else {
-            return;
-        };
-        if p.subscription.is_some() {
+        if act == SessionAct::Resume && p.subscription.is_some() {
             self.toast("This session is running".into(), cx);
             return;
         }
-        p.was_watch = false;
-        let call = p.revive();
-        self.term_send(call);
-        self.sessions.save();
-        self.toast("Resuming the session".into(), cx);
+        let (verb, body) = match (act, p.shell()) {
+            (SessionAct::Stop, true) => (
+                "End",
+                "Its shell and anything running in it end now. This can't be undone.",
+            ),
+            (SessionAct::Stop, false) => (
+                "Stop",
+                "The agent ends now, even in the middle of a step. You can resume the session later.",
+            ),
+            (SessionAct::Resume, _) => ("Resume", "The agent's CLI starts again in this session."),
+            (SessionAct::Restart, true) => (
+                "Restart",
+                "Its shell and anything running in it end now, then a new shell starts.",
+            ),
+            (SessionAct::Restart, false) => (
+                "Restart",
+                "The agent ends now, even in the middle of a step, then its CLI starts again.",
+            ),
+        };
+        let confirm = Confirm {
+            title: format!("{verb} {}?", p.handle).into(),
+            body: body.into(),
+            label: verb.into(),
+            danger: act != SessionAct::Resume,
+            action: ConfirmAction::Session {
+                act,
+                id: p.session.clone(),
+            },
+        };
+        self.ask(confirm, cx);
     }
 
-    /// R: stops the focused pane's session and starts it again.
-    pub(crate) fn session_restart(&mut self, cx: &mut Context<Self>) {
-        let Some(p) = self.sessions.cur_mut() else {
+    /// Does what [`Self::session_ask`] asked about, to the session it named.
+    pub(crate) fn session_run(&mut self, act: SessionAct, id: &str, cx: &mut Context<Self>) {
+        let Some(p) = self
+            .sessions
+            .find(id)
+            .and_then(|i| self.sessions.panes.get_mut(i))
+        else {
+            self.toast("That session's pane has closed".into(), cx);
             return;
         };
-        p.watch = false;
-        p.insert = false;
-        p.error = None;
-        p.subscription = None;
-        p.live = true;
-        let session = p.session.clone();
         let what = if p.shell() { "terminal" } else { "session" };
-        self.term_send(TermRequest::Restart(session));
+        let (call, text) = match act {
+            SessionAct::Stop => {
+                let verb = if p.shell() { "Ending" } else { "Stopping" };
+                (
+                    TermRequest::Stop(id.to_owned()),
+                    format!("{verb} the {what}"),
+                )
+            }
+            // It may have started while the popup was open; an attach that failed may be retried.
+            SessionAct::Resume if p.subscription.is_some() || (p.live && p.error.is_none()) => {
+                self.toast("This session is running".into(), cx);
+                return;
+            }
+            SessionAct::Resume => {
+                p.was_watch = false;
+                (p.revive(), format!("Resuming the {what}"))
+            }
+            SessionAct::Restart => {
+                p.watch = false;
+                p.insert = false;
+                p.error = None;
+                p.subscription = None;
+                p.live = true;
+                (
+                    TermRequest::Restart(id.to_owned()),
+                    format!("Restarting the {what}"),
+                )
+            }
+        };
+        self.term_send(call);
         self.sessions.save();
-        self.toast(format!("Restarting the {what}"), cx);
+        self.toast(text, cx);
     }
 
     /// The Sessions screen's actions.
@@ -723,8 +762,10 @@ impl TakoApp {
         let root = act!(root, PaneDown, |a, cx| a.pane_focus(Direction::Down, cx));
         let root = act!(root, PaneUp, |a, cx| a.pane_focus(Direction::Up, cx));
         let root = act!(root, PaneRight, |a, cx| a.pane_focus(Direction::Right, cx));
-        let root = act!(root, StopSession, |a, cx| a.session_stop(cx));
-        let root = act!(root, ResumeSession, |a, cx| a.session_resume(cx));
+        let root = act!(root, StopSession, |a, cx| a
+            .session_ask(SessionAct::Stop, cx));
+        let root = act!(root, ResumeSession, |a, cx| a
+            .session_ask(SessionAct::Resume, cx));
         let root = act!(root, ScrollUp, |a, cx| a
             .term_scroll_key(Scroll::Line(true), cx));
         let root = act!(root, ScrollDown, |a, cx| a
@@ -741,7 +782,8 @@ impl TakoApp {
             .term_scroll_key(Scroll::End(true), cx));
         let root = act!(root, ScrollBottom, |a, cx| a
             .term_scroll_key(Scroll::End(false), cx));
-        act!(root, RestartSession, |a, cx| a.session_restart(cx))
+        act!(root, RestartSession, |a, cx| a
+            .session_ask(SessionAct::Restart, cx))
     }
 }
 

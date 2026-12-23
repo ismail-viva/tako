@@ -232,7 +232,7 @@ takod stops, and when a finished task's worktrees are removed. a goes back to th
 | Z | Zoom the focused pane, or go back to the split |
 | Space w h, j, k, l | Move focus to the pane left, below, above or right (Alt+Cmd+arrows on the Mac preset) |
 | <, > | Move the focused pane earlier or later |
-| s, r, R | Stop, resume or restart the focused session (s ends a terminal) |
+| s, r, R | Stop, resume or restart the focused session, after a confirmation (s ends a terminal) |
 | i | Insert mode: every key goes to the agent |
 | Ctrl+Space | Back to Normal mode |
 | Up, Down | Scroll a line (the mouse on the Mac preset) |

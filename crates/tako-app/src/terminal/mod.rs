@@ -2347,8 +2347,19 @@ mod tests {
         vcx.simulate_keystrokes("Z");
         assert_eq!(view.read_with(vcx, |app, _| app.sessions.rects().len()), 4);
 
-        // Stop, resume and restart the focused session.
+        // Stop, resume and restart the focused session, each only after the popup.
         vcx.simulate_keystrokes("s");
+        assert_eq!(
+            view.read_with(vcx, |app, _| app.confirm.as_ref().unwrap().title.clone()),
+            "Stop agent3@SHOP-1?"
+        );
+        vcx.simulate_keystrokes("escape");
+        assert!(calls(&mut asked).is_empty(), "Esc leaves it running");
+        // The popup's session stops, even when the focus has moved.
+        vcx.simulate_keystrokes("s");
+        view.update(vcx, |app, _| app.focus_pane(0));
+        vcx.simulate_keystrokes("enter");
+        view.update(vcx, |app, _| app.focus_pane(2));
         assert_eq!(calls(&mut asked), [TermRequest::Stop("s3".into())]);
         view.update(vcx, |app, cx| {
             app.term_event(
@@ -2361,10 +2372,14 @@ mod tests {
         });
         assert!(view.read_with(vcx, |app, _| app.sessions.cur().unwrap().watch));
         vcx.simulate_keystrokes("r");
+        assert!(calls(&mut asked).is_empty(), "r asks first");
+        vcx.simulate_keystrokes("enter");
         assert_eq!(calls(&mut asked), [TermRequest::Attach("s3".into())]);
         attach_live(&view, vcx, 3);
         assert!(view.read_with(vcx, |app, _| !app.sessions.cur().unwrap().watch));
         vcx.simulate_keystrokes("R");
+        assert!(calls(&mut asked).is_empty(), "R asks first");
+        vcx.simulate_keystrokes("enter");
         assert_eq!(calls(&mut asked), [TermRequest::Restart("s3".into())]);
         attach_live(&view, vcx, 3);
 
