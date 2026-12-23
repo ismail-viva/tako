@@ -351,7 +351,7 @@ fn approval_data(project_id: ProjectId, task_id: Option<TaskId>) -> Approval {
     }
 }
 
-const TABLES: [&str; 42] = [
+const TABLES: [&str; 45] = [
     "project",
     "workspace",
     "agent",
@@ -363,6 +363,9 @@ const TABLES: [&str; 42] = [
     "task_note",
     "task_workspace",
     "task_workspace_agent",
+    "task_commit",
+    "commit_file",
+    "uncommitted_file",
     "work_item",
     "work_item_dependency",
     "agent_session",
@@ -526,11 +529,11 @@ fn activity_entry(seq: i64) -> ActivityLog {
 // ---------- schema ----------
 
 #[test]
-fn all_42_tables_exist_strict_with_their_triggers() {
+fn all_45_tables_exist_strict_with_their_triggers() {
     let db = db();
     let c = &db.conn;
-    assert_eq!(migrate::latest_version(), 26);
-    assert_eq!(migrate::current_version(c).unwrap(), 26);
+    assert_eq!(migrate::latest_version(), 27);
+    assert_eq!(migrate::current_version(c).unwrap(), 27);
     let mut stmt = c
         .prepare(
             "SELECT name FROM pragma_table_list \
@@ -544,9 +547,10 @@ fn all_42_tables_exist_strict_with_their_triggers() {
         .unwrap();
     let expected: BTreeSet<String> = TABLES.iter().map(|t| (*t).to_owned()).collect();
     assert_eq!(found, expected);
-    assert_eq!(found.len(), 42);
-    // tako-core has one id type per table, for the same 42 (29 from the data model less
-    // work_mode and file_claim, then 4, 4 and 6 from steps 9.3, 9.4 and 9.5).
+    assert_eq!(found.len(), 45);
+    // tako-core has one id type per table, for the same 45 (29 from the data model less
+    // work_mode and file_claim, then 4, 4 and 6 from steps 9.3, 9.4 and 9.5, stage_file and the three
+    // commit tables).
     let core: BTreeSet<String> = ids::TABLES.iter().map(|t| (*t).to_owned()).collect();
     assert_eq!(core, expected);
     for table in NEW_TABLES {

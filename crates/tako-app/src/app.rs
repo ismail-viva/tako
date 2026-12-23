@@ -491,6 +491,11 @@ impl TakoApp {
                         }
                         return;
                     }
+                    if let Update::CommitDiff { params, result } = update {
+                        app.git_answer(&params, result);
+                        cx.notify();
+                        return;
+                    }
                     if let Update::Transcript { params, result } = update {
                         app.watch_result(&params, result, cx);
                         return;
@@ -502,6 +507,7 @@ impl TakoApp {
                     let keys = matches!(update, Update::Keys { .. });
                     let approvals = matches!(update, Update::Approvals(_));
                     let board = matches!(update, Update::Board(_));
+                    let detail = matches!(update, Update::Detail(_));
                     let sessions = matches!(update, Update::Finder(_));
                     let work = matches!(update, Update::Work(_));
                     if app.store.apply(update) {
@@ -528,6 +534,9 @@ impl TakoApp {
                         }
                         if board {
                             app.inbox_refresh(cx);
+                        }
+                        if detail {
+                            app.git_ask(true);
                         }
                         app.update_menu_count(cx);
                         cx.notify();

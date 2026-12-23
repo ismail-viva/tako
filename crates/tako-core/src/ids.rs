@@ -189,6 +189,12 @@ id_types! {
     StageExecutionId => "stage_execution";
     /// Id of a `stage_file` row (one file an attempt changed).
     StageFileId => "stage_file";
+    /// Id of a `task_commit` row (one commit on a task's branch in a workspace).
+    TaskCommitId => "task_commit";
+    /// Id of a `commit_file` row (one file a commit changed).
+    CommitFileId => "commit_file";
+    /// Id of an `uncommitted_file` row (one file changed in a worktree since its last commit).
+    UncommittedFileId => "uncommitted_file";
     /// Id of an `agent_handoff` row.
     AgentHandoffId => "agent_handoff";
     /// Id of a `delivery_run` row.
@@ -206,8 +212,9 @@ mod tests {
     #[test]
     fn one_id_type_per_table() {
         // The data model doc's heading says "Tables (29)"; work_mode and file_claim are gone, and steps 9.3, 9.4 and
-        // 9.5 add 4, 4 and 6. Migration 26 adds stage_file.
-        assert_eq!(TABLES.len(), 42);
+        // 9.5 add 4, 4 and 6. Migration 26 adds stage_file and 27 adds the three
+        // commit tables.
+        assert_eq!(TABLES.len(), 45);
         let unique: HashSet<_> = TABLES.iter().collect();
         assert_eq!(unique.len(), TABLES.len());
     }

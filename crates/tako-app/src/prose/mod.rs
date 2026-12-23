@@ -10,7 +10,7 @@ use std::ops::Range;
 
 use pulldown_cmark::{BlockQuoteKind, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
-pub(crate) use view::{box_head, boxed, line, mono, prose, tick};
+pub(crate) use view::{box_head, boxed, diff, line, mono, prose, tick};
 
 /// The most lines of one code block that are drawn.
 const CODE_LINES: usize = 200;

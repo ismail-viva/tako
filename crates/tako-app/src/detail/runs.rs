@@ -25,13 +25,21 @@ pub(crate) enum Tab {
     Run,
     /// The delivery's graph.
     Delivery,
+    /// Every commit, per workspace.
+    Git,
     /// What happened.
     Activity,
 }
 
 impl Tab {
     /// The tab bar's order.
-    pub(crate) const ALL: [Self; 4] = [Self::Overview, Self::Run, Self::Delivery, Self::Activity];
+    pub(crate) const ALL: [Self; 5] = [
+        Self::Overview,
+        Self::Run,
+        Self::Delivery,
+        Self::Git,
+        Self::Activity,
+    ];
 
     /// Its label.
     pub(crate) const fn label(self) -> &'static str {
@@ -39,6 +47,7 @@ impl Tab {
             Self::Overview => "Overview",
             Self::Run => "Run",
             Self::Delivery => "Delivery",
+            Self::Git => "Git",
             Self::Activity => "Activity",
         }
     }
@@ -121,6 +130,7 @@ impl TakoApp {
             d.reveal.top();
             d.view.follow(1);
         }
+        self.git_ask(true);
         cx.notify();
     }
 
@@ -144,7 +154,7 @@ impl TakoApp {
         match d.tab {
             Tab::Run => Some(run_tab(detail, d.run, d.focus, d.attempt)),
             Tab::Delivery => Some(delivery_tab(detail, d.step)),
-            Tab::Overview | Tab::Activity => None,
+            Tab::Overview | Tab::Git | Tab::Activity => None,
         }
     }
 
@@ -323,9 +333,12 @@ impl TakoApp {
             ("1", false) => self.detail_tab(Tab::Overview, cx),
             ("2", false) => self.detail_tab(Tab::Run, cx),
             ("3", false) | ("d", false) => self.detail_tab(Tab::Delivery, cx),
-            ("4", false) => self.detail_tab(Tab::Activity, cx),
+            ("4", false) => self.detail_tab(Tab::Git, cx),
+            ("5", false) => self.detail_tab(Tab::Activity, cx),
             ("w", true) => self.rewrite_open(cx),
             ("n", false) => self.detail_needs(cx),
+            // J and K go over a commit's files; with one or none they scroll as elsewhere.
+            _ if tab == Tab::Git && self.git_key(ks, cx) => {}
             ("j", true) => self.detail_scroll(1, cx),
             ("k", true) => self.detail_scroll(-1, cx),
             ("m", false) if tab == Tab::Overview => self.detail_source(cx),
@@ -1001,12 +1014,21 @@ pub(crate) mod tests {
             assert_eq!(app.detail.as_ref().unwrap().tab, Tab::Delivery);
         });
         // Activity's f goes through its kinds; m shows Overview's Markdown.
-        cx.simulate_keystrokes("4 f 1 m");
+        cx.simulate_keystrokes("5 f 1 m");
         cx.update(|window, cx| window.draw(cx).clear(cx));
         view.read_with(cx, |app, _| {
             let d = app.detail.as_ref().unwrap();
             assert_eq!(d.filter, crate::detail::model::Kind::Work);
             assert!(d.source && d.tab == Tab::Overview);
         });
+        // Git: h and l pick a workspace, j a row.
+        cx.simulate_keystrokes("4 l j j j j j");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        view.read_with(cx, |app, _| {
+            let g = app.git_tab().unwrap();
+            assert_eq!(g.only, Some(0));
+            assert!(g.at.ends_with(":base"), "{}", g.at);
+        });
+        cx.simulate_keystrokes("h 1");
     }
 }

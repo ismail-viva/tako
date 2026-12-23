@@ -1,14 +1,21 @@
 //! `task.detail` (step 7.4): one task with everything the task tables hold about it, for the
 //! app's task detail screen. Read only.
 
+use std::path::Path;
+use std::sync::Mutex;
+
 use anyhow::{Result, anyhow};
 use rusqlite::types::ValueRef;
-use rusqlite::{Connection, ToSql};
+use rusqlite::{Connection, OptionalExtension as _, ToSql};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Number, Value};
-use tako_proto::detail::{Detail, DetailItem, TaskRef};
+use tako_proto::detail::{
+    CommitDiff, CommitDiffParams, Detail, DetailItem, DetailWorkspace, TaskRef,
+};
 
 use super::dashboard::seq;
+use super::runs::FileRow;
+use crate::command;
 use crate::lifecycle::now;
 
 /// The newest timeline entries shown.
@@ -85,14 +92,18 @@ pub(crate) fn detail(c: &Connection, p: &TaskRef) -> Result<Detail> {
          JOIN task o ON o.id = d.task_id WHERE d.depends_on_task_id = ?1 ORDER BY o.rowid",
         &[id],
     )?;
-    let workspaces = rows(
+    let mut workspaces: Vec<DetailWorkspace> = rows(
         c,
         "SELECT tw.id, w.short_code AS code, w.name, tw.branch, tw.base_commit, tw.worktree_mode,
-           tw.shared_worktree_path, tw.status, tw.merged_at, tw.merge_commit
+           tw.shared_worktree_path, tw.status, tw.merged_at, tw.merge_commit,
+           tw.base_branch, tw.base_subject, tw.base_author, tw.base_committed_at, tw.base_moved
          FROM task_workspace tw JOIN workspace w ON w.id = tw.workspace_id
          WHERE tw.task_id = ?1 ORDER BY tw.rowid",
         &[id],
     )?;
+    for w in &mut workspaces {
+        commits(c, w)?;
+    }
     let agents = rows(
         c,
         "SELECT a.id, ag.name AS agent, ag.code_name, a.role, a.is_lead,
@@ -167,7 +178,7 @@ pub(crate) fn detail(c: &Connection, p: &TaskRef) -> Result<Detail> {
            l.action, l.entity_type, (SELECT key FROM task WHERE id = ?1) AS task_key,
            l.data_json, l.created_at
          FROM activity_log l
-         WHERE l.action <> 'stage.files_changed' AND ((l.entity_type = 'task' AND l.entity_id = ?1)
+         WHERE l.action NOT IN ('stage.files_changed', 'task.git_changed') AND ((l.entity_type = 'task' AND l.entity_id = ?1)
             OR l.entity_id IN (
               SELECT id FROM work_item WHERE task_id = ?1
               UNION ALL SELECT id FROM approval WHERE task_id = ?1
@@ -197,6 +208,97 @@ pub(crate) fn detail(c: &Connection, p: &TaskRef) -> Result<Detail> {
         transitions: flow.transitions,
         decisions: flow.decisions,
     })
+}
+
+/// Reads the commits of a task workspace, newest first, and what isn't committed yet.
+fn commits(c: &Connection, w: &mut DetailWorkspace) -> Result<()> {
+    let id = &w.id as &dyn ToSql;
+    w.commits = rows(
+        c,
+        "SELECT id, sha, parents, subject, body, author, committed_at,
+           stage_execution_id AS stage, dropped_at
+         FROM task_commit WHERE task_workspace_id = ?1 ORDER BY rowid DESC",
+        &[id],
+    )?;
+    for f in rows::<FileRow>(
+        c,
+        "SELECT f.task_commit_id AS owner, f.path, f.kind, f.added, f.removed
+         FROM commit_file f JOIN task_commit k ON k.id = f.task_commit_id
+         WHERE k.task_workspace_id = ?1 ORDER BY f.path",
+        &[id],
+    )? {
+        if let Some(k) = w.commits.iter_mut().find(|k| k.id == f.owner) {
+            k.files.push(f.file);
+        }
+    }
+    w.uncommitted = rows(
+        c,
+        "SELECT path, kind, added, removed FROM uncommitted_file
+         WHERE task_workspace_id = ?1 ORDER BY path",
+        &[id],
+    )?;
+    // An amend or a rebase makes the same commit again: by its message, else on the same parent.
+    let live: Vec<(String, String, String)> = w
+        .commits
+        .iter()
+        .filter(|k| k.dropped_at.is_none())
+        .map(|k| (k.sha.clone(), k.subject.clone(), k.parents.clone()))
+        .collect();
+    for k in w.commits.iter_mut().filter(|k| k.dropped_at.is_some()) {
+        k.replaced_by = live
+            .iter()
+            .find(|l| l.1 == k.subject)
+            .or_else(|| live.iter().find(|l| l.2 == k.parents))
+            .map(|l| l.0.clone());
+    }
+    Ok(())
+}
+
+/// The longest diff sent, in bytes.
+const DIFF: usize = 200 * 1024;
+
+/// What a file of a task's commit changed, or what isn't committed yet in it. Only commits and
+/// files the task lists are read.
+pub(crate) fn commit_diff(db: &Mutex<Connection>, p: &CommitDiffParams) -> Result<CommitDiff> {
+    let dir: Option<Option<String>> = {
+        let c = command::lock(db);
+        match &p.sha {
+            Some(sha) => c.query_row(
+                "SELECT w.path FROM task_commit k
+                 JOIN commit_file f ON f.task_commit_id = k.id
+                 JOIN task_workspace tw ON tw.id = k.task_workspace_id
+                 JOIN workspace w ON w.id = tw.workspace_id
+                 WHERE tw.id = ?1 AND k.sha = ?2 AND f.path = ?3",
+                [&p.workspace, sha, &p.path],
+                |r| r.get(0),
+            ),
+            None => c.query_row(
+                "SELECT (SELECT worktree_path FROM agent_session
+                         WHERE task_workspace_id = f.task_workspace_id
+                         ORDER BY closed_at IS NOT NULL, rowid DESC LIMIT 1)
+                 FROM uncommitted_file f WHERE f.task_workspace_id = ?1 AND f.path = ?2",
+                [&p.workspace, &p.path],
+                |r| r.get(0),
+            ),
+        }
+        .optional()?
+    };
+    let dir = dir
+        .flatten()
+        .ok_or_else(|| anyhow!("{} isn't a changed file there any more", p.path))?;
+    let mut diff = match &p.sha {
+        Some(sha) => tako_git::commits::diff(Path::new(&dir), sha, &p.path)?,
+        None => tako_git::changes::uncommitted(Path::new(&dir), &p.path)?,
+    };
+    let cut = diff.len() > DIFF;
+    if cut {
+        let mut end = DIFF;
+        while !diff.is_char_boundary(end) {
+            end -= 1;
+        }
+        diff.truncate(end);
+    }
+    Ok(CommitDiff { diff, cut })
 }
 
 #[cfg(test)]

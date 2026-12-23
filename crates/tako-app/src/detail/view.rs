@@ -31,10 +31,10 @@ use crate::theme::Theme;
 /// The widest a column of text reads well.
 const COLUMN: f32 = 860.0;
 /// Around the page's content.
-const PAD: f32 = 24.0;
+pub(super) const PAD: f32 = 24.0;
 
 /// Dim words after a heading (`5 · all done`).
-fn dim(t: &Theme, text: impl Into<SharedString>) -> Div {
+pub(super) fn dim(t: &Theme, text: impl Into<SharedString>) -> Div {
     div()
         .text_size(px(t.sizes.small))
         .font_weight(FontWeight::NORMAL)
@@ -43,7 +43,7 @@ fn dim(t: &Theme, text: impl Into<SharedString>) -> Div {
 }
 
 /// A pill with no dot, in `col`.
-fn pill(t: &Theme, text: impl Into<SharedString>, col: Rgba) -> Div {
+pub(super) fn pill(t: &Theme, text: impl Into<SharedString>, col: Rgba) -> Div {
     div()
         .flex()
         .flex_none()

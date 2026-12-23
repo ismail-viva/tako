@@ -1039,6 +1039,9 @@ methods! {
     ActivityFeed = "activity.feed" (FeedParams) -> Feed;
     /// Everything about one task (by id or key), for the task detail screen.
     TaskDetail = "task.detail" (crate::detail::TaskRef) -> crate::detail::Detail;
+    /// The changed lines of one file of a task's commit, or of what isn't committed yet.
+    TaskCommitDiff = "task.commit_diff" (crate::detail::CommitDiffParams)
+        -> crate::detail::CommitDiff;
     /// Creates a CLI adapter (`code`, `name`, `launch_cmd`, `resume_cmd`, `resume_strategy`,
     /// `resume_pattern`, `idle_pattern`, `permission_pattern`, `clear_pattern`,
     /// `interrupt_keys`, `transcript_locator`, `transcript_format`), checked as takod loads it.

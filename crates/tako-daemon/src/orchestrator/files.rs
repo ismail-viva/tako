@@ -27,7 +27,7 @@ const DAEMON: Actor = Actor::daemon();
 pub(crate) const CHANGED: &str = "stage.files_changed";
 
 /// How long after its end an attempt can still get its files, in ms.
-const LEFT_MS: i64 = 10 * 60_000;
+pub(crate) const LEFT_MS: i64 = 10 * 60_000;
 
 /// The state of a worktree when an attempt ended.
 #[derive(Debug, Clone, Default)]

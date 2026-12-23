@@ -40,6 +40,9 @@ fn tick(registry: &Arc<Registry>, layout: &Layout, look: bool) {
     if look && let Err(e) = super::files::refresh(registry.db(), registry.events()) {
         warn!("queue: reading what stages changed failed: {e:#}");
     }
+    if look && let Err(e) = super::commits::refresh(registry.db(), registry.events()) {
+        warn!("queue: reading the tasks' commits failed: {e:#}");
+    }
     super::scheduler::pass(registry, layout);
     super::pipeline::pass(registry, layout);
     super::sources::pass(registry, &super::sources::Live);
@@ -48,7 +51,13 @@ fn tick(registry: &Arc<Registry>, layout: &Layout, look: bool) {
 /// Whether `action` may let a task move or change running work (a setting change counts: the
 /// scheduler reads its limits on every pass).
 fn wakes(action: &str) -> bool {
-    if action == super::files::CHANGED {
+    if [
+        super::files::CHANGED,
+        super::commits::CHANGED,
+        super::commits::COMMITTED,
+    ]
+    .contains(&action)
+    {
         return false;
     }
     action.starts_with("task.")

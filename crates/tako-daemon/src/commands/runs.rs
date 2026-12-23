@@ -81,12 +81,12 @@ pub(crate) fn read(c: &Connection, id: &str) -> Result<Flow> {
             )?;
             for f in rows::<FileRow>(
                 c,
-                "SELECT f.stage_execution_id AS attempt, f.path, f.kind, f.added, f.removed
+                "SELECT f.stage_execution_id AS owner, f.path, f.kind, f.added, f.removed
                  FROM stage_file f JOIN stage_execution s ON s.id = f.stage_execution_id
                  WHERE s.workspace_execution_id = ?1 ORDER BY f.path",
                 &[tid],
             )? {
-                if let Some(a) = track.attempts.iter_mut().find(|a| a.id == f.attempt) {
+                if let Some(a) = track.attempts.iter_mut().find(|a| a.id == f.owner) {
                     a.files.push(f.file);
                 }
             }
@@ -161,12 +161,12 @@ struct TrackRow {
     graph_json: String,
 }
 
-/// A changed file with the attempt it belongs to.
+/// A changed file with the attempt or commit it belongs to.
 #[derive(serde::Deserialize)]
-struct FileRow {
-    attempt: String,
+pub(crate) struct FileRow {
+    pub(crate) owner: String,
     #[serde(flatten)]
-    file: DetailFile,
+    pub(crate) file: DetailFile,
 }
 
 /// Fills a track's stages and edges from its snapshotted graph.

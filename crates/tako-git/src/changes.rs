@@ -91,7 +91,7 @@ pub fn since(worktree: &Path, commit: &str) -> Result<Vec<Change>, GitError> {
     Ok(found.into_values().take(MAX_FILES).collect())
 }
 
-fn raw(dir: &Path, args: &[&str]) -> Result<String, GitError> {
+pub(crate) fn raw(dir: &Path, args: &[&str]) -> Result<String, GitError> {
     let out = output(dir, args)?;
     if !out.status.success() {
         return Err(GitError::Failed {
@@ -104,7 +104,7 @@ fn raw(dir: &Path, args: &[&str]) -> Result<String, GitError> {
 
 /// Reads `git diff --raw --numstat -z`: `:<modes> <hashes> <letter>`, then the path, for every
 /// file, followed by `<added>\t<removed>\t<path>` for every file.
-fn parse(text: &str) -> BTreeMap<String, Change> {
+pub(crate) fn parse(text: &str) -> BTreeMap<String, Change> {
     let mut found = BTreeMap::new();
     let mut parts = text.split('\0');
     while let Some(part) = parts.next() {
@@ -139,8 +139,54 @@ fn parse(text: &str) -> BTreeMap<String, Change> {
     found
 }
 
+/// The lines of `path` in `worktree` that aren't committed yet, as a unified diff. A new file is
+/// all added lines.
+///
+/// # Errors
+///
+/// [`GitError`] when the worktree has no commit or git can't run.
+pub fn uncommitted(worktree: &Path, path: &str) -> Result<String, GitError> {
+    let text = raw(
+        worktree,
+        &[
+            "--no-optional-locks",
+            "diff",
+            "--no-color",
+            "--no-renames",
+            "--no-ext-diff",
+            "--no-textconv",
+            "HEAD",
+            "--",
+            &format!(":(top,literal){path}"),
+        ],
+    )?;
+    if !text.is_empty() {
+        return Ok(text);
+    }
+    let Some(new) = small_text(&worktree.join(path)) else {
+        return Ok(String::new());
+    };
+    let new = String::from_utf8_lossy(&new);
+    let mut out = format!("@@ -0,0 +1,{} @@\n", new.lines().count());
+    for l in new.lines() {
+        out.push('+');
+        out.push_str(l);
+        out.push('\n');
+    }
+    Ok(out)
+}
+
 /// The lines of a new file, or none when it isn't a plain file, is large or is binary.
 fn lines(path: &Path) -> Option<u32> {
+    let bytes = small_text(path)?;
+    let ends = bytes.split(|b| *b == b'\n').count() - 1;
+    let open = usize::from(!bytes.is_empty() && !bytes.ends_with(b"\n"));
+    u32::try_from(ends + open).ok()
+}
+
+/// A plain file's content, or none when it is something else (a link is not followed), large or
+/// binary.
+fn small_text(path: &Path) -> Option<Vec<u8>> {
     let meta = fs::symlink_metadata(path).ok()?;
     if !meta.is_file() || meta.len() > MAX_COUNTED {
         return None;
@@ -151,12 +197,7 @@ fn lines(path: &Path) -> Option<u32> {
         .take(MAX_COUNTED)
         .read_to_end(&mut bytes)
         .ok()?;
-    if bytes.contains(&0) {
-        return None;
-    }
-    let ends = bytes.split(|b| *b == b'\n').count() - 1;
-    let open = usize::from(!bytes.is_empty() && !bytes.ends_with(b"\n"));
-    u32::try_from(ends + open).ok()
+    (!bytes.contains(&0)).then_some(bytes)
 }
 
 #[cfg(test)]

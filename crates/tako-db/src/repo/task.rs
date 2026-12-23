@@ -7,11 +7,12 @@
 
 use rusqlite::Connection;
 use tako_core::ids::{
-    AgentId, AssignmentId, ProjectId, SessionId, TaskDependencyId, TaskId, TaskNoteId,
-    TaskWorkspaceId, WorkspaceId,
+    AgentId, AssignmentId, CommitFileId, ProjectId, SessionId, StageExecutionId, TaskCommitId,
+    TaskDependencyId, TaskId, TaskNoteId, TaskWorkspaceId, UncommittedFileId, WorkspaceId,
 };
 use tako_core::status::{
-    AssignmentRole, TaskNoteKind, TaskWorkspaceStatus, UnassignedReason, WorktreeMode,
+    AssignmentRole, FileChangeKind, TaskNoteKind, TaskWorkspaceStatus, UnassignedReason,
+    WorktreeMode,
 };
 use tako_core::{KeyPrefix, TaskKey, UnixMs};
 
@@ -113,6 +114,62 @@ table_row! {
         merged_at: Option<UnixMs>,
         /// The merge commit.
         merge_commit: Option<String>,
+    }
+}
+
+table_row! {
+    /// A commit on a task's branch in one workspace (deleted with the task workspace).
+    TaskCommit = "task_commit", id TaskCommitId {
+        /// The task workspace; unique with the sha.
+        task_workspace_id: TaskWorkspaceId,
+        /// The attempt that was running when it was made (set null).
+        stage_execution_id: Option<StageExecutionId>,
+        /// Its hash.
+        sha: String,
+        /// Its parents, first one first, with a space between.
+        parents: String,
+        /// The first line of its message.
+        subject: String,
+        /// The rest of its message, Markdown.
+        body: String,
+        /// Who wrote it, as git has it.
+        author: String,
+        /// When it was made.
+        committed_at: UnixMs,
+        /// When it was found gone from the branch.
+        dropped_at: Option<UnixMs>,
+    }
+}
+
+table_row! {
+    /// One file a commit changed, against its first parent.
+    CommitFile = "commit_file", id CommitFileId {
+        /// The commit (cascade).
+        task_commit_id: TaskCommitId,
+        /// From the top of the repo, with `/`.
+        path: String,
+        /// Added, modified or deleted.
+        kind: FileChangeKind,
+        /// Lines added (none for a binary file).
+        added: Option<u32>,
+        /// Lines removed (none for a binary file).
+        removed: Option<u32>,
+    }
+}
+
+table_row! {
+    /// One file changed in a task's worktree that isn't committed yet.
+    UncommittedFile = "uncommitted_file", id UncommittedFileId {
+        /// The task workspace (cascade).
+        task_workspace_id: TaskWorkspaceId,
+        /// From the top of the repo, with `/`.
+        path: String,
+        /// Added, modified or deleted.
+        kind: FileChangeKind,
+        /// Lines added (none for a binary file).
+        added: Option<u32>,
+        /// Lines removed (none for a binary file).
+        removed: Option<u32>,
     }
 }
 

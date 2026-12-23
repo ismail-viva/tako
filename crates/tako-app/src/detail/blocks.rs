@@ -138,12 +138,6 @@ fn files(t: &Arc<Theme>, title: &str, list: &[File]) -> Div {
         format!("{} files", list.len())
     };
     let rows = list.iter().take(FILES).map(|f| {
-        let (letter, c): (&'static str, Rgba) = match f.kind.as_str() {
-            "added" => ("A", t.c.green),
-            "modified" => ("M", t.c.orange),
-            "deleted" => ("D", t.c.red),
-            _ => ("·", t.c.gray),
-        };
         div()
             .flex()
             .flex_row()
@@ -151,22 +145,7 @@ fn files(t: &Arc<Theme>, title: &str, list: &[File]) -> Div {
             .gap(px(9.0))
             .px(px(12.0))
             .py(px(4.0))
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .size(px(16.0))
-                    .mt(px(1.0))
-                    .rounded(px(4.0))
-                    .bg(wash(c, 0.15))
-                    .font(t.fonts.mono.clone())
-                    .text_size(px(10.5))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(hsla(c))
-                    .child(letter),
-            )
+            .child(letter(t, &f.kind))
             .child(
                 div()
                     .flex_1()
@@ -206,6 +185,30 @@ fn files(t: &Arc<Theme>, title: &str, list: &[File]) -> Div {
                     .pb(px(8.0)),
             )
         })
+}
+
+/// What happened to a file, as one letter.
+pub(super) fn letter(t: &Theme, kind: &str) -> Div {
+    let (letter, c): (&'static str, Rgba) = match kind {
+        "added" => ("A", t.c.green),
+        "modified" => ("M", t.c.orange),
+        "deleted" => ("D", t.c.red),
+        _ => ("·", t.c.gray),
+    };
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(16.0))
+        .mt(px(1.0))
+        .rounded(px(4.0))
+        .bg(wash(c, 0.15))
+        .font(t.fonts.mono.clone())
+        .text_size(px(10.5))
+        .font_weight(FontWeight::BOLD)
+        .text_color(hsla(c))
+        .child(letter)
 }
 
 /// `+31 −6`.
