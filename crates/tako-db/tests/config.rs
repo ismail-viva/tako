@@ -1170,16 +1170,16 @@ fn migration_18_drops_the_unused_fields_and_keeps_who_leads() {
     assert_eq!(settings, ["\"a\"", "\"./ship\""]);
 }
 
-/// 0024: the rebuilt template table keeps your rows, takes the collaboration kind, and still
+/// 0025: the rebuilt template table keeps your rows, takes the collaboration kind, and still
 /// has its unique key and its `updated_at` trigger.
 #[test]
-fn migration_24_keeps_templates_and_takes_the_collaboration_kind() {
+fn migration_25_keeps_templates_and_takes_the_collaboration_kind() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("tako.db");
     {
         let mut conn = Connection::open(&path).unwrap();
         tako_db::conn::configure(&conn).unwrap();
-        for m in &migrate::MIGRATIONS[..23] {
+        for m in &migrate::MIGRATIONS[..24] {
             let tx = conn.transaction().unwrap();
             tx.execute_batch(&migrate::expand(m).unwrap()).unwrap();
             tx.pragma_update(None, "user_version", m.version).unwrap();

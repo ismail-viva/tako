@@ -52,7 +52,7 @@ Migration 0018 then dropped fields nothing acted on: `project.status`, `workspac
 
 Migration 0019 dropped what nothing read: 33 settings (all of the terminal, watch and transcript ones among them), the `intake`, `review_summary`, `clarification` and `definition_of_done` prompt templates, six shortcut commands that did nothing, `agent.reports_to_agent_id`, `agent.capabilities_json`, every permission flag but `may_message_user`, and the `file_claim` table.
 
-Migration 0024 rebuilt `prompt_template` so its kind takes `collaboration`, the template every stage's prompt uses for how agents ask and answer each other.
+Migration 0025 rebuilt `prompt_template` so its kind takes `collaboration`, the template every stage's prompt uses for how agents ask and answer each other.
 
 Migration 0020 added `archived_at` to `cli_adapter` and `prompt_template`. `archive.set` sets and clears it, as it does for `project`, `task_type` and `workflow_definition`; an archived agent is `status = 'retired'` and an archived task is in the `archived` lifecycle state.
 
