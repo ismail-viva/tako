@@ -138,10 +138,11 @@ fn setup() -> Two {
 
 /// Begins, applies the gate and delivers whatever is due, like one pass.
 fn run(t: &Two) {
+    let tips = pipeline::tips(&t.f.db).unwrap();
     let mut conn = t.f.db.lock().unwrap();
     let tx = conn.transaction().unwrap();
-    pipeline::begin(&tx, now()).unwrap();
-    pipeline::gate(&tx, now()).unwrap();
+    pipeline::begin(&tx, &tips, now()).unwrap();
+    pipeline::gate(&tx, &tips, now()).unwrap();
     tx.commit().unwrap();
     for d in pipeline::due(&conn).unwrap() {
         let plan = pipeline::plan(&conn, d).unwrap();
@@ -343,6 +344,120 @@ fn the_merge_approval_gate_waits_for_you() {
     assert_eq!(delivery_status(&t), "done");
     assert!(steps(&t).contains(&"merge_approval=passed".to_owned()));
     assert_eq!(lifecycle(&t).0, LifecycleState::Done);
+}
+
+/// The newest merge question's status, and how many there are.
+fn questions(t: &Two) -> (String, i64) {
+    t.f.db
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT status, (SELECT count(*) FROM approval) FROM approval
+             ORDER BY rowid DESC LIMIT 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap()
+}
+
+fn approve(t: &Two) {
+    t.f.db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE approval SET status = 'approved', decided_at = 1 WHERE status = 'pending'",
+            [],
+        )
+        .unwrap();
+}
+
+/// A commit in the task's worktree, where the branch is checked out.
+fn commit_in_worktree(t: &Two, file: &str) {
+    std::fs::write(t.worktrees[0].join(file), "late\n").unwrap();
+    let dir = t.worktrees[0].to_str().unwrap();
+    t.repos[0].git(["-C", dir, "add", "-A"]).unwrap();
+    t.repos[0]
+        .git(["-C", dir, "commit", "--quiet", "-m", "late"])
+        .unwrap();
+}
+
+#[test]
+fn a_commit_after_the_merge_question_is_asked_about_again() {
+    let t = setup();
+    set(&t.f.db.lock().unwrap(), "automation.auto_merge", "false");
+    run(&t);
+    commit_in_worktree(&t, "late.txt");
+    approve(&t);
+    run(&t);
+    assert_eq!(delivery_status(&t), "awaiting_approval");
+    assert_eq!(lifecycle(&t).0, LifecycleState::AwaitingApproval);
+    assert_eq!(questions(&t), ("pending".to_owned(), 2));
+    assert!(!main_has(&t.repos[0], "feature.txt"));
+
+    approve(&t);
+    run(&t);
+    assert_eq!(delivery_status(&t), "done");
+    assert!(main_has(&t.repos[0], "late.txt"));
+    assert_eq!(questions(&t).1, 2);
+}
+
+/// A branch that is gone when you are asked, and back with something else after your yes.
+#[test]
+fn a_branch_nobody_could_read_is_never_merged_on_that_yes() {
+    let t = setup();
+    set(&t.f.db.lock().unwrap(), "automation.auto_merge", "false");
+    let dir = t.worktrees[0].to_str().unwrap();
+    t.repos[0]
+        .git(["-C", dir, "checkout", "--quiet", "--detach"])
+        .unwrap();
+    t.repos[0]
+        .git(["branch", "-m", "tako/shop-1", "away"])
+        .unwrap();
+    run(&t);
+    assert_eq!(delivery_status(&t), "awaiting_approval");
+    t.repos[0]
+        .git(["branch", "-m", "away", "tako/shop-1"])
+        .unwrap();
+    approve(&t);
+    run(&t);
+    assert_eq!(questions(&t), ("pending".to_owned(), 2));
+    assert!(!main_has(&t.repos[0], "feature.txt"));
+
+    t.repos[0]
+        .git(["branch", "-m", "tako/shop-1", "away"])
+        .unwrap();
+    approve(&t);
+    run(&t);
+    assert!(main_has(&t.repos[0], "feature.txt"), "the commit is known");
+}
+
+/// Between your yes and the merge there is no gap either: what is merged is the approved commit.
+#[test]
+fn only_the_approved_commit_is_merged() {
+    let t = setup();
+    set(&t.f.db.lock().unwrap(), "automation.auto_merge", "false");
+    run(&t);
+    approve(&t);
+    let tips = pipeline::tips(&t.f.db).unwrap();
+    let plan = {
+        let mut conn = t.f.db.lock().unwrap();
+        let tx = conn.transaction().unwrap();
+        pipeline::gate(&tx, &tips, now()).unwrap();
+        tx.commit().unwrap();
+        let due = pipeline::due(&conn).unwrap();
+        pipeline::plan(&conn, due[0]).unwrap()
+    };
+    commit_in_worktree(&t, "late.txt");
+    let done = pipeline::execute(&t.layout, &plan, &|_| {});
+    assert!(done.failure.is_none());
+    assert!(main_has(&t.repos[0], "feature.txt"));
+    assert!(!main_has(&t.repos[0], "late.txt"));
+    let kept = t.repos[0].git(["show", "tako/shop-1:late.txt"]).unwrap();
+    assert_eq!(
+        kept.trim(),
+        "late",
+        "the branch stays, with the late commit"
+    );
 }
 
 #[test]

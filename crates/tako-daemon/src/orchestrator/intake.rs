@@ -360,6 +360,20 @@ fn pending(conn: &Connection) -> Result<Vec<NewSession>> {
     Ok(out)
 }
 
+/// Where a task is written while its project has no workspace: a folder of its own beside the
+/// database, which is private to you. In the shared temporary folder another user of the machine
+/// could leave settings that the agent's CLI picks up.
+fn scratch(conn: &Connection, task: TaskId) -> Result<String> {
+    let base = conn
+        .path()
+        .filter(|p| !p.is_empty())
+        .and_then(|p| Path::new(p).parent())
+        .map_or_else(std::env::temp_dir, Path::to_path_buf);
+    let dir = base.join("scratch").join(task.to_string());
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir.display().to_string())
+}
+
 /// A writing session on `task`, in the project's first workspace.
 fn new_session(
     conn: &Connection,
@@ -376,7 +390,10 @@ fn new_session(
             |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
         )
         .optional()?
-        .unwrap_or_else(|| (std::env::temp_dir().display().to_string(), String::new()));
+        .map_or_else(
+            || Ok((scratch(conn, task)?, String::new())),
+            Ok::<_, anyhow::Error>,
+        )?;
     Ok(NewSession {
         assignment_id: None,
         project_id: project,

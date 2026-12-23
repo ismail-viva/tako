@@ -141,6 +141,58 @@ impl Adapters for Live {
     }
 }
 
+/// `text` with nothing in it that an agent reads and you don't see when you approve the task:
+/// without control characters, Unicode's tag letters, zero width spaces, blank fillers and the
+/// marks that turn text around, and with Markdown's link definitions (`[x]: ...`, which draw
+/// nothing) turned into plain lines. The joiners that emoji and scripts such as Bengali need stay.
+fn visible(text: &str) -> String {
+    let text: String = text
+        .replace("\r\n", "\n")
+        .chars()
+        .filter(|c| match c {
+            '\n' | '\t' => true,
+            '\u{ad}'
+            | '\u{34f}'
+            | '\u{61c}'
+            | '\u{115f}'
+            | '\u{1160}'
+            | '\u{180b}'..='\u{180f}'
+            | '\u{200b}'
+            | '\u{200e}'
+            | '\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{3164}'
+            | '\u{fe00}'..='\u{fe0d}'
+            | '\u{feff}'
+            | '\u{ffa0}'
+            | '\u{e0000}'..='\u{e007f}'
+            | '\u{e0100}'..='\u{e01ef}' => false,
+            c => !c.is_control(),
+        })
+        .collect();
+    text.split('\n')
+        .map(|line| {
+            // In a list or a quote it is a definition too.
+            let at = line.len()
+                - line
+                    .trim_start_matches(|c: char| {
+                        c.is_whitespace()
+                            || c.is_ascii_digit()
+                            || matches!(c, '>' | '-' | '*' | '+' | '.' | ')')
+                    })
+                    .len();
+            let (lead, rest) = line.split_at(at);
+            if rest.starts_with('[') && rest.contains("]:") {
+                format!("{lead}\\{rest}")
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Checks a source's kind and `config_json`.
 ///
 /// # Errors
@@ -247,14 +299,17 @@ pub(crate) fn import(
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
-        let text = if item.body.trim().is_empty() {
-            item.title.clone()
+        let (title, body) = (visible(&item.title), visible(&item.body));
+        let title = title.trim();
+        let text = if body.trim().is_empty() {
+            title.to_owned()
         } else {
-            format!("{}\n\n{}", item.title, item.body)
+            format!("{title}\n\n{body}")
         };
         if let Some((ref_id, task)) = known {
             // Once the Writer has written the task its text is kept: the source's words are the
-            // request it was written from.
+            // request it was written from. So is the text of a task you let start: whoever can
+            // edit the issue must not change what the agents are told after you said yes.
             let changed = if super::triage::request(c, task.parse()?)?.is_some() {
                 c.execute(
                     "UPDATE intake_decision SET value_json = ?2 WHERE task_id = ?1
@@ -264,8 +319,9 @@ pub(crate) fn import(
             } else {
                 c.execute(
                     "UPDATE task SET title = ?2, goal = ?3 WHERE id = ?1
+                       AND lifecycle_state IN ('inbox', 'backlog')
                        AND (title IS NOT ?2 OR goal IS NOT ?3)",
-                    params![task, item.title.trim(), text],
+                    params![task, title, text],
                 )?
             };
             c.execute(

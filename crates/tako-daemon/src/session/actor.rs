@@ -362,10 +362,7 @@ impl Registry {
         cols: u16,
         rows: u16,
     ) -> Result<()> {
-        let mut vars: BTreeMap<OsString, OsString> = var::ALL
-            .iter()
-            .map(|&v| (v.into(), OsString::new()))
-            .collect();
+        let mut vars = blanked(std::env::vars_os().map(|(name, _)| name));
         vars.extend(launch.env.iter().cloned());
         vars.insert(var::SOCKET.into(), self.socket.clone().into());
         vars.insert(var::SESSION_ID.into(), id.to_string().into());
@@ -787,6 +784,21 @@ impl Registry {
     }
 }
 
+/// Every `TAKO_*` variable an agent must not take over from takod, set to nothing: the ones a
+/// session gets of its own ([`var::ALL`]) and whatever else takod was started with (`own`), the
+/// tokens of the task sources among them. `TAKO_HOME` only says where Tako keeps its files.
+fn blanked(own: impl Iterator<Item = OsString>) -> BTreeMap<OsString, OsString> {
+    var::ALL
+        .iter()
+        .map(|&v| v.into())
+        .chain(own.filter(|name| {
+            name.to_string_lossy().starts_with("TAKO_")
+                && name.to_str() != Some(tako_client::paths::HOME_ENV)
+        }))
+        .map(|name: OsString| (name, OsString::new()))
+        .collect()
+}
+
 /// Saves `pty`'s screen as the session's snapshot.
 fn save(db: &Mutex<Connection>, id: SessionId, pty: &Pty) -> Result<()> {
     let screen = pty.screen();
@@ -1162,5 +1174,21 @@ impl crate::reactor::Reactor for FailureWatch {
                 Ok(lifecycle::transition(conn, id, &step, now)?.1)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_agent_gets_none_of_takods_own_variables() {
+        let own = ["TAKO_SLACK_TOKEN", "TAKO_TOKEN", "TAKO_HOME", "PATH"];
+        let vars = blanked(own.into_iter().map(OsString::from));
+        let set = |name: &str| vars.get(std::ffi::OsStr::new(name));
+        for name in var::ALL.iter().chain(&["TAKO_SLACK_TOKEN"]) {
+            assert_eq!(set(name), Some(&OsString::new()), "{name}");
+        }
+        assert_eq!((set("TAKO_HOME"), set("PATH")), (None, None));
     }
 }

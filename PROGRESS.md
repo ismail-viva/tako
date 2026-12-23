@@ -1,18 +1,16 @@
 # Tako progress
 
-Plan: the Claude Doc "Tako build plan" (not in the repo, which is public)  |  Stack: GPUI app + own Rust daemon (see docs/adr/0002-stack.md)
-
-Overall: 54 of 57 steps (95%) · Phase 7: App screens, 14 of 14 done · Phase 8: Hardening and release, 3 of 6 done · Multi-workspace flow (phases 9 to 13): 24 of 24 done (9.1 to 13.2; counts corrected on 2026-12-20)
+Stack: GPUI app + own Rust daemon (docs/adr/0002-stack.md). What counts is the code on main and the docs beside it. The first build plan, designs and data model were made before the workflow engine and later redesigns; they are history, and nothing is built from them any more (Ismail, 2026-12-24).
 
 ## Current
 
-Step: none running. The multi-workspace flow (phases 9 to 13) is done.
-Status: waiting for Ismail
-Branch: main (Ismail: push everything to main)
+First release: security pass, performance, installers, release candidate. In this order, one part at a time.
 
-Plan for phases 9 to 13: the Claude Doc "Tako multi-workspace flow plan" (not in the repo, which is public). Ismail chose to build this flow before 8.4 Security pass and the last release steps (8.4 to 8.6 wait for his fixes). Local note: the gate runs on Rust 1.97 with RUSTC_BOOTSTRAP=1, rust-version lowered locally and a rustc wrapper that enables two newer library features for registry crates only (not committed).
+- Security: done (see the log).
+- Performance: next.
+- Installers, release candidate: not started. A licence for the repo, signing certificates for macOS and Windows, and publishing are Ismail's to decide.
 
-Next action: Ismail's fixes and improvements, then 8.4 Security pass and the release steps when he says so. The stored settings that were never read (merge strategy, CI checks, branch pattern, agent lists, a source's auto-start, workspace detection and agent assignment) were removed on 2026-12-21 (migration 0011), with the stack spike, the component gallery, the message_header template and the unused Expire delivery state.
+Local note: where Rust 1.100 can't be installed, the gate runs on 1.97 with RUSTC_BOOTSTRAP=1, rust-version lowered locally and a rustc wrapper that turns on `trim_prefix_suffix` and `drop_guard` for gpui's crates only (never committed).
 
 ## Log
 
@@ -22,6 +20,10 @@ Next action: Ismail's fixes and improvements, then 8.4 Security pass and the rel
 Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
+
+### Security pass - 2026-12-24 - see the step report for the commit - no tag
+Verified: fmt, clippy, nextest, the e2e scenarios and cargo deny (no advisories) on Linux; /security-review, and a second read by another reviewer whose findings are fixed too. New tests: pipeline (a commit after the question, a branch nobody could read, only the approved commit), sources (edits after approval, unseen characters, whose words), actor (variables), delivery (the log file), tako-git (a monitor in the repo's config), watch (an SVG by content).
+Notes: looked at the socket and tokens, agent launch, sources and intake, delivery and merges, git reads, shells, the editor launch, Markdown, links and pictures, `tako://` links, backups and CI. A merge question names its commits and only those are merged (kept in `delivery_run.pipeline_json`, no schema change). Agents, git and the source CLIs get none of takod's own `TAKO_*` variables but `TAKO_HOME`. Known and accepted for now: agents run as your OS user, so a determined one can reach what you can, Tako's own token included; closing that needs a sandbox around agents.
 
 ### Git tab on the task page - 2026-12-23 - see the step report for the commit - no tag
 Verified: fmt, clippy, nextest, the e2e scenarios and cargo deny on Linux; used under Xvfb with takod reading two real repos (an amend, uncommitted work, main moving on) in Tokyo Night and Tako Light at 1440 and 820 px. New tests: tako-git commits, `a_tasks_commits_are_tracked_per_workspace`, detail git.

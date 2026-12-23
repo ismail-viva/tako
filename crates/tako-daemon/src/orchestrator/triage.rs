@@ -147,6 +147,8 @@ pub(crate) fn prompt_with(
         [task.id.to_string()],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
+    // Words from an issue or a message aren't the user's, and the prompt says so.
+    let outside = super::brief::outside(c, task.id)?;
     let (name, about): (String, Option<String>) = c.query_row(
         "SELECT name, description FROM project WHERE id = ?1",
         [&project],
@@ -183,7 +185,10 @@ pub(crate) fn prompt_with(
     // Once written, the task's fields are the writer's; the words you typed are kept apart.
     match request(c, task.id)? {
         Some(words) => {
-            part("What the user first wrote", &words);
+            match &outside {
+                Some(who) => part("What it was first asked for", &format!("{who}\n\n{words}")),
+                None => part("What the user first wrote", &words),
+            }
             part(
                 "The task as it stands",
                 &super::brief::task_text(c, task.id)?,
@@ -199,7 +204,10 @@ pub(crate) fn prompt_with(
         }
         None => {
             let words = t.goal.as_deref().unwrap_or(&t.title);
-            part("What the user wrote", words);
+            match &outside {
+                Some(who) => part("What it asks for", &format!("{who}\n\n{words}")),
+                None => part("What the user wrote", words),
+            }
             part("How it is set up", &setup_text(c, task.id)?);
             part("What the user added", note.unwrap_or_default());
         }

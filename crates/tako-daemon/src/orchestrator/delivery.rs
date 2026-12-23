@@ -124,6 +124,10 @@ pub(crate) struct Target {
     pub(crate) short: String,
     pub(crate) branch: String,
     pub(crate) into: String,
+    /// The commit to merge; none takes the branch as it is.
+    pub(crate) commit: Option<String>,
+    /// The merge waited for your yes, so only `commit` may be merged.
+    pub(crate) approved: bool,
     pub(crate) verify: String,
 }
 
@@ -189,6 +193,8 @@ pub(crate) fn targets(c: &Connection, task: &Record<Task>) -> Result<Vec<Target>
                 short,
                 branch,
                 into,
+                commit: None,
+                approved: false,
                 verify,
             })
         })
@@ -210,13 +216,20 @@ pub(crate) fn merge_and_verify(layout: &Layout, key: &str, targets: &[Target]) -
     }
     let mut ready: Vec<(&Target, Candidate)> = Vec::new();
     for t in targets {
+        if t.approved && t.commit.is_none() {
+            let why = format!("{} couldn't be read when you approved the merge", t.branch);
+            out.lines.push(format!("{}: merge failed: {why}", t.short));
+            out.failure = Some(format!("merging in {} failed: {why}", t.short));
+            out.failed = Some(t.tw);
+            break;
+        }
         let task = TaskRepo {
             repo: &t.repo,
             workspace: &t.short,
             key,
             task_branch: &t.branch,
         };
-        match prepare_delivery(layout, task, &t.into) {
+        match prepare_delivery(layout, task, &t.into, t.commit.as_deref()) {
             Ok(Delivery::Ready(c)) => {
                 let run = verify(layout, key, t, &c.dir);
                 match run {
@@ -420,7 +433,9 @@ pub(crate) fn run_logged_env(
     if let Some(parent) = log.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let file = File::create(log)?;
+    // The folder is the task's, where agents work: a link left under this name isn't followed.
+    let _gone = std::fs::remove_file(log);
+    let file = File::create_new(log)?;
     let mut cmd = Command::new(program);
     cmd.args(args)
         .current_dir(dir)
@@ -436,11 +451,7 @@ pub(crate) fn run_logged_env(
     ] {
         cmd.env_remove(var);
     }
-    for (var, _) in std::env::vars_os() {
-        if var.to_string_lossy().starts_with("TAKO_") {
-            cmd.env_remove(var);
-        }
-    }
+    tako_git::hide_own_vars(&mut cmd);
     for (var, value) in env {
         cmd.env(var, value);
     }
@@ -497,6 +508,24 @@ mod tests {
         assert!(argv("").unwrap().is_empty());
         assert!(argv("echo 'open").is_err());
         assert!(argv("echo \"open").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_under_the_logs_name_is_not_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mine, log) = (dir.path().join("mine"), dir.path().join(".verify-be.log"));
+        std::fs::write(&mine, "keep").unwrap();
+        std::os::unix::fs::symlink(&mine, &log).unwrap();
+        let args = ["--version".to_owned()];
+        let ok = run_logged("git", &args, dir.path(), &log, Duration::from_secs(20)).unwrap();
+        assert!(ok);
+        assert_eq!(std::fs::read_to_string(&mine).unwrap(), "keep");
+        assert!(
+            std::fs::read_to_string(&log)
+                .unwrap()
+                .contains("git version")
+        );
     }
 
     #[test]

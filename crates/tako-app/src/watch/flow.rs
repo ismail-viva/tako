@@ -1065,7 +1065,21 @@ pub(super) fn is_picture(file: &str) -> bool {
         .extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| PICTURES.contains(&e.to_ascii_lowercase().as_str()));
-    known && path.is_absolute() && on_this_disk(path) && path.is_file()
+    known && path.is_absolute() && on_this_disk(path) && path.is_file() && holds_picture(path)
+}
+
+/// Whether the file starts as one of [`PICTURES`] does. GPUI draws any other file as an SVG
+/// whatever its name says, and an SVG can name more files to read, on another host too.
+fn holds_picture(path: &std::path::Path) -> bool {
+    use std::io::Read as _;
+    let mut head = Vec::new();
+    let read = std::fs::File::open(path).and_then(|f| f.take(12).read_to_end(&mut head));
+    read.is_ok()
+        && (head.starts_with(b"\x89PNG\r\n\x1a\n")
+            || head.starts_with(b"\xff\xd8\xff")
+            || head.starts_with(b"GIF87a")
+            || head.starts_with(b"GIF89a")
+            || (head.starts_with(b"RIFF") && head.ends_with(b"WEBP")))
 }
 
 /// Whether `path` is on a disk of this computer by its shape alone. A transcript is the
@@ -1147,9 +1161,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let png = dir.path().join("shot.PNG");
         let svg = dir.path().join("shot.svg");
-        std::fs::write(&png, b"x").unwrap();
-        std::fs::write(&svg, b"x").unwrap();
+        let vector = b"<svg xmlns='http://www.w3.org/2000/svg'/>";
+        std::fs::write(&png, b"\x89PNG\r\n\x1a\nrest").unwrap();
+        std::fs::write(&svg, vector).unwrap();
         assert!(is_picture(png.to_str().unwrap()));
+        let posing = dir.path().join("posing.png");
+        std::fs::write(&posing, vector).unwrap();
+        assert!(!is_picture(posing.to_str().unwrap()), "an SVG by content");
         assert!(
             !is_picture(svg.to_str().unwrap()),
             "not a type the page draws"

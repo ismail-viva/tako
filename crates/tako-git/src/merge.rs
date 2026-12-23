@@ -36,8 +36,8 @@ fn remove_tmp(repo: &Path, tmp: &Path) -> Result<(), GitError> {
     Ok(())
 }
 
-/// Merges `branch` in a worktree that has `into` checked out.
-fn merge_in(dir: &Path, into: &str, branch: &str) -> Result<MergeOutcome, GitError> {
+/// Merges `tip`, a commit of `branch`, in a worktree that has `into` checked out.
+fn merge_in(dir: &Path, into: &str, branch: &str, tip: &str) -> Result<MergeOutcome, GitError> {
     let message = format!("Merge {branch} into {into}");
     let mut args: Vec<&str> = Vec::new();
     // A merge commit needs an author; use Tako's when the user has set none.
@@ -52,7 +52,7 @@ fn merge_in(dir: &Path, into: &str, branch: &str) -> Result<MergeOutcome, GitErr
         "-m",
         &message,
         "--end-of-options",
-        branch,
+        tip,
     ]);
     match run(dir, &args) {
         Ok(_) => Ok(MergeOutcome::Merged {
@@ -99,7 +99,9 @@ pub enum Delivery {
 }
 
 /// Merges the task branch into a detached copy of `into` in a short-lived worktree under the
-/// task's folder (`.deliver-<workspace>`), replacing one a crash left behind.
+/// task's folder (`.deliver-<workspace>`), replacing one a crash left behind. `approved` is the
+/// commit you said yes to: it is merged, whatever the branch has got since. None takes the
+/// branch as it is.
 ///
 /// # Errors
 ///
@@ -108,9 +110,13 @@ pub fn prepare_delivery(
     layout: &Layout,
     task: TaskRepo<'_>,
     into: &str,
+    approved: Option<&str>,
 ) -> Result<Delivery, GitError> {
     let base = crate::branch::resolve(task.repo, &format!("refs/heads/{into}"))?;
-    let tip = crate::branch::resolve(task.repo, &format!("refs/heads/{}", task.task_branch))?;
+    let tip = match approved {
+        Some(commit) => crate::branch::resolve(task.repo, commit)?,
+        None => crate::branch::resolve(task.repo, &format!("refs/heads/{}", task.task_branch))?,
+    };
     let dir = layout.task_dir(task.key).join(format!(
         ".deliver-{}",
         crate::branch::slug(task.workspace, 60)
@@ -148,7 +154,7 @@ pub fn prepare_delivery(
     if ancestor.status.success() {
         return Ok(Delivery::Ready(candidate(base.clone())));
     }
-    match merge_in(&dir, into, task.task_branch) {
+    match merge_in(&dir, into, task.task_branch, &tip) {
         Ok(MergeOutcome::Merged { commit }) => Ok(Delivery::Ready(candidate(commit))),
         Ok(MergeOutcome::Conflict { files }) => {
             remove_tmp(task.repo, &dir)?;

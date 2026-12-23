@@ -98,6 +98,9 @@ Approving passes the stage with your note as its summary and the track goes on. 
 changes or rejecting fails it: the workflow retries it, follows its fail path (for example back to
 Build) or blocks the task. An optional one (as in PR Review) can also be skipped with `x`.
 
+Your yes to a merge is for the commits the question names. If an agent commits after it was asked,
+Tako merges nothing and asks you again about the newer commits.
+
 For a hands-off flow: a source set to auto approve, a workflow without Human Approval stages, and
 **Merge without my approval** on. For full supervision: manual tasks with that switch off.
 

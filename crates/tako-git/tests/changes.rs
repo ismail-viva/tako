@@ -63,3 +63,26 @@ fn lists_committed_uncommitted_and_new_files() {
     );
     assert!(since(repo, "nope").is_err());
 }
+
+/// An agent can write the repo's config: git must not run the program it names for takod.
+#[cfg(unix)]
+#[test]
+fn a_monitor_in_the_repos_config_is_not_run() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join("a.rs"), "a\n").unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "start"]);
+    let (ran, monitor) = (tmp.path().join("ran"), tmp.path().join("monitor.sh"));
+    std::fs::write(&monitor, format!("#!/bin/sh\ntouch '{}'\n", ran.display())).unwrap();
+    std::fs::set_permissions(&monitor, std::fs::Permissions::from_mode(0o755)).unwrap();
+    git(
+        &repo,
+        &["config", "core.fsmonitor", monitor.to_str().unwrap()],
+    );
+    since(&repo, "HEAD").unwrap();
+    assert!(!ran.exists());
+}

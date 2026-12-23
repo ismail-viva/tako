@@ -6,7 +6,9 @@
 //! after the one it depends on), release (when `delivery.release_tag` is set), cleanup and
 //! complete. With the gate on, the task goes to Awaiting Approval with a merge approval; [`gate`]
 //! reads your decision: approve goes on, request changes opens a new run (In Progress), reject
-//! archives the task.
+//! archives the task. The question is about the commits the branches had when it was asked: when
+//! one has moved on by the time you approve, you are asked again, and what is merged is always
+//! the commit you approved.
 //!
 //! [`deliver`] does the git work outside the database lock ([`super::delivery`]): each task
 //! branch is merged into its default branch in a short-lived worktree and
@@ -18,8 +20,9 @@
 //! branches cleaned up and the task Done. Any failure fails the delivery and blocks the task
 //! (remembering In Progress), with every worktree left as it was.
 
+use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Result, anyhow};
@@ -128,12 +131,169 @@ fn step(
     Ok(())
 }
 
+/// The commit each task branch is at, by task workspace; none for a branch that can't be read.
+pub(crate) type Tips = HashMap<String, Option<String>>;
+
+/// Reads the task branches of the deliveries that start or that you just approved. Git runs off
+/// the database lock.
+///
+/// # Errors
+///
+/// A database error.
+pub(crate) fn tips(db: &Mutex<Connection>) -> Result<Tips> {
+    let rows: Vec<(String, String, String)> = command::lock(db)
+        .prepare_cached(
+            "SELECT tw.id, w.path, tw.branch FROM delivery_run d
+             JOIN task_workspace tw ON tw.task_id = d.task_id AND tw.status <> 'abandoned'
+             JOIN workspace w ON w.id = tw.workspace_id
+             WHERE d.status = 'pending' OR (d.status = 'awaiting_approval'
+               AND (SELECT a.status FROM approval a WHERE a.task_id = d.task_id
+                      AND a.type = 'merge' ORDER BY a.rowid DESC LIMIT 1) = 'approved')",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows
+        .into_iter()
+        .map(|(tw, repo, branch)| {
+            let tip = tako_git::branch::resolve(Path::new(&repo), &format!("refs/heads/{branch}"))
+                .inspect_err(|e| warn!("pipeline: reading {branch} failed: {e}"))
+                .ok();
+            (tw, tip)
+        })
+        .collect())
+}
+
+/// Asks you to approve the merge of `task`.
+fn ask(c: &Connection, task: &Record<Task>, body: String, at: UnixMs) -> Result<ApprovalId> {
+    let id = ApprovalId::from_parts(at, random_u128());
+    repo::insert(
+        c,
+        id,
+        &Approval {
+            project_id: task.data.project_id,
+            task_id: Some(task.id),
+            requested_by_agent_id: None,
+            approval_type: ApprovalType::Merge,
+            title: format!("Merge {}?", task.data.key),
+            body: Some(body),
+            options_json: None,
+            status: ApprovalStatus::Pending,
+            answer: None,
+            decision_note: None,
+            notified_at: None,
+            decided_at: None,
+            session_id: None,
+        },
+    )?;
+    Ok(id)
+}
+
+/// The activity entry of a merge question.
+fn asked(project: ProjectId, approval: ApprovalId, delivery: DeliveryRunId) -> Change {
+    Change {
+        project_id: Some(project),
+        entity_type: EntityType::Approval,
+        entity_id: approval.to_string(),
+        action: "approval.created",
+        data: Some(json!({ "type": "merge", "delivery": delivery.to_string() })),
+    }
+}
+
+/// `be at 1a2b3c4 and fe at 5d6e7f8`: the commits a merge question is about.
+fn commits_text(c: &Connection, workspaces: &[Value]) -> Result<String> {
+    let mut parts = Vec::new();
+    for w in workspaces {
+        if let (Some(tw), Some(commit)) = (w["task_workspace"].as_str(), w["commit"].as_str()) {
+            let name = workspace_name(c, tw)?;
+            parts.push(format!("{name} at {}", commit.get(..7).unwrap_or(commit)));
+        }
+    }
+    Ok(parts.join(" and "))
+}
+
+fn workspace_name(c: &Connection, tw: &str) -> Result<String> {
+    Ok(c.query_row(
+        "SELECT w.name FROM task_workspace tw JOIN workspace w ON w.id = tw.workspace_id
+         WHERE tw.id = ?1",
+        [tw],
+        |r| r.get(0),
+    )?)
+}
+
+/// What your yes to a merge comes to, held against the branches as they are now.
+enum Held {
+    /// The branches are as the question said.
+    Same,
+    /// One moved on, or wasn't read when you were asked: you are asked again.
+    Asked(Change),
+    /// The branches weren't read since your yes: the next pass looks.
+    Unread,
+}
+
+/// Holds your yes to the merge of `task` against its branches, and asks again about what they
+/// hold now when one isn't at the commit the question was about.
+fn hold(
+    c: &Connection,
+    delivery: DeliveryRunId,
+    task: TaskId,
+    tips: &Tips,
+    at: UnixMs,
+) -> Result<Held> {
+    let text: String = c.query_row(
+        "SELECT pipeline_json FROM delivery_run WHERE id = ?1",
+        [delivery.to_string()],
+        |r| r.get(0),
+    )?;
+    let mut pipeline: Value = serde_json::from_str(&text)?;
+    let mut names: Vec<String> = Vec::new();
+    for w in pipeline["workspaces"].as_array_mut().into_iter().flatten() {
+        let Some(tw) = w["task_workspace"].as_str() else {
+            continue;
+        };
+        let Some(tip) = tips.get(tw) else {
+            return Ok(Held::Unread);
+        };
+        // A branch that is gone: the merge fails and says so.
+        let Some(tip) = tip.as_deref().filter(|t| Some(*t) != w["commit"].as_str()) else {
+            continue;
+        };
+        names.push(workspace_name(c, tw)?);
+        // The Git tab reads this branch again.
+        c.execute(
+            "UPDATE task_workspace SET commits_read_at = NULL WHERE id = ?1",
+            [tw],
+        )?;
+        w["commit"] = json!(tip);
+    }
+    if names.is_empty() {
+        return Ok(Held::Same);
+    }
+    c.execute(
+        "UPDATE delivery_run SET pipeline_json = ?2 WHERE id = ?1",
+        params![delivery.to_string(), pipeline.to_string()],
+    )?;
+    let row = repo::get::<Task>(c, task)?.ok_or_else(|| anyhow!("no task {task}"))?;
+    let all = pipeline["workspaces"].as_array().map_or(&[][..], |w| w);
+    let body = format!(
+        "The commit you were asked about isn't the newest any more in {}, so nothing is merged yet. \
+         Look at the task's Git tab, then approve again to merge {}.",
+        names.join(" and "),
+        commits_text(c, all)?
+    );
+    let id = ask(c, &row, body, at)?;
+    Ok(Held::Asked(asked(row.data.project_id, id, delivery)))
+}
+
 /// Snapshots and starts every pending delivery (see the module docs).
 ///
 /// # Errors
 ///
 /// A database error.
-pub(crate) fn begin(c: &Connection, at: UnixMs) -> Result<(Vec<DeliveryRunId>, Vec<Change>)> {
+pub(crate) fn begin(
+    c: &Connection,
+    tips: &Tips,
+    at: UnixMs,
+) -> Result<(Vec<DeliveryRunId>, Vec<Change>)> {
     let rows: Vec<(String, String)> = {
         let mut stmt = c.prepare(
             "SELECT id, task_id FROM delivery_run WHERE status = 'pending' ORDER BY rowid",
@@ -180,6 +340,7 @@ pub(crate) fn begin(c: &Connection, at: UnixMs) -> Result<(Vec<DeliveryRunId>, V
             };
             workspaces.push(json!({
                 "task_workspace": tw.to_string(),
+                "commit": approval.then(|| tips.get(&tw.to_string())).flatten().cloned().flatten(),
                 "health": read("delivery.health_command")?,
                 "deploy": read("delivery.deploy_command")?,
                 "deploy_env": read("delivery.deploy_env")?,
@@ -236,36 +397,13 @@ pub(crate) fn begin(c: &Connection, at: UnixMs) -> Result<(Vec<DeliveryRunId>, V
             params![id.to_string(), status.as_str(), pipeline.to_string(), at.as_millis()],
         )?;
         if approval {
-            let aid = ApprovalId::from_parts(at, random_u128());
-            repo::insert(
-                c,
-                aid,
-                &Approval {
-                    project_id: project,
-                    task_id: Some(task),
-                    requested_by_agent_id: None,
-                    approval_type: ApprovalType::Merge,
-                    title: format!("Merge {}?", row.data.key),
-                    body: Some(format!(
-                        "Every workspace of {} finished its workflow. Approve to merge.",
-                        row.data.key
-                    )),
-                    options_json: None,
-                    status: ApprovalStatus::Pending,
-                    answer: None,
-                    decision_note: None,
-                    notified_at: None,
-                    decided_at: None,
-                    session_id: None,
-                },
-            )?;
-            changes.push(Change {
-                project_id: Some(project),
-                entity_type: EntityType::Approval,
-                entity_id: aid.to_string(),
-                action: "approval.created",
-                data: Some(json!({ "type": "merge", "delivery": id.to_string() })),
-            });
+            let commits = commits_text(c, &workspaces)?;
+            let body = format!(
+                "Every workspace of {} finished its workflow. Approve to merge{}{commits}.",
+                row.data.key,
+                if commits.is_empty() { "" } else { " " }
+            );
+            changes.push(asked(project, ask(c, &row, body, at)?, id));
             changes.extend(move_task(
                 c,
                 task,
@@ -331,7 +469,7 @@ fn end_run(
 /// # Errors
 ///
 /// A database error, or a run that can't be opened again.
-pub(crate) fn gate(c: &Connection, at: UnixMs) -> Result<((), Vec<Change>)> {
+pub(crate) fn gate(c: &Connection, tips: &Tips, at: UnixMs) -> Result<((), Vec<Change>)> {
     let rows: Vec<(String, String, String)> = {
         let mut stmt = c.prepare(
             "SELECT d.id, d.task_id, t.project_id FROM delivery_run d JOIN task t ON t.id = d.task_id
@@ -357,6 +495,14 @@ pub(crate) fn gate(c: &Connection, at: UnixMs) -> Result<((), Vec<Change>)> {
         let note = json!({ "note": note });
         match status.parse::<ApprovalStatus>()? {
             ApprovalStatus::Approved => {
+                match hold(c, id, task, tips, at)? {
+                    Held::Same => {}
+                    Held::Asked(again) => {
+                        changes.push(again);
+                        continue;
+                    }
+                    Held::Unread => continue,
+                }
                 set_steps(
                     c,
                     id,
@@ -485,7 +631,10 @@ pub(crate) fn plan(c: &Connection, delivery: DeliveryRunId) -> Result<Plan> {
     for w in pipeline["workspaces"].as_array().into_iter().flatten() {
         let tw = w["task_workspace"].as_str().unwrap_or_default();
         if let Some(i) = all.iter().position(|t| t.tw.to_string() == tw) {
-            targets.push(all.remove(i));
+            let mut target = all.remove(i);
+            target.commit = w["commit"].as_str().map(str::to_owned);
+            target.approved = pipeline["merge_approval"].as_bool() == Some(true);
+            targets.push(target);
             health.push(w["health"].as_str().unwrap_or_default().to_owned());
             deploy.push((
                 w["deploy"].as_str().unwrap_or_default().to_owned(),
@@ -800,13 +949,17 @@ pub(crate) fn record(
 
 /// One pipeline pass: start pending deliveries, apply approval decisions, deliver.
 pub(crate) fn pass(registry: &Arc<Registry>, layout: &Layout) {
+    let tips = tips(registry.db()).unwrap_or_else(|e| {
+        warn!("pipeline: reading the task branches failed: {e:#}");
+        Tips::new()
+    });
     if let Err(e) = command::run(registry.db(), registry.events(), &DAEMON, |c| {
-        begin(c, now())
+        begin(c, &tips, now())
     }) {
         warn!("pipeline: starting deliveries failed: {e:#}");
     }
     if let Err(e) = command::run(registry.db(), registry.events(), &DAEMON, |c| {
-        gate(c, now())
+        gate(c, &tips, now())
     }) {
         warn!("pipeline: approval gate failed: {e:#}");
     }
