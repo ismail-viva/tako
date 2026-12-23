@@ -98,6 +98,8 @@ pub(crate) struct NewTaskForm {
     pub(crate) depends_on: String,
     /// The field with the keys.
     pub(crate) focus: Field,
+    /// The caret and selection in the focused text field.
+    pub(crate) caret: crate::textedit::Caret,
     /// Sent to takod; waiting for its answer.
     pub(crate) submitting: bool,
     /// What's wrong, after a failed validation or a refusal from takod.
@@ -121,6 +123,7 @@ impl NewTaskForm {
             priority: None,
             depends_on: String::new(),
             focus: Field::Goal,
+            caret: crate::textedit::Caret::default(),
             submitting: false,
             error: None,
         }
@@ -148,32 +151,53 @@ impl NewTaskForm {
         let n = fields.len();
         let next = if back { (at + n - 1) % n } else { (at + 1) % n };
         self.focus = fields[next];
+        self.caret.reset();
     }
 
-    /// Types `text` into the focused text field.
-    pub(crate) fn type_text(&mut self, text: &str) {
+    /// The focused text field, and the most characters it holds.
+    fn text_mut(&mut self) -> Option<(&mut String, Option<usize>)> {
         match self.focus {
-            Field::Goal => {
-                let room = GOAL_MAX.saturating_sub(self.goal.chars().count());
-                self.goal.extend(text.chars().take(room));
-            }
-            Field::DependsOn => self.depends_on.push_str(text),
-            _ => return,
+            Field::Goal => Some((&mut self.goal, Some(GOAL_MAX))),
+            Field::DependsOn => Some((&mut self.depends_on, None)),
+            _ => None,
         }
+    }
+
+    /// Types `text` at the caret of the focused text field, over its selection.
+    pub(crate) fn type_text(&mut self, text: &str) {
+        let mut caret = self.caret;
+        let Some((field, max)) = self.text_mut() else {
+            return;
+        };
+        caret.insert(field, text, max);
+        self.caret = caret;
         self.clear_error_on(self.focus);
     }
 
-    /// Deletes the last character of the focused text field.
-    pub(crate) fn backspace(&mut self) {
-        match self.focus {
-            Field::Goal => {
-                self.goal.pop();
-            }
-            Field::DependsOn => {
-                self.depends_on.pop();
-            }
-            _ => {}
+    /// A click in the focused text field: the caret goes to byte `at`, and with `extend`
+    /// (Shift) the selection reaches there.
+    pub(crate) fn place(&mut self, at: usize, extend: bool) {
+        let mut caret = self.caret;
+        if let Some((field, _)) = self.text_mut() {
+            caret.place(field, at, extend);
         }
+        self.caret = caret;
+    }
+
+    /// An editing key in the focused text field (the arrows, Home and End, Backspace and
+    /// Delete, by word and with Shift, select all): whether it was one.
+    pub(crate) fn edit_key(&mut self, ks: &gpui::Keystroke) -> bool {
+        let multiline = self.focus == Field::Goal;
+        let mut caret = self.caret;
+        let Some((field, _)) = self.text_mut() else {
+            return false;
+        };
+        let used = caret.key(field, ks, multiline);
+        self.caret = caret;
+        if used == Some(true) {
+            self.clear_error_on(self.focus);
+        }
+        used.is_some()
     }
 
     /// Moves the focused choice field by `step` (left is -1, right +1).
@@ -333,20 +357,25 @@ impl crate::keys::TextForm for NewTaskForm {
         NewTaskForm::type_text(self, text);
     }
 
+    /// What copy and cut take: the selection, or the whole field with nothing selected.
     fn field_text(&self) -> Option<String> {
-        match self.focus {
-            Field::Goal => Some(self.goal.clone()),
-            Field::DependsOn => Some(self.depends_on.clone()),
-            _ => None,
-        }
+        let text = match self.focus {
+            Field::Goal => &self.goal,
+            Field::DependsOn => &self.depends_on,
+            _ => return None,
+        };
+        Some(self.caret.selected(text).unwrap_or(text).to_owned())
     }
 
     fn clear_field(&mut self) {
-        match self.focus {
-            Field::Goal => self.goal.clear(),
-            Field::DependsOn => self.depends_on.clear(),
-            _ => {}
+        let mut caret = self.caret;
+        if let Some((field, _)) = self.text_mut() {
+            if !caret.delete_selection(field) {
+                field.clear();
+                caret.reset();
+            }
         }
+        self.caret = caret;
     }
 
     fn multiline(&self) -> bool {

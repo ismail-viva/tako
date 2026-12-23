@@ -146,6 +146,11 @@ impl TakoApp {
             cx.notify();
             return true;
         }
+        // The caret's keys come before the shortcuts: Ctrl+Left is a word back, not a command.
+        if !form.submitting && form.edit_key(ks) {
+            cx.notify();
+            return true;
+        }
         if crate::keys::typed(ks).is_none() && (command || m.alt) {
             // Quit and close-window go on to their bindings; other shortcuts wait.
             return matches!(k, "q" | "w");
@@ -156,7 +161,6 @@ impl TakoApp {
         let typed = crate::keys::typed(ks);
         match (k, form.focus) {
             ("tab", _) => form.tab(m.shift),
-            ("backspace", _) => form.backspace(),
             ("enter", Field::Goal) => form.type_text("\n"),
             ("space" | "enter", Field::Workspaces) => form.toggle_workspace(),
             ("left" | "h", f) if !f.takes_text() => form.step(-1),
@@ -175,6 +179,22 @@ impl TakoApp {
         }
         cx.notify();
         true
+    }
+
+    /// The focused text field's caret, and a click that moves it.
+    fn new_task_editing(&self, form: &NewTaskForm, cx: &mut Context<Self>) -> Editing {
+        let this = cx.entity().downgrade();
+        Editing {
+            caret: form.caret,
+            place: std::rc::Rc::new(move |at, extend, cx| {
+                let _gone = this.update(cx, |app, cx| {
+                    if let Some(f) = app.new_task.as_mut() {
+                        f.place(at, extend);
+                        cx.notify();
+                    }
+                });
+            }),
+        }
     }
 
     /// The overlay, while open.
@@ -283,12 +303,13 @@ impl TakoApp {
                     })
                     .into_any_element()
                 }
-                Field::DependsOn => text_box(
+                Field::DependsOn => text_box_at(
                     t,
                     &form.depends_on,
                     "None · type task keys, like SHOP-12",
                     form.focus == field,
                     false,
+                    Some(self.new_task_editing(form, cx)),
                 ),
             };
             controls.push((field, control));
@@ -405,12 +426,13 @@ impl TakoApp {
             .child(buttons);
         let goal = card(t)
             .child(sect(t, path::GOAL, "Task", on(Field::Goal)))
-            .child(text_box(
+            .child(text_box_at(
                 t,
                 &form.goal,
                 "Say it in your own words. For example: Add CSV export to the reports page",
                 on(Field::Goal),
                 true,
+                Some(self.new_task_editing(form, cx)),
             ))
             .child(sect(t, path::SPARKLES, "How to write it", on(Field::Mode)))
             .child(take(Field::Mode));
@@ -577,14 +599,81 @@ pub(crate) fn chips(
     out.into_any_element()
 }
 
-/// A text box drawn from `text` (the overlay takes the keys itself): a caret while `focused`,
-/// the placeholder while empty, several lines when `multi`.
+/// A text box drawn from `text` (the overlay takes the keys itself): a caret at the end while
+/// `focused`, the placeholder while empty, several lines when `multi`.
 pub(crate) fn text_box(
     t: &Arc<Theme>,
     text: &str,
     placeholder: &'static str,
     focused: bool,
     multi: bool,
+) -> AnyElement {
+    text_box_at(t, text, placeholder, focused, multi, None)
+}
+
+/// The text of a focused box with its caret where it is and its selection marked. The text is
+/// laid out once, wrapped, and the caret is drawn where that layout puts its byte.
+fn edited_text(t: &Arc<Theme>, text: &str, edit: Editing) -> AnyElement {
+    let c = &t.c;
+    let Editing { caret, place } = edit;
+    let at = caret.at(text);
+    let marked = caret.selection(text).map(|range| {
+        let style = gpui::HighlightStyle {
+            background_color: Some(hsla(c.accent).opacity(0.3)),
+            ..Default::default()
+        };
+        (range, style)
+    });
+    // A last line that is empty has no glyph to stand the caret on; a space gives it one.
+    let shown = if text.ends_with('\n') {
+        format!("{text} ")
+    } else {
+        text.to_owned()
+    };
+    let styled = gpui::StyledText::new(shown).with_highlights(marked);
+    let layout = styled.layout().clone();
+    let clicked = layout.clone();
+    let colour = hsla(c.accent_fg);
+    let mark = gpui::canvas(
+        |_, _, _| {},
+        move |_, (), window, _| {
+            if let Some(origin) = layout.position_for_index(at) {
+                let size = gpui::size(px(1.5), layout.line_height());
+                window.paint_quad(gpui::fill(gpui::Bounds { origin, size }, colour));
+            }
+        },
+    )
+    .absolute()
+    .size_full();
+    // GPUI's own `child`: this text is edited, not selected with the mouse.
+    let field = div()
+        .relative()
+        .w_full()
+        .min_h(px(20.0))
+        .cursor_text()
+        .on_mouse_down(gpui::MouseButton::Left, move |e, _, cx| {
+            // The nearest character when the click is beside the text.
+            let (Ok(at) | Err(at)) = clicked.index_for_position(e.position);
+            place(at, e.modifiers.shift, cx);
+        });
+    let body = gpui::ParentElement::child(field, styled);
+    gpui::ParentElement::child(body, mark).into_any_element()
+}
+
+/// A field's caret, and what a click in its text does with the byte clicked (and Shift).
+pub(crate) struct Editing {
+    pub(crate) caret: crate::textedit::Caret,
+    pub(crate) place: std::rc::Rc<dyn Fn(usize, bool, &mut gpui::App)>,
+}
+
+/// [`text_box`] with the caret and selection of a field that has them (`None`: at the end).
+pub(crate) fn text_box_at(
+    t: &Arc<Theme>,
+    text: &str,
+    placeholder: &'static str,
+    focused: bool,
+    multi: bool,
+    edit: Option<Editing>,
 ) -> AnyElement {
     let c = &t.c;
     let caret = || div().w(px(1.5)).h(px(15.0)).bg(hsla(c.accent_fg));
@@ -598,6 +687,8 @@ pub(crate) fn text_box(
                 .when(focused, |d| d.child(caret()))
                 .child(div().text_color(hsla(c.fg3)).child(placeholder)),
         );
+    } else if let Some(edit) = edit.filter(|_| focused) {
+        body = gpui::ParentElement::child(body, edited_text(t, text, edit));
     } else {
         let lines: Vec<&str> = text.split('\n').collect();
         let last = lines.len() - 1;
@@ -694,8 +785,16 @@ mod tests {
             let form = app.new_task.as_ref().unwrap();
             assert_eq!(form.error.as_ref().map(|e| e.field), Some(Field::Goal));
         });
-        // Goal, then the backend workspace, P1 and a dependency.
-        cx.simulate_keystrokes("E x p o r t space C S V");
+        // Goal, then the backend workspace, P1 and a dependency. The goal is typed out of
+        // order and put right with the caret's keys: Home, a word deleted, typing over a
+        // selection.
+        cx.simulate_keystrokes("C S V space n o w home E x p o r t space end");
+        cx.simulate_keystrokes("shift-left shift-left shift-left backspace backspace");
+        view.read_with(cx, |app, _| {
+            assert_eq!(app.new_task.as_ref().unwrap().goal, "Export CSV");
+        });
+        cx.simulate_keystrokes("shift-left shift-left shift-left X Y Z left left left");
+        cx.simulate_keystrokes("shift-end C S V");
         cx.simulate_keystrokes("tab right tab right space tab 1 tab s h o p - 4 2");
         cx.simulate_keystrokes(&platform_keys("cmd-enter"));
         let sent = asked.try_recv().unwrap();
