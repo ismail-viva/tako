@@ -521,8 +521,16 @@ impl TakoApp {
             .when(on, |el| el.bg(hsla(t.c.sel)))
             .when(!on, |el| el.hover(|s| s.bg(hsla(t.c.hover))))
             .tooltip(Tooltip::with_shortcut(t, d.label(), hint.clone()))
-            .on_click(cx.listener(move |app, _, _, cx| app.go_main(d, cx)))
-            .on_action(cx.listener(move |app, _: &Activate, _, cx| app.go_main(d, cx)))
+            // Focus goes back to the window: left on the row, Enter on the screen it opened
+            // would open the row again and not the screen's selection.
+            .on_click(cx.listener(move |app, _, window, cx| {
+                window.focus(&app.focus, cx);
+                app.go_main(d, cx);
+            }))
+            .on_action(cx.listener(move |app, _: &Activate, window, cx| {
+                window.focus(&app.focus, cx);
+                app.go_main(d, cx);
+            }))
             .child(icon)
             .when(!icons, |el| {
                 let el = el.child(div().flex_1().truncate().child(d.label()));

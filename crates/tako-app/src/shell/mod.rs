@@ -678,6 +678,28 @@ mod tests {
         view.read_with(cx, |app, _| assert!(app.on_terminal() && !app.on_watch()));
     }
 
+    /// A sidebar row gives the keys back once it has opened its screen: Enter then opens the
+    /// screen's selection, not the row again.
+    #[gpui::test]
+    fn a_sidebar_row_gives_the_keys_back(cx: &mut TestAppContext) {
+        let (view, cx, _asked) = crate::tasks::tests::open(20, cx);
+        let row = super::nav::SECTIONS
+            .iter()
+            .flat_map(|s| s.items.iter())
+            .position(|d| *d == Destination::Tasks)
+            .unwrap();
+        view.update_in(cx, |app, window, cx| {
+            app.go(Destination::Dashboard, cx);
+            window.focus(&app.nav_focus[row], cx);
+        });
+        cx.simulate_keystrokes("enter");
+        view.read_with(cx, |app, _| assert!(app.on_tasks() && !app.on_detail()));
+        cx.simulate_keystrokes("enter");
+        view.read_with(cx, |app, _| {
+            assert!(app.on_detail(), "Enter opens the task")
+        });
+    }
+
     /// A press on a window button never asks the window to move or zoom, which makes a tiling
     /// compositor such as Hyprland re-tile and flicker. A press on the bare sidebar top moves the
     /// window only once dragged; a double click zooms. A hidden sidebar
