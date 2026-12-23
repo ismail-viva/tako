@@ -1,54 +1,49 @@
-//! The task detail screen's drawing, as the design lays it out: a header with pills, meta and
-//! actions; a main column of cards (Goal | Scope, acceptance criteria, work items, check runs
-//! per iteration, Definition of done | Risks, approvals, timeline); and a 320px right column
-//! (workspaces, agents and sessions, dependencies, notes, details).
+//! Draws the task page's header, its Overview and Activity tabs, and the task's own details in
+//! the right panel.
 
 use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, FontWeight, InteractiveElement as _, IntoElement, Rgba, SharedString,
+    AnyElement, Context, Div, FontWeight, InteractiveElement as _, IntoElement, Rgba, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
 
-use super::model::{Checklist, Dep, Event, Item, Iteration, Line, Model, Note, Person, Workspace};
+use super::blocks::{TEXT, checks, decision, result, ticks};
+use super::model::{
+    Checklist, Dep, Event, Item, Iteration, Kind, Line, Model, Need, Note, Person, Workspace,
+};
+use super::runs::Tab;
+use super::stage::Check;
 use crate::app::TakoApp;
-use crate::components::badge::{StatusBadge, status_label};
-use crate::components::card::Card;
+use crate::components::badge::{Kbd, StatusBadge, status_label};
+use crate::components::button::{Button, ButtonKind};
 use crate::components::icon::{Glyph, Icon, path};
 use crate::components::look::handle;
+use crate::components::segmented::Segmented;
 use crate::components::{hsla, wash};
+use crate::flow::view::color;
+use crate::prose::{boxed, line, mono, prose};
 use crate::refs::Ref;
 use crate::selection::SelectText as _;
 use crate::theme::Theme;
 
-/// The right column's width (the design's aside).
-const SIDE: f32 = 320.0;
-
-/// A heading in the design's `.ctitle` look: a 14px icon, small semibold text, then `extra`.
-fn ctitle(t: &Theme, glyph: Glyph, title: &'static str) -> gpui::Div {
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(8.0))
-        .text_size(px(11.5))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(hsla(t.c.fg2))
-        .child(Icon::new(glyph, t.c.fg3).size(14.0))
-        .child(title)
-}
+/// The widest a column of text reads well.
+const COLUMN: f32 = 860.0;
+/// Around the page's content.
+const PAD: f32 = 24.0;
 
 /// Dim words after a heading (`5 · all done`).
-fn dim(t: &Theme, text: impl Into<SharedString>) -> impl IntoElement {
+fn dim(t: &Theme, text: impl Into<SharedString>) -> Div {
     div()
-        .font_weight(FontWeight::MEDIUM)
+        .text_size(px(t.sizes.small))
+        .font_weight(FontWeight::NORMAL)
         .text_color(hsla(t.c.fg3))
         .child(text.into())
 }
 
-/// A pill with no dot (the design's plain `.pill`), in `col`.
-fn pill(t: &Theme, text: impl Into<SharedString>, col: Rgba) -> AnyElement {
+/// A pill with no dot, in `col`.
+fn pill(t: &Theme, text: impl Into<SharedString>, col: Rgba) -> Div {
     div()
         .flex()
         .flex_none()
@@ -61,35 +56,64 @@ fn pill(t: &Theme, text: impl Into<SharedString>, col: Rgba) -> AnyElement {
         .text_size(px(t.sizes.small))
         .font_weight(FontWeight::MEDIUM)
         .child(text.into())
-        .into_any_element()
 }
 
 /// A status as a plain pill in its colour.
 fn status_pill(t: &Theme, status: &str) -> AnyElement {
-    pill(t, status_label(status), t.status_color(status))
+    pill(t, status_label(status), color(t, status)).into_any_element()
 }
 
-/// Text in a card when its list is empty.
-fn empty(t: &Theme, text: &'static str) -> impl IntoElement {
+/// What a section says while it has nothing.
+fn empty(t: &Theme, text: &'static str) -> Div {
     div()
-        .text_size(px(12.0))
+        .text_size(px(12.5))
         .text_color(hsla(t.c.fg3))
         .child(text)
 }
 
-/// Two cards side by side, each half the width and the same height.
-fn pair(left: impl IntoElement, right: impl IntoElement) -> impl IntoElement {
-    let half = |c: AnyElement| div().flex_1().min_w_0().flex().flex_col().child(c);
+/// A part of the page: its heading, `right` at the end of it, then its content.
+fn section(t: &Theme, title: &'static str, right: Option<AnyElement>) -> Div {
+    div().flex().flex_col().gap(px(9.0)).min_w_0().child(
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.0))
+            .min_h(px(22.0))
+            .text_size(px(13.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(hsla(t.c.fg))
+            .child(title)
+            .when_some(right, |d, r| d.child(div().flex_1()).child(r)),
+    )
+}
+
+/// A part of the right panel, with a quieter heading.
+fn part(t: &Theme, title: &'static str) -> Div {
+    div().flex().flex_col().gap(px(8.0)).child(
+        div()
+            .text_size(px(t.sizes.small))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(hsla(t.c.fg2))
+            .child(title),
+    )
+}
+
+/// Two parts beside each other when there is room, one under the other otherwise.
+fn pair(left: Div, right: Div) -> Div {
+    let half = |d: Div| d.flex_1().flex_basis(px(280.0)).min_w(px(280.0));
     div()
         .flex()
         .flex_row()
-        .gap(px(12.0))
-        .child(half(left.into_any_element()))
-        .child(half(right.into_any_element()))
+        .flex_wrap()
+        .gap_x(px(28.0))
+        .gap_y(px(22.0))
+        .child(half(left))
+        .child(half(right))
 }
 
 /// A paragraph that wraps.
-fn para(text: String, size: f32, col: Rgba) -> impl IntoElement {
+fn para(text: String, size: f32, col: Rgba) -> Div {
     div()
         .text_size(px(size))
         .text_color(hsla(col))
@@ -97,10 +121,15 @@ fn para(text: String, size: f32, col: Rgba) -> impl IntoElement {
         .child(text)
 }
 
+/// `#RRGGBB` as a colour, else grey.
+fn tint(t: &Theme, hex: &str) -> Rgba {
+    Rgba::try_from(hex).map_or(t.c.gray, |c| t.readable(c))
+}
+
 /// A workspace's short code as the design's `.wchip`, in its colour.
-fn wchip(app: &TakoApp, code: &str) -> AnyElement {
+pub(super) fn wchip(app: &TakoApp, code: &str) -> AnyElement {
     let t = &app.theme;
-    let c = app.ws_color_of(code).unwrap_or(t.c.fg2);
+    let c = app.ws_color_of(code).map_or(t.c.fg2, |c| t.readable(c));
     div()
         .flex()
         .flex_none()
@@ -118,9 +147,9 @@ fn wchip(app: &TakoApp, code: &str) -> AnyElement {
 }
 
 impl TakoApp {
-    /// The header: key and pills, the 22px title, the meta line, and `buttons` on the right.
-    pub(super) fn detail_header(&self, m: &Model, buttons: AnyElement) -> impl IntoElement {
-        let t = &self.theme;
+    /// The header: key, pills and actions, the title, who and where, what needs you, the tabs.
+    pub(super) fn detail_header(&self, m: &Model, tab: Tab, cx: &mut Context<Self>) -> Div {
+        let t = Arc::clone(&self.theme);
         let pills = div()
             .flex()
             .flex_row()
@@ -134,9 +163,20 @@ impl TakoApp {
                     .text_color(hsla(t.c.fg2))
                     .child(m.key.clone()),
             )
-            .child(StatusBadge::new(t, m.status.clone()).label(m.stage.clone()))
-            .child(pill(t, format!("Iteration {}", m.iteration), t.c.gray))
-            .child(pill(t, format!("P{}", m.priority), t.c.gray));
+            .child(StatusBadge::new(&t, m.status.clone()).label(m.stage.clone()))
+            .child(pill(
+                &t,
+                format!("P{}", m.priority),
+                t.priority_color(m.priority),
+            ))
+            .children(
+                m.kind
+                    .as_ref()
+                    .map(|(name, hex)| pill(&t, name.clone(), tint(&t, hex))),
+            )
+            .child(pill(&t, format!("Iteration {}", m.iteration), t.c.gray))
+            .child(div().flex_1())
+            .child(self.detail_buttons(m, cx));
         let lead = div()
             .flex()
             .flex_row()
@@ -145,7 +185,10 @@ impl TakoApp {
             .when_some(m.lead.as_deref(), |d, who| {
                 d.child(self.agent_avatar(who, 18.0))
             })
-            .child(format!("Lead: {}", m.lead.as_deref().unwrap_or("none yet")));
+            .child(match m.lead.as_deref() {
+                Some(who) => format!("{who} leads"),
+                None => "No lead yet".to_owned(),
+            });
         let lead = match m.lead.as_deref() {
             Some(who) => self.agent_link("detail-lead", who, Some(&m.key), lead),
             None => lead.into_any_element(),
@@ -161,81 +204,263 @@ impl TakoApp {
             .text_color(hsla(t.c.fg2))
             .child(lead)
             .when(!m.branch.is_empty(), |d| {
-                d.child(div().font(t.fonts.mono.clone()).child(m.branch.clone()))
+                d.child(
+                    div()
+                        .font(t.fonts.mono.clone())
+                        .text_size(px(t.sizes.small))
+                        .child(m.branch.clone()),
+                )
             })
             .children(m.meta.iter().map(|s| div().child(s.clone())));
-        // The buttons sit beside the title when there's room and wrap under it otherwise.
+        let need = m.need.as_ref().map(|n| self.need_view(n, cx));
+        let tabs = Tab::ALL.iter().enumerate().map(|(i, x)| {
+            let (x, on) = (*x, *x == tab);
+            div()
+                .id(("detail-tab", i))
+                .debug_selector(move || format!("detail-tab-{i}"))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(7.0))
+                .h(px(36.0))
+                .border_b_2()
+                .border_color(if on {
+                    hsla(t.c.accent_fg)
+                } else {
+                    gpui::transparent_black()
+                })
+                .text_size(px(13.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(hsla(if on { t.c.fg } else { t.c.fg2 }))
+                .cursor_pointer()
+                .hover(|s| s.text_color(hsla(t.c.fg)))
+                .on_click(cx.listener(move |app, _, _, cx| app.detail_tab(x, cx)))
+                .child(x.label())
+                .child(Kbd::new(&t, (i + 1).to_string()))
+        });
+        div()
+            .flex()
+            .flex_none()
+            .flex_col()
+            .gap(px(7.0))
+            .px(px(PAD))
+            .pt(px(16.0))
+            .border_b_1()
+            .border_color(hsla(t.c.line))
+            .child(pills)
+            .child(
+                div()
+                    .text_size(px(21.0))
+                    .line_height(px(28.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(hsla(t.c.fg))
+                    .whitespace_normal()
+                    .child(m.title.clone()),
+            )
+            .child(meta)
+            .children(need)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(20.0))
+                    .mt(px(3.0))
+                    .children(tabs),
+            )
+    }
+
+    fn detail_buttons(&self, m: &Model, cx: &mut Context<Self>) -> Div {
+        let t = &self.theme;
+        let hint = |id: &str| self.key_hint(id);
+        let button = |id: &'static str, label: &'static str, icon: Glyph| {
+            Button::new(t, id, label)
+                .kind(ButtonKind::Secondary)
+                .icon(icon)
+        };
         div()
             .flex()
             .flex_row()
-            .flex_wrap()
-            .items_start()
-            .gap(px(16.0))
+            .flex_none()
+            .gap(px(6.0))
+            .when(crate::rewrite::can_rewrite(&m.status), |d| {
+                d.child(
+                    button("detail-rewrite", "Rewrite", path::SPARKLES)
+                        .shortcut("⇧W")
+                        .on_click(cx.listener(|app, _, _, cx| app.rewrite_open(cx))),
+                )
+            })
+            .child(
+                button("detail-attach", "Attach", path::ATTACH)
+                    .when_some(hint("session.attach@task"), Button::shortcut)
+                    .on_click(cx.listener(|app, _, _, cx| app.attach_key(cx))),
+            )
+            .child(
+                button("detail-watch", "Watch", path::WATCH)
+                    .when_some(hint("session.watch@task"), Button::shortcut)
+                    .on_click(cx.listener(|app, _, _, cx| app.watch_key(cx))),
+            )
+            .child(
+                button("detail-terminal", "Terminal", path::SESSIONS)
+                    .when_some(hint("session.shell@task"), Button::shortcut)
+                    .on_click(cx.listener(|app, _, _, cx| app.terminal_key_task(cx))),
+            )
+    }
+
+    /// What waits for you, with the one button that takes you there.
+    fn need_view(&self, n: &Need, cx: &mut Context<Self>) -> Div {
+        let t = &self.theme;
+        let c = color(t, n.status);
+        let icon = if n.status == "waiting" {
+            path::PAUSE
+        } else {
+            path::ALERT
+        };
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(10.0))
+            .mt(px(5.0))
+            .pl(px(12.0))
+            .pr(px(8.0))
+            .py(px(7.0))
+            .rounded(px(t.radii.panel + 1.0))
+            .bg(wash(c, 0.14))
+            .border_1()
+            .border_color(wash(c, 0.42))
+            .text_size(px(TEXT))
+            .line_height(px(19.0))
+            .child(Icon::new(icon, c).size(15.0))
             .child(
                 div()
                     .flex_1()
-                    .min_w(px(380.0))
+                    .min_w_0()
                     .flex()
-                    .flex_col()
-                    .child(pills)
+                    .flex_row()
+                    .flex_wrap()
+                    .gap_x(px(6.0))
                     .child(
                         div()
-                            .mt(px(8.0))
-                            .mb(px(6.0))
-                            .text_size(px(22.0))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(hsla(t.c.fg))
-                            .whitespace_normal()
-                            .child(m.title.clone()),
+                            .child(n.title.clone()),
                     )
-                    .child(meta),
+                    .when(!n.text.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .min_w_0()
+                                .text_color(hsla(t.c.fg2))
+                                .child(n.text.clone()),
+                        )
+                    }),
             )
-            .child(buttons)
+            .child(
+                Button::new(t, "detail-need", n.label)
+                    .kind(ButtonKind::Primary)
+                    .shortcut("n")
+                    .on_click(cx.listener(|app, _, _, cx| app.detail_needs(cx))),
+            )
     }
 
-    /// The main column, under the header.
-    pub(super) fn detail_main(&self, m: &Model) -> Vec<AnyElement> {
-        let t = &self.theme;
-        let mut out = Vec::new();
-        if let Some(why) = &m.blocked {
-            out.push(blocked(t, why).into_any_element());
-        }
-        out.push(pair(goal_card(t, m), scope_card(t, m)).into_any_element());
-        out.push(criteria_card(t, &m.criteria).into_any_element());
-        out.push(self.detail_items(m).into_any_element());
-        out.push(checks(t, &m.iterations).into_any_element());
-        out.push(pair(done_card(t, &m.done), risks_card(t, m)).into_any_element());
-        out.push(approvals_card(t, &m.approvals).into_any_element());
-        out.push(self.detail_timeline(&m.key, &m.timeline).into_any_element());
-        out
-    }
-
-    /// Work items as a table: number, kind chip, title, what it waits on, workspace, agent,
-    /// status.
-    fn detail_items(&self, m: &Model) -> impl IntoElement {
-        let t = &self.theme;
-        let rows: Vec<AnyElement> = if m.items.is_empty() {
-            vec![
-                div()
-                    .p(px(10.0))
-                    .child(empty(t, "No work items yet: the plan adds them."))
-                    .into_any_element(),
-            ]
+    /// The Overview tab.
+    pub(super) fn detail_overview(&self, m: &Model, cx: &mut Context<Self>) -> AnyElement {
+        let t = Arc::clone(&self.theme);
+        let source = self.detail.as_ref().is_some_and(|d| d.source);
+        let written = m.goal.is_some() || m.description.is_some();
+        let toggle = written.then(|| {
+            Button::new(
+                &t,
+                "detail-source",
+                if source { "Formatted" } else { "Markdown" },
+            )
+            .shortcut("m")
+            .on_click(cx.listener(|app, _, _, cx| app.detail_source(cx)))
+            .into_any_element()
+        });
+        let goal = section(&t, "Goal", toggle);
+        let goal = if source && written {
+            let text = [m.goal.clone(), m.description.clone()]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            goal.child(boxed(&t).child(mono(&t, &text).px(px(12.0)).py(px(9.0))))
         } else {
-            m.items.iter().map(|i| self.item_row(&m.key, i)).collect()
+            goal.child(match &m.goal {
+                Some(g) => prose(&t, g, 15.0)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(hsla(t.c.fg)),
+                None => empty(&t, "No goal written yet."),
+            })
+            .children(
+                m.description
+                    .as_ref()
+                    .map(|d| prose(&t, d, TEXT).text_color(hsla(t.c.fg2))),
+            )
+        };
+        let text = |title, text: &Option<String>, none| {
+            section(&t, title, None).child(match text {
+                Some(s) => prose(&t, s, TEXT),
+                None => empty(&t, none),
+            })
         };
         div()
             .flex()
             .flex_col()
-            .gap(px(8.0))
-            .child(
-                ctitle(t, path::ITEMS, "Work items")
-                    .px(px(4.0))
-                    .child(dim(t, m.items_tally())),
+            .gap(px(24.0))
+            .max_w(px(COLUMN))
+            .px(px(PAD))
+            .pt(px(20.0))
+            .pb(px(32.0))
+            .text_size(px(TEXT))
+            .child(goal)
+            .child(criteria(&t, "Acceptance criteria", &m.criteria))
+            .children(results(&t, &m.iterations))
+            .child(pair(
+                text("Scope", &m.scope, "No scope written yet."),
+                done(&t, &m.done),
+            ))
+            .children(
+                m.risks
+                    .is_some()
+                    .then(|| text("Risks", &m.risks, "No risks written yet.")),
             )
-            .child(
-                Card::new(&self.theme).child(div().m(px(-10.0)).flex().flex_col().children(rows)),
-            )
+            .children((!m.items.is_empty()).then(|| {
+                section(
+                    &t,
+                    "Work items",
+                    Some(dim(&t, m.items_tally()).into_any_element()),
+                )
+                .child(
+                    boxed(&t)
+                        .py(px(4.0))
+                        .children(m.items.iter().map(|i| self.item_row(&m.key, i))),
+                )
+            }))
+            .children((!m.approvals.is_empty()).then(|| approvals(&t, &m.approvals)))
+            .children((!m.notes.is_empty()).then(|| self.notes_view(&m.notes)))
+            .into_any_element()
+    }
+
+    /// Decisions as records and other notes as messages.
+    fn notes_view(&self, notes: &[Note]) -> Div {
+        let t = &self.theme;
+        section(t, "Decisions and notes", None).children(notes.iter().map(|n| {
+            let pinned = if n.pinned { ", pinned" } else { "" };
+            if n.kind == "Decision" {
+                decision(
+                    t,
+                    &n.body,
+                    &format!("{} decided this {}{pinned}", n.who, n.age),
+                )
+            } else {
+                let what = if n.kind == "Feedback" {
+                    "gave feedback"
+                } else {
+                    "wrote a note"
+                };
+                self.message(&n.who, &format!("{what}{pinned}"), &n.age, &n.body)
+            }
+        }))
     }
 
     fn item_row(&self, task: &str, i: &Item) -> AnyElement {
@@ -338,108 +563,160 @@ impl TakoApp {
             .into_any_element()
     }
 
-    /// The timeline: age, avatar, who and what, and the raw action.
-    fn detail_timeline(&self, task: &str, events: &[Event]) -> impl IntoElement {
-        let t = &self.theme;
-        let rows: Vec<AnyElement> = events
+    /// The Activity tab: everything that happened, newest first, or one kind of it.
+    pub(super) fn detail_activity(&self, m: &Model, cx: &mut Context<Self>) -> AnyElement {
+        let t = Arc::clone(&self.theme);
+        let filter = self.detail.as_ref().map(|d| d.filter).unwrap_or_default();
+        let rows: Vec<AnyElement> = m
+            .timeline
             .iter()
+            .filter(|e| filter == Kind::All || e.kind == filter)
             .enumerate()
-            .map(|(i, e)| {
+            .map(|(i, e)| self.event_row(&m.key, i, e))
+            .collect();
+        let app = cx.entity().downgrade();
+        let bar = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.0))
+            .child(
+                Segmented::new(
+                    &t,
+                    "activity-filter",
+                    Kind::ALL.iter().map(|k| k.label()),
+                    Kind::ALL.iter().position(|k| *k == filter).unwrap_or(0),
+                )
+                .on_select(move |i, _, cx| {
+                    let _gone = app.update(cx, |app, cx| {
+                        app.detail_filter(Some(Kind::ALL[i]), cx);
+                    });
+                }),
+            )
+            .child(Kbd::new(&t, "f"));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .max_w(px(COLUMN))
+            .px(px(PAD))
+            .pt(px(14.0))
+            .pb(px(32.0))
+            .child(bar)
+            .when(rows.is_empty(), |d| {
+                d.child(empty(&t, "Nothing here yet.").pt(px(8.0)))
+            })
+            .child(div().flex().flex_col().children(rows))
+            .into_any_element()
+    }
+
+    /// One thing that happened: an icon in its colour, who and what, and when.
+    fn event_row(&self, task: &str, i: usize, e: &Event) -> AnyElement {
+        let t = &self.theme;
+        let c = if e.status.is_empty() {
+            t.c.gray
+        } else {
+            color(t, e.status)
+        };
+        let icon = match (e.kind, e.status) {
+            (_, "passed") => path::CHECK,
+            (_, "failed") => path::CLOSE,
+            (_, "blocked") => path::ALERT,
+            (_, "waiting") => path::PAUSE,
+            (_, "running") => path::PLAY,
+            (Kind::Checks, _) => path::SHIELD,
+            (Kind::Decisions, _) => path::FLAG,
+            _ => path::ACTIVITY,
+        };
+        div()
+            .flex()
+            .flex_row()
+            .items_start()
+            .gap(px(12.0))
+            .py(px(9.0))
+            .when(i > 0, |d| d.border_t_1().border_color(hsla(t.c.line)))
+            .text_size(px(TEXT))
+            .line_height(px(20.0))
+            .child(
                 div()
                     .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(px(26.0))
+                    .rounded(px(t.radii.panel))
+                    .bg(wash(c, 0.15))
+                    .child(Icon::new(icon, c).size(14.0)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .pt(px(3.0))
+                    .flex()
+                    .flex_row()
+                    .items_start()
+                    .gap(px(6.0))
+                    .child(
+                        self.agent_link(
+                            format!("event-agent-{i}"),
+                            &e.who,
+                            Some(task),
+                            div()
+                                .flex()
+                                .flex_none()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(6.0))
+                                .child(self.agent_avatar(&e.who, 18.0))
+                                .child(div().font_weight(FontWeight::MEDIUM).child(e.who.clone())),
+                        ),
+                    )
+                    .child(line(t, &e.text).flex_1().text_color(hsla(t.c.fg2))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
                     .flex_row()
                     .items_center()
-                    .gap(px(10.0))
-                    .text_size(px(12.5))
+                    .gap(px(12.0))
+                    .pt(px(3.0))
                     .child(
                         div()
-                            .w(px(44.0))
-                            .flex_none()
-                            .text_color(hsla(t.c.fg2))
-                            .child(e.age.clone()),
-                    )
-                    .child(self.agent_link(
-                        format!("event-agent-{i}"),
-                        &e.who,
-                        Some(task),
-                        self.agent_avatar(&e.who, 18.0),
-                    ))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_row()
-                            .gap(px(4.0))
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(hsla(t.c.fg))
-                                    .child(e.who.clone()),
-                            )
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_color(hsla(t.c.fg2))
-                                    .child(e.text.clone()),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
                             .font(t.fonts.mono.clone())
-                            .text_size(px(11.0))
+                            .text_size(px(10.5))
                             .text_color(hsla(t.c.fg3))
                             .child(e.action.clone()),
                     )
-                    .into_any_element()
-            })
-            .collect();
-        Card::new(t)
-            .child(
-                ctitle(t, path::HISTORY, "Timeline")
-                    .child(dim(t, "activity and session status changes")),
-            )
-            .when(rows.is_empty(), |c| {
-                c.child(empty(t, "Nothing has happened yet."))
-            })
-            .children(rows)
-    }
-
-    /// The right column.
-    pub(super) fn detail_side(&self, m: &Model) -> impl IntoElement {
-        let t = &self.theme;
-        div()
-            .id("detail-side")
-            .track_scroll(self.parts.panel.handle())
-            .w(px(SIDE))
-            .flex_none()
-            .h_full()
-            .overflow_y_scroll()
-            .border_l_1()
-            .border_color(hsla(t.c.line))
-            .bg(t.glass.pane(t.c.win))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(20.0))
-                    .px(px(18.0))
-                    .py(px(20.0))
                     .child(
                         div()
-                            .text_size(px(11.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(hsla(t.c.fg3))
-                            .child("Task details"),
-                    )
-                    .child(self.side_workspaces(&m.workspaces))
-                    .child(self.side_people(&m.key, &m.people))
-                    .child(self.side_deps(&m.deps))
-                    .child(self.side_notes(&m.key, &m.notes))
-                    .child(self.side_facts(&m.facts)),
+                            .flex()
+                            .justify_end()
+                            .w(px(34.0))
+                            .child(dim(t, e.age.clone())),
+                    ),
             )
+            .into_any_element()
+    }
+
+    /// The task's own details: how far it is, its properties, workspaces, agents and links.
+    pub(super) fn detail_side(&self, m: &Model) -> Div {
+        let t = &self.theme;
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(22.0))
+            .px(px(18.0))
+            .pt(px(18.0))
+            .pb(px(28.0))
+            .when(!m.progress.is_empty(), |d| {
+                d.child(part(t, "Progress").children(self.progress_view(&m.progress)))
+            })
+            .child(self.side_facts(&m.facts))
+            .child(self.side_workspaces(&m.workspaces))
+            .child(self.side_people(&m.key, &m.people))
+            .child(self.side_deps(&m.deps))
     }
 
     fn side_workspaces(&self, list: &[Workspace]) -> impl IntoElement {
@@ -490,11 +767,7 @@ impl TakoApp {
                         .child(para(w.meta.clone(), 12.0, t.c.fg2)),
                 )
         });
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .child(ctitle(t, path::FOLDER_OPEN, "Workspaces"))
+        part(t, "Workspaces")
             .when(list.is_empty(), |d| d.child(empty(t, "No workspaces yet.")))
             .child(div().flex().flex_col().gap(px(10.0)).children(cards))
     }
@@ -552,11 +825,7 @@ impl TakoApp {
                         .map(|s| StatusBadge::new(t, s.to_owned())),
                 )
         });
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .child(ctitle(t, path::AGENTS, "Agents and sessions"))
+        part(t, "Agents")
             .when(list.is_empty(), |d| {
                 d.child(empty(t, "No agents assigned yet."))
             })
@@ -570,306 +839,6 @@ impl TakoApp {
             )
     }
 
-    fn side_notes(&self, task: &str, notes: &[Note]) -> impl IntoElement {
-        let t = &self.theme;
-        let cards = notes.iter().enumerate().map(|(i, n)| {
-            let kind = match n.kind.as_str() {
-                "Decision" => t.c.violet,
-                "Feedback" => t.c.orange,
-                _ => t.c.gray,
-            };
-            Card::new(t).child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.0))
-                    .m(px(-4.0))
-                    .text_size(px(12.5))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(self.agent_link(
-                                format!("note-agent-{i}"),
-                                &n.who,
-                                Some(task),
-                                self.agent_avatar(&n.who, 18.0),
-                            ))
-                            .child(div().font_weight(FontWeight::MEDIUM).child(n.who.clone()))
-                            .child(pill(t, n.kind.clone(), kind))
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .text_color(hsla(t.c.fg3))
-                                    .child(n.age.clone()),
-                            )
-                            .child(div().flex_1())
-                            .when(n.pinned, |d| {
-                                d.child(Icon::new(path::PIN, t.c.accent).size(14.0))
-                            }),
-                    )
-                    .child(para(n.body.clone(), 12.5, t.c.fg)),
-            )
-        });
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .child(ctitle(t, path::DOC, "Notes").child(dim(t, "pinned ones go into every recap")))
-            .when(notes.is_empty(), |d| d.child(empty(t, "No notes yet.")))
-            .children(cards)
-    }
-}
-
-fn blocked(t: &Theme, why: &str) -> impl IntoElement {
-    let mut edge = hsla(t.c.orange);
-    edge.a = 0.45;
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(9.0))
-        .px(px(12.0))
-        .py(px(9.0))
-        .rounded(px(9.0))
-        .bg(wash(t.c.orange, 0.13))
-        .border_1()
-        .border_color(edge)
-        .text_size(px(12.5))
-        .text_color(hsla(t.c.fg))
-        .child(Icon::new(path::ALERT, t.c.orange).size(14.0))
-        .child(
-            div()
-                .flex_1()
-                .whitespace_normal()
-                .child(format!("Blocked: {why}")),
-        )
-}
-
-fn goal_card(t: &Arc<Theme>, m: &Model) -> impl IntoElement {
-    Card::new(t)
-        .grow()
-        .child(ctitle(t, path::GOAL, "Goal"))
-        .child(match &m.goal {
-            Some(g) => para(g.clone(), 13.0, t.c.fg).into_any_element(),
-            None => empty(t, "No goal written yet.").into_any_element(),
-        })
-        .children(m.description.clone().map(|d| para(d, 12.0, t.c.fg2)))
-}
-
-fn scope_card(t: &Arc<Theme>, m: &Model) -> impl IntoElement {
-    Card::new(t)
-        .grow()
-        .child(ctitle(t, path::SCOPE, "Scope"))
-        .child(match &m.scope {
-            Some(s) => para(s.clone(), 13.0, t.c.fg).into_any_element(),
-            None => empty(t, "No scope written yet.").into_any_element(),
-        })
-}
-
-fn criteria_card(t: &Arc<Theme>, c: &Checklist) -> impl IntoElement {
-    let tally = (!c.ticks.is_empty()).then(|| {
-        let col = if c.all_met() { t.c.green } else { t.c.gray };
-        div().ml_auto().child(pill(t, c.tally(), col))
-    });
-    let rows = c.ticks.iter().map(|tick| {
-        let mark = if tick.met {
-            div()
-                .bg(wash(t.c.green, 0.18))
-                .child(Icon::new(path::CHECK, t.c.green).size(11.0))
-        } else {
-            div().border_1().border_color(hsla(t.c.line2))
-        };
-        div()
-            .flex()
-            .flex_row()
-            .items_start()
-            .gap(px(10.0))
-            .child(
-                mark.size(px(18.0))
-                    .flex_none()
-                    .mt(px(1.0))
-                    .rounded(px(5.0))
-                    .flex()
-                    .items_center()
-                    .justify_center(),
-            )
-            .child(para(tick.text.clone(), 13.0, t.c.fg).into_any_element())
-    });
-    Card::new(t)
-        .child(ctitle(t, path::CRITERIA, "Acceptance criteria").children(tally))
-        .when(c.ticks.is_empty(), |d| {
-            d.child(empty(t, "No acceptance criteria yet."))
-        })
-        .child(div().flex().flex_col().gap(px(8.0)).children(rows))
-}
-
-/// Check runs: one card per iteration, two to a row, newest first.
-fn checks(t: &Arc<Theme>, its: &[Iteration]) -> impl IntoElement {
-    let cards: Vec<AnyElement> = its.iter().map(|i| iteration_card(t, i)).collect();
-    let mut rows: Vec<AnyElement> = Vec::new();
-    let mut cards = cards.into_iter();
-    while let Some(left) = cards.next() {
-        let right = cards.next().unwrap_or_else(|| div().into_any_element());
-        rows.push(pair(left, right).into_any_element());
-    }
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(8.0))
-        .child(ctitle(t, path::SHIELD, "Check runs").px(px(4.0)))
-        .when(rows.is_empty(), |d| {
-            d.child(Card::new(t).child(empty(t, "No check runs yet.")))
-        })
-        .child(div().flex().flex_col().gap(px(12.0)).children(rows))
-}
-
-fn iteration_card(t: &Arc<Theme>, i: &Iteration) -> AnyElement {
-    let runs = i.runs.iter().map(|r| {
-        let col = t.status_color(&r.status);
-        div()
-            .flex()
-            .flex_row()
-            .items_start()
-            .gap(px(10.0))
-            .py(px(6.0))
-            .border_t_1()
-            .border_color(hsla(t.c.line))
-            .child(
-                div()
-                    .mt(px(6.0))
-                    .size(px(6.0))
-                    .flex_none()
-                    .rounded_full()
-                    .bg(hsla(col)),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .gap(px(4.0))
-                            .child(div().font_weight(FontWeight::MEDIUM).child(r.kind.clone()))
-                            .child(
-                                div()
-                                    .text_color(hsla(t.c.fg2))
-                                    .child(format!("· {}", r.age)),
-                            ),
-                    )
-                    .when(!r.summary.is_empty(), |d| {
-                        d.child(para(r.summary.clone(), 12.0, t.c.fg2))
-                    })
-                    .children(r.details.clone().map(|x| para(x, 12.0, t.c.fg3))),
-            )
-            .child(status_pill(t, &r.status))
-    });
-    Card::new(t)
-        .grow()
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(8.0))
-                .child(
-                    div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(format!("Iteration {}", i.n)),
-                )
-                .child(pill(t, i.label.clone(), t.status_color(i.status))),
-        )
-        .child(div().flex().flex_col().text_size(px(12.5)).children(runs))
-        .into_any_element()
-}
-
-fn done_card(t: &Arc<Theme>, c: &Checklist) -> impl IntoElement {
-    let rows = c.ticks.iter().map(|tick| {
-        let (mark, col) = if tick.met {
-            ("✓", t.c.fg)
-        } else {
-            ("○", t.c.fg2)
-        };
-        div()
-            .flex()
-            .flex_row()
-            .gap(px(6.0))
-            .text_color(hsla(col))
-            .child(
-                div()
-                    .flex_none()
-                    .text_color(hsla(if tick.met { t.c.green } else { t.c.fg3 }))
-                    .child(mark),
-            )
-            .child(div().flex_1().whitespace_normal().child(tick.text.clone()))
-    });
-    Card::new(t)
-        .grow()
-        .child(ctitle(t, path::FLAG, "Definition of done"))
-        .when(c.ticks.is_empty(), |d| {
-            d.child(empty(t, "No definition of done yet."))
-        })
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(5.0))
-                .text_size(px(12.5))
-                .children(rows),
-        )
-}
-
-fn risks_card(t: &Arc<Theme>, m: &Model) -> impl IntoElement {
-    Card::new(t)
-        .grow()
-        .child(ctitle(t, path::RISK, "Risks"))
-        .child(match &m.risks {
-            Some(r) => para(r.clone(), 12.5, t.c.fg).into_any_element(),
-            None => empty(t, "No risks written yet.").into_any_element(),
-        })
-}
-
-fn approvals_card(t: &Arc<Theme>, list: &[Line]) -> impl IntoElement {
-    let rows = list.iter().map(|l| {
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(2.0))
-            .py(px(6.0))
-            .border_t_1()
-            .border_color(hsla(t.c.line))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(8.0))
-                    .children(l.status.clone().map(|s| StatusBadge::new(t, s)))
-                    .child(div().text_color(hsla(t.c.fg)).child(l.text.clone()))
-                    .child(
-                        div()
-                            .text_size(px(12.0))
-                            .text_color(hsla(t.c.fg3))
-                            .child(l.meta.clone()),
-                    ),
-            )
-            .children(l.body.clone().map(|b| para(b, 12.0, t.c.fg2)))
-    });
-    Card::new(t)
-        .child(ctitle(t, path::INBOX, "Approvals"))
-        .when(list.is_empty(), |d| {
-            d.child(empty(t, "No approvals asked."))
-        })
-        .child(div().flex().flex_col().text_size(px(12.5)).children(rows))
-}
-
-impl TakoApp {
     /// The tasks this one depends on or blocks; each opens its detail.
     fn side_deps(&self, deps: &[Dep]) -> impl IntoElement {
         let t = &self.theme;
@@ -906,11 +875,7 @@ impl TakoApp {
                 )
                 .child(status_pill(t, &d.status))
         });
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .child(ctitle(t, path::LINK, "Depends on"))
+        part(t, "Linked tasks")
             .when(deps.is_empty(), |d| {
                 d.child(empty(t, "No task dependencies."))
             })
@@ -948,11 +913,98 @@ impl TakoApp {
                         }),
                 )
         });
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .child(ctitle(t, path::INFO, "Details"))
-            .child(div().flex().flex_col().gap(px(4.0)).children(rows))
+        part(t, "Properties").child(div().flex().flex_col().gap(px(4.0)).children(rows))
     }
+}
+
+/// A checklist with how much of it is met, as a bar once something ticks it.
+fn criteria(t: &Arc<Theme>, title: &'static str, c: &Checklist) -> Div {
+    let col = if c.all_met() { t.c.green } else { t.c.gray };
+    let tally = (!c.ticks.is_empty()).then(|| pill(t, c.tally(), col).into_any_element());
+    let list: Vec<(bool, String)> = c.ticks.iter().map(|k| (k.met, k.text.clone())).collect();
+    section(t, title, tally)
+        .when(c.ticks.is_empty(), |d| {
+            d.child(empty(t, "No acceptance criteria yet."))
+        })
+        .when(c.marked, |d| {
+            d.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(3.0))
+                    .children(c.ticks.iter().map(|k| {
+                        div()
+                            .flex_1()
+                            .h(px(6.0))
+                            .rounded(px(3.0))
+                            .bg(hsla(if k.met { t.c.green } else { t.c.raised2 }))
+                    })),
+            )
+        })
+        .child(ticks(t, &list))
+}
+
+fn done(t: &Arc<Theme>, c: &Checklist) -> Div {
+    let list: Vec<(bool, String)> = c.ticks.iter().map(|k| (k.met, k.text.clone())).collect();
+    section(t, "Definition of done", None)
+        .when(c.ticks.is_empty(), |d| {
+            d.child(empty(t, "No definition of done yet."))
+        })
+        .child(ticks(t, &list))
+}
+
+/// Check runs: a card for each iteration, newest first, two to a row when there is room.
+fn results(t: &Arc<Theme>, its: &[Iteration]) -> Option<Div> {
+    if its.is_empty() {
+        return None;
+    }
+    let cards = its.iter().map(|i| {
+        let list: Vec<Check> = i
+            .runs
+            .iter()
+            .map(|r| Check {
+                status: r.status.clone(),
+                name: r.kind.clone(),
+                note: if r.summary.is_empty() {
+                    r.age.clone()
+                } else {
+                    format!("{} ({})", r.summary, r.age)
+                },
+                more: r.details.clone().unwrap_or_default(),
+            })
+            .collect();
+        div()
+            .flex_1()
+            .flex_basis(px(320.0))
+            .min_w(px(300.0))
+            .child(checks(t, &format!("Iteration {}", i.n), &list))
+    });
+    Some(
+        section(t, "Results", None).child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_start()
+                .gap(px(14.0))
+                .children(cards),
+        ),
+    )
+}
+
+/// What was asked of you and what you said.
+fn approvals(t: &Arc<Theme>, list: &[Line]) -> Div {
+    section(t, "Approvals", None).children(list.iter().map(|l| {
+        let status = match l.status.as_deref() {
+            Some("approved") => "passed",
+            Some("denied" | "rejected") => "failed",
+            Some("pending") => "waiting",
+            _ => "cancelled",
+        };
+        let mut text = l.meta.clone();
+        if let Some(b) = &l.body {
+            text = format!("{b}\n\n*{text}*");
+        }
+        result(t, status, &l.text, &text)
+    }))
 }

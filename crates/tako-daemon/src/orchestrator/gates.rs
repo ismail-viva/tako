@@ -3,10 +3,10 @@
 //!
 //! When a track reaches one, [`open`] (run by the scheduler's pass) opens its waiting attempt
 //! ([`executor::open_manual`]) and asks you with one approval of type `work` linked to that
-//! attempt (`approval.stage_execution_id`), so it shows in Needs you and in the Runs tab. Your
+//! attempt (`approval.stage_execution_id`), so it shows in Needs you and in the Run tab. Your
 //! decision ends the attempt ([`executor::settle`]): approve passes the stage and the track
 //! goes on; request changes or reject fail it, and the track retries it, follows its fail path
-//! or blocks. You decide from Needs you (`approval.decide`, [`decided`]), from the Runs tab or
+//! or blocks. You decide from Needs you (`approval.decide`, [`decided`]), from the Run tab or
 //! with `tako stage approve|reject` (`stage.action`, [`decide`]). An approval whose attempt
 //! ended another way (retried, skipped, reassigned, its run superseded) is withdrawn
 //! ([`withdraw`]).

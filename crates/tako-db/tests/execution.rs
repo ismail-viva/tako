@@ -234,6 +234,8 @@ fn stage(track: WorkspaceExecutionId, key: &str, attempt: u32, agent: AgentId) -
         finished_at: None,
         deadline_at: None,
         received: String::new(),
+        start_commit: None,
+        end_commit: None,
     }
 }
 
@@ -476,6 +478,7 @@ fn runs_handoffs_and_delivery_hold_their_rules() {
         "execution_run",
         "workspace_execution",
         "stage_execution",
+        "stage_file",
         "agent_handoff",
         "delivery_run",
         "delivery_step",

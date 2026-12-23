@@ -1,6 +1,6 @@
 //! `tako stage done|fail`: finish the workflow stage your session is running (step 10.3).
 //! `tako stage approve|reject KEY` (you): decide a stage that waits for you, a Human Approval
-//! stage or any manual one, as Needs you and the Runs tab do.
+//! stage or any manual one, as Needs you and the Run tab do.
 
 use anyhow::{Result, anyhow, bail};
 use clap::{Args, Subcommand};

@@ -14,6 +14,7 @@ use tako_proto::rpc::{ErrorCode, ErrorObject};
 use crate::auth::Identity;
 use crate::command::Change;
 use crate::lifecycle::{now, random_u128};
+use crate::orchestrator::executor;
 
 fn bad(message: impl Into<String>) -> anyhow::Error {
     ErrorObject::new(ErrorCode::InvalidParams, message).into()
@@ -75,6 +76,7 @@ pub(crate) fn check(
             details: p.details.clone().filter(|d| !d.trim().is_empty()),
             criteria_json: criteria,
             session_id: Some(session),
+            stage_execution_id: executor::running_for(c, session)?.map(|s| s.id),
         },
     )?;
     let change = Change {

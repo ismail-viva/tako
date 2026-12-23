@@ -323,6 +323,7 @@ fn check_run_data(task_id: TaskId) -> CheckRun {
         details: None,
         criteria_json: Some(r#"[{"criterion":"downloads a file","met":false}]"#.to_owned()),
         session_id: None,
+        stage_execution_id: None,
     }
 }
 
@@ -350,7 +351,7 @@ fn approval_data(project_id: ProjectId, task_id: Option<TaskId>) -> Approval {
     }
 }
 
-const TABLES: [&str; 41] = [
+const TABLES: [&str; 42] = [
     "project",
     "workspace",
     "agent",
@@ -389,6 +390,7 @@ const TABLES: [&str; 41] = [
     "execution_run",
     "workspace_execution",
     "stage_execution",
+    "stage_file",
     "agent_handoff",
     "delivery_run",
     "delivery_step",
@@ -524,11 +526,11 @@ fn activity_entry(seq: i64) -> ActivityLog {
 // ---------- schema ----------
 
 #[test]
-fn all_41_tables_exist_strict_with_their_triggers() {
+fn all_42_tables_exist_strict_with_their_triggers() {
     let db = db();
     let c = &db.conn;
-    assert_eq!(migrate::latest_version(), 25);
-    assert_eq!(migrate::current_version(c).unwrap(), 25);
+    assert_eq!(migrate::latest_version(), 26);
+    assert_eq!(migrate::current_version(c).unwrap(), 26);
     let mut stmt = c
         .prepare(
             "SELECT name FROM pragma_table_list \
@@ -542,8 +544,8 @@ fn all_41_tables_exist_strict_with_their_triggers() {
         .unwrap();
     let expected: BTreeSet<String> = TABLES.iter().map(|t| (*t).to_owned()).collect();
     assert_eq!(found, expected);
-    assert_eq!(found.len(), 41);
-    // tako-core has one id type per table, for the same 41 (29 from the data model less
+    assert_eq!(found.len(), 42);
+    // tako-core has one id type per table, for the same 42 (29 from the data model less
     // work_mode and file_claim, then 4, 4 and 6 from steps 9.3, 9.4 and 9.5).
     let core: BTreeSet<String> = ids::TABLES.iter().map(|t| (*t).to_owned()).collect();
     assert_eq!(core, expected);

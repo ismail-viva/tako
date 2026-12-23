@@ -136,7 +136,7 @@ pub enum FailureAction {
 pub struct Stage {
     /// Unique within the graph: lowercase letters, digits, `_` and `-`.
     pub key: String,
-    /// What the builder and the Runs tab show.
+    /// What the builder and the Run tab show.
     pub name: String,
     /// What the stage does.
     #[serde(rename = "type")]

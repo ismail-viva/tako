@@ -63,18 +63,25 @@ impl Reveal {
         })
     }
 
-    /// Scrolls just enough to have `item` in view.
+    /// Scrolls just enough to have `item` in view, both ways.
     fn show(&self, item: Bounds<Pixels>) {
         let view = self.handle.bounds();
+        let aside = shift(
+            (item.left(), item.right()),
+            (view.left(), view.right()),
+            px(MARGIN),
+        );
         let by = shift(
             (item.top(), item.bottom()),
             (view.top(), view.bottom()),
             px(MARGIN),
         );
         let at = self.handle.offset();
-        let most = self.handle.max_offset().y;
-        self.handle
-            .set_offset(point(at.x, (at.y + by).clamp(-most, px(0.0))));
+        let most = self.handle.max_offset();
+        self.handle.set_offset(point(
+            (at.x + aside).clamp(-most.x, px(0.0)),
+            (at.y + by).clamp(-most.y, px(0.0)),
+        ));
     }
 }
 

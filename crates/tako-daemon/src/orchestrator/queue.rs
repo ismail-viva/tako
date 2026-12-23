@@ -3,7 +3,7 @@
 //! pipeline and the task sources.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use rusqlite::Connection;
@@ -30,8 +30,16 @@ pub(crate) fn setting(conn: &Connection, project: ProjectId, key: &str) -> Resul
     Ok(lookup::get(conn, key, ctx)?.value)
 }
 
-/// One pass: the scheduler, then delivery, then the sources.
-fn tick(registry: &Arc<Registry>, layout: &Layout) {
+/// The least time between two looks at what the running stages changed: something wakes the loop
+/// often, and git reads whole worktrees.
+const LOOK: Duration = Duration::from_secs(10);
+
+/// One pass: what stages changed (before the next ones start), the scheduler, then delivery,
+/// then the sources.
+fn tick(registry: &Arc<Registry>, layout: &Layout, look: bool) {
+    if look && let Err(e) = super::files::refresh(registry.db(), registry.events()) {
+        warn!("queue: reading what stages changed failed: {e:#}");
+    }
     super::scheduler::pass(registry, layout);
     super::pipeline::pass(registry, layout);
     super::sources::pass(registry, &super::sources::Live);
@@ -40,6 +48,9 @@ fn tick(registry: &Arc<Registry>, layout: &Layout) {
 /// Whether `action` may let a task move or change running work (a setting change counts: the
 /// scheduler reads its limits on every pass).
 fn wakes(action: &str) -> bool {
+    if action == super::files::CHANGED {
+        return false;
+    }
     action.starts_with("task.")
         || action.starts_with("approval.")
         || action == "session.status_changed"
@@ -58,16 +69,27 @@ pub(crate) async fn run(registry: Arc<Registry>, events: Bus, layout: Layout) {
     every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     every.tick().await;
     let mut due = true;
+    // A stage that ended is looked at right away: the next one may start in its worktree.
+    let mut ended = false;
+    let mut looked: Option<Instant> = None;
     loop {
         if due {
             let (r, l) = (Arc::clone(&registry), layout.clone());
-            if let Err(e) = tokio::task::spawn_blocking(move || tick(&r, &l)).await {
+            let look = ended || looked.is_none_or(|at| at.elapsed() >= LOOK);
+            if look {
+                looked = Some(Instant::now());
+            }
+            if let Err(e) = tokio::task::spawn_blocking(move || tick(&r, &l, look)).await {
                 warn!("queue: {e}");
             }
         }
+        ended = false;
         due = tokio::select! {
             got = rx.recv() => match got {
-                Ok(Event::Activity(e)) => wakes(&e.action),
+                Ok(Event::Activity(e)) => {
+                    ended = e.action.starts_with("stage.") || e.action.starts_with("track.");
+                    wakes(&e.action)
+                }
                 Ok(_) => false,
                 Err(RecvError::Lagged(_)) => true,
                 Err(RecvError::Closed) => break,

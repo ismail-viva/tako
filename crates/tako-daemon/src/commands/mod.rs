@@ -10,7 +10,7 @@ mod archive;
 mod board;
 mod dashboard;
 mod data;
-mod detail;
+pub(crate) mod detail;
 mod flow;
 pub(crate) mod inbox;
 mod keybinding;

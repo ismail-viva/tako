@@ -581,14 +581,14 @@ fn decide_stage(conn: &mut Connection, tw: TaskWorkspaceId, action: &str) {
         track,
         stage: String::new(),
         agent: None,
-        note: Some(format!("{action} from the Runs tab")),
+        note: Some(format!("{action} from the Run tab")),
     };
     crate::commands::runs::action(&tx, &p).unwrap();
     tx.commit().unwrap();
 }
 
 /// A Human Approval stage waits for you with one `work` approval per track; approving it (the
-/// Runs tab, the CLI, or Needs you) passes the stage and the track goes on, rejecting it fails
+/// Run tab, the CLI, or Needs you) passes the stage and the track goes on, rejecting it fails
 /// the stage (here: the task blocks), and an approval nobody waits for is withdrawn.
 #[test]
 fn a_human_approval_stage_waits_for_your_decision() {
@@ -617,7 +617,7 @@ fn a_human_approval_stage_waits_for_your_decision() {
     assert_eq!(track_of(&conn, be1).1, "waiting");
     assert!(pass(&mut conn).is_empty(), "the gates hold the tracks");
 
-    // The Runs tab (and `tako stage approve`): the stage passes and Test starts.
+    // The Run tab (and `tako stage approve`): the stage passes and Test starts.
     decide_stage(&mut conn, be1, "approve");
     assert_eq!(gate_approvals(&conn, be1)[0].0, "approved");
     let (_, status, at) = track_of(&conn, be1);

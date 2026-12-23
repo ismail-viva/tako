@@ -62,9 +62,11 @@ pub(crate) fn detail(c: &Connection, p: &TaskRef) -> Result<Detail> {
            (SELECT name FROM agent WHERE id = t.lead_agent_id) AS lead, t.branch_name,
            t.iteration, (SELECT key FROM task WHERE id = t.parent_task_id) AS parent,
            (SELECT name FROM agent WHERE id = t.created_by_agent_id) AS created_by,
+           ty.name AS task_type, ty.icon AS type_icon, ty.color AS type_color,
            t.queued_at, t.due_at, t.started_at, t.completed_at, t.created_at,
            t.updated_at
          FROM task t JOIN project pr ON pr.id = t.project_id
+         LEFT JOIN task_type ty ON ty.id = t.task_type_id
          WHERE t.id = ?1",
         &[id],
     )?
@@ -145,13 +147,15 @@ pub(crate) fn detail(c: &Connection, p: &TaskRef) -> Result<Detail> {
     )?;
     let checks = rows(
         c,
-        "SELECT id, iteration, kind, status, summary, details, created_at FROM check_run
+        "SELECT id, iteration, kind, status, summary, details, criteria_json,
+           stage_execution_id AS stage, created_at FROM check_run
          WHERE task_id = ?1 ORDER BY iteration DESC, created_at, rowid",
         &[id],
     )?;
     let approvals = rows(
         c,
-        "SELECT id, type, title, body, status, answer, decision_note, created_at, decided_at
+        "SELECT id, type, title, body, options_json, status, answer, decision_note,
+           stage_execution_id AS stage, created_at, decided_at
          FROM approval WHERE task_id = ?1 ORDER BY created_at DESC, rowid DESC",
         &[id],
     )?;
@@ -163,13 +167,13 @@ pub(crate) fn detail(c: &Connection, p: &TaskRef) -> Result<Detail> {
            l.action, l.entity_type, (SELECT key FROM task WHERE id = ?1) AS task_key,
            l.data_json, l.created_at
          FROM activity_log l
-         WHERE (l.entity_type = 'task' AND l.entity_id = ?1)
+         WHERE l.action <> 'stage.files_changed' AND ((l.entity_type = 'task' AND l.entity_id = ?1)
             OR l.entity_id IN (
               SELECT id FROM work_item WHERE task_id = ?1
               UNION ALL SELECT id FROM approval WHERE task_id = ?1
               UNION ALL SELECT id FROM agent_session WHERE task_id = ?1
               UNION ALL SELECT id FROM check_run WHERE task_id = ?1
-              UNION ALL SELECT id FROM task_note WHERE task_id = ?1)
+              UNION ALL SELECT id FROM task_note WHERE task_id = ?1))
          ORDER BY l.seq DESC LIMIT ?2",
         &[id, &TIMELINE],
     )?;

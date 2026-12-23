@@ -346,6 +346,7 @@ fn check_run_data(task_id: TaskId) -> CheckRun {
         details: None,
         criteria_json: Some(r#"[{"criterion":"downloads a file","met":false}]"#.to_owned()),
         session_id: None,
+        stage_execution_id: None,
     }
 }
 

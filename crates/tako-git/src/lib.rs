@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub mod branch;
+pub mod changes;
 pub mod merge;
 pub mod worktree;
 

@@ -33,16 +33,18 @@ The tables the workflow engine adds (migrations 0006 to 0009 in `crates/tako-db/
 | `execution_run` | One attempt at the whole task (a new one after you request changes). At most one active run per task. |
 | `workspace_execution` | A track: one task workspace in a run, with the workflow version it snapshotted, the level it resolved from, status, progress and current stage. |
 | `stage_execution` | One attempt of one stage on a track: agent, session, inputs, outputs, artifacts, result, deadline, and the handoff it received (0023). Retries and loops add attempts. |
+| `stage_execution.start_commit`, `end_commit` (0026) | The commit the worktree was on when the attempt started and when it ended. |
+| `stage_file` (0026) | One file an attempt changed since its start commit, committed or not: added, modified or deleted, with the lines added and removed. Read with git when the agent ends the stage; at most 500 per attempt. Stages running at the same time in one workspace share a worktree, so each lists what both changed. |
 | `agent_handoff` | The summary passed when the next stage on a track runs with another agent. |
 | `delivery_run` | Delivery of a finished run: the pipeline snapshot (merge approval, release tag, cleanup, per-workspace health and deploy) and its status. |
 | `delivery_step` | One step of a delivery run (changes ready, merge approval, a merge per workspace, deploy, release, cleanup, complete) with its result. |
-| `work_item.stage_execution_id`, `check_run.stage_execution_id` | The stage that made the item or check. |
+| `work_item.stage_execution_id`, `check_run.stage_execution_id` | The stage that made the item or check (a check belongs to the stage its session was running). |
 | `approval.stage_execution_id` (0013) | The waiting attempt of a manual stage (Human Approval) that a `work` approval asks you about; deciding the approval ends the attempt. |
 | `agent_session` | Now unique per live task + workspace + agent, so stages reuse one session. Every session works in the task's worktree for its workspace (`worktree_mode` is `shared`; migration 0014 retired `own`, per-agent branches). |
 
 | `message.kind` (0016) | `message` between agents and you, `prompt` for a job Tako types whole into a session (kept until it is delivered, so a restart never loses it), `nudge` for a reminder. |
 
-The legacy pipeline is seeded as the `legacy` workflow, and tasks that were running when the flow changed got run 1 on it, so the Runs tab shows them too.
+The legacy pipeline is seeded as the `legacy` workflow, and tasks that were running when the flow changed got run 1 on it, so the Run tab shows them too.
 
 ## Built-in agents and delivery per project (0017)
 

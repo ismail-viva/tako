@@ -39,7 +39,7 @@ use tako_db::repo::workflow::WorkflowVersion;
 use tako_db::repo::{self, Record};
 use tako_proto::rpc::{ErrorCode, ErrorObject};
 
-use super::brief;
+use super::{brief, files};
 use crate::command::Change;
 use crate::lifecycle::random_u128;
 use crate::messaging::send;
@@ -72,6 +72,8 @@ pub(crate) struct Finish {
     pub(crate) artifacts: Vec<String>,
     /// The named fields it passes on besides the summary.
     pub(crate) fields: BTreeMap<String, String>,
+    /// What its worktree held when it ended.
+    pub(crate) work: files::Work,
 }
 
 fn bad(message: impl Into<String>) -> anyhow::Error {
@@ -192,6 +194,8 @@ pub(crate) fn start(
         finished_at: None,
         deadline_at: deadline,
         received: String::new(),
+        start_commit: None,
+        end_commit: None,
     };
     let mut stage_row = repo::insert(c, id, &data)?;
 
@@ -477,6 +481,8 @@ pub(crate) fn open_manual(
         finished_at: None,
         deadline_at: None,
         received: String::new(),
+        start_commit: None,
+        end_commit: None,
     };
     let mut row = repo::insert(c, StageExecutionId::from_parts(at, random_u128()), &data)?;
     row.data.received = brief::received(c, &row, graph)?;
@@ -643,6 +649,8 @@ pub(crate) fn skip(
                 finished_at: None,
                 deadline_at: None,
                 received: String::new(),
+                start_commit: None,
+                end_commit: None,
             };
             repo::insert(c, StageExecutionId::from_parts(at, random_u128()), &data)?
         }
@@ -712,7 +720,9 @@ fn close(
     stage.data.result.clone_from(&f.result);
     stage.data.error = (ending != Ending::Passed).then(|| f.text.clone());
     stage.data.finished_at = Some(at);
+    stage.data.end_commit.clone_from(&f.work.commit);
     repo::update(c, stage.id, &stage.data)?;
+    files::keep(c, stage.id, &f.work.files, at)?;
 
     let history = latest(c, track)?;
     let routed = route(&graph, &def, &stage.data, ending, &history);
