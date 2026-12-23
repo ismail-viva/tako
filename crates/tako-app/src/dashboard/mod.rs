@@ -133,7 +133,15 @@ impl TakoApp {
             .pt(px(20.0))
             .px(px(22.0))
             .pb(px(28.0))
-            .child(div().flex().flex_row().gap(px(12.0)).children(cards))
+            .child(
+                // The cards go onto a second line where four don't fit side by side.
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .gap(px(12.0))
+                    .children(cards),
+            )
             .when(self.active_only, |d| d.child(active_chip(&t, cx)))
             .child(div().mt(px(10.0)).child(list))
             .into_any_element()

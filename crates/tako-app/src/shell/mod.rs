@@ -71,6 +71,15 @@ fn side_panel_width(mode: PanelMode) -> f32 {
     }
 }
 
+/// How the side panel shows: in a narrow window an open panel is its icons, so the screen
+/// beside it keeps its width (at 800 px the open panel covered half the dashboard).
+fn panel_mode(chosen: PanelMode, narrow: bool) -> PanelMode {
+    match chosen {
+        PanelMode::Full if narrow => PanelMode::Icons,
+        other => other,
+    }
+}
+
 impl TakoApp {
     /// Moves the selection of the screen on show (j, k, 0 and $).
     fn list_move(&mut self, by: isize, cx: &mut Context<Self>) {
@@ -293,14 +302,17 @@ impl TakoApp {
         // New task shows in place of the screen it was opened on.
         let main = self.new_task_view(cx).unwrap_or(main);
         // Terminals need a small window's width more than the panel does.
-        let crowded = self.on_terminal()
-            && window.viewport_size().width < px(crate::terminal::chrome::PANEL_ROOM);
+        let narrow = window.viewport_size().width < px(crate::terminal::chrome::PANEL_ROOM);
+        let crowded = self.on_terminal() && narrow;
         let side_panel = (to.has_side_panel()
             && !crowded
             && !self.on_detail()
             && self.shell.side_panel != PanelMode::Hidden)
             .then(|| {
-                let panel = div().flex_none().h_full().child(self.side_panel(to));
+                let panel = div()
+                    .flex_none()
+                    .h_full()
+                    .child(self.side_panel(to, narrow));
                 self.part(Part::Panel, panel).into_any_element()
             });
         let column = div()
@@ -592,12 +604,13 @@ impl TakoApp {
         self.sidebar_width() + side_panel_width(self.shell.side_panel)
     }
 
-    fn side_panel(&self, to: Destination) -> impl IntoElement {
+    fn side_panel(&self, to: Destination, narrow: bool) -> impl IntoElement {
         let t = &self.theme;
-        let full = self.shell.side_panel == PanelMode::Full;
+        let mode = panel_mode(self.shell.side_panel, narrow);
+        let full = mode == PanelMode::Full;
         div()
             .id("side-panel")
-            .w(px(side_panel_width(self.shell.side_panel)))
+            .w(px(side_panel_width(mode)))
             .flex_none()
             .h_full()
             .flex()
@@ -791,6 +804,15 @@ mod tests {
             view.update(cx, |app, cx| app.go(to, cx));
             view.read_with(cx, |app, _| assert_eq!(app.summary_off, off, "{to:?}"));
         }
+    }
+
+    /// A narrow window shows an open side panel as its icons; a hidden one stays hidden.
+    #[test]
+    fn a_narrow_window_shows_the_panel_as_icons() {
+        assert_eq!(panel_mode(PanelMode::Full, true), PanelMode::Icons);
+        assert_eq!(panel_mode(PanelMode::Full, false), PanelMode::Full);
+        assert_eq!(panel_mode(PanelMode::Hidden, true), PanelMode::Hidden);
+        assert_eq!(panel_mode(PanelMode::Icons, false), PanelMode::Icons);
     }
 
     /// What went wrong stays to be read: a later note shows with it, time doesn't clear it,

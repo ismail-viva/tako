@@ -474,6 +474,9 @@ impl TakoApp {
             .flex()
             .flex_row()
             .flex_none()
+            // A narrow window puts what doesn't fit on a second line: New task and the
+            // filters were off its edge, with no way to reach them by mouse.
+            .flex_wrap()
             .items_center()
             .gap(px(8.0))
             .px(px(20.0))

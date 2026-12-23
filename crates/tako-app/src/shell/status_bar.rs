@@ -259,13 +259,23 @@ impl TakoApp {
             row = row.children(self.leader_button("status-leader", cx));
         }
         let mac = cfg!(target_os = "macos");
+        // The hints take the room that is left and are cut off at its end: in a narrow window
+        // they pushed the daemon's state and the session count off the edge.
+        let mut shown = div()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(12.0));
         for (keys, what) in hints(self) {
             let keys = if mac {
                 (*keys).to_owned()
             } else {
                 keys.replace('⌘', "⌃")
             };
-            row = row.child(
+            shown = shown.child(
                 div()
                     .flex()
                     .flex_row()
@@ -288,7 +298,7 @@ impl TakoApp {
             .iter()
             .filter(|r| crate::store::session_is_live(&r.status))
             .count();
-        row.child(div().flex_1().min_w_0())
+        row.child(shown)
             .child(
                 div()
                     .flex()
