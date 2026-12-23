@@ -130,7 +130,7 @@ impl TakoApp {
             reason: reason.map(ToOwned::to_owned),
         });
         if !self.control.as_ref().is_some_and(|c| c.send(request)) {
-            self.toast("Can't reach takod".into(), cx);
+            self.toast_error("Can't reach takod".into(), cx);
         }
     }
 

@@ -138,7 +138,7 @@ impl TakoApp {
         cx: &mut Context<Self>,
     ) {
         match sent {
-            Err(why) => self.toast(why, cx),
+            Err(why) => self.toast_error(why, cx),
             Ok(params) => {
                 if self
                     .control
@@ -147,7 +147,7 @@ impl TakoApp {
                 {
                     self.needs.typing = false;
                 } else {
-                    self.toast("Can't reach takod".into(), cx);
+                    self.toast_error("Can't reach takod".into(), cx);
                 }
             }
         }
@@ -231,7 +231,7 @@ impl TakoApp {
                 self.needs.note.clear();
                 self.toast(text, cx);
             }
-            Err(e) => self.toast(format!("Can't decide: {e}"), cx),
+            Err(e) => self.toast_error(format!("Can't decide: {e}"), cx),
         }
     }
 

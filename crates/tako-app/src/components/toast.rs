@@ -17,6 +17,8 @@ pub(crate) const TOAST_FOR: Duration = Duration::from_secs(4);
 pub(crate) enum ToastKind {
     /// Something to know.
     Info,
+    /// Something went wrong.
+    Error,
 }
 
 /// The toast itself; a screen keeps it in its state and clears it after [`TOAST_FOR`].
@@ -55,6 +57,7 @@ impl RenderOnce for Toast {
         let t = &self.theme;
         let dot = match self.kind {
             ToastKind::Info => t.c.blue,
+            ToastKind::Error => t.c.red,
         };
         div()
             .flex()

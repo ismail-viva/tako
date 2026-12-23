@@ -434,7 +434,7 @@ impl TakoApp {
                     }
                 });
                 if let Some(e) = why {
-                    self.toast(e, cx);
+                    self.toast_error(e, cx);
                 }
             }
             ("e", false) => {

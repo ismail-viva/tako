@@ -207,11 +207,10 @@ impl TakoApp {
             .or_else(dirs::home_dir)
             .unwrap_or_else(|| PathBuf::from("."));
         let path = dir.join("tako-usage.csv");
-        let text = match std::fs::write(&path, model::csv(self.usage.group, &rows)) {
-            Ok(()) => format!("Exported usage as CSV to {}", path.display()),
-            Err(e) => format!("Couldn't write {}: {e}", path.display()),
-        };
-        self.toast(text, cx);
+        match std::fs::write(&path, model::csv(self.usage.group, &rows)) {
+            Ok(()) => self.toast(format!("Exported usage as CSV to {}", path.display()), cx),
+            Err(e) => self.toast_error(format!("Couldn't write {}: {e}", path.display()), cx),
+        }
     }
 
     /// A key on Usage; true when it was used.

@@ -323,6 +323,9 @@ pub(crate) struct TakoApp {
     /// The toast on show.
     pub(crate) toast: Option<SharedString>,
     pub(crate) toast_timer: Option<Task<()>>,
+    /// What went wrong last; it stays until dismissed (a click or Escape) so it can be read,
+    /// and a later note such as "Copied" shows with it, not in its place.
+    pub(crate) toast_error: Option<SharedString>,
     /// The root's focus, so the shell's keys work before anything else has focus.
     pub(crate) focus: gpui::FocusHandle,
     /// The sidebar rows' focus, in order, for Tab.
@@ -575,6 +578,7 @@ impl TakoApp {
             switcher_open: false,
             toast: None,
             toast_timer: None,
+            toast_error: None,
             focus,
             nav_focus,
             keymap,

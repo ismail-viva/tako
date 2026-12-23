@@ -17,8 +17,8 @@ use std::time::Duration;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, SharedString, Styled as _, Window,
-    div, px,
+    AnyElement, Context, InteractiveElement as _, IntoElement, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use tako_client::paths::Paths;
 
@@ -169,6 +169,12 @@ impl TakoApp {
                 cx.notify();
             });
         }));
+        cx.notify();
+    }
+
+    /// Shows what went wrong at the bottom of the window until it is dismissed.
+    pub(crate) fn toast_error(&mut self, text: String, cx: &mut Context<Self>) {
+        self.toast_error = Some(text.into());
         cx.notify();
     }
 
@@ -330,7 +336,9 @@ impl TakoApp {
             .on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
             .on_action(|_: &FocusPrev, window, cx| window.focus_prev(cx))
             .on_action(cx.listener(|app, _: &Dismiss, _, cx| {
-                if app.switcher_open {
+                if app.toast_error.take().is_some() {
+                    cx.notify();
+                } else if app.switcher_open {
                     app.switcher_open = false;
                     cx.notify();
                 } else if app.on_watch() {
@@ -492,8 +500,35 @@ impl TakoApp {
         if let Some(confirm) = self.confirm_view(cx) {
             root = root.child(confirm);
         }
-        if let Some(text) = self.toast.clone() {
-            root = root.child(Toast::new(&t, ToastKind::Info, text).floating());
+        let notes = [
+            self.toast_error.clone().map(|text| {
+                div()
+                    .id("toast-error")
+                    .cursor_pointer()
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        app.toast_error = None;
+                        cx.notify();
+                    }))
+                    .child(Toast::new(&t, ToastKind::Error, text))
+                    .into_any_element()
+            }),
+            self.toast
+                .clone()
+                .map(|text| Toast::new(&t, ToastKind::Info, text).into_any_element()),
+        ];
+        if notes.iter().any(Option::is_some) {
+            root = root.child(
+                div()
+                    .absolute()
+                    .bottom(px(44.0))
+                    .left_0()
+                    .right_0()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(8.0))
+                    .children(notes.into_iter().flatten()),
+            );
         }
         root.child(crate::selection::tracker(cx.entity()))
     }
@@ -680,6 +715,28 @@ mod tests {
         view.read_with(cx, |app, _| assert!(app.on_watch()));
         cx.simulate_keystrokes(&destination_key(Destination::Sessions));
         view.read_with(cx, |app, _| assert!(app.on_terminal() && !app.on_watch()));
+    }
+
+    /// What went wrong stays to be read: a later note shows with it, time doesn't clear it,
+    /// and Escape does.
+    #[gpui::test]
+    fn an_error_stays_until_it_is_dismissed(cx: &mut TestAppContext) {
+        let (view, cx, _tx) = open(cx, None);
+        view.update(cx, |app, cx| {
+            app.task_changed(Err("SHOP-1 is archived".into()), cx);
+            app.copy_text("x".into(), cx);
+        });
+        cx.executor().advance_clock(TOAST_FOR * 2);
+        cx.run_until_parked();
+        view.read_with(cx, |app, _| {
+            assert_eq!(app.toast, None, "the note cleared itself");
+            assert_eq!(
+                app.toast_error.as_deref(),
+                Some("Not changed: SHOP-1 is archived")
+            );
+        });
+        cx.simulate_keystrokes("escape");
+        view.read_with(cx, |app, _| assert_eq!(app.toast_error, None));
     }
 
     /// A sidebar row gives the keys back once it has opened its screen: Enter then opens the

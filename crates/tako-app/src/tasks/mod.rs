@@ -325,7 +325,7 @@ impl TakoApp {
             return;
         };
         match model::step(board, &card.id, up) {
-            Err(why) => self.toast(format!("{}: {why}", card.key), cx),
+            Err(why) => self.toast_error(format!("{}: {why}", card.key), cx),
             Ok(None) => {
                 let end = if up { "top" } else { "bottom" };
                 self.toast(
@@ -364,7 +364,7 @@ impl TakoApp {
             return;
         };
         match model::drop_before(board, &dragged.id, target) {
-            Err(why) => self.toast(format!("{}: {why}", dragged.key), cx),
+            Err(why) => self.toast_error(format!("{}: {why}", dragged.key), cx),
             Ok(None) => {}
             Ok(Some(before)) => self.send_task(
                 Request::QueueMove(TaskQueueMoveParams {
@@ -379,17 +379,16 @@ impl TakoApp {
     fn send_task(&mut self, request: Request, cx: &mut Context<Self>) {
         let sent = self.control.as_ref().is_some_and(|c| c.send(request));
         if !sent {
-            self.toast("Can't reach takod".into(), cx);
+            self.toast_error("Can't reach takod".into(), cx);
         }
     }
 
     /// takod's answer to a priority change or a queue move.
     pub(crate) fn task_changed(&mut self, result: Result<String, String>, cx: &mut Context<Self>) {
-        let text = match result {
-            Ok(text) => text,
-            Err(e) => format!("Not changed: {e}"),
-        };
-        self.toast(text, cx);
+        match result {
+            Ok(text) => self.toast(text, cx),
+            Err(e) => self.toast_error(format!("Not changed: {e}"), cx),
+        }
         self.inbox_refresh(cx);
     }
 
@@ -1306,7 +1305,12 @@ pub(crate) mod tests {
         });
         assert!(asked.try_recv().is_err());
         view.read_with(cx, |app, _| {
-            assert!(app.toast.as_deref().unwrap().contains(model::NOT_QUEUED));
+            assert!(
+                app.toast_error
+                    .as_deref()
+                    .unwrap()
+                    .contains(model::NOT_QUEUED)
+            );
         });
 
         // v shows the list, o sorts it, / filters it by text, Escape clears.

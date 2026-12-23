@@ -165,7 +165,7 @@ impl TakoApp {
         }
         match result {
             Ok(text) => self.toast(text, cx),
-            Err(e) => self.toast(format!("Not saved: {e}"), cx),
+            Err(e) => self.toast_error(format!("Not saved: {e}"), cx),
         }
     }
 

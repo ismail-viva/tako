@@ -97,7 +97,7 @@ impl TakoApp {
         };
         match c.action {
             ConfirmAction::ArchiveWorkspace { name } => {
-                self.toast(format!("Not saved: takod can't archive {name} yet"), cx);
+                self.toast_error(format!("Not saved: takod can't archive {name} yet"), cx);
             }
             ConfirmAction::RejectTask { id, reason } => self.inbox_reject(id, &reason, cx),
             ConfirmAction::Stage(params) => self.stage_send(params, cx),
@@ -179,7 +179,7 @@ mod tests {
         view.read_with(cx, |app, _| {
             assert!(app.confirm.is_none());
             assert_eq!(
-                app.toast.as_ref().map(ToString::to_string).as_deref(),
+                app.toast_error.as_ref().map(ToString::to_string).as_deref(),
                 Some("Not saved: takod can't archive Web yet")
             );
         });

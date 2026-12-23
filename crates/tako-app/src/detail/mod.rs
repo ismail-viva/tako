@@ -62,7 +62,7 @@ impl TakoApp {
             .as_ref()
             .is_some_and(|c| c.send(Request::OpenDetail(Some(task))))
         {
-            self.toast("Can't reach takod".into(), cx);
+            self.toast_error("Can't reach takod".into(), cx);
         }
         cx.notify();
     }
@@ -103,7 +103,7 @@ impl TakoApp {
             .as_ref()
             .is_some_and(|c| c.send(Request::Launch(task)))
         {
-            self.toast("Can't reach takod".into(), cx);
+            self.toast_error("Can't reach takod".into(), cx);
         }
     }
 
@@ -199,7 +199,7 @@ impl TakoApp {
                         .spawn()
                         .map(|mut child| std::thread::spawn(move || child.wait()))
                     {
-                        self.toast(format!("Can't start {name}: {e}"), cx);
+                        self.toast_error(format!("Can't start {name}: {e}"), cx);
                         return;
                     }
                 }
@@ -217,11 +217,10 @@ impl TakoApp {
 
     /// takod's answer to a launch.
     pub(crate) fn launched(&mut self, result: Result<String, String>, cx: &mut Context<Self>) {
-        let text = match result {
-            Ok(text) => text,
-            Err(e) => format!("Can't launch: {e}"),
-        };
-        self.toast(text, cx);
+        match result {
+            Ok(text) => self.toast(text, cx),
+            Err(e) => self.toast_error(format!("Can't launch: {e}"), cx),
+        }
     }
 
     /// The screen.

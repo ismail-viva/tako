@@ -235,7 +235,7 @@ impl TakoApp {
             })))
         });
         if !sent {
-            self.toast("Can't reach takod".into(), cx);
+            self.toast_error("Can't reach takod".into(), cx);
         }
         cx.notify();
     }

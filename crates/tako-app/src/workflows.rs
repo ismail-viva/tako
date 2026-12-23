@@ -318,7 +318,7 @@ pub(crate) fn remove(g: &mut WorkflowGraph, at: usize) {
 impl TakoApp {
     fn wf_send(&mut self, req: Request, cx: &mut Context<Self>) {
         if !self.control.as_ref().is_some_and(|c| c.send(req)) {
-            self.toast("Can't reach takod".into(), cx);
+            self.toast_error("Can't reach takod".into(), cx);
         }
     }
 
@@ -383,7 +383,7 @@ impl TakoApp {
                 self.workflows.open = Some(*v);
                 self.workflows.editing = true;
             }
-            Err(e) => self.toast(format!("Can't read the workflow: {e}"), cx),
+            Err(e) => self.toast_error(format!("Can't read the workflow: {e}"), cx),
         }
         cx.notify();
     }
@@ -402,7 +402,7 @@ impl TakoApp {
                 self.wf_send(Request::WorkflowGet(id), cx);
             }
             Err(e) => {
-                self.toast(format!("Not saved: {e}"), cx);
+                self.toast_error(format!("Not saved: {e}"), cx);
                 if let Some(id) = self.workflows.open.as_ref().map(|o| o.id.clone()) {
                     self.wf_send(Request::WorkflowGet(id), cx);
                 }
@@ -418,7 +418,7 @@ impl TakoApp {
     ) {
         match result {
             Ok(d) => self.workflows.dry = Some(d),
-            Err(e) => self.toast(format!("Can't run it: {e}"), cx),
+            Err(e) => self.toast_error(format!("Can't run it: {e}"), cx),
         }
         cx.notify();
     }

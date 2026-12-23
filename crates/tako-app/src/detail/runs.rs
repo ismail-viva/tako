@@ -924,7 +924,7 @@ impl TakoApp {
             .as_ref()
             .is_some_and(|c| c.send(Request::StageAction(params)))
         {
-            self.toast("Can't reach takod".into(), cx);
+            self.toast_error("Can't reach takod".into(), cx);
         }
     }
 
