@@ -347,6 +347,10 @@ pub(crate) struct TakoApp {
     pub(crate) field_edit: Option<crate::editor::FieldEdit>,
     /// How many fields were opened in an editor so far.
     pub(crate) field_edits: u64,
+    /// The ones no longer waited for whose editor is still open.
+    pub(crate) field_edits_left: Vec<crate::editor::Left>,
+    /// Text from an editor for the clipboard, until Tako's window is in front.
+    pub(crate) late_text: Option<String>,
     /// The task setup sheet, while open.
     pub(crate) inbox_edit: Option<crate::inbox::edit::EditState>,
     /// The Settings Workflows pane (the workflow builder).
@@ -536,6 +540,12 @@ impl TakoApp {
         let keymap = Keymap::builtin("vim");
         crate::keys::apply(&keymap, cx);
         let this = cx.entity().downgrade();
+        cx.observe_window_activation(window, |app, window, cx| {
+            if window.is_window_active() {
+                app.copy_late_text(cx);
+            }
+        })
+        .detach();
         let keys = cx.intercept_keystrokes(move |event, window, cx| {
             let used = this
                 .update(cx, |app, cx| {
@@ -580,6 +590,8 @@ impl TakoApp {
             inbox: crate::inbox::InboxState::default(),
             field_edit: None,
             field_edits: 0,
+            field_edits_left: Vec::new(),
+            late_text: None,
             inbox_edit: None,
             workflows: crate::workflows::WorkflowsUi::default(),
             detail: None,

@@ -73,16 +73,21 @@ the task to copy its text.
 ## Writing in your own editor
 
 Press Ctrl+G (also on a Mac) in any text field, from a task's goal to a search box, to open its
-text in your editor. Save and close the file, and the text is back in the field. Esc in Tako goes on
-without waiting; text you save after that goes to the clipboard.
+text in your editor. Save and quit, and the text is back in the field.
+
+A terminal editor such as nvim opens in a panel inside Tako and gets every key, Esc and Ctrl+Space
+included; copy and paste are Ctrl+Shift+C and Ctrl+Shift+V (Cmd+C and Cmd+V on a Mac). Close, on the
+panel, ends the editor without quitting it: the text goes back as you last saved it.
+
+An editor with its own window, such as VS Code or Zed, opens there while Tako waits. Esc in Tako stops
+waiting: text you save after that still goes back while the field is as it was, else to the
+clipboard.
 
 The editor is `$EDITOR`, else `$VISUAL`, else `$TAKO_EDITOR`, else the first of zed, cursor, code,
 subl, nvim, vim and nano on your PATH. Tako adds the wait flag of the common editors with a window of
 their own (`code` runs as `code --wait`); for another that goes to the background, put its flag in
-`$EDITOR`. A terminal editor such as nvim opens in a terminal window: `$TERMINAL`, else
-`xdg-terminal-exec` (your desktop's default), else the first known terminal on your PATH; Terminal
-on a Mac, a console window on Windows. Tako reads these variables from the session it was started
-in, so set them where your desktop session does, not only in your shell's startup file.
+`$EDITOR`. Tako reads these variables from the session it was started in, so set them where your
+desktop session does, not only in your shell's startup file.
 
 If the editor can't start, or closes with an error (`:cq` in Vim), the field keeps its text and Tako
 says why. In Sessions, Insert mode sends Ctrl+G to the agent like every other key.

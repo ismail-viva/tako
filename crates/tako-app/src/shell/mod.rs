@@ -498,11 +498,11 @@ impl TakoApp {
         if let Some(picker) = self.agent_picker_view(window, cx) {
             root = root.child(picker);
         }
+        if let Some(sheet) = self.field_edit_view(window, cx) {
+            root = root.child(sheet);
+        }
         if let Some(confirm) = self.confirm_view(cx) {
             root = root.child(confirm);
-        }
-        if let Some(sheet) = self.field_edit_view(cx) {
-            root = root.child(sheet);
         }
         if let Some(text) = self.toast.clone() {
             root = root.child(Toast::new(&t, ToastKind::Info, text).floating());

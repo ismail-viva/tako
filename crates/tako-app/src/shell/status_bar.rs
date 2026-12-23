@@ -18,7 +18,9 @@ pub(crate) const HEIGHT: f32 = 28.0;
 
 /// The key mode the pill shows, and its colour.
 fn mode(app: &TakoApp) -> (&'static str, Option<u32>) {
-    if app.new_task.is_some() {
+    if app.embedded().is_some() {
+        ("EDITOR", Some(0x001F_8A3B))
+    } else if app.new_task.is_some() {
         ("NEW TASK", Some(0x006B_55D0))
     } else if app.picker.is_some() {
         ("PICK", Some(0x006B_55D0))
@@ -35,6 +37,13 @@ fn mode(app: &TakoApp) -> (&'static str, Option<u32>) {
 
 /// The keys that work where the person is, as the design lists them.
 pub(crate) fn hints(app: &TakoApp) -> &'static [(&'static str, &'static str)] {
+    if app.embedded().is_some() {
+        return if cfg!(target_os = "macos") {
+            &[("⌘C ⌘V", "copy, paste")]
+        } else {
+            &[("⌃⇧C ⌃⇧V", "copy, paste")]
+        };
+    }
     if app.new_task.is_some() {
         return &[
             ("⌘⏎", "create"),
@@ -227,7 +236,8 @@ impl TakoApp {
             .text_color(hsla(c.fg2))
             .child(pill);
         // The leader works in none of these.
-        let taken = self.new_task.is_some()
+        let taken = self.field_edit.is_some()
+            || self.new_task.is_some()
             || self.palette.is_some()
             || self.picker.is_some()
             || self.term_typing();

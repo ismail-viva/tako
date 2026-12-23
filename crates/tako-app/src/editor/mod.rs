@@ -1,24 +1,32 @@
 //! Ctrl+G in a text field: opens its text in your editor (`$EDITOR`) and puts it back when the
-//! file is saved and closed. While the editor is open a sheet covers the window, so the field
-//! can't change underneath; Esc goes on without waiting, and text saved after that goes to the
-//! clipboard. The terminals' Insert mode never gets here: there the key is the agent's.
+//! file is saved and closed. A terminal editor runs in a panel over the window, in a terminal of
+//! its own, and gets every key. An editor with its own window is waited for behind a sheet, so
+//! the field can't change underneath; Esc goes on without waiting, and text saved after that
+//! still goes to the field if it is as it was, else to the clipboard. The sessions' Insert mode
+//! never gets here: there the key is the agent's.
 
 pub(crate) mod run;
 
 use futures::channel::oneshot;
 use gpui::{
-    AnyElement, ClipboardItem, Context, FontWeight, InteractiveElement as _, IntoElement as _,
-    Keystroke, SharedString, Styled as _, div, px,
+    AnyElement, ClipboardItem, Context, FontWeight, Hsla, InteractiveElement as _,
+    IntoElement as _, Keystroke, SharedString, Styled as _, Window, div, px,
 };
 
 use crate::app::TakoApp;
 use crate::components::button::{Button, ButtonKind};
 use crate::components::icon::{Icon, path};
 use crate::components::{hsla, pop_shadow, wash};
+use crate::confirm::{Confirm, ConfirmAction};
 use crate::keys::TextForm;
 use crate::selection::SelectText as _;
+use crate::terminal::embed::{Embedded, Listener, News};
 use crate::workflow_handoffs::Typing;
-use run::{Editor, Env, Outcome};
+use run::{Draft, Editor, Env, Outcome};
+
+/// The panel's size where the window has the room, and the least space around it.
+const PANEL: (f32, f32) = (1080.0, 760.0);
+const PANEL_MARGIN: f32 = 36.0;
 
 /// The command's name in the keybinding table.
 pub(crate) const COMMAND: &str = "field.editor";
@@ -84,7 +92,7 @@ impl TextForm for Line<'_> {
 }
 
 /// A field's text, open in the editor.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub(crate) struct FieldEdit {
     /// Which edit it is: an answer to an earlier one doesn't touch the field.
     id: u64,
@@ -95,6 +103,18 @@ pub(crate) struct FieldEdit {
     editor: String,
     /// Why it failed, once it has; the sheet stays to say so.
     failed: Option<SharedString>,
+    /// The editor itself, for one that runs in a terminal.
+    panel: Option<Embedded>,
+    /// You closed the panel under the editor: what was saved by then counts.
+    closed: bool,
+}
+
+/// An edit that is no longer waited for.
+#[derive(Debug)]
+pub(crate) struct Left {
+    id: u64,
+    place: Place,
+    text: String,
 }
 
 impl TakoApp {
@@ -179,49 +199,116 @@ impl TakoApp {
             );
             return;
         };
-        // Tests never start a real one.
-        let editor = self.native.is_some().then(|| run::choose(&Env::read()));
-        let (name, editor) = match editor {
-            Some(Ok(e)) => (e.name.clone(), Some(e)),
-            Some(Err(why)) => {
+        if self.native.is_none() {
+            // Tests answer for the editor.
+            self.field_edit_wait(place, text, "nvim".into(), None, cx);
+            return;
+        }
+        match run::choose(&Env::read()) {
+            Ok(editor) => self.field_edit_start(&editor, place, text, multiline, cx),
+            Err(why) => self.toast(why, cx),
+        }
+    }
+
+    /// Waits for the editor the field at `place` is open in; answers the edit's number.
+    fn field_edit_wait(
+        &mut self,
+        place: Place,
+        text: String,
+        editor: String,
+        panel: Option<Embedded>,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        self.field_edits += 1;
+        self.field_edit = Some(FieldEdit {
+            id: self.field_edits,
+            place,
+            text,
+            editor,
+            failed: None,
+            panel,
+            closed: false,
+        });
+        cx.notify();
+        self.field_edits
+    }
+
+    /// Opens `text`, the text of the field at `place`, in `editor`.
+    fn field_edit_start(
+        &mut self,
+        editor: &Editor,
+        place: Place,
+        text: String,
+        multiline: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let file = format!("{}.{}", place.file(), if multiline { "md" } else { "txt" });
+        let draft = match Draft::new(editor, &file, &text, multiline) {
+            Ok(draft) => draft,
+            Err(why) => {
                 self.toast(why, cx);
                 return;
             }
-            None => ("nvim".to_owned(), None),
         };
-        self.field_edits += 1;
-        let id = self.field_edits;
-        if let Some(editor) = editor {
-            field_edit_run(id, place, &text, multiline, editor, cx);
+        let name = editor.name.clone();
+        if editor.windowed {
+            let id = self.field_edit_wait(place, text, name, None, cx);
+            wait_for_window(id, editor.clone(), draft, cx);
+            return;
         }
-        self.field_edit = Some(FieldEdit {
-            id,
-            place,
-            text,
-            editor: name,
-            failed: None,
-        });
-        cx.notify();
+        match Embedded::start(&draft.command(editor)) {
+            Ok((panel, listener)) => {
+                let id = self.field_edit_wait(place, text, name.clone(), Some(panel), cx);
+                wait_for_panel(id, name, draft, listener, cx);
+            }
+            Err(e) => {
+                let failed = draft.finish(Err(format!("Can't start {name}: {e}")));
+                if let Outcome::Failed(why) = failed {
+                    self.toast(why, cx);
+                }
+            }
+        }
+    }
+
+    /// The terminal editor's panel, while one is open.
+    pub(crate) fn embedded(&self) -> Option<&Embedded> {
+        self.field_edit.as_ref()?.panel.as_ref()
+    }
+
+    pub(crate) fn embedded_mut(&mut self) -> Option<&mut Embedded> {
+        self.field_edit.as_mut()?.panel.as_mut()
     }
 
     /// Edit `id` ended.
     pub(crate) fn field_edit_done(&mut self, id: u64, outcome: Outcome, cx: &mut Context<Self>) {
         let waiting = self.field_edit.take_if(|e| e.id == id);
+        if waiting.is_some() {
+            // The question whether to close the panel answered itself.
+            self.confirm
+                .take_if(|c| c.action == ConfirmAction::CloseEditor);
+        }
+        let left = self
+            .field_edits_left
+            .iter()
+            .position(|e| e.id == id)
+            .map(|i| self.field_edits_left.swap_remove(i));
         match (waiting, outcome) {
             (_, Outcome::Same) => {}
-            (Some(edit), Outcome::Text(text)) => {
-                let same = self
-                    .field_now()
-                    .is_some_and(|(place, now, _)| place == edit.place && now == edit.text);
-                if same {
+            (waiting, Outcome::Text(text)) => {
+                let from = waiting
+                    .map(|e| (e.place, e.text))
+                    .or(left.map(|e| (e.place, e.text)));
+                let now = self.field_now().map(|(place, now, _)| (place, now));
+                // A field covered by another edit is that one's to change.
+                if self.field_edit.is_none() && from.is_some() && now == from {
                     self.field_set(&text, cx);
                 } else {
                     self.field_edit_keep(text, cx);
                 }
             }
-            (None, Outcome::Text(text)) => self.field_edit_keep(text, cx),
             (Some(mut edit), Outcome::Failed(why)) => {
                 edit.failed = Some(why.into());
+                edit.panel = None;
                 self.field_edit = Some(edit);
             }
             (None, Outcome::Failed(why)) => self.toast(why, cx),
@@ -231,8 +318,17 @@ impl TakoApp {
 
     /// The field is no longer there, or no longer the same: the text goes to the clipboard.
     fn field_edit_keep(&mut self, text: String, cx: &mut Context<Self>) {
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+        // Wayland takes a clipboard only from the window in front, and that is the editor's now.
+        self.late_text = Some(text);
         self.toast("The text from your editor is on the clipboard".into(), cx);
+    }
+
+    /// Tako's window came to the front: text that came back before is copied again.
+    pub(crate) fn copy_late_text(&mut self, cx: &mut Context<Self>) {
+        if let Some(text) = self.late_text.take() {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
     }
 
     /// Replaces the text of the field that has the keys, as if it was typed.
@@ -256,9 +352,13 @@ impl TakoApp {
         }
     }
 
-    /// A key while the sheet is up: Esc goes on without the editor (or closes the message, as
-    /// Enter does), quitting goes on to its binding, the rest is swallowed.
+    /// A key while an editor is open. The panel's editor gets them all. On the sheet, Esc goes on
+    /// without the editor (or closes the message, as Enter does), quitting goes on to its
+    /// binding and the rest is swallowed.
     pub(crate) fn field_edit_key(&mut self, ks: &Keystroke, cx: &mut Context<Self>) -> bool {
+        if self.embedded().is_some() {
+            return self.embedded_key(ks, cx);
+        }
         let m = ks.modifiers;
         if m.platform || m.control {
             return ks.key != "q";
@@ -270,14 +370,142 @@ impl TakoApp {
         true
     }
 
+    /// Closes the sheet; an editor still open is no longer waited for.
     fn field_edit_close(&mut self, cx: &mut Context<Self>) {
-        self.field_edit = None;
+        if let Some(e) = self.field_edit.take().filter(|e| e.failed.is_none()) {
+            self.field_edits_left.push(Left {
+                id: e.id,
+                place: e.place,
+                text: e.text,
+            });
+        }
         cx.notify();
     }
 
+    /// Asks before closing the panel under the editor.
+    fn field_edit_ask(&mut self, cx: &mut Context<Self>) {
+        let Some(name) = self.field_edit.as_ref().map(|e| e.editor.clone()) else {
+            return;
+        };
+        self.ask(
+            Confirm {
+                title: format!("Close {name}?").into(),
+                body:
+                    "The text goes back as you last saved it. Changes you haven't saved are lost."
+                        .into(),
+                label: "Close".into(),
+                danger: true,
+                action: ConfirmAction::CloseEditor,
+            },
+            cx,
+        );
+    }
+
+    /// Closes the panel: the editor ends, and what it saved comes back.
+    pub(crate) fn field_edit_end(&mut self) {
+        if let Some(e) = self.field_edit.as_mut()
+            && let Some(panel) = &e.panel
+        {
+            e.closed = true;
+            panel.kill();
+        }
+    }
+
     /// The sheet over the window while the editor is open.
-    pub(crate) fn field_edit_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn field_edit_view(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let edit = self.field_edit.as_ref()?;
+        let sheet = match self.embedded_grid(window, cx) {
+            Some(grid) => self.field_edit_panel(&edit.editor, grid, window, cx),
+            None => self.field_edit_sheet(edit, cx),
+        };
+        Some(
+            div()
+                .id("field-edit-scrim")
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(hsla(self.theme.c.scrim))
+                .occlude()
+                .child(sheet)
+                .into_any_element(),
+        )
+    }
+
+    /// The panel a terminal editor runs in, nearly as large as the window.
+    fn field_edit_panel(
+        &self,
+        name: &str,
+        grid: AnyElement,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = &self.theme;
+        let c = &t.c;
+        let room = window.viewport_size();
+        div()
+            .id("field-edit-panel")
+            .w(px(PANEL.0).min(room.width - px(2.0 * PANEL_MARGIN)))
+            .h(px(PANEL.1).min(room.height - px(2.0 * PANEL_MARGIN)))
+            .flex()
+            .flex_col()
+            .rounded(px(12.0))
+            .overflow_hidden()
+            .bg(Hsla::from(t.terminal.background))
+            .border_1()
+            .border_color(hsla(c.line2))
+            .shadow(pop_shadow(t.is_dark()))
+            .child(
+                div()
+                    .flex_none()
+                    .h(px(40.0))
+                    .pl(px(14.0))
+                    .pr(px(8.0))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    // The panel clips to its box, not to its round corners.
+                    .rounded_t(px(11.0))
+                    .bg(hsla(c.win))
+                    .border_b_1()
+                    .border_color(hsla(c.line))
+                    .child(Icon::new(path::EDIT, c.accent).size(15.0))
+                    .child(
+                        div()
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(hsla(c.fg))
+                            .child(SharedString::from(name.to_owned())),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(12.0))
+                            .text_color(hsla(c.fg3))
+                            .child("Save and quit to put the text back in Tako"),
+                    )
+                    .child(
+                        Button::new(t, "field-edit-end", "Close")
+                            .kind(ButtonKind::Secondary)
+                            .on_click(cx.listener(|app, _, _, cx| app.field_edit_ask(cx))),
+                    ),
+            )
+            .child(div().flex_1().min_h_0().child(grid))
+            .into_any_element()
+    }
+
+    /// The sheet while an editor's own window is open, or saying why one failed.
+    fn field_edit_sheet(&self, edit: &FieldEdit, cx: &mut Context<Self>) -> AnyElement {
         let t = &self.theme;
         let c = &t.c;
         let name = &edit.editor;
@@ -288,7 +516,8 @@ impl TakoApp {
                     path::EDIT,
                     format!("Editing in {name}").into(),
                     "Save and close the file to put the text back here. If you stop waiting, text \
-                 you save later goes to the clipboard."
+                 you save later still comes back while the field is as it was, else it goes to the \
+                 clipboard."
                         .into(),
                     "Stop waiting",
                 ),
@@ -300,7 +529,7 @@ impl TakoApp {
                     "Close",
                 ),
             };
-        let sheet = div()
+        div()
             .id("field-edit-sheet")
             .w(px(420.0))
             .flex()
@@ -359,40 +588,17 @@ impl TakoApp {
                         .shortcut("esc")
                         .on_click(cx.listener(|app, _, _, cx| app.field_edit_close(cx))),
                 ),
-            );
-        Some(
-            div()
-                .id("field-edit-scrim")
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(hsla(c.scrim))
-                .occlude()
-                .child(sheet)
-                .into_any_element(),
-        )
+            )
+            .into_any_element()
     }
 }
 
-/// Runs the editor on a thread of its own, then hands its text to the app.
-fn field_edit_run(
-    id: u64,
-    place: Place,
-    text: &str,
-    multiline: bool,
-    editor: Editor,
-    cx: &mut Context<TakoApp>,
-) {
+/// Runs an editor with its own window on a thread, then hands its text to the app.
+fn wait_for_window(id: u64, editor: Editor, draft: Draft, cx: &mut Context<TakoApp>) {
     let (done, ended) = oneshot::channel();
-    let file = format!("{}.{}", place.file(), if multiline { "md" } else { "txt" });
-    let text = text.to_owned();
     std::thread::spawn(move || {
         // The app may have quit by then.
-        let _gone = done.send(run::edit(&editor, &file, &text, multiline));
+        let _gone = done.send(run::edit(&editor, draft));
     });
     cx.spawn(async move |this, cx| {
         let outcome = ended
@@ -402,6 +608,59 @@ fn field_edit_run(
             app.field_edit_done(id, outcome, cx);
             // Back from another program's window.
             cx.activate(true);
+        });
+    })
+    .detach();
+}
+
+/// Draws what the panel's editor prints until it ends, then hands its text to the app.
+fn wait_for_panel(
+    id: u64,
+    name: String,
+    draft: Draft,
+    mut listener: Listener,
+    cx: &mut Context<TakoApp>,
+) {
+    cx.spawn(async move |this, cx| {
+        let exit = loop {
+            let news = listener.next().await;
+            let drawn = this.update(cx, |app, cx| {
+                let panel = app
+                    .field_edit
+                    .as_mut()
+                    .filter(|e| e.id == id)
+                    .and_then(|e| e.panel.as_mut());
+                match (panel, news) {
+                    (_, News::Ended(exit)) => return Some(exit),
+                    (Some(panel), News::Drew(updates)) => panel.draw(&updates),
+                    (Some(panel), News::Behind) => panel.resume(&mut listener),
+                    (None, _) => {}
+                }
+                cx.notify();
+                None
+            });
+            match drawn {
+                Ok(None) => {}
+                Ok(Some(exit)) => break exit,
+                // The app is closing.
+                Err(_) => return,
+            }
+        };
+        let _gone = this.update(cx, |app, cx| {
+            let closed = app
+                .field_edit
+                .as_ref()
+                .is_some_and(|e| e.id == id && e.closed);
+            let code = exit
+                .signal
+                .is_none()
+                .then(|| i32::try_from(exit.code).unwrap_or(1));
+            let ran = if closed {
+                Ok(())
+            } else {
+                run::ended(&name, code)
+            };
+            app.field_edit_done(id, draft.finish(ran), cx);
         });
     })
     .detach();

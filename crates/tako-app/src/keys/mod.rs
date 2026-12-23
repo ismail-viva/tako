@@ -187,11 +187,11 @@ impl TakoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.field_edit.is_some() {
-            return self.field_edit_key(ks, cx);
-        }
         if self.confirm.is_some() {
             return self.confirm_key(ks, cx);
+        }
+        if self.field_edit.is_some() {
+            return self.field_edit_key(ks, cx);
         }
         if self.picker.is_some() {
             return self.picker_key(ks, cx);

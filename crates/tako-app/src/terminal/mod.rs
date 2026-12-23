@@ -9,6 +9,7 @@
 #[cfg(test)]
 mod bench;
 pub(crate) mod chrome;
+pub(crate) mod embed;
 mod input;
 pub(crate) mod layout;
 pub(crate) mod model;
@@ -1944,6 +1945,25 @@ impl Frame {
     }
 }
 
+impl TakoApp {
+    /// The pane the input method types into: the editor's while a text field is open in one.
+    fn input_pane(&self) -> Option<&TermPane> {
+        match self.embedded() {
+            Some(e) => Some(e.pane()),
+            None => self.sessions.cur(),
+        }
+    }
+
+    fn input_pane_mut(&mut self) -> Option<&mut TermPane> {
+        // Asked first: a borrow returned from one arm would last through the other.
+        if self.embedded().is_some() {
+            self.embedded_mut().map(embed::Embedded::pane_mut)
+        } else {
+            self.sessions.cur_mut()
+        }
+    }
+}
+
 /// Typing through the platform's input method: text comes here, composed or not.
 impl EntityInputHandler for TakoApp {
     fn text_for_range(
@@ -1953,7 +1973,7 @@ impl EntityInputHandler for TakoApp {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<String> {
-        self.sessions.cur().and_then(|p| p.marked.clone())
+        self.input_pane().and_then(|p| p.marked.clone())
     }
 
     fn selected_text_range(
@@ -1963,8 +1983,7 @@ impl EntityInputHandler for TakoApp {
         _cx: &mut Context<Self>,
     ) -> Option<UTF16Selection> {
         let len = self
-            .sessions
-            .cur()
+            .input_pane()
             .and_then(|p| p.marked.as_ref())
             .map_or(0, |m| m.encode_utf16().count());
         Some(UTF16Selection {
@@ -1978,14 +1997,13 @@ impl EntityInputHandler for TakoApp {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<Range<usize>> {
-        self.sessions
-            .cur()
+        self.input_pane()
             .and_then(|p| p.marked.as_ref())
             .map(|m| 0..m.encode_utf16().count())
     }
 
     fn unmark_text(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(p) = self.sessions.cur_mut() {
+        if let Some(p) = self.input_pane_mut() {
             p.marked = None;
             cx.notify();
         }
@@ -1998,10 +2016,16 @@ impl EntityInputHandler for TakoApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(p) = self.sessions.cur_mut() {
+        if let Some(p) = self.input_pane_mut() {
             p.marked = None;
         }
-        if self.term_typing() && !text.is_empty() {
+        if text.is_empty() {
+            return;
+        }
+        if let Some(e) = self.embedded_mut() {
+            e.send(text);
+            cx.notify();
+        } else if self.term_typing() {
             self.term_type(text, false, cx);
         }
     }
@@ -2014,7 +2038,7 @@ impl EntityInputHandler for TakoApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(p) = self.sessions.cur_mut() {
+        if let Some(p) = self.input_pane_mut() {
             p.marked = (!text.is_empty()).then(|| text.to_owned());
             cx.notify();
         }
@@ -2028,7 +2052,7 @@ impl EntityInputHandler for TakoApp {
         _cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
         // The input method's window goes at the cursor.
-        let p = self.sessions.cur()?;
+        let p = self.input_pane()?;
         let t = p.term.as_ref()?;
         let g = p.geom.get();
         let row = t.back().len() + usize::from(t.cursor.line);

@@ -52,6 +52,8 @@ pub(crate) enum ConfirmAction {
         /// The session asked about, whatever pane has the focus by then.
         id: String,
     },
+    /// Close the panel under the editor a text field is open in.
+    CloseEditor,
     /// A setup call that archives or removes something (a task type, a source, a mapping).
     Setup(SetupCall),
 }
@@ -126,6 +128,7 @@ impl TakoApp {
                 self.projects_send(SetupCall::Restore(RestoreParams { path }), cx);
             }
             ConfirmAction::Session { act, id } => self.session_run(act, &id, cx),
+            ConfirmAction::CloseEditor => self.field_edit_end(),
             ConfirmAction::Setup(call) => {
                 self.projects_send(call, cx);
             }
