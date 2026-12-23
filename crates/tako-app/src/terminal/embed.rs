@@ -161,7 +161,7 @@ impl Embedded {
     }
 
     /// The visible text.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn text(&self) -> String {
         self.pty.visible_text().join("\n")
     }
