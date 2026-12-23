@@ -40,7 +40,7 @@ use crate::components::{hsla, wash};
 use crate::confirm::{Confirm, ConfirmAction};
 use crate::connection::SetupCall;
 use crate::keys::{list_step, plain_key};
-use crate::new_task::{chips, text_box};
+use crate::new_task::{Editing, chips, text_box_at};
 use crate::parts::Part;
 use crate::refs::{Ref, with_app};
 use crate::selection::SelectText as _;
@@ -178,12 +178,21 @@ impl TakoApp {
                 .w_full()
                 .when(f.mono(), |d| d.font(t.fonts.mono.clone()))
                 .on_click(focus)
-                .child(text_box(
+                .child(text_box_at(
                     t,
                     form.get(f),
                     f.placeholder(),
                     form.focused() == f,
                     f == Field::Rules,
+                    Some(Editing::of(
+                        form.caret,
+                        self.agents_ui.weak.clone(),
+                        |app, at, extend| {
+                            if let Some(form) = app.agents_ui.form.as_mut() {
+                                form.place(at, extend);
+                            }
+                        },
+                    )),
                 ))
                 .into_any_element(),
         )
@@ -317,6 +326,13 @@ impl TakoApp {
             cx.notify();
             return true;
         }
+        if let Some(form) = self.agents_ui.form.as_mut()
+            && !form.submitting
+            && form.edit_key(ks)
+        {
+            cx.notify();
+            return true;
+        }
         if crate::keys::typed(ks).is_none() && (m.platform || m.control || m.alt) {
             return matches!(k, "q" | "w");
         }
@@ -329,7 +345,6 @@ impl TakoApp {
         let typed = crate::keys::typed(ks);
         match k {
             "tab" => form.tab(m.shift),
-            "backspace" => form.backspace(),
             "left" => form.step(true),
             "right" => form.step(false),
             "space" if form.focused().choice() => form.step(false),

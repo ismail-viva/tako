@@ -23,6 +23,7 @@ use crate::components::segmented::Segmented;
 use crate::components::tooltip::Tooltip;
 use crate::components::wash;
 use crate::connection::SetupCall;
+use crate::new_task::{Editing, edited_text};
 use crate::selection::SelectText as _;
 use crate::shell::actions::key;
 use crate::theme::Theme;
@@ -371,11 +372,26 @@ impl TakoApp {
             field.placeholder(),
             form.focused() == field,
             small,
+            self.projects_editing(),
         );
         if field.mono() {
             text = text.font(t.fonts.mono.clone());
         }
         div().id(id).cursor_text().on_click(focus_it).child(text)
+    }
+
+    /// The open form's caret, and a click that moves it.
+    fn projects_editing(&self) -> Option<Editing> {
+        let form = self.projects_ui.form.as_ref()?;
+        Some(Editing::of(
+            form.caret,
+            self.projects_ui.weak.clone(),
+            |app, at, extend| {
+                if let Some(form) = app.projects_ui.form.as_mut() {
+                    form.place(at, extend);
+                }
+            },
+        ))
     }
 
     /// Name, key prefix and description as fields; a click edits them in place.
@@ -396,6 +412,7 @@ impl TakoApp {
                     "Project name",
                     focused(Field::Name),
                     false,
+                    self.projects_editing(),
                 )
                 .text_size(px(16.0))
                 .font_weight(FontWeight::BOLD),
@@ -406,7 +423,7 @@ impl TakoApp {
                 .id("pj-key")
                 .tooltip(Tooltip::text(t, "The key prefix never changes"))
                 .child(
-                    input(t, &d.key, "", false, false)
+                    input(t, &d.key, "", false, false, None)
                         .font(t.fonts.mono.clone())
                         .text_color(hsla(c.fg2)),
                 ),
@@ -425,6 +442,7 @@ impl TakoApp {
                     "What agents should know about this project",
                     focused(Field::Description),
                     false,
+                    self.projects_editing(),
                 )
                 .flex_1()
                 .min_h(px(FIELD_HEIGHT)),
@@ -902,7 +920,7 @@ impl TakoApp {
                 .when(width.is_none(), |d| d.w_full().min_w_0())
                 .tooltip(Tooltip::text(t, "Set when the workspace was added"))
                 .child(
-                    input(t, value, placeholder, false, true)
+                    input(t, value, placeholder, false, true, None)
                         .when(mono, |d| d.font(t.fonts.mono.clone())),
                 )
         };
@@ -1220,9 +1238,16 @@ impl TakoApp {
                     .cursor_text()
                     .on_click(edit)
                     .child(
-                        input(t, text, field.placeholder(), focused, true)
-                            .when(field.mono(), |d| d.font(t.fonts.mono.clone()))
-                            .when(form.is_none() && !own, |d| d.text_color(hsla(c.fg3))),
+                        input(
+                            t,
+                            text,
+                            field.placeholder(),
+                            focused,
+                            true,
+                            self.projects_editing(),
+                        )
+                        .when(field.mono(), |d| d.font(t.fonts.mono.clone()))
+                        .when(form.is_none() && !own, |d| d.text_color(hsla(c.fg3))),
                     ),
             )
             .when(form.is_none() && !own && !shown.is_empty(), |d| {
@@ -1470,7 +1495,14 @@ fn key_tile(t: &Theme, key: &str) -> Div {
 
 /// A text field drawn from `text` (the screen takes the keys): the design's `.field`, or
 /// `.field.sm` when `small`; a caret while `focused`, the placeholder while empty.
-fn input(t: &Theme, text: &str, placeholder: &str, focused: bool, small: bool) -> Div {
+fn input(
+    t: &Theme,
+    text: &str,
+    placeholder: &str,
+    focused: bool,
+    small: bool,
+    edit: Option<Editing>,
+) -> Div {
     let c = &t.c;
     let caret = || {
         div()
@@ -1505,6 +1537,13 @@ fn input(t: &Theme, text: &str, placeholder: &str, focused: bool, small: bool) -
                         .child(placeholder.to_owned()),
                 )
             })
+    } else if let Some(edit) = edit.filter(|_| focused) {
+        // While it is edited the field shows all of its text, on more lines if it must, so the
+        // caret is never out of sight.
+        base.h_auto()
+            .min_h(px(if small { 28.0 } else { FIELD_HEIGHT }))
+            .py(px(3.0))
+            .child(edited_text(t, text, edit))
     } else {
         base.child(
             div()

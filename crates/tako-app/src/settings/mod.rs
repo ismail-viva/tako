@@ -38,7 +38,7 @@ use crate::components::segmented::Segmented;
 use crate::components::toggle::Toggle;
 use crate::connection::Request;
 use crate::keys::{list_step, plain_key};
-use crate::new_task::{chips, text_box};
+use crate::new_task::{Editing, chips, text_box_at};
 use crate::parts::Part;
 use crate::projects::{Tab, section_title};
 use crate::selection::SelectText as _;
@@ -443,6 +443,14 @@ impl TakoApp {
             cx.notify();
             return true;
         }
+        if let Some(form) = self.settings_ui.form.as_mut()
+            && !form.submitting
+            && form.edit_key(ks)
+        {
+            self.settings_ask_preview();
+            cx.notify();
+            return true;
+        }
         if crate::keys::typed(ks).is_none() && (m.platform || m.control || m.alt) {
             return matches!(k, "q" | "w");
         }
@@ -455,7 +463,6 @@ impl TakoApp {
         let typed = crate::keys::typed(ks);
         match k {
             "tab" => form.tab(m.shift),
-            "backspace" => form.backspace(),
             "left" => form.step(true),
             "right" => form.step(false),
             "space" if form.focused().choice() => form.step(false),
@@ -1395,6 +1402,19 @@ impl TakoApp {
         )
     }
 
+    /// The open form's caret, and a click that moves it.
+    pub(super) fn settings_editing(&self, form: &model::Form) -> Editing {
+        Editing::of(
+            form.caret,
+            self.settings_ui.weak.clone(),
+            |app, at, extend| {
+                if let Some(form) = app.settings_ui.form.as_mut() {
+                    form.place(at, extend);
+                }
+            },
+        )
+    }
+
     /// The value cell of `f`: the form's input when a form with that field is open, else `plain`.
     pub(super) fn settings_cell(
         &self,
@@ -1429,7 +1449,14 @@ impl TakoApp {
                 }),
             )
         } else {
-            text_box(t, value, form.placeholder(f), focus == f, f.multiline())
+            text_box_at(
+                t,
+                value,
+                form.placeholder(f),
+                focus == f,
+                f.multiline(),
+                Some(self.settings_editing(form)),
+            )
         };
         let input = div()
             .id(SharedString::from(format!("settings-form-{}", f.label())))

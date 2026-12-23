@@ -370,10 +370,7 @@ impl crate::keys::TextForm for NewTaskForm {
     fn clear_field(&mut self) {
         let mut caret = self.caret;
         if let Some((field, _)) = self.text_mut() {
-            if !caret.delete_selection(field) {
-                field.clear();
-                caret.reset();
-            }
+            caret.cut(field);
         }
         self.caret = caret;
     }

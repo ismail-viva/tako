@@ -163,6 +163,37 @@ impl Caret {
     }
 }
 
+impl Caret {
+    /// What copy and cut take: the selection, or all of `text` with nothing selected.
+    #[must_use]
+    pub(crate) fn copied(&self, text: &str) -> String {
+        self.selected(text).unwrap_or(text).to_owned()
+    }
+
+    /// Cut: removes the selection, or all of `text` with nothing selected.
+    pub(crate) fn cut(&mut self, text: &mut String) {
+        if !self.delete_selection(text) {
+            text.clear();
+            self.reset();
+        }
+    }
+}
+
+/// The key named `key` with no modifier, for tests of the forms.
+#[cfg(test)]
+pub(crate) fn plain(key: &str) -> Keystroke {
+    Keystroke {
+        key: key.into(),
+        ..Keystroke::default()
+    }
+}
+
+/// The Backspace key, for tests of the forms.
+#[cfg(test)]
+pub(crate) fn backspace() -> Keystroke {
+    plain("backspace")
+}
+
 /// `at`, moved back onto a character boundary of `text`.
 fn clamp(text: &str, at: usize) -> usize {
     let mut at = at.min(text.len());
@@ -334,7 +365,7 @@ mod tests {
         } else {
             "ctrl-a"
         });
-        press(&mut text, &mut caret, &[all.clone()]);
+        press(&mut text, &mut caret, std::slice::from_ref(&all));
         assert_eq!(caret.selected(&text), Some("fix the cart"));
         press(&mut text, &mut caret, &[key("left")]);
         assert_eq!((caret.at(&text), caret.selection(&text)), (0, None));

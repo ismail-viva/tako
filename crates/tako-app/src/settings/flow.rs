@@ -27,7 +27,7 @@ use crate::components::hsla;
 use crate::components::icon::{Icon, type_glyph};
 use crate::confirm::{Confirm, ConfirmAction};
 use crate::connection::{Request, SetupCall};
-use crate::new_task::text_box;
+use crate::new_task::text_box_at;
 use crate::projects::section_title;
 use crate::selection::SelectText as _;
 use crate::store::Setup;
@@ -1146,12 +1146,13 @@ impl TakoApp {
                 .flex_col()
                 .gap(px(6.0))
                 .w(px(340.0))
-                .child(div().font(t.fonts.mono.clone()).child(text_box(
+                .child(div().font(t.fonts.mono.clone()).child(text_box_at(
                     t,
                     form.get(Field::Value),
                     "Empty turns it off",
                     true,
                     false,
+                    Some(self.settings_editing(form)),
                 )))
                 .children(error)
                 .child(

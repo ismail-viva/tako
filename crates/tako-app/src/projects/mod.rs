@@ -341,6 +341,13 @@ impl TakoApp {
             cx.notify();
             return true;
         }
+        if let Some(form) = self.projects_ui.form.as_mut()
+            && !form.submitting
+            && form.edit_key(ks)
+        {
+            cx.notify();
+            return true;
+        }
         if crate::keys::typed(ks).is_none() && (m.platform || m.control || m.alt) {
             return matches!(k, "q" | "w");
         }
@@ -353,7 +360,6 @@ impl TakoApp {
         let typed = crate::keys::typed(ks);
         match k {
             "tab" => form.tab(m.shift),
-            "backspace" => form.backspace(),
             "space" => form.type_text(" "),
             _ => {
                 if let Some(c) = typed {

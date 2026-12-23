@@ -228,7 +228,7 @@ fn the_edit_and_rules_forms_send_updates() {
     let mut f = Form::edit(&d);
     f.focus_on(Field::Model);
     for _ in 0.."large".len() {
-        f.backspace();
+        f.edit_key(&crate::textedit::backspace());
     }
     f.focus_on(Field::Name);
     f.type_text(" X");
@@ -241,7 +241,7 @@ fn the_edit_and_rules_forms_send_updates() {
     let mut cleared = Form::edit(&d);
     cleared.focus_on(Field::Name);
     for _ in 0.."Nova".len() {
-        cleared.backspace();
+        cleared.edit_key(&crate::textedit::backspace());
     }
     assert_eq!(cleared.validate(&[]).unwrap_err().field, Field::Name);
 

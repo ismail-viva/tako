@@ -183,18 +183,15 @@ impl TakoApp {
 
     /// The focused text field's caret, and a click that moves it.
     fn new_task_editing(&self, form: &NewTaskForm, cx: &mut Context<Self>) -> Editing {
-        let this = cx.entity().downgrade();
-        Editing {
-            caret: form.caret,
-            place: std::rc::Rc::new(move |at, extend, cx| {
-                let _gone = this.update(cx, |app, cx| {
-                    if let Some(f) = app.new_task.as_mut() {
-                        f.place(at, extend);
-                        cx.notify();
-                    }
-                });
-            }),
-        }
+        Editing::of(
+            form.caret,
+            Some(cx.entity().downgrade()),
+            |app, at, extend| {
+                if let Some(f) = app.new_task.as_mut() {
+                    f.place(at, extend);
+                }
+            },
+        )
     }
 
     /// The overlay, while open.
@@ -613,7 +610,7 @@ pub(crate) fn text_box(
 
 /// The text of a focused box with its caret where it is and its selection marked. The text is
 /// laid out once, wrapped, and the caret is drawn where that layout puts its byte.
-fn edited_text(t: &Arc<Theme>, text: &str, edit: Editing) -> AnyElement {
+pub(crate) fn edited_text(t: &Theme, text: &str, edit: Editing) -> AnyElement {
     let c = &t.c;
     let Editing { caret, place } = edit;
     let at = caret.at(text);
@@ -660,10 +657,35 @@ fn edited_text(t: &Arc<Theme>, text: &str, edit: Editing) -> AnyElement {
     gpui::ParentElement::child(body, mark).into_any_element()
 }
 
+/// What a click in a field's text does: the byte clicked, and whether Shift was down.
+pub(crate) type Place = std::rc::Rc<dyn Fn(usize, bool, &mut gpui::App)>;
+
 /// A field's caret, and what a click in its text does with the byte clicked (and Shift).
 pub(crate) struct Editing {
     pub(crate) caret: crate::textedit::Caret,
-    pub(crate) place: std::rc::Rc<dyn Fn(usize, bool, &mut gpui::App)>,
+    pub(crate) place: Place,
+}
+
+impl Editing {
+    /// `caret`, with a click handed to `place` on the app `this` (the byte clicked, and Shift).
+    pub(crate) fn of(
+        caret: crate::textedit::Caret,
+        this: Option<gpui::WeakEntity<TakoApp>>,
+        place: fn(&mut TakoApp, usize, bool),
+    ) -> Self {
+        Self {
+            caret,
+            place: std::rc::Rc::new(move |at, extend, cx| {
+                let Some(this) = &this else {
+                    return;
+                };
+                let _gone = this.update(cx, |app, cx| {
+                    place(app, at, extend);
+                    cx.notify();
+                });
+            }),
+        }
+    }
 }
 
 /// [`text_box`] with the caret and selection of a field that has them (`None`: at the end).

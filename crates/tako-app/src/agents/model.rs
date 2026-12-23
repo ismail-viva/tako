@@ -528,6 +528,8 @@ pub(crate) struct Form {
     pub(crate) clis: Vec<String>,
     /// The focused field's index.
     pub(crate) focus: usize,
+    /// The caret and selection in the focused text field.
+    pub(crate) caret: crate::textedit::Caret,
     /// Why takod or the checks refused it.
     pub(crate) error: Option<Invalid>,
     /// Waiting for takod.
@@ -612,6 +614,7 @@ impl Form {
             fields: fields.iter().map(|f| (*f, String::new())).collect(),
             clis,
             focus: 0,
+            caret: crate::textedit::Caret::default(),
             error: None,
             submitting: false,
         }
@@ -653,11 +656,16 @@ impl Form {
         } else {
             (self.focus + 1) % n
         };
+        self.caret.reset();
     }
 
     /// Focuses `field`.
     pub(crate) fn focus_on(&mut self, field: Field) {
         if let Some(i) = self.fields.iter().position(|f| f.0 == field) {
+            // A click in the focused field places the caret; only a change of field moves it.
+            if self.focus != i {
+                self.caret.reset();
+            }
             self.focus = i;
         }
     }
@@ -694,20 +702,35 @@ impl Form {
             typed.to_owned()
         };
         if let Some(f) = self.fields.get_mut(self.focus) {
-            f.1.push_str(&typed);
+            self.caret.insert(&mut f.1, &typed, None);
         }
         if self.error.as_ref().is_some_and(|e| e.field == field) {
             self.error = None;
         }
     }
 
-    /// Deletes the last character of the focused field.
-    pub(crate) fn backspace(&mut self) {
+    /// An editing key in the focused text field (the arrows, Home and End, Backspace and
+    /// Delete, by word and with Shift, select all): whether it was one.
+    pub(crate) fn edit_key(&mut self, ks: &gpui::Keystroke) -> bool {
         if self.focused().choice() {
-            return;
+            return false;
         }
-        if let Some(f) = self.fields.get_mut(self.focus) {
-            f.1.pop();
+        let multiline = matches!(self.kind, FormKind::Rules { .. });
+        let Some(f) = self.fields.get_mut(self.focus) else {
+            return false;
+        };
+        let used = self.caret.key(&mut f.1, ks, multiline);
+        if used == Some(true) {
+            self.error = None;
+        }
+        used.is_some()
+    }
+
+    /// A click in the focused text field: the caret goes to byte `at`, and with `extend`
+    /// (Shift) the selection reaches there.
+    pub(crate) fn place(&mut self, at: usize, extend: bool) {
+        if let Some(f) = self.fields.get(self.focus) {
+            self.caret.place(&f.1, at, extend);
         }
     }
 
@@ -851,15 +874,15 @@ impl crate::keys::TextForm for Form {
     fn field_text(&self) -> Option<String> {
         self.fields
             .get(self.focus)
-            .filter(|_| !self.focused().choice())
-            .map(|f| f.1.clone())
+            .filter(|_| !(self.focused().choice()))
+            .map(|f| self.caret.copied(&f.1))
     }
 
     fn clear_field(&mut self) {
-        if !self.focused().choice()
+        if !(self.focused().choice())
             && let Some(f) = self.fields.get_mut(self.focus)
         {
-            f.1.clear();
+            self.caret.cut(&mut f.1);
         }
     }
 

@@ -604,6 +604,8 @@ pub(crate) struct Form {
     pub(crate) fields: Vec<(Field, String)>,
     /// The focused field's index.
     pub(crate) focus: usize,
+    /// The caret and selection in the focused text field.
+    pub(crate) caret: crate::textedit::Caret,
     /// Why takod or the checks refused it.
     pub(crate) error: Option<Invalid>,
     /// Waiting for takod.
@@ -667,6 +669,7 @@ impl Form {
             },
             fields,
             focus: 0,
+            caret: crate::textedit::Caret::default(),
             error: None,
             submitting: false,
         };
@@ -679,6 +682,7 @@ impl Form {
             kind,
             fields: fields.iter().map(|f| (*f, String::new())).collect(),
             focus: 0,
+            caret: crate::textedit::Caret::default(),
             error: None,
             submitting: false,
         }
@@ -705,11 +709,16 @@ impl Form {
         } else {
             (self.focus + 1) % n
         };
+        self.caret.reset();
     }
 
     /// Focuses `field`.
     pub(crate) fn focus_on(&mut self, field: Field) {
         if let Some(i) = self.fields.iter().position(|f| f.0 == field) {
+            // A click in the focused field places the caret; only a change of field moves it.
+            if self.focus != i {
+                self.caret.reset();
+            }
             self.focus = i;
         }
     }
@@ -733,17 +742,31 @@ impl Form {
             _ => typed.to_owned(),
         };
         if let Some(f) = self.fields.get_mut(self.focus) {
-            f.1.push_str(&typed);
+            self.caret.insert(&mut f.1, &typed, None);
         }
         if self.error.as_ref().is_some_and(|e| e.field == field) {
             self.error = None;
         }
     }
 
-    /// Deletes the last character of the focused field.
-    pub(crate) fn backspace(&mut self) {
-        if let Some(f) = self.fields.get_mut(self.focus) {
-            f.1.pop();
+    /// An editing key in the focused text field (the arrows, Home and End, Backspace and
+    /// Delete, by word and with Shift, select all): whether it was one.
+    pub(crate) fn edit_key(&mut self, ks: &gpui::Keystroke) -> bool {
+        let Some(f) = self.fields.get_mut(self.focus) else {
+            return false;
+        };
+        let used = self.caret.key(&mut f.1, ks, false);
+        if used == Some(true) {
+            self.error = None;
+        }
+        used.is_some()
+    }
+
+    /// A click in the focused text field: the caret goes to byte `at`, and with `extend`
+    /// (Shift) the selection reaches there.
+    pub(crate) fn place(&mut self, at: usize, extend: bool) {
+        if let Some(f) = self.fields.get(self.focus) {
+            self.caret.place(&f.1, at, extend);
         }
     }
 
@@ -984,15 +1007,12 @@ impl crate::keys::TextForm for Form {
     }
 
     fn field_text(&self) -> Option<String> {
-        self.fields
-            .get(self.focus)
-            .filter(|_| true)
-            .map(|f| f.1.clone())
+        self.fields.get(self.focus).map(|f| self.caret.copied(&f.1))
     }
 
     fn clear_field(&mut self) {
-        if true && let Some(f) = self.fields.get_mut(self.focus) {
-            f.1.clear();
+        if let Some(f) = self.fields.get_mut(self.focus) {
+            self.caret.cut(&mut f.1);
         }
     }
 }
@@ -1212,10 +1232,19 @@ mod tests {
         assert_eq!(f.get(Field::Verify), "make test");
         assert_eq!(f.validate().unwrap_err().message, "Nothing changed yet.");
         for _ in 0..9 {
-            f.backspace();
+            f.edit_key(&crate::textedit::backspace());
         }
         assert_eq!(f.validate().unwrap_err().field, Field::Verify);
-        f.type_text("cargo test");
+        // Typed out of order: the caret's keys put it right, and a click in the field keeps
+        // the caret where it was put.
+        f.type_text("test");
+        assert!(f.edit_key(&crate::textedit::plain("home")));
+        f.type_text("cargo ");
+        f.focus_on(Field::Verify);
+        f.type_text("x");
+        assert_eq!(f.get(Field::Verify), "cargo xtest");
+        assert!(f.edit_key(&crate::textedit::backspace()));
+        assert!(!f.edit_key(&crate::textedit::plain("tab")));
         assert_eq!(
             f.validate().unwrap(),
             SetupCall::SetSetting(SettingSetParams {
