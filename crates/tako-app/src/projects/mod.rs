@@ -262,7 +262,7 @@ impl TakoApp {
         if !adding || self.native.is_none() {
             return;
         }
-        self.browse(false, "Add Workspace", cx, |app, path| {
+        self.browse(false, "Add Workspace", cx, |app, path, _| {
             if let Some(form) = app.projects_ui.form.as_mut() {
                 form.set(Field::Path, &path);
                 form.focus_on(Field::Name);
@@ -277,7 +277,7 @@ impl TakoApp {
         files: bool,
         prompt: &str,
         cx: &mut Context<Self>,
-        fill: impl FnOnce(&mut Self, String) + 'static,
+        fill: impl FnOnce(&mut Self, String, &mut Context<Self>) + 'static,
     ) {
         if self.native.is_none() {
             return;
@@ -306,7 +306,7 @@ impl TakoApp {
                 return;
             };
             let _gone = this.update(cx, |app, cx| {
-                fill(app, path.to_string_lossy().into_owned());
+                fill(app, path.to_string_lossy().into_owned(), cx);
                 cx.notify();
             });
         })

@@ -569,6 +569,7 @@ pub(crate) fn chips(
         out = out.child(
             div()
                 .id(i)
+                .debug_selector(|| format!("chip-{label}"))
                 .flex()
                 .items_center()
                 .h(px(24.0))

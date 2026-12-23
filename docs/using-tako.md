@@ -448,17 +448,21 @@ own default is used. Clicking a chip, a card or a button does the same as its ke
 Agents is the global roster: every project uses these agents. The list on the left shows each
 agent's avatar, its title and
 CLI, how many sessions it has live, and Off when it is disabled. The right side shows the chosen
-agent in five tabs: Profile (name, title, role and colour), Model and CLI (the CLI, model,
-live sessions at once, extra arguments and the launch command Tako runs), Rules (the
-Markdown it gets at launch, and its rank), Permissions (whether it may message you on its own)
-and Work (its live sessions and finished ones, newest first). Six agents are built
+agent on one page, in five sections: Profile (name, title, role, colour and rank), Model and CLI
+(the CLI, model, extra arguments and live sessions at once), Rules (the Markdown it gets at
+launch), Permissions (whether it may message you on its own) and Work (its live sessions and
+finished ones, newest first), with the launch command Tako runs under them. A new agent is made
+on the same page. Six agents are built
 in: Lead, Writer, Analyst, Developer, Tester and Reviewer. Your own go first for the same role, so
 a new reviewer made here is the one Tako sends reviews to.
 
 Each built-in agent has its own character (the Analyst's is the one with the planner's notepad).
 Your own agents start in their role's outfit, placeholder art until the final characters land.
-Avatar on Profile gives any agent another character: the built-in agents' six, twenty more (Fox,
-Panda, Wizard, Ghost and others) or the ones that dress for the role. An
+Click an agent's avatar (or press a) to give it another: the built-in agents' six, twenty more
+(Fox, Panda, Wizard, Ghost and others), the ones that dress for the role, or a picture of your
+own. Upload image takes a PNG, JPEG or WebP, or drop one on the popup; Tako keeps the middle
+square in the `avatars` folder next to its database. Backups hold the database alone, so copy that
+folder too when you move to another computer. An
 agent's colour can be one of the named ones or any other: Custom on Profile, or `C`, opens a
 chart of colours and a field for a hex like `#FFB01F`. The avatar tries each colour on as you
 pick, and Enter saves it.
@@ -468,9 +472,10 @@ pick, and Enter saves it.
 | Key | Does |
 | --- | --- |
 | j, k | Pick an agent |
-| 1 to 5 | Pick a tab |
-| n | Add an agent (name, code name, role and CLI) |
-| e | Edit the name, title, model and extra arguments; on Rules, edit the rules |
+| 1 to 5 | Go to a section |
+| a | Choose or upload an avatar |
+| n | Add an agent |
+| e | Edit the name, title, model, extra arguments and rules, from the section you are in |
 | r, R | Next or previous role |
 | h, l | Previous or next avatar |
 | c | Next colour |
@@ -483,8 +488,11 @@ pick, and Enter saves it.
 | b | Reset a built-in agent to how Tako ships it (asks first) |
 | space | On Permissions, let the agent message you or stop it |
 
-In a form, Tab moves between fields, ← and → pick a role or CLI, Enter saves and Esc closes. The
-code name comes from the name when left empty and never changes. Clicking a role tile, a swatch,
+In a form, Tab moves between fields, Alt+1 to Alt+5 go to a section and Alt+A opens the avatars,
+← and → pick a role or CLI, Enter saves (Shift+Enter is a new line in the rules) and Esc cancels.
+While a form is open every change waits for Save, so Cancel undoes them all; with none open, a
+click or key saves at once. The
+code name comes from the name when left empty and never changes. Clicking a role, a swatch,
 a chip, a switch or a button does the same as its key.
 
 ## Settings

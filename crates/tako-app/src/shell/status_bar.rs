@@ -64,6 +64,9 @@ pub(crate) fn hints(app: &TakoApp) -> &'static [(&'static str, &'static str)] {
             ("esc", "cancel"),
         ];
     }
+    if app.avatar_open() {
+        return &[("h j k l", "move"), ("u", "upload"), ("⏎", "done")];
+    }
     if app.palette.is_some() {
         return &[("↑ ↓", "move"), ("⏎", "run"), ("esc", "close")];
     }
@@ -209,8 +212,8 @@ pub(crate) fn hints(app: &TakoApp) -> &'static [(&'static str, &'static str)] {
         },
         Destination::Agents => &[
             ("j k", "agent"),
-            ("1–5", "tab"),
-            ("h l", "character"),
+            ("1–5", "section"),
+            ("a", "avatar"),
             ("c", "colour"),
             ("n", "new agent"),
             ("e", "edit"),

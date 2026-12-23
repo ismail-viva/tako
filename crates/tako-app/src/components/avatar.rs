@@ -153,6 +153,12 @@ pub(crate) fn svg(character: &str, role: &str, color: &str, badge: bool) -> Stri
     }
 }
 
+/// Whether `character` dresses for its role: the drawn ones and uploads look the same in all.
+#[must_use]
+pub(crate) fn dresses(character: &str) -> bool {
+    !super::mascot::is(character) && !super::upload::is(character)
+}
+
 fn image(character: &str, role: &str, color: &str, badge: bool) -> Arc<Image> {
     static CACHE: OnceLock<Mutex<HashMap<String, Arc<Image>>>> = OnceLock::new();
     let key = format!("{character}|{role}|{color}|{badge}");
@@ -219,7 +225,8 @@ impl RenderOnce for Avatar {
             &color_hex(&self.color),
             side,
             window.scale_factor(),
-        );
+        )
+        .or_else(|| super::upload::image(&self.character, side, window.scale_factor()));
         let round = self.ring || drawn.is_some();
         let picture = match drawn {
             Some(i) => img(i),

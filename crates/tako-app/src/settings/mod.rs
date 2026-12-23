@@ -1266,7 +1266,7 @@ impl TakoApp {
     /// Picks a file for `field`: the CLI's program (the launch command's first word) or the
     /// transcript file.
     fn settings_browse(&mut self, field: model::Field, cx: &mut Context<Self>) {
-        self.browse(true, "Choose", cx, move |app, path| {
+        self.browse(true, "Choose", cx, move |app, path, _| {
             let Some(form) = app.settings_ui.form.as_mut() else {
                 return;
             };

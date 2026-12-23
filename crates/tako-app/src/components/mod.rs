@@ -19,6 +19,7 @@ pub(crate) mod segmented;
 pub(crate) mod toast;
 pub(crate) mod toggle;
 pub(crate) mod tooltip;
+pub(crate) mod upload;
 
 use gpui::{BoxShadow, Hsla, Rgba, point, px};
 

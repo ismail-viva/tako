@@ -153,10 +153,11 @@ impl TakoApp {
         {
             return (!form.submitting).then(|| f(Place::Project, form));
         }
+        let hidden = self.agents_field_hidden();
         if self.on_agents()
             && let Some(form) = self.agents_ui.form.as_mut()
         {
-            return (!form.submitting).then(|| f(Place::Agent, form));
+            return (!form.submitting && !hidden).then(|| f(Place::Agent, form));
         }
         if (self.on_settings() || self.on_projects()) && self.pane_form().is_some() {
             let form = self.settings_ui.form.as_mut()?;

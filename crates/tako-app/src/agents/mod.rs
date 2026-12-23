@@ -1,15 +1,16 @@
-//! Agents (step 7.11): the global roster on the left, and the chosen agent's profile, model and
-//! CLI, rules, permissions and work. Changes go to takod's `agent.create` and `agent.update`, the
-//! calls `tako config` makes; the assignment reactor picks agents from the same rows.
+//! Agents (step 7.11): the global roster on the left, and the chosen agent on one page: its
+//! profile, model and CLI, rules, permissions and work, side by side in rows of one height.
+//! Changes go to takod's `agent.create` and `agent.update`, the calls `tako config` makes; the
+//! assignment reactor picks agents from the same rows.
 //!
-//! Keys (fixed on this screen): j/k or ↓/↑ pick an agent, n adds one, 1 to 5 pick a tab, e edits
-//! (the rules on the Rules tab), r steps the role, h and l the avatar, c the colour, C picks any
-//! colour, i the CLI, [ and ] change
-//! live sessions at once, - and + the rank, d disables or enables, x archives (asks first) or
-//! un-archives, b puts a built-in agent back as
-//! Tako ships it (asks first), and
-//! on Permissions space flips the switch.
+//! Keys (fixed on this screen): j/k or ↓/↑ pick an agent, n adds one, 1 to 5 go to a section, e
+//! edits from there, r steps the role, a opens the avatars, h and l step them, c the colour, C
+//! picks any colour, i the CLI, [ and ] change live sessions at once, - and + the rank, d
+//! disables or enables, x archives (asks first) or un-archives, b puts a built-in agent back as
+//! Tako ships it (asks first), and in Permissions space flips the switch. While typing, Alt with
+//! 1 to 5 or a does the same.
 
+mod avatars;
 pub(crate) mod model;
 pub(crate) mod parts;
 #[cfg(test)]
@@ -20,20 +21,19 @@ use std::sync::Arc;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement, Keystroke,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div, px, relative,
 };
 use serde_json::{Value, json};
 use tako_proto::setup::IdParams;
 
 use self::model::{Detail, Field, Form, FormKind, Row, WorkRow};
-use self::parts::{ctitle, section_card, tab_seg};
+use self::parts::section_card;
 use crate::app::TakoApp;
 use crate::components::avatar::{self, Avatar};
 use crate::components::badge::{Kbd, status_label};
 use crate::components::button::{Button, ButtonKind};
 use crate::components::feedback::StateView;
-use crate::components::icon::{Icon, path};
-use crate::components::mascot;
+use crate::components::icon::{Glyph, Icon, path};
 use crate::components::reveal::Reveal;
 use crate::components::toggle::Toggle;
 use crate::components::{hsla, wash};
@@ -59,8 +59,14 @@ pub(crate) struct AgentsState {
     reveal: Reveal,
     /// A new agent's code name: chosen once takod's list has it.
     pub(crate) select_code: Option<String>,
-    /// The tab on show (index into [`model::TABS`]).
-    pub(crate) tab: usize,
+    /// The section the keys are in (index into [`model::SECTIONS`]).
+    pub(crate) section: usize,
+    /// The page's scroll; keeps that section in view.
+    pub(crate) page: Reveal,
+    /// Whether the avatar popup is open.
+    pub(crate) avatars: bool,
+    /// Keeps the picked avatar in view there.
+    avatar_reveal: Reveal,
     /// The open form.
     pub(crate) form: Option<Form>,
     /// The window's app, for click handlers.
@@ -113,11 +119,56 @@ impl TakoApp {
         }
         self.agents_ui.form = None;
         self.agents_ui.selected = Some(id.to_owned());
+        self.agents_ui.page.top();
     }
 
+    /// Opens `form` at its focused field, never over another form's unsaved text.
     fn agents_open(&mut self, form: Form, cx: &mut Context<Self>) {
+        if self.agents_ui.form.is_some() {
+            self.toast("Save or cancel your edits first".into(), cx);
+            return;
+        }
         self.agents_ui.form = Some(form);
+        self.agents_follow_focus();
         cx.notify();
+    }
+
+    /// Goes to section `i`; an open form focuses its first field there, unless it is in one.
+    fn agents_section(&mut self, i: usize) {
+        self.agents_ui.section = i;
+        if let Some(form) = self.agents_ui.form.as_mut()
+            && field_section(form.focused()) != i
+            && let Some(f) = form
+                .fields
+                .iter()
+                .map(|f| f.0)
+                .find(|f| field_section(*f) == i)
+        {
+            form.focus_on(f);
+        }
+    }
+
+    /// Goes to section `i` by key, and scrolls to it.
+    fn agents_jump(&mut self, i: usize) {
+        self.agents_section(i);
+        self.agents_ui.page.follow(1);
+    }
+
+    /// Goes to the section of the open form's focused field.
+    fn agents_follow_focus(&mut self) {
+        if let Some(form) = &self.agents_ui.form {
+            self.agents_ui.section = field_section(form.focused());
+            self.agents_ui.page.follow(1);
+        }
+    }
+
+    /// Whether the keys left the open form's focused field for a section without one: typing
+    /// must not reach it.
+    pub(crate) fn agents_field_hidden(&self) -> bool {
+        self.agents_ui
+            .form
+            .as_ref()
+            .is_some_and(|f| field_section(f.focused()) != self.agents_ui.section)
     }
 
     fn agents_close(&mut self, cx: &mut Context<Self>) {
@@ -137,23 +188,33 @@ impl TakoApp {
         self.agents_open(Form::new_agent(clis), cx);
     }
 
-    /// `e`: the rules form on the Rules tab, else the profile form.
+    /// `e`: edits from the first field of the section the keys are in.
     fn agents_edit(&mut self, cx: &mut Context<Self>) {
-        if let Some(d) = self.agents_detail() {
-            let form = if self.agents_ui.tab == 2 {
-                Form::rules(&d)
-            } else {
-                Form::edit(&d)
-            };
+        let f = match self.agents_ui.section {
+            1 => Field::Model,
+            2 => Field::Rules,
+            _ => Field::Name,
+        };
+        self.agents_edit_at(f, cx);
+    }
+
+    /// Edits field `f`, in the open form when it has it.
+    fn agents_edit_at(&mut self, f: Field, cx: &mut Context<Self>) {
+        if self.form_has(f) {
+            if let Some(form) = self.agents_ui.form.as_mut() {
+                form.focus_on(f);
+            }
+            self.agents_follow_focus();
+        } else if let Some(d) = self.agents_detail() {
+            let mut form = Form::edit(&d);
+            form.focus_on(f);
             self.agents_open(form, cx);
         }
     }
 
-    /// `C`: the form for any colour, on the Profile tab.
+    /// `C`: any colour.
     fn agents_color(&mut self, cx: &mut Context<Self>) {
-        if let Some(d) = self.agents_detail() {
-            self.agents_open(Form::color(&d), cx);
-        }
+        self.agents_edit_at(Field::Color, cx);
     }
 
     /// Whether the open form has `f`: its input shows there.
@@ -167,22 +228,23 @@ impl TakoApp {
     /// The open form's input for `f`, bound to the form; None when the form has no such field.
     fn agents_input(&self, t: &Arc<Theme>, f: Field) -> Option<AnyElement> {
         let form = self.agents_ui.form.as_ref().filter(|_| self.form_has(f))?;
-        let focus = self.agents_click(move |app, _| {
-            if let Some(form) = app.agents_ui.form.as_mut() {
-                form.focus_on(f);
-            }
-        });
+        let focused = form.focused() == f && !self.agents_field_hidden();
+        let focus = self.agents_click(move |app, cx| app.agents_edit_at(f, cx));
         Some(
             div()
                 .id(SharedString::from(format!("agent-form-{}", f.label())))
+                .debug_selector(|| format!("agent-form-{}", f.label()))
                 .w_full()
+                // A row stretches the box to the height it is given (Rules fills its card).
+                .flex()
+                .flex_row()
                 .when(f.mono(), |d| d.font(t.fonts.mono.clone()))
                 .on_click(focus)
                 .child(text_box_at(
                     t,
                     form.get(f),
                     f.placeholder(),
-                    form.focused() == f,
+                    focused,
                     f == Field::Rules,
                     Some(Editing::of(
                         form.caret,
@@ -205,21 +267,41 @@ impl TakoApp {
                 form.focus_on(f);
                 form.pick(f, &value);
             }
+            app.agents_follow_focus();
         })
     }
 
-    /// Sends one column's change for the chosen agent; a new agent has none yet.
-    fn agents_set(&mut self, key: &str, value: Value, cx: &mut Context<Self>) {
-        if self
-            .agents_ui
-            .form
-            .as_ref()
-            .is_some_and(|f| f.kind == FormKind::New)
+    /// The agent on the page, as the open form leaves it: a new one, else the chosen one.
+    fn agents_shown(&mut self) -> Option<Detail> {
+        if let Some(f) = self.agents_ui.form.as_ref()
+            && f.kind == FormKind::New
         {
-            return;
+            return Some(Detail::blank(f));
         }
-        if let Some(d) = self.agents_detail() {
+        let d = self.agents_detail()?;
+        Some(match (&self.agents_ui.form, &self.store.setup) {
+            (Some(form), Some(setup)) => d.drafted(form, setup),
+            _ => d,
+        })
+    }
+
+    /// Changes one column of the agent on the page: in the open form, which sends it on Save,
+    /// else at once.
+    fn agents_set(&mut self, key: &str, value: Value, cx: &mut Context<Self>) {
+        if let Some(form) = self.agents_ui.form.as_mut() {
+            if !form.submitting {
+                form.picks.insert(key.to_owned(), value);
+            }
+        } else if let Some(d) = self.agents_detail() {
             self.projects_send(model::update(&d.id, key, value), cx);
+        }
+    }
+
+    /// Flips whether the agent on the page may message the person.
+    fn agents_flip_message(&mut self, cx: &mut Context<Self>) {
+        if let Some(d) = self.agents_shown() {
+            let perms = model::toggle_flag(&d.permissions, model::MESSAGE_USER);
+            self.agents_set("permissions_json", json!(perms), cx);
         }
     }
 
@@ -251,6 +333,7 @@ impl TakoApp {
                     form.focus_on(e.field);
                     form.error = Some(e);
                 }
+                self.agents_follow_focus();
             }
             Ok(call) => {
                 let code = match &call {
@@ -264,7 +347,7 @@ impl TakoApp {
                 if self.projects_send(call, cx) {
                     if code.is_some() {
                         self.agents_ui.select_code = code;
-                        self.agents_ui.tab = 0;
+                        self.agents_ui.section = 0;
                     }
                     if let Some(form) = self.agents_ui.form.as_mut() {
                         form.submitting = true;
@@ -310,7 +393,7 @@ impl TakoApp {
             .agents_ui
             .form
             .as_ref()
-            .is_some_and(|f| matches!(f.kind, FormKind::Rules { .. }));
+            .is_some_and(|f| f.focused() == Field::Rules);
         if k == "enter" && !m.shift {
             self.agents_submit(cx);
             return true;
@@ -318,6 +401,27 @@ impl TakoApp {
         if k == "escape" {
             self.agents_close(cx);
             return true;
+        }
+        let hidden = self.agents_field_hidden();
+        // Alt reaches the sections and avatars from a field; plain keys do where nothing types.
+        if (m.alt && !m.control && !m.platform) || (hidden && plain_key(ks).is_some()) {
+            if let Some(i) = model::SECTIONS.iter().position(|s| s.1 == k) {
+                self.agents_jump(i);
+                cx.notify();
+                return true;
+            }
+            if k == "a" {
+                self.avatar_show(true);
+                cx.notify();
+                return true;
+            }
+        }
+        if hidden && k != "tab" {
+            if k == "space" && self.agents_ui.section == 3 {
+                self.agents_flip_message(cx);
+                cx.notify();
+            }
+            return !(m.platform || m.control || m.alt) || matches!(k, "q" | "w");
         }
         if let Some(form) = self.agents_ui.form.as_mut()
             && !form.submitting
@@ -356,6 +460,9 @@ impl TakoApp {
                 }
             }
         }
+        if k == "tab" {
+            self.agents_follow_focus();
+        }
         cx.notify();
         true
     }
@@ -387,11 +494,12 @@ impl TakoApp {
         match key.as_str() {
             "n" => self.agents_new(cx),
             n @ ("1" | "2" | "3" | "4" | "5") => {
-                self.agents_ui.tab = n.parse::<usize>().unwrap_or(1) - 1;
+                self.agents_jump(n.parse::<usize>().unwrap_or(1) - 1);
             }
             _ if detail.is_none() => return false,
             "e" => self.agents_edit(cx),
             "C" => self.agents_color(cx),
+            "a" => self.avatar_show(true),
             "r" | "R" | "h" | "l" | "c" | "i" | "[" | "]" | "-" | "+" | "=" | "d" => {
                 if let Some(d) = &detail {
                     self.agents_step(d, &key, cx);
@@ -403,12 +511,7 @@ impl TakoApp {
                     self.agents_put_back(d, cx);
                 }
             }
-            "space" | " " if self.agents_ui.tab == 3 => {
-                if let Some(d) = &detail {
-                    let perms = model::toggle_flag(&d.permissions, model::MESSAGE_USER);
-                    self.projects_send(model::update(&d.id, "permissions_json", json!(perms)), cx);
-                }
-            }
+            "space" | " " if self.agents_ui.section == 3 => self.agents_flip_message(cx),
             _ => return false,
         }
         cx.notify();
@@ -506,29 +609,17 @@ impl TakoApp {
         self.agents_ui.weak = Some(cx.entity().downgrade());
         let t = Arc::clone(&self.theme);
         let rows = self.roster_rows();
-        let mut detail = self.agents_detail();
-        // The details try on the colour being picked; the list keeps the saved one.
-        if let Some(d) = detail.as_mut()
-            && let Some(hex) = self.agents_ui.form.as_ref().and_then(Form::typed_color)
-        {
-            d.color = hex;
-        }
-        // A new agent shows the details view of a blank agent, its fields open.
-        let blank = self
+        // The page shows what the open form would save; the list keeps what is saved.
+        let detail = self.agents_shown();
+        let new = self
             .agents_ui
             .form
             .as_ref()
-            .filter(|f| f.kind == FormKind::New)
-            .map(Detail::blank);
-        let nav = self.agents_nav(
-            &t,
-            &rows,
-            blank.is_none().then_some(detail.as_ref()).flatten(),
-        );
-        let main = match (&self.store.setup, &blank, &detail) {
-            (None, _, _) => StateView::loading(&t, "Reading agents…").into_any_element(),
-            (Some(_), Some(b), _) => self.agents_main(&t, b),
-            (Some(_), None, None) => StateView::empty(
+            .is_some_and(|f| f.kind == FormKind::New);
+        let nav = self.agents_nav(&t, &rows, detail.as_ref().filter(|_| !new));
+        let main = match (&self.store.setup, &detail) {
+            (None, _) => StateView::loading(&t, "Reading agents…").into_any_element(),
+            (Some(_), None) => StateView::empty(
                 &t,
                 "No agents yet",
                 "Agents are the coding CLIs Tako runs, each with a role. Press n to add one.",
@@ -540,7 +631,7 @@ impl TakoApp {
                     .on_click(self.agents_click(|app, cx| app.agents_new(cx))),
             )
             .into_any_element(),
-            (Some(_), None, Some(d)) => self.agents_main(&t, d),
+            (Some(_), Some(d)) => self.agents_main(&t, d),
         };
         div()
             .relative()
@@ -756,8 +847,6 @@ impl TakoApp {
         let c = &t.c;
         let form = self.agents_ui.form.as_ref();
         let new = form.is_some_and(|f| f.kind == FormKind::New);
-        // An open form shows the tab of the focused field.
-        let tab_now = form.map_or(self.agents_ui.tab, |f| field_tab(f.focused()));
         let off = d.status != "active";
         let header = div()
             .flex()
@@ -765,11 +854,37 @@ impl TakoApp {
             .items_center()
             .gap(px(18.0))
             .child(
-                div().flex_none().when(off, |e| e.opacity(0.55)).child(
-                    Avatar::new(&d.character, model::outfit(&d.role), &d.color)
-                        .size(84.0)
-                        .ring(true),
-                ),
+                div()
+                    .id("agent-avatar")
+                    .debug_selector(|| "agent-avatar".into())
+                    .relative()
+                    .flex_none()
+                    .rounded_full()
+                    .when(off, |e| e.opacity(0.55))
+                    .hover(|s| s.opacity(0.85))
+                    .cursor_pointer()
+                    .on_click(self.agents_click(|app, _| app.avatar_show(true)))
+                    .child(
+                        Avatar::new(&d.character, model::outfit(&d.role), &d.color)
+                            .size(84.0)
+                            .ring(true),
+                    )
+                    .child(
+                        // The pencil that says the picture can be changed.
+                        div()
+                            .absolute()
+                            .right_0()
+                            .bottom_0()
+                            .size(px(26.0))
+                            .rounded_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(hsla(c.raised2))
+                            .border_1()
+                            .border_color(hsla(c.line2))
+                            .child(Icon::new(path::PENCIL, c.fg).size(13.0)),
+                    ),
             )
             .child(
                 div()
@@ -809,12 +924,7 @@ impl TakoApp {
                         } else {
                             d.title.as_str()
                         };
-                        if mascot::is(&d.character) {
-                            title.to_owned()
-                        } else {
-                            let look = model::role_look(&d.role);
-                            format!("{title} · dressed for the role: {look}")
-                        }
+                        title.to_owned()
                     }))
                     .child(
                         div()
@@ -824,35 +934,8 @@ impl TakoApp {
                             .child(format!("@{} · rank {}", d.code_name, d.rank)),
                     ),
             )
-            .child(match form {
-                Some(f) => div()
-                    .flex()
-                    .flex_row()
-                    .gap(px(8.0))
-                    .child(
-                        Button::new(t, "agents-form-cancel", "Cancel")
-                            .kind(ButtonKind::Secondary)
-                            .shortcut("esc")
-                            .on_click(self.agents_click(|app, cx| app.agents_close(cx))),
-                    )
-                    .child(
-                        Button::new(
-                            t,
-                            "agents-form-save",
-                            if f.submitting {
-                                "Saving…"
-                            } else if new {
-                                "Create agent"
-                            } else {
-                                "Save"
-                            },
-                        )
-                        .kind(ButtonKind::Primary)
-                        .disabled(f.submitting)
-                        .shortcut("⏎")
-                        .on_click(self.agents_click(|app, cx| app.agents_submit(cx))),
-                    ),
-                None => div()
+            .children(form.is_none().then(|| {
+                div()
                     .flex()
                     .flex_row()
                     .gap(px(8.0))
@@ -881,41 +964,8 @@ impl TakoApp {
                                 "status",
                                 json!(if off { "active" } else { "inactive" }),
                             )),
-                    ),
-            });
-        let error = form.and_then(|f| f.error.as_ref()).map(|e| {
-            div()
-                .text_size(px(12.0))
-                .text_color(hsla(c.red))
-                .child(format!("{}: {}", e.field.label(), e.message))
-        });
-        let weak = self.agents_ui.weak.clone();
-        let tabs = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(10.0))
-            .child(tab_seg(
-                t,
-                "agent-tabs",
-                &model::TABS,
-                tab_now,
-                move |i, _, cx| {
-                    if let Some(this) = &weak {
-                        let _gone = this.update(cx, |app, cx| {
-                            app.agents_ui.tab = i;
-                            // With a form open, the tab shows the focused field: focus one here.
-                            if let Some(form) = app.agents_ui.form.as_mut()
-                                && let Some(f) =
-                                    form.fields.iter().map(|f| f.0).find(|f| field_tab(*f) == i)
-                            {
-                                form.focus_on(f);
-                            }
-                            cx.notify();
-                        });
-                    }
-                },
-            ));
+                    )
+            }));
         let banner = off.then(|| {
             div()
                 .flex()
@@ -935,275 +985,371 @@ impl TakoApp {
                 )))
                 .child(Kbd::new(t, "d"))
         });
-        let body = match tab_now {
-            3 | 4 if new => after_saved(t),
-            1 => self.agents_model_tab(t, d),
-            2 => self.agents_rules_tab(t, d),
-            3 => self.agents_perms_tab(t, d),
-            4 => self.agents_work_tab(t, d),
-            _ => self.agents_profile_tab(t, d),
+        // Both cards of a row are as high as the higher one, and every row has the same columns.
+        let row = |left: gpui::Stateful<gpui::Div>, right: AnyElement| {
+            div()
+                .flex()
+                .flex_row()
+                .gap(px(14.0))
+                .child(left.flex_basis(relative(0.0)).flex_grow(1.4).min_w_0())
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_basis(relative(0.0))
+                        .flex_grow(1.0)
+                        .min_w_0()
+                        .child(right),
+                )
         };
-        div()
-            .id("agent-detail")
-            .size_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.parts.scroll)
+        let page = div()
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+            .max_w(px(1100.0))
+            .px(px(28.0))
+            .pt(px(22.0))
+            .pb(px(30.0))
+            .child(header)
+            .children(banner)
+            .child(row(
+                self.agents_profile(t, d),
+                self.agents_model(t, d).flex_1().into_any_element(),
+            ))
             .child(
-                div()
+                row(
+                    self.agents_rules(t, d),
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .gap(px(14.0))
+                        .child(self.agents_perms(t, d))
+                        .child(self.agents_work(t, d, new).flex_1())
+                        .into_any_element(),
+                )
+                .min_h(px(340.0)),
+            )
+            .child(
+                section_card(t)
                     .flex()
-                    .flex_col()
-                    .gap(px(18.0))
-                    .max_w(px(940.0))
-                    .px(px(28.0))
-                    .pt(px(22.0))
-                    .pb(px(30.0))
-                    .child(header)
-                    .children(error)
-                    .children(banner)
-                    .child(tabs)
-                    .child(body)
+                    .flex_row()
+                    .items_center()
+                    .gap(px(14.0))
                     .child(
                         div()
-                            .pt(px(12.0))
-                            .border_t_1()
-                            .border_color(hsla(c.line))
-                            .text_size(px(11.5))
+                            .flex_none()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(hsla(c.fg))
+                            .child("Launch command"),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
                             .font(t.fonts.mono.clone())
-                            .text_color(hsla(c.fg3))
-                            .child(format!(
-                                "agents.{} · role = {} · color = {} · cli = {}",
-                                d.code_name, d.role, d.color, d.cli
-                            )),
+                            .text_size(px(t.sizes.mono))
+                            .text_color(hsla(c.fg2))
+                            .child(format!("$ {}", d.launch_line())),
                     ),
+            );
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .id("agent-detail")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(self.agents_ui.page.handle())
+                    .child(page),
+            )
+            .children(form.map(|f| self.agents_form_bar(t, f)))
+            .into_any_element()
+    }
+
+    /// The bar under the page while a form is open: why it was refused, Cancel and Save.
+    fn agents_form_bar(&self, t: &Arc<Theme>, f: &Form) -> AnyElement {
+        let c = &t.c;
+        let hint = |keys: &'static str, what: &'static str| {
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .child(Kbd::new(t, keys))
+                .child(what)
+        };
+        div()
+            .flex_none()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.0))
+            .px(px(28.0))
+            .py(px(10.0))
+            .bg(t.glass.pane(c.win))
+            .border_t_1()
+            .border_color(hsla(c.line))
+            .child(match &f.error {
+                Some(e) => div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(12.0))
+                    .text_color(hsla(c.red))
+                    .child(format!("{}: {}", e.field.label(), e.message)),
+                None => div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_row()
+                    .gap(px(14.0))
+                    .text_size(px(t.sizes.small))
+                    .text_color(hsla(c.fg3))
+                    .child(hint("⇥", "next field"))
+                    .child(hint("alt 1–5", "section"))
+                    .when(f.focused() == Field::Rules, |e| {
+                        e.child(hint("⇧⏎", "new line"))
+                    }),
+            })
+            .child(
+                Button::new(t, "agents-form-cancel", "Cancel")
+                    .kind(ButtonKind::Secondary)
+                    .shortcut("esc")
+                    .on_click(self.agents_click(|app, cx| app.agents_close(cx))),
+            )
+            .child(
+                Button::new(
+                    t,
+                    "agents-form-save",
+                    if f.submitting {
+                        "Saving…"
+                    } else if f.kind == FormKind::New {
+                        "Create agent"
+                    } else {
+                        "Save"
+                    },
+                )
+                .kind(ButtonKind::Primary)
+                .disabled(f.submitting)
+                .shortcut("⏎")
+                .on_click(self.agents_click(|app, cx| app.agents_submit(cx))),
             )
             .into_any_element()
     }
 
-    fn agents_profile_tab(&self, t: &Arc<Theme>, d: &Detail) -> AnyElement {
+    /// Section `i`'s card, ringed while the keys are in it.
+    fn agents_card(
+        &self,
+        t: &Arc<Theme>,
+        i: usize,
+        glyph: Glyph,
+        note: &str,
+    ) -> gpui::Stateful<gpui::Div> {
         let c = &t.c;
-        let new = self
-            .agents_ui
-            .form
-            .as_ref()
-            .is_some_and(|f| f.kind == FormKind::New);
-        let field = |label: &'static str, value: &str, ix: &'static str, f: Field| {
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .gap(px(5.0))
-                .child(
-                    div()
-                        .text_size(px(t.sizes.small))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(hsla(c.fg2))
-                        .child(label),
-                )
-                .child(match self.agents_input(t, f) {
-                    Some(input) => input,
-                    None => div()
-                        .id(ix)
-                        .px(px(10.0))
-                        .py(px(6.0))
-                        .rounded(px(t.radii.input))
-                        .bg(hsla(c.raised2))
-                        .border_1()
-                        .border_color(hsla(c.line))
-                        .text_color(hsla(if value.is_empty() { c.fg3 } else { c.fg }))
-                        .cursor_pointer()
-                        .on_click(self.agents_click(|app, cx| app.agents_edit(cx)))
-                        .child(if value.is_empty() {
-                            "None · press e".to_owned()
-                        } else {
-                            value.to_owned()
-                        })
-                        .into_any_element(),
-                })
-        };
-        // A drawn character looks the same in every role, so its roles are names alone.
-        let dresses = !mascot::is(&d.character);
-        let mut roles = div().flex().flex_row().flex_wrap().gap(px(6.0));
-        for (i, (code, label)) in model::ROLES.iter().enumerate() {
-            let on = d.role == *code;
-            roles = roles.child(
+        let on = self.agents_ui.section == i;
+        let (title, key) = model::SECTIONS[i];
+        section_card(t)
+            .id(("agent-section", i))
+            .debug_selector(|| format!("agent-section-{key}"))
+            .relative()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .when(on, |e| e.border_color(hsla(c.accent_ring)))
+            .on_click(self.agents_click(move |app, _| app.agents_section(i)))
+            .children(self.agents_ui.page.mark(on))
+            .child(
                 div()
-                    .id(("role-tile", i))
                     .flex()
-                    .flex_col()
+                    .flex_row()
                     .items_center()
-                    .gap(px(6.0))
-                    .w(px(104.0))
-                    .px(px(6.0))
-                    .pt(px(10.0))
-                    .pb(px(8.0))
-                    .rounded(px(10.0))
-                    .when(on, |e| {
-                        e.bg(hsla(c.accent_soft))
-                            .border_1()
-                            .border_color(hsla(c.accent_ring))
-                    })
-                    .when(!on, |e| e.hover(|s| s.bg(hsla(c.hover))))
-                    .cursor_pointer()
-                    .on_click(if self.form_has(Field::Role) {
+                    .gap(px(8.0))
+                    .child(Icon::new(glyph, c.fg3).size(14.0))
+                    .child(
+                        div()
+                            .flex_none()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(hsla(c.fg))
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(t.sizes.small))
+                            .text_color(hsla(c.fg3))
+                            .child(note.to_owned()),
+                    )
+                    .child(Kbd::new(t, key)),
+            )
+    }
+
+    /// Field `f` under its label: an input while a form has it, else its value, which a click
+    /// edits.
+    fn agents_field(&self, t: &Arc<Theme>, f: Field, value: &str) -> gpui::Div {
+        let c = &t.c;
+        labelled(t, f.label(), "").child(match self.agents_input(t, f) {
+            Some(input) => input,
+            None => div()
+                .id(SharedString::from(format!("agent-field-{}", f.label())))
+                .px(px(12.0))
+                .py(px(5.0))
+                .rounded(px(t.radii.input))
+                .bg(hsla(c.raised2))
+                .border_1()
+                .border_color(hsla(c.line))
+                .when(f.mono(), |e| e.font(t.fonts.mono.clone()))
+                .text_color(hsla(if value.is_empty() { c.fg3 } else { c.fg }))
+                .truncate()
+                .cursor_pointer()
+                .on_click(self.agents_click(move |app, cx| app.agents_edit_at(f, cx)))
+                .child(if !value.is_empty() {
+                    value.to_owned()
+                } else if f == Field::Model {
+                    "The CLI's default".to_owned()
+                } else {
+                    "None".to_owned()
+                })
+                .into_any_element(),
+        })
+    }
+
+    /// − n + for a number column, from `least` to `most`.
+    fn agents_number(
+        &self,
+        t: &Arc<Theme>,
+        col: &'static str,
+        now: i64,
+        (least, most): (i64, i64),
+    ) -> AnyElement {
+        div()
+            .flex_none()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.0))
+            .child(stepper(
+                t,
+                "−",
+                SharedString::from(format!("{col}-less")),
+                self.agents_set_click(col, json!((now - 1).max(least))),
+            ))
+            .child(
+                div()
+                    .min_w(px(22.0))
+                    .flex()
+                    .justify_center()
+                    .font(t.fonts.mono.clone())
+                    .text_color(hsla(t.c.fg))
+                    .child(now.to_string()),
+            )
+            .child(stepper(
+                t,
+                "+",
+                SharedString::from(format!("{col}-more")),
+                self.agents_set_click(col, json!((now + 1).min(most))),
+            ))
+            .into_any_element()
+    }
+
+    fn agents_profile(&self, t: &Arc<Theme>, d: &Detail) -> gpui::Stateful<gpui::Div> {
+        let new = self.form_has(Field::CodeName);
+        let second = if new {
+            self.agents_field(t, Field::CodeName, "")
+        } else {
+            self.agents_field(t, Field::Title, &d.title)
+        };
+        let roles = chips(
+            t,
+            model::ROLES.iter().map(|(code, label)| {
+                (
+                    SharedString::from(*label),
+                    d.role == *code,
+                    self.form_has(Field::Role) && self.agents_on(Field::Role) && d.role == *code,
+                    if self.form_has(Field::Role) {
                         self.agents_form_pick(Field::Role, (*code).to_owned())
                     } else {
                         self.agents_set_click("role", json!(code))
-                    })
-                    .when(dresses, |e| {
-                        e.child(
-                            Avatar::new(&d.character, model::outfit(code), &d.color)
-                                .size(56.0)
-                                .ring(true),
-                        )
-                    })
-                    .child(
-                        div()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(hsla(c.fg))
-                            .child(*label),
-                    )
-                    .when(dresses, |e| {
-                        e.child(
-                            div()
-                                .text_size(px(11.0))
-                                .text_color(hsla(c.fg2))
-                                .text_center()
-                                .child(model::role_look(code)),
-                        )
-                    }),
-            );
-        }
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.0))
+                    },
+                )
+            }),
+        );
+        self.agents_card(t, 0, path::PERSON, "")
             .child(
                 div()
                     .flex()
                     .flex_row()
                     .gap(px(14.0))
-                    .child(field("Name", &d.name, "agent-name", Field::Name))
-                    .when(new, |e| {
-                        e.child(field("Code name", "", "agent-code", Field::CodeName))
-                    })
-                    .when(!new, |e| {
-                        e.child(field("Title", &d.title, "agent-title", Field::Title))
-                    }),
+                    .child(
+                        self.agents_field(t, Field::Name, &d.name)
+                            .flex_1()
+                            .min_w_0(),
+                    )
+                    .child(second.flex_1().min_w_0()),
             )
-            .child(ctitle(
+            .child(labelled(t, "Role", self.agents_hint("r")).child(roles))
+            .child(labelled(t, "Colour", self.agents_hint("c")).child(self.agents_swatches(t, d)))
+            .child(div().flex_1())
+            .child(setting(
                 t,
-                path::FLAG,
-                "Role",
-                if dresses {
-                    "the same character dresses for each role"
-                } else {
-                    "what it does on a task"
-                },
-                "r",
+                "Rank",
+                "Lower is picked first",
+                self.agents_hint("- +"),
+                self.agents_number(t, "rank", d.rank, (0, 99)),
             ))
-            .child(roles)
-            .when(!new, |e| {
-                e.child(ctitle(
-                    t,
-                    path::PERSON,
-                    "Avatar",
-                    "it takes the agent's colour",
-                    "h l",
-                ))
-                .child(self.agents_characters(t, d))
-                .child(ctitle(
-                    t,
-                    path::GOAL,
-                    "Colour",
-                    if dresses {
-                        "the ring and outfit accents"
-                    } else {
-                        "the ring and the character"
-                    },
-                    "c",
-                ))
-                .child(self.agents_swatches(t, d))
-            })
-            .when(dresses, |e| {
-                e.child(
-                    div()
-                        .text_size(px(t.sizes.small))
-                        .text_color(hsla(c.fg3))
-                        .child(
-                            "Character artwork is a placeholder until the final set lands. A \
-                             photo upload comes with it.",
-                        ),
-                )
-            })
-            .into_any_element()
     }
 
-    /// Every character to pick from, each as drawn; the agent's own in its colour.
-    fn agents_characters(&self, t: &Arc<Theme>, d: &Detail) -> AnyElement {
-        let c = &t.c;
-        let mut grid = div().flex().flex_row().flex_wrap().gap(px(4.0));
-        for (i, name) in model::characters().into_iter().enumerate() {
-            let on = d.character == name;
-            let color = if on {
-                d.color.as_str()
-            } else {
-                mascot::drawn_in(name).unwrap_or(&d.color)
-            };
-            grid = grid.child(
-                div()
-                    .id(("character", i))
-                    .debug_selector(|| format!("character-{name}"))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(4.0))
-                    .w(px(76.0))
-                    .py(px(6.0))
-                    .rounded(px(10.0))
-                    .border_1()
-                    .border_color(if on {
-                        hsla(c.accent_ring)
-                    } else {
-                        gpui::transparent_black()
-                    })
-                    .when(on, |e| e.bg(hsla(c.accent_soft)))
-                    .when(!on, |e| e.hover(|s| s.bg(hsla(c.hover))))
-                    .cursor_pointer()
-                    .on_click(self.agents_set_click("icon", json!(name)))
-                    .child(
-                        Avatar::new(name, model::outfit(&d.role), color)
-                            // The ring adds 4 px, so every tile is the same height.
-                            .size(if on { 48.0 } else { 52.0 })
-                            .ring(on),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(hsla(if on { c.fg } else { c.fg2 }))
-                            .child(model::character_label(name)),
-                    ),
-            );
+    /// A one-key change's hint; none while a form is open, where the key types.
+    fn agents_hint(&self, keys: &'static str) -> &'static str {
+        if self.agents_ui.form.is_some() {
+            ""
+        } else {
+            keys
         }
-        grid.into_any_element()
+    }
+
+    /// Whether the open form's focus is on `f`, and typing reaches it.
+    fn agents_on(&self, f: Field) -> bool {
+        !self.agents_field_hidden()
+            && self
+                .agents_ui
+                .form
+                .as_ref()
+                .is_some_and(|x| x.focused() == f)
     }
 
     /// The named colours and Custom; Custom opens a chart of colours and a field for any other.
     fn agents_swatches(&self, t: &Arc<Theme>, d: &Detail) -> AnyElement {
         let c = &t.c;
-        let picking = self.form_has(Field::Color);
-        // While picking, a swatch tries the colour on; else it sets it.
+        let picking = self.agents_on(Field::Color);
+        // While a form has the colour, a swatch tries it on; else it sets it.
         let pick = |value: &str, hex: &str| {
-            if picking {
-                self.agents_form_pick(Field::Color, hex.to_ascii_uppercase())
+            if self.form_has(Field::Color) {
+                let hex = hex.to_ascii_uppercase();
+                self.agents_click(move |app, _| {
+                    if let Some(form) = app.agents_ui.form.as_mut() {
+                        form.pick(Field::Color, &hex);
+                    }
+                })
             } else {
                 self.agents_set_click("color", json!(value))
             }
         };
-        let mut named = div().flex().flex_row().items_center().gap(px(10.0));
+        let mut named = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.0));
         for (i, (name, hex)) in avatar::COLORS.iter().enumerate() {
             let on = d.color == *name || d.color.eq_ignore_ascii_case(hex);
             named = named.child(
                 swatch(t, ("swatch", i), hex, on)
+                    .debug_selector(|| format!("swatch-{name}"))
                     .rounded_full()
                     .on_click(pick(name, hex)),
             );
@@ -1251,7 +1397,7 @@ impl TakoApp {
                 } else {
                     "Custom…".to_owned()
                 })
-                .child(Kbd::new(t, "C")),
+                .when(self.agents_ui.form.is_none(), |e| e.child(Kbd::new(t, "C"))),
         );
         let chart = picking.then(|| {
             let mut rows = div().flex().flex_col().gap(px(2.0));
@@ -1300,8 +1446,7 @@ impl TakoApp {
             .into_any_element()
     }
 
-    fn agents_model_tab(&self, t: &Arc<Theme>, d: &Detail) -> AnyElement {
-        let c = &t.c;
+    fn agents_model(&self, t: &Arc<Theme>, d: &Detail) -> gpui::Stateful<gpui::Div> {
         let clis = self
             .store
             .setup
@@ -1312,232 +1457,97 @@ impl TakoApp {
         let cli_chips = chips(
             t,
             clis.iter().map(|a| {
-                let id = a.get("id").and_then(Value::as_str).unwrap_or("").to_owned();
-                let code = a
-                    .get("code")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_owned();
-                if from_form {
-                    return (
-                        SharedString::from(code.clone()),
-                        d.cli == code,
-                        false,
-                        self.agents_form_pick(Field::Cli, code),
-                    );
-                }
-                let on = id == d.cli_id;
+                let text = |k: &str| a.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
+                let (id, code) = (text("id"), text("code"));
+                let on = if from_form {
+                    d.cli == code
+                } else {
+                    d.cli_id == id
+                };
                 (
-                    SharedString::from(code),
+                    SharedString::from(code.clone()),
                     on,
-                    false,
-                    self.agents_set_click("cli_adapter_id", json!(id)),
+                    on && self.agents_on(Field::Cli),
+                    if from_form {
+                        self.agents_form_pick(Field::Cli, code)
+                    } else {
+                        self.agents_set_click("cli_adapter_id", json!(id))
+                    },
                 )
             }),
         );
-        let sessions = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(8.0))
-            .child(stepper(
+        self.agents_card(t, 1, path::SESSIONS, "")
+            .child(labelled(t, "CLI", self.agents_hint("i")).child(cli_chips))
+            .child(self.agents_field(t, Field::Model, &d.model))
+            .child(self.agents_field(t, Field::Args, &d.extra_args))
+            .child(div().flex_1())
+            .child(setting(
                 t,
-                "−",
-                "sess-less",
-                self.agents_set_click(
-                    "max_concurrent_sessions",
-                    json!((d.max_sessions - 1).max(1)),
-                ),
+                "Live sessions",
+                "At once, in all projects",
+                self.agents_hint("[ ]"),
+                self.agents_number(t, "max_concurrent_sessions", d.max_sessions, (1, 20)),
             ))
-            .child(
-                div()
-                    .min_w(px(22.0))
-                    .flex()
-                    .justify_center()
-                    .font(t.fonts.mono.clone())
-                    .text_color(hsla(c.fg))
-                    .child(d.max_sessions.to_string()),
-            )
-            .child(stepper(
-                t,
-                "+",
-                "sess-more",
-                self.agents_set_click(
-                    "max_concurrent_sessions",
-                    json!((d.max_sessions + 1).min(20)),
-                ),
-            ));
-        let mono_value = |v: &str, empty: &'static str| {
-            div()
+    }
+
+    fn agents_rules(&self, t: &Arc<Theme>, d: &Detail) -> gpui::Stateful<gpui::Div> {
+        let c = &t.c;
+        let body = match self.agents_input(t, Field::Rules) {
+            Some(input) => input,
+            None => div()
+                .id("agent-rules")
+                .size_full()
+                .px(px(12.0))
+                .py(px(10.0))
+                .rounded(px(t.radii.input))
+                .bg(hsla(c.raised2))
+                .border_1()
+                .border_color(hsla(c.line))
                 .font(t.fonts.mono.clone())
-                .text_color(hsla(if v.is_empty() { c.fg3 } else { c.fg }))
-                .child(if v.is_empty() {
-                    empty.to_owned()
-                } else {
-                    v.to_owned()
+                .text_size(px(12.5))
+                .line_height(px(20.0))
+                .cursor_pointer()
+                .on_click(self.agents_click(|app, cx| app.agents_edit_at(Field::Rules, cx)))
+                .when(d.instructions.is_empty(), |e| {
+                    e.text_color(hsla(c.fg3))
+                        .child("No rules yet. Click to write what this agent should always do.")
                 })
-                .into_any_element()
+                .when(!d.instructions.is_empty(), |e| {
+                    e.text_color(hsla(c.fg)).children(
+                        d.instructions
+                            .lines()
+                            .map(|l| div().min_h(px(20.0)).child(l.to_owned())),
+                    )
+                })
+                .into_any_element(),
         };
-        let card = setcard(t)
-            .child(srow(
-                t,
-                "CLI",
-                "Which coding agent Tako launches for this agent",
-                "i",
-                cli_chips,
-                false,
-            ))
-            .child(srow(
-                t,
-                "Model",
-                "Any name the CLI accepts; e to change it",
-                "e",
-                self.agents_input(t, Field::Model)
-                    .map(|i| div().w(px(320.0)).child(i).into_any_element())
-                    .unwrap_or_else(|| mono_value(&d.model, "CLI default")),
-                false,
-            ))
-            .child(srow(
-                t,
-                "Live sessions at once",
-                "Across all projects",
-                "[ ]",
-                sessions.into_any_element(),
-                false,
-            ))
-            .child(srow(
-                t,
-                "Extra arguments",
-                "Added to the launch command",
-                "e",
-                self.agents_input(t, Field::Args)
-                    .map(|i| div().w(px(320.0)).child(i).into_any_element())
-                    .unwrap_or_else(|| mono_value(&d.extra_args, "none")),
-                true,
-            ));
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(14.0))
-            .child(card)
-            .child(ctitle(
-                t,
-                path::SESSIONS,
-                "Launch command",
-                "what Tako runs in the worktree",
-                "",
-            ))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .px(px(14.0))
-                    .py(px(10.0))
-                    .rounded(px(9.0))
-                    .bg(hsla(c.term))
-                    .font(t.fonts.mono.clone())
-                    .text_size(px(t.sizes.mono))
-                    .child(div().text_color(hsla(c.accent_fg)).child("$ "))
-                    .child(div().text_color(hsla(c.fg)).child(d.launch_line())),
-            )
-            .into_any_element()
+        self.agents_card(t, 2, path::DOC, "Markdown, sent at launch")
+            // A row stretches the box to the card's height.
+            .child(div().flex().flex_row().flex_1().child(body))
     }
 
-    fn agents_rules_tab(&self, t: &Arc<Theme>, d: &Detail) -> AnyElement {
-        let c = &t.c;
-        let rules = self.agents_input(t, Field::Rules);
-        let rules_view = div()
-            .id("agent-rules")
-            .min_h(px(150.0))
-            .px(px(12.0))
-            .py(px(10.0))
-            .rounded(px(t.radii.input))
-            .bg(hsla(c.raised2))
-            .border_1()
-            .border_color(hsla(c.line))
-            .font(t.fonts.mono.clone())
-            .text_size(px(12.5))
-            .line_height(px(20.0))
-            .cursor_pointer()
-            .on_click(self.agents_click(|app, cx| app.agents_edit(cx)))
-            .when(d.instructions.is_empty(), |e| {
-                e.text_color(hsla(c.fg3))
-                    .child("No rules yet. Press e to write what this agent should always do.")
-            })
-            .when(!d.instructions.is_empty(), |e| {
-                e.text_color(hsla(c.fg)).children(
-                    d.instructions
-                        .lines()
-                        .map(|l| div().min_h(px(20.0)).child(l.to_owned())),
-                )
-            });
-        let rank = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(8.0))
-            .child(div().flex_1().min_w_0().text_color(hsla(c.fg2)).child(format!(
-                "At launch Tako sends these rules with the task. Rank {} (lower is picked first).",
-                d.rank
-            )))
-            .child(stepper(t, "−", "rank-less", self.agents_set_click("rank", json!((d.rank - 1).max(0)))))
-            .child(stepper(t, "+", "rank-more", self.agents_set_click("rank", json!((d.rank + 1).min(99)))))
-            .child(Kbd::new(t, "- +"));
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(14.0))
-            .child(ctitle(
-                t,
-                path::DOC,
-                format!("Rules for {}", d.name),
-                "Markdown · sent at launch",
-                "e",
-            ))
-            .child(match rules {
-                Some(input) => input,
-                None => rules_view.into_any_element(),
-            })
-            .child(section_card(t).child(rank))
-            .into_any_element()
-    }
-
-    fn agents_perms_tab(&self, t: &Arc<Theme>, d: &Detail) -> AnyElement {
-        let c = &t.c;
-        let on = d.flag(model::MESSAGE_USER);
-        let id = d.id.clone();
-        let perms = model::toggle_flag(&d.permissions, model::MESSAGE_USER);
-        let this = self.agents_ui.weak.clone();
-        let control = Toggle::new(t, "perm-message-user", on).on_toggle(move |_, _, cx| {
-            if let Some(this) = &this {
-                let _gone = this.update(cx, |app, cx| {
-                    app.projects_send(model::update(&id, "permissions_json", json!(perms)), cx);
-                });
-            }
-        });
-        let card = setcard(t).child(srow(
+    fn agents_perms(&self, t: &Arc<Theme>, d: &Detail) -> gpui::Stateful<gpui::Div> {
+        let weak = self.agents_ui.weak.clone();
+        let control = Toggle::new(t, "perm-message-user", d.flag(model::MESSAGE_USER)).on_toggle(
+            move |_, _, cx| {
+                if let Some(this) = &weak {
+                    let _gone = this.update(cx, |app, cx| {
+                        app.agents_flip_message(cx);
+                        cx.notify();
+                    });
+                }
+            },
+        );
+        self.agents_card(t, 3, path::SHIELD, "").child(setting(
             t,
             "May message you",
-            "Send you messages of its own; questions and blockers always reach you",
-            "space",
+            "Questions and blockers always reach you. Other limits are the CLI's own.",
+            "␣",
             control.into_any_element(),
-            true,
-        ));
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(10.0))
-            .child(card)
-            .child(
-                div()
-                    .text_size(px(t.sizes.small))
-                    .text_color(hsla(c.fg3))
-                    .child("Tools and other limits are the agent CLI's own; set them there."),
-            )
-            .into_any_element()
+        ))
     }
 
-    fn agents_work_tab(&self, t: &Arc<Theme>, d: &Detail) -> AnyElement {
+    fn agents_work(&self, t: &Arc<Theme>, d: &Detail, new: bool) -> gpui::Stateful<gpui::Div> {
         let c = &t.c;
         let (live, done) = self
             .store
@@ -1545,129 +1555,163 @@ impl TakoApp {
             .as_deref()
             .map(|w| model::work(w, &d.id, HISTORY))
             .unwrap_or_default();
-        let list = |rows: &[WorkRow], empty: &'static str| {
-            if rows.is_empty() {
-                return div()
-                    .px(px(4.0))
-                    .text_color(hsla(c.fg3))
-                    .child(empty)
-                    .into_any_element();
-            }
-            let mut out = div()
+        let note = if new {
+            String::new()
+        } else {
+            format!("{} of {} live", live.len(), d.max_sessions)
+        };
+        let mut list = div().flex().flex_col();
+        if live.is_empty() && done.is_empty() {
+            list = list.child(div().text_color(hsla(c.fg3)).child(if new {
+                "Its sessions show here once it is created."
+            } else {
+                "No sessions yet. Tako assigns work as tasks are planned."
+            }));
+        }
+        for w in live.iter().chain(&done) {
+            list = list.child(self.agents_work_row(t, w));
+        }
+        self.agents_card(t, 4, path::HISTORY, &note).child(
+            // The list scrolls in the room the row leaves, so it never makes the row higher.
+            div().relative().flex_1().min_h(px(110.0)).child(
+                div()
+                    .id("agent-work")
+                    .absolute()
+                    .inset_0()
+                    .overflow_y_scroll()
+                    .child(list),
+            ),
+        )
+    }
+
+    /// One session: its handle and status, and under them its task.
+    fn agents_work_row(&self, t: &Arc<Theme>, w: &WorkRow) -> AnyElement {
+        let c = &t.c;
+        let dot = match w.status.as_str() {
+            "running" | "starting" => c.green,
+            "idle" | "waiting" => c.blue,
+            "failed" => c.red,
+            "stopped" => c.orange,
+            _ => c.fg3,
+        };
+        let to = Ref::Session {
+            id: w.session.clone(),
+            handle: w.handle.clone(),
+        };
+        let task = (!w.task.is_empty()).then(|| {
+            div()
                 .flex()
-                .flex_col()
-                .rounded(px(t.radii.window))
-                .bg(hsla(c.raised))
-                .border_1()
-                .border_color(hsla(c.line))
-                .px(px(14.0));
-            let n = rows.len();
-            for (i, w) in rows.iter().enumerate() {
-                let dot = match w.status.as_str() {
-                    "running" | "starting" => c.green,
-                    "idle" | "waiting" => c.blue,
-                    "failed" => c.red,
-                    "stopped" => c.orange,
-                    _ => c.fg3,
-                };
-                let to = Ref::Session {
-                    id: w.session.clone(),
-                    handle: w.handle.clone(),
-                };
-                let task = if w.task.is_empty() {
-                    div().id("no-task").child("—")
-                } else {
+                .flex_row()
+                .gap(px(6.0))
+                .pl(px(15.0))
+                .text_size(px(t.sizes.small))
+                .text_color(hsla(c.fg2))
+                .child(
                     self.link(
                         format!("work-task-{}", w.session),
                         Ref::Task(w.task.clone()),
                     )
-                    .child(w.task.clone())
-                };
-                out = out.child(
-                    self.link(format!("work-{}", w.session), to)
-                        .rounded_none()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(10.0))
-                        .py(px(9.0))
-                        .when(i + 1 < n, |e| e.border_b_1().border_color(hsla(c.line)))
-                        .child(div().size(px(7.0)).rounded_full().bg(hsla(dot)))
-                        .child(
-                            div()
-                                .w(px(190.0))
-                                .flex_none()
-                                .font(t.fonts.mono.clone())
-                                .text_size(px(12.0))
-                                .text_color(hsla(c.fg))
-                                .truncate()
-                                .child(w.handle.clone()),
-                        )
-                        .child(
-                            task.w(px(70.0))
-                                .flex_none()
-                                .font(t.fonts.mono.clone())
-                                .text_size(px(12.0))
-                                .text_color(hsla(c.fg2)),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_color(hsla(c.fg2))
-                                .truncate()
-                                .child(w.title.clone()),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(t.sizes.small))
-                                .text_color(hsla(c.fg3))
-                                .child(status_label(&w.status)),
-                        ),
-                );
-            }
-            out.into_any_element()
-        };
-        let plural = if d.max_sessions == 1 { "" } else { "s" };
-        div()
+                    .flex_none()
+                    .font(t.fonts.mono.clone())
+                    .child(w.task.clone()),
+                )
+                .child(div().flex_1().min_w_0().truncate().child(w.title.clone()))
+        });
+        self.link(format!("work-{}", w.session), to)
             .flex()
             .flex_col()
-            .gap(px(12.0))
-            .child(ctitle(
-                t,
-                path::SESSIONS,
-                "Working now",
-                "live sessions",
-                "",
-            ))
+            .gap(px(2.0))
+            .py(px(6.0))
             .child(
                 div()
-                    .text_size(px(t.sizes.small))
-                    .text_color(hsla(c.fg3))
-                    .child(format!(
-                        "{} of {} session{plural} at once",
-                        live.len(),
-                        d.max_sessions
-                    )),
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(div().flex_none().size(px(7.0)).rounded_full().bg(hsla(dot)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font(t.fonts.mono.clone())
+                            .text_size(px(12.0))
+                            .text_color(hsla(c.fg))
+                            .child(w.handle.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(px(t.sizes.small))
+                            .text_color(hsla(c.fg3))
+                            .child(status_label(&w.status)),
+                    ),
             )
-            .child(list(
-                &live,
-                "Nothing right now. Tako assigns work as tasks are planned.",
-            ))
-            .child(ctitle(
-                t,
-                path::HISTORY,
-                "History",
-                "finished sessions, newest first",
-                "",
-            ))
-            .child(list(&done, "No finished sessions yet."))
+            .children(task)
             .into_any_element()
     }
 }
 
-/// The tab a form field sits on.
-fn field_tab(f: Field) -> usize {
+/// A small label with its key, over the control the caller adds.
+fn labelled(t: &Arc<Theme>, label: &'static str, keys: &'static str) -> gpui::Div {
+    div().flex().flex_col().gap(px(5.0)).child(
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(6.0))
+            // As high with a key as without, so fields side by side line up.
+            .h(px(18.0))
+            .text_size(px(t.sizes.small))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(hsla(t.c.fg2))
+            .child(label)
+            .when(!keys.is_empty(), |e| e.child(Kbd::new(t, keys))),
+    )
+}
+
+/// A setting in a card: what it is on the left, its control on the right.
+fn setting(
+    t: &Arc<Theme>,
+    title: &'static str,
+    help: &'static str,
+    keys: &'static str,
+    control: AnyElement,
+) -> AnyElement {
+    let c = &t.c;
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(12.0))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(6.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(hsla(c.fg))
+                        .child(title)
+                        .when(!keys.is_empty(), |e| e.child(Kbd::new(t, keys))),
+                )
+                .child(
+                    div()
+                        .text_size(px(t.sizes.small))
+                        .text_color(hsla(c.fg2))
+                        .child(help),
+                ),
+        )
+        .child(control)
+        .into_any_element()
+}
+
+/// The section a form field sits in.
+fn field_section(f: Field) -> usize {
     match f {
         Field::Name | Field::CodeName | Field::Title | Field::Role | Field::Color => 0,
         Field::Cli | Field::Model | Field::Args => 1,
@@ -1691,15 +1735,6 @@ fn swatch(t: &Theme, id: (&'static str, usize), hex: &str, on: bool) -> gpui::St
                 .rounded(px(if id.0 == "swatch" { 13.0 } else { 3.0 }))
                 .bg(fill),
         )
-}
-
-/// What sessions, tasks and permissions show before the agent is saved.
-fn after_saved(t: &Arc<Theme>) -> AnyElement {
-    div()
-        .text_size(px(t.sizes.small))
-        .text_color(hsla(t.c.fg3))
-        .child("Available after the agent is saved.")
-        .into_any_element()
 }
 
 /// A small rounded label.
@@ -1738,7 +1773,9 @@ pub(crate) fn stepper(
     on: OnClick,
 ) -> AnyElement {
     let c = &t.c;
+    let ix = ix.into();
     div()
+        .debug_selector(|| ix.to_string())
         .id(ix)
         .flex()
         .items_center()

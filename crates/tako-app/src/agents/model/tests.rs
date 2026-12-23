@@ -120,8 +120,11 @@ fn the_picker_offers_every_character_once() {
 #[test]
 fn a_custom_colour_is_any_hex() {
     let d = detail(&setup(), "a1").unwrap();
-    let mut f = Form::color(&d);
-    assert_eq!(f.get(Field::Color), "#22B3A6", "a named colour as its hex");
+    let mut f = Form::edit(&d);
+    let Ok(SetupCall::UpdateAgent(p)) = f.validate(&[]) else {
+        panic!("not an update");
+    };
+    assert!(!p.fields.contains_key("color"), "left alone, it stays");
     for (typed, saved) in [("#12abEF", "#12ABEF"), (" 12abef ", "#12ABEF")] {
         f.pick(Field::Color, typed);
         assert_eq!(f.typed_color().as_deref(), Some(saved));
@@ -130,7 +133,7 @@ fn a_custom_colour_is_any_hex() {
         };
         assert_eq!((p.id.as_str(), &p.fields["color"]), ("a1", &json!(saved)));
     }
-    for bad in ["", "#12", "teal", "#12abeg", "##12abe", "é2abe"] {
+    for bad in ["#12", "teal", "#12abeg", "##12abe", "é2abe"] {
         f.pick(Field::Color, bad);
         assert_eq!(f.typed_color(), None, "{bad:?}");
         assert_eq!(f.validate(&[]).unwrap_err().field, Field::Color);
@@ -223,7 +226,7 @@ fn a_new_agent_needs_a_name_a_code_name_and_a_cli() {
 }
 
 #[test]
-fn the_edit_and_rules_forms_send_updates() {
+fn the_edit_form_sends_the_fields_and_the_rules() {
     let d = detail(&setup(), "a1").unwrap();
     let mut f = Form::edit(&d);
     f.focus_on(Field::Model);
@@ -245,7 +248,8 @@ fn the_edit_and_rules_forms_send_updates() {
     }
     assert_eq!(cleared.validate(&[]).unwrap_err().field, Field::Name);
 
-    let mut r = Form::rules(&d);
+    let mut r = Form::edit(&d);
+    r.focus_on(Field::Rules);
     r.type_text("- Write tests first\n");
     let SetupCall::UpdateAgent(p) = r.validate(&[]).unwrap() else {
         panic!("not an update");

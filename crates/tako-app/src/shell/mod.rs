@@ -557,6 +557,9 @@ impl TakoApp {
         {
             root = root.child(sheet);
         }
+        if let Some(sheet) = self.avatar_view(window) {
+            root = root.child(sheet);
+        }
         if let Some(picker) = self.agent_picker_view(window, cx) {
             root = root.child(picker);
         }

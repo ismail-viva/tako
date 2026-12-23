@@ -219,6 +219,9 @@ impl TakoApp {
         if self.picker.is_some() {
             return self.picker_key(ks, cx);
         }
+        if self.avatar_open() {
+            return self.avatar_key(ks, cx);
+        }
         // Before the fields: some end the typing at a key with Ctrl.
         if self.is_field_editor_key(ks) {
             self.field_edit_open(window, cx);

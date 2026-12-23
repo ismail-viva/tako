@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 use tako_core::handle::CodeName;
 use tako_proto::setup::{CreateParams, UpdateParams};
 
-use crate::components::{avatar, mascot};
+use crate::components::{avatar, mascot, upload};
 use crate::connection::SetupCall;
 use crate::store::{Setup, WorkRows};
 
@@ -35,8 +35,8 @@ pub(crate) fn role_look(role: &str) -> &'static str {
 /// The one permission takod checks: whether the agent may send you messages.
 pub(crate) const MESSAGE_USER: &str = "may_message_user";
 
-/// The detail's tabs, with their keys.
-pub(crate) const TABS: [(&str, &str); 5] = [
+/// The page's sections, with their keys.
+pub(crate) const SECTIONS: [(&str, &str); 5] = [
     ("Profile", "1"),
     ("Model and CLI", "2"),
     ("Rules", "3"),
@@ -77,7 +77,8 @@ pub(crate) fn role_label(code: &str) -> &'static str {
 /// same everywhere.
 pub(crate) fn character(icon: &str, builtin: &str, code_name: &str) -> String {
     let chars = avatar::characters();
-    if mascot::is(icon) || (chars.iter().any(|c| c == icon) && icon != "human") {
+    if mascot::is(icon) || upload::is(icon) || (chars.iter().any(|c| c == icon) && icon != "human")
+    {
         return icon.to_owned();
     }
     if let Some(own) = mascot::of_builtin(builtin) {
@@ -294,30 +295,76 @@ pub(crate) fn detail(setup: &Setup, id: &str) -> Option<Detail> {
 }
 
 impl Detail {
-    /// What the details view shows for an agent that isn't saved yet: the New form's choices.
+    /// What the page shows for an agent that isn't saved yet: the New form's fields and picks.
     pub(crate) fn blank(form: &Form) -> Self {
         let name = form.get(Field::Name).trim().to_owned();
-        let code = code_from(&name);
+        let code = Some(form.get(Field::CodeName).trim())
+            .filter(|c| !c.is_empty())
+            .map_or_else(|| code_from(&name), str::to_owned);
+        let role = form.get(Field::Role).to_owned();
+        let pick = |k: &str| form.picks.get(k);
+        let look = character(
+            pick("icon").and_then(Value::as_str).unwrap_or(""),
+            "",
+            &code,
+        );
         Self {
             id: String::new(),
-            character: character("", "", &code),
-            color: color("", "", &code),
+            color: color(&form.typed_color().unwrap_or_default(), &look, &code),
+            character: look,
             code_name: code,
             name,
             title: String::new(),
-            role: form.get(Field::Role).to_owned(),
             status: "active".into(),
-            rank: 2,
+            rank: pick("rank").and_then(Value::as_i64).unwrap_or(2),
             instructions: String::new(),
-            permissions: Map::new(),
+            permissions: pick("permissions_json")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_else(|| default_perms(&role)),
+            role,
             cli_id: String::new(),
             cli: form.get(Field::Cli).to_owned(),
             launch: String::new(),
-            model: String::new(),
-            extra_args: String::new(),
-            max_sessions: 2,
+            model: form.get(Field::Model).trim().to_owned(),
+            extra_args: form.get(Field::Args).trim().to_owned(),
+            max_sessions: pick("max_concurrent_sessions")
+                .and_then(Value::as_i64)
+                .unwrap_or(2),
             builtin: false,
         }
+    }
+
+    /// The agent as the open form `form` leaves it: its picks and colour over the saved row.
+    pub(crate) fn drafted(mut self, form: &Form, setup: &Setup) -> Self {
+        for (key, value) in &form.picks {
+            let word = || value.as_str().unwrap_or_default().to_owned();
+            match key.as_str() {
+                "icon" => self.character = character(&word(), "", &self.code_name),
+                "role" => self.role = word(),
+                "rank" => self.rank = value.as_i64().unwrap_or(self.rank),
+                "max_concurrent_sessions" => {
+                    self.max_sessions = value.as_i64().unwrap_or(self.max_sessions);
+                }
+                "permissions_json" => {
+                    self.permissions = value.as_object().cloned().unwrap_or_default();
+                }
+                "cli_adapter_id" => {
+                    self.cli_id = word();
+                    if let Some(c) =
+                        clis(setup, &self.cli_id).find(|c| text(c, "id") == self.cli_id)
+                    {
+                        self.cli = text(c, "code");
+                        self.launch = text(c, "launch_cmd");
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(hex) = form.typed_color() {
+            self.color = hex;
+        }
+        self
     }
 
     /// The launch command as the CLI gets it, with the model and the extra arguments.
@@ -460,11 +507,11 @@ impl Field {
     pub(crate) const fn placeholder(self) -> &'static str {
         match self {
             Self::Name => "Nova",
-            Self::CodeName => "From the name, like nova",
+            Self::CodeName => "From the name",
             Self::Title => "Backend developer",
             Self::Role | Self::Cli => "",
             Self::Model => "The CLI's default",
-            Self::Args => "Added to the launch command, like --verbose",
+            Self::Args => "Like --verbose",
             Self::Rules => "Markdown the agent gets at launch",
             Self::Color => "#FFB01F",
         }
@@ -489,20 +536,8 @@ impl Field {
 pub(crate) enum FormKind {
     /// A new agent.
     New,
-    /// An agent's profile and launch fields.
+    /// An agent's profile, launch fields and rules.
     Edit {
-        /// The agent.
-        id: String,
-    },
-    /// An agent's rules.
-    Rules {
-        /// The agent.
-        id: String,
-        /// Its name, for the title.
-        name: String,
-    },
-    /// An agent's own colour.
-    Color {
         /// The agent.
         id: String,
     },
@@ -524,6 +559,9 @@ pub(crate) struct Form {
     pub(crate) kind: FormKind,
     /// Its fields and their text (a choice field holds the chosen code).
     pub(crate) fields: Vec<(Field, String)>,
+    /// What was picked outside the fields (avatar, role, rank and the like), by column. It is
+    /// sent with the form, so Cancel drops it.
+    pub(crate) picks: Map<String, Value>,
     /// The CLI codes a CLI field picks from.
     pub(crate) clis: Vec<String>,
     /// The focused field's index.
@@ -553,7 +591,16 @@ impl Form {
     pub(crate) fn new_agent(clis: Vec<String>) -> Self {
         let mut f = Self::with(
             FormKind::New,
-            &[Field::Name, Field::CodeName, Field::Role, Field::Cli],
+            &[
+                Field::Name,
+                Field::CodeName,
+                Field::Role,
+                Field::Cli,
+                Field::Model,
+                Field::Args,
+                Field::Rules,
+                Field::Color,
+            ],
             clis,
         );
         f.set(Field::Role, "developer");
@@ -562,56 +609,38 @@ impl Form {
         f
     }
 
-    /// A form for the agent's profile and launch fields.
+    /// A form for the agent's profile, launch fields and rules.
     pub(crate) fn edit(d: &Detail) -> Self {
         let mut f = Self::with(
             FormKind::Edit { id: d.id.clone() },
-            &[Field::Name, Field::Title, Field::Model, Field::Args],
+            &[
+                Field::Name,
+                Field::Title,
+                Field::Model,
+                Field::Args,
+                Field::Rules,
+                Field::Color,
+            ],
             Vec::new(),
         );
         f.set(Field::Name, &d.name);
         f.set(Field::Title, &d.title);
         f.set(Field::Model, &d.model);
         f.set(Field::Args, &d.extra_args);
-        f
-    }
-
-    /// A form for the agent's rules.
-    pub(crate) fn rules(d: &Detail) -> Self {
-        let mut f = Self::with(
-            FormKind::Rules {
-                id: d.id.clone(),
-                name: d.name.clone(),
-            },
-            &[Field::Rules],
-            Vec::new(),
-        );
         f.set(Field::Rules, &d.instructions);
         f
     }
 
-    /// A form for any colour, starting from the agent's.
-    pub(crate) fn color(d: &Detail) -> Self {
-        let mut f = Self::with(
-            FormKind::Color { id: d.id.clone() },
-            &[Field::Color],
-            Vec::new(),
-        );
-        f.set(Field::Color, &avatar::color_hex(&d.color).to_uppercase());
-        f
-    }
-
-    /// The colour form's colour, once what's typed is one.
+    /// The form's colour, once what's typed is one.
     pub(crate) fn typed_color(&self) -> Option<String> {
-        matches!(self.kind, FormKind::Color { .. })
-            .then(|| parse_hex(self.get(Field::Color)))
-            .flatten()
+        parse_hex(self.get(Field::Color))
     }
 
     fn with(kind: FormKind, fields: &[Field], clis: Vec<String>) -> Self {
         Self {
             kind,
             fields: fields.iter().map(|f| (*f, String::new())).collect(),
+            picks: Map::new(),
             clis,
             focus: 0,
             caret: crate::textedit::Caret::default(),
@@ -715,7 +744,7 @@ impl Form {
         if self.focused().choice() {
             return false;
         }
-        let multiline = matches!(self.kind, FormKind::Rules { .. });
+        let multiline = self.focused() == Field::Rules;
         let Some(f) = self.fields.get_mut(self.focus) else {
             return false;
         };
@@ -741,6 +770,22 @@ impl Form {
             field,
             message: message.to_owned(),
         };
+        let opt = |f: Field| {
+            let v = get(f);
+            if v.is_empty() { Value::Null } else { json!(v) }
+        };
+        let rules = || match self.get(Field::Rules).trim_end() {
+            "" => Value::Null,
+            v => json!(v),
+        };
+        // Empty leaves the colour as it is.
+        let color_ok = || {
+            if get(Field::Color).is_empty() || self.typed_color().is_some() {
+                Ok(())
+            } else {
+                Err(bad(Field::Color, "Use six hex digits, like #FFB01F."))
+            }
+        };
         match &self.kind {
             FormKind::New => {
                 let name = get(Field::Name);
@@ -764,6 +809,7 @@ impl Form {
                         "Add an agent CLI first, in Settings › Agent CLIs.",
                     ));
                 };
+                color_ok()?;
                 let role = get(Field::Role);
                 let mut fields = Map::new();
                 fields.insert("code_name".into(), json!(code));
@@ -774,6 +820,17 @@ impl Form {
                 fields.insert("default_worktree_mode".into(), json!("shared"));
                 fields.insert("max_concurrent_sessions".into(), json!(2));
                 fields.insert("permissions_json".into(), json!(default_perms(&role)));
+                for (key, value) in [
+                    ("model", opt(Field::Model)),
+                    ("extra_args", opt(Field::Args)),
+                    ("instructions", rules()),
+                    ("color", json!(self.typed_color())),
+                ] {
+                    if !value.is_null() {
+                        fields.insert(key.into(), value);
+                    }
+                }
+                fields.extend(self.picks.clone());
                 Ok(SetupCall::CreateAgent(CreateParams { fields }))
             }
             FormKind::Edit { id } => {
@@ -781,35 +838,21 @@ impl Form {
                 if name.is_empty() {
                     return Err(bad(Field::Name, "An agent needs a name."));
                 }
-                let opt = |f: Field| {
-                    let v = get(f);
-                    if v.is_empty() { Value::Null } else { json!(v) }
-                };
+                color_ok()?;
                 let mut fields = Map::new();
                 fields.insert("name".into(), json!(name));
                 fields.insert("title".into(), opt(Field::Title));
                 fields.insert("model".into(), opt(Field::Model));
                 fields.insert("extra_args".into(), opt(Field::Args));
+                fields.insert("instructions".into(), rules());
+                if let Some(hex) = self.typed_color() {
+                    fields.insert("color".into(), json!(hex));
+                }
+                fields.extend(self.picks.clone());
                 Ok(SetupCall::UpdateAgent(UpdateParams {
                     id: id.clone(),
                     fields,
                 }))
-            }
-            FormKind::Color { id } => match self.typed_color() {
-                Some(hex) => Ok(update(id, "color", json!(hex))),
-                None => Err(bad(Field::Color, "Use six hex digits, like #FFB01F.")),
-            },
-            FormKind::Rules { id, .. } => {
-                let rules = self.get(Field::Rules).trim_end().to_owned();
-                Ok(update(
-                    id,
-                    "instructions",
-                    if rules.is_empty() {
-                        Value::Null
-                    } else {
-                        json!(rules)
-                    },
-                ))
             }
         }
     }
@@ -887,7 +930,7 @@ impl crate::keys::TextForm for Form {
     }
 
     fn multiline(&self) -> bool {
-        matches!(self.kind, FormKind::Rules { .. })
+        self.focused() == Field::Rules
     }
 }
 

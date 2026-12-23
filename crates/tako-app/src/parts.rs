@@ -182,6 +182,7 @@ impl TakoApp {
     fn covered(&self) -> bool {
         self.confirm.is_some()
             || self.field_edit.is_some()
+            || self.avatar_open()
             || self.picker.is_some()
             || self.new_task.is_some()
             || self.palette.is_some()
@@ -365,10 +366,11 @@ impl TakoApp {
             d.reveal.handle().clone()
         } else if (self.on_needs() && !self.needs.typing)
             || self.on_inbox()
-            || (self.on_agents() && self.agents_ui.form.is_none())
             || (self.on_projects_overview() && self.projects_ui.form.is_none())
         {
             self.parts.scroll.clone()
+        } else if self.on_agents() && self.agents_ui.form.is_none() {
+            self.agents_ui.page.handle().clone()
         } else {
             return false;
         };
