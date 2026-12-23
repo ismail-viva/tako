@@ -26,6 +26,15 @@ pub(crate) const ICONS_WIDTH: f32 = 60.0;
 pub(crate) const TOP: f32 = 52.0;
 
 impl TakoApp {
+    /// How much of the window's width the sidebar takes.
+    pub(crate) fn sidebar_width(&self) -> f32 {
+        match self.shell.sidebar {
+            PanelMode::Full => FULL_WIDTH,
+            PanelMode::Icons => ICONS_WIDTH,
+            PanelMode::Hidden => 0.0,
+        }
+    }
+
     /// The Needs you count shown on the sidebar.
     #[must_use]
     pub(crate) fn needs_you(&self) -> u64 {
@@ -65,7 +74,7 @@ impl TakoApp {
         }
         div()
             .id("sidebar")
-            .w(px(if icons { ICONS_WIDTH } else { FULL_WIDTH }))
+            .w(px(self.sidebar_width()))
             .flex_none()
             .h_full()
             .flex()

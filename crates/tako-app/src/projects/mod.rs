@@ -489,11 +489,13 @@ impl TakoApp {
             .as_ref()
             .filter(|f| f.kind == FormKind::NewProject);
         let picked = detail.as_ref().filter(|_| new_project.is_none());
-        let small = window.viewport_size().width < px(view::NAV_ROOM);
+        let width = f32::from(window.viewport_size().width);
+        let small = width < view::NAV_ROOM;
+        let columns = width - self.sidebar_width() - view::nav_width(small) >= view::COLUMNS_ROOM;
         let nav = self.projects_nav(&t, &rows, picked, small);
         let main = match (&self.store.setup, &detail, new_project) {
             (None, _, _) => StateView::loading(&t, "Reading projects…").into_any_element(),
-            (Some(_), _, Some(_)) => self.projects_main(&t, &Detail::blank()),
+            (Some(_), _, Some(_)) => self.projects_main(&t, &Detail::blank(), columns),
             (Some(_), None, None) => StateView::empty(
                 &t,
                 "No projects yet",
@@ -509,7 +511,7 @@ impl TakoApp {
             )
             .into_any_element(),
             (Some(_), Some(d), None) => match self.projects_ui.tab {
-                Tab::Overview => self.projects_main(&t, d),
+                Tab::Overview => self.projects_main(&t, d, columns),
                 Tab::Sources => self.projects_pane(&t, self.sources_view(&t)),
                 Tab::Delivery => {
                     let rows = self.settings_keys_view(&t, crate::settings::model::DELIVERY);

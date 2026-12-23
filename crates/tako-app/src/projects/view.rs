@@ -7,7 +7,7 @@ use std::sync::Arc;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Div, FontWeight, InteractiveElement as _, IntoElement, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div, px,
+    StatefulInteractiveElement as _, Styled as _, div, px, relative,
 };
 use serde_json::{Value, json};
 
@@ -29,6 +29,16 @@ use crate::theme::Theme;
 
 /// Narrower windows show the project list as a rail of key tiles.
 pub(super) const NAV_ROOM: f32 = 900.0;
+/// With this much room beside the list, a project's details and agents go beside its workspaces.
+pub(super) const COLUMNS_ROOM: f32 = 1000.0;
+
+/// A workspace card is at least this wide before another goes beside it.
+const CARD_BASIS: f32 = 380.0;
+
+/// The project list's width.
+pub(super) const fn nav_width(small: bool) -> f32 {
+    if small { 72.0 } else { 236.0 }
+}
 
 impl TakoApp {
     /// The project list on the left (the design's 236 px nav), or only its tiles when `small`.
@@ -136,7 +146,7 @@ impl TakoApp {
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(if small { 72.0 } else { 236.0 }))
+            .w(px(nav_width(small)))
             .h_full()
             .bg(t.glass.pane(c.win))
             .border_r_1()
@@ -229,12 +239,17 @@ impl TakoApp {
             .id("project-pane")
             .size_full()
             .overflow_y_scroll()
-            .child(page().child(self.projects_tabs(t)).child(body))
+            .child(
+                page()
+                    .child(self.projects_tabs(t))
+                    // Rows of a label and its value read badly any wider.
+                    .child(div().w_full().max_w(px(940.0)).child(body)),
+            )
             .into_any_element()
     }
 
-    /// The chosen project: its card, workspaces and default agents.
-    pub(super) fn projects_main(&self, t: &Arc<Theme>, d: &Detail) -> AnyElement {
+    /// The chosen project: its card, workspaces and default agents, in two `columns` or one.
+    pub(super) fn projects_main(&self, t: &Arc<Theme>, d: &Detail, columns: bool) -> AnyElement {
         let c = &t.c;
         let banner = (d.workspaces.is_empty() && !d.id.is_empty()).then(|| {
             div()
@@ -281,32 +296,57 @@ impl TakoApp {
                     .on_click(move |e, w, cx| archive(e, w, cx)),
                 )
         });
+        let stack = || div().flex().flex_col().gap(px(14.0));
+        let workspaces = stack()
+            .child(section_title(
+                t,
+                path::FOLDER_OPEN,
+                "Workspaces",
+                "one git checkout each",
+                &[("[ ]", "pick"), ("v", "edit"), ("w", "add")],
+            ))
+            .child(self.workspace_grid(t, d));
+        let agents = stack()
+            .child(section_title(
+                t,
+                path::AGENTS,
+                "Default agents",
+                "",
+                &[("r", "row"), ("1–9", "toggle")],
+            ))
+            .child(self.agent_card(t, d));
+        let card = self.project_card(t, d);
+        let body = if columns {
+            let details = stack()
+                .child(section_title(t, path::PROJECTS, "Details", "", &[]))
+                .child(card);
+            div()
+                .flex()
+                .flex_row()
+                .items_start()
+                .gap(px(20.0))
+                .child(
+                    stack()
+                        .flex_none()
+                        .w(relative(0.33))
+                        .min_w(px(380.0))
+                        .gap(px(24.0))
+                        .child(details)
+                        .child(agents),
+                )
+                .child(workspaces.flex_1().min_w_0())
+        } else {
+            stack()
+                .gap(px(24.0))
+                .child(card)
+                .child(workspaces)
+                .child(agents)
+        };
         div()
             .id("project-detail")
             .size_full()
             .overflow_y_scroll()
-            .child(
-                page()
-                    .children(top)
-                    .children(banner)
-                    .child(self.project_card(t, d))
-                    .child(section_title(
-                        t,
-                        path::FOLDER_OPEN,
-                        "Workspaces",
-                        "one git checkout each",
-                        &[("[ ]", "pick"), ("v", "edit"), ("w", "add")],
-                    ))
-                    .child(self.workspace_grid(t, d))
-                    .child(section_title(
-                        t,
-                        path::AGENTS,
-                        "Default agents for this project",
-                        "",
-                        &[("r", "row"), ("1–9", "toggle")],
-                    ))
-                    .child(self.agent_card(t, d)),
-            )
+            .child(page().children(top).children(banner).child(body))
             .into_any_element()
     }
 
@@ -602,7 +642,10 @@ impl TakoApp {
             tiles.push(
                 div()
                     .id("ws-add")
-                    .w_full()
+                    .flex_1()
+                    .flex_basis(px(CARD_BASIS))
+                    .min_w_0()
+                    .self_start()
                     .flex()
                     .flex_row()
                     .items_center()
@@ -682,7 +725,10 @@ impl TakoApp {
         }
         div()
             .id("ws-new")
-            .w_full()
+            .flex_1()
+            .flex_basis(px(CARD_BASIS))
+            .min_w_0()
+            .self_start()
             .flex()
             .flex_col()
             .px(px(16.0))
@@ -836,7 +882,7 @@ impl TakoApp {
             .id(("ws-card", i))
             .relative()
             .flex_1()
-            .flex_basis(px(400.0))
+            .flex_basis(px(CARD_BASIS))
             .min_w_0()
             .flex()
             .flex_col()
@@ -1068,41 +1114,39 @@ impl TakoApp {
             return after_saved(t);
         }
         let focused = self.projects_ui.role;
-        let row =
-            |ix: usize, label: &'static str, items: Div, note: Option<String>| {
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_start()
-                    .gap(px(12.0))
-                    .py(px(9.0))
-                    .border_b_1()
-                    .border_color(hsla(c.line))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .w(px(110.0))
-                            .h(px(24.0))
-                            .text_size(px(12.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(hsla(if focused == ix { c.accent_fg } else { c.fg2 }))
-                            .child(label),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.0))
-                            .child(items)
-                            .children(note.map(|n| {
-                                div().text_size(px(11.5)).text_color(hsla(c.fg3)).child(n)
-                            })),
-                    )
-            };
+        // The label and its note over the chips, so the chips get the whole width.
+        let row = |ix: usize, label: &'static str, items: Div, note: Option<String>| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .py(px(10.0))
+                .border_b_1()
+                .border_color(hsla(c.line))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_baseline()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_size(px(12.0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(hsla(if focused == ix { c.accent_fg } else { c.fg2 }))
+                                .child(label),
+                        )
+                        .children(note.map(|n| {
+                            div()
+                                .min_w_0()
+                                .text_size(px(11.5))
+                                .text_color(hsla(c.fg3))
+                                .child(n)
+                        })),
+                )
+                .child(items)
+        };
         let mut lead = div().flex().flex_row().flex_wrap().gap(px(6.0));
         for (i, a) in d.agents.iter().enumerate() {
             let id = d.id.clone();
@@ -1121,7 +1165,7 @@ impl TakoApp {
         let mut card = div()
             .flex()
             .flex_col()
-            .px(px(14.0))
+            .px(px(16.0))
             .py(px(4.0))
             .rounded(px(t.radii.window))
             .bg(hsla(c.raised))
@@ -1180,15 +1224,13 @@ impl TakoApp {
     }
 }
 
-/// The column every tab draws in: centred, and no wider than reads well.
+/// The column every tab draws in: as wide as the window leaves it.
 fn page() -> Div {
     div()
         .flex()
         .flex_col()
         .gap(px(14.0))
         .w_full()
-        .max_w(px(940.0))
-        .mx_auto()
         .px(px(28.0))
         .pt(px(16.0))
         .pb(px(30.0))
@@ -1375,7 +1417,7 @@ fn section_title(
         .flex_row()
         .items_center()
         .gap(px(8.0))
-        .mt(px(14.0))
+        .h(px(20.0))
         .text_size(px(11.5))
         .child(Icon::new(icon, c.fg2).size(14.0))
         .child(
