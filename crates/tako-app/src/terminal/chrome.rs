@@ -611,10 +611,21 @@ impl TakoApp {
 
     /// The open panes in their layout, each in its frame.
     pub(crate) fn panes_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.pane_pages_sync();
         let rects = self.sessions.rects();
         let mut out = Vec::new();
         for (i, r) in rects {
-            let grid = self.terminal_grid(i, window, cx);
+            // Watch mode reads the session as a page where its terminal was.
+            let page = self
+                .sessions
+                .panes
+                .get(i)
+                .is_some_and(|p| p.page && !p.shell());
+            let grid = if page {
+                self.pane_page(i, window, cx)
+            } else {
+                self.terminal_grid(i, window, cx)
+            };
             let Some(frame) = self.pane_frame(i, grid, cx) else {
                 continue;
             };
@@ -951,6 +962,64 @@ impl TakoApp {
                 }
             })
             .unwrap_or_default();
+        if let Some(w) = self.sessions.reads.get(&p.session).filter(|_| p.page) {
+            // Watch mode: what the page is doing, and the keys that read it.
+            let live = w.live();
+            let state = match (live, w.unseen) {
+                (true, _) => "Live · following the newest entry".to_owned(),
+                (false, 0) => "Paused".to_owned(),
+                (false, 1) => "Paused · 1 new entry".to_owned(),
+                (false, n) => format!("Paused · {n} new entries"),
+            };
+            let keys = format!(
+                "{} attach · j k entries · ⏎ expand · a answer",
+                self.hint_or("session.watch@terminal", "w")
+            );
+            return div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(8.0))
+                .px(px(8.0))
+                .py(px(4.0))
+                .border_t_1()
+                .border_color(hsla(c.line))
+                .bg(hsla(c.raised))
+                .text_size(px(11.0))
+                .text_color(hsla(c.fg2))
+                .font(t.fonts.mono.clone())
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .h(px(18.0))
+                        .px(px(7.0))
+                        .rounded(px(5.0))
+                        .bg(alpha(c.accent, 0.18))
+                        .text_size(px(10.0))
+                        .font_weight(FontWeight::BOLD)
+                        .child("WATCHING"),
+                )
+                .child(
+                    div()
+                        .size(px(6.0))
+                        .flex_none()
+                        .rounded_full()
+                        .bg(hsla(if live { c.green } else { c.orange })),
+                )
+                .child(div().flex_none().child(state))
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .truncate()
+                        .text_right()
+                        .text_color(hsla(c.fg3))
+                        .child(keys),
+                )
+                .into_any_element();
+        }
         let back = (p.scroll > 0).then(|| {
             div()
                 .id(("pane-bottom", i))

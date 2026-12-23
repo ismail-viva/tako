@@ -278,8 +278,14 @@ impl TakoApp {
         if self.watch_menu_key(ks, cx) {
             return true;
         }
-        if self.on_watch() && self.watch.as_ref().is_some_and(|w| w.typing) {
+        if self.wref().is_some_and(|w| w.answer.is_some()) {
+            return self.pane_answer_key(ks, cx);
+        }
+        if self.wref().is_some_and(|w| w.typing) {
             return self.watch_search_key(ks, cx);
+        }
+        if self.pane_reading() && self.pane_page_key(ks, cx) {
+            return true;
         }
         if !self.term_typing() && self.ref_key(ks, cx) {
             return true;

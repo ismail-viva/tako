@@ -17,6 +17,8 @@
 mod bar;
 mod flow;
 pub(crate) mod model;
+mod pane;
+mod syntax;
 mod text;
 
 use std::cell::{Cell, RefCell};
@@ -93,6 +95,17 @@ pub(crate) struct WatchState {
     pub(crate) typing: bool,
     /// The filter whose list is open, after a click.
     pub(crate) menu: Option<bar::Pick>,
+    /// The pane of the Sessions screen it is drawn in, by its session: the page lives in
+    /// that pane, beside the others, where the terminal was.
+    pub(crate) inline: Option<SharedString>,
+    /// The entries takod answered with, to fold and unfold strips without asking again.
+    items: Vec<Item>,
+    /// How many entries there are of each kind.
+    pub(crate) counts: model::Counts,
+    /// Rows that came while the page wasn't following.
+    pub(crate) unseen: usize,
+    /// The answer being typed for the agent, with its caret.
+    pub(crate) answer: Option<(String, crate::textedit::Caret)>,
     /// The rows on show, oldest first.
     rows: Vec<Row>,
     /// Entries takod answered with.
@@ -154,6 +167,11 @@ impl WatchState {
             follow: true,
             typing: false,
             menu: None,
+            inline: None,
+            items: Vec::new(),
+            counts: model::Counts::default(),
+            unseen: 0,
+            answer: None,
             rows: Vec::new(),
             answered: 0,
             loaded: false,
@@ -178,7 +196,37 @@ impl WatchState {
 
     /// Shows `entries`, keeping the page where it is, or at its end while following.
     fn show(&mut self, entries: &[Item]) {
-        let rows = model::rows(entries, &self.filters);
+        self.items = entries.to_vec();
+        self.counts = model::Counts::of(entries);
+        self.reshow();
+        self.answered = entries.len();
+    }
+
+    /// A pane's page takes the answer to its query: the entries, or why there are none.
+    fn take(&mut self, result: Result<QueryResult, String>) {
+        self.loaded = true;
+        match result {
+            Ok(r) => {
+                self.error = None;
+                // The session's status and number come with every answer.
+                for info in r.sessions {
+                    if let Some(s) = self.sessions.iter_mut().find(|s| s.id == info.id) {
+                        *s = info;
+                    }
+                }
+                self.show(&r.entries);
+            }
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    /// Lays the entries out again, after a strip was opened or shut or new ones came.
+    fn reshow(&mut self) {
+        let rows = model::rows_with(&self.items, &self.filters, &self.open);
+        let before = self.rows.len();
+        // A wheel that scrolled back has paused the list's own following: new entries then
+        // wait below instead of pulling the page down.
+        let following = self.follow && (before == 0 || self.fresh || self.list.is_following_tail());
         let (gone, same) = model::kept(&self.rows, &rows);
         self.list
             .splice(gone + same..self.rows.len(), rows.len() - same);
@@ -194,14 +242,39 @@ impl WatchState {
                 .position(|r| Some(r.id.as_str()) == sel)
                 .unwrap_or(0)
         };
-        if self.follow {
+        if following {
             self.list.set_follow_mode(FollowMode::Tail);
         } else if self.fresh {
             self.list.scroll_to(ListOffset::default());
         }
+        if following || self.fresh {
+            self.unseen = 0;
+        } else {
+            self.unseen += rows.len().saturating_sub(before.max(gone + same));
+        }
         self.fresh = false;
         self.rows = rows;
-        self.answered = entries.len();
+    }
+
+    /// Whether the page is at the newest entry and stays there as more come.
+    #[must_use]
+    pub(crate) fn live(&self) -> bool {
+        self.follow && self.list.is_following_tail()
+    }
+
+    /// The rows on show.
+    #[must_use]
+    pub(crate) fn rows(&self) -> &[Row] {
+        &self.rows
+    }
+
+    /// The row after the selected one that failed, going round; none when nothing failed.
+    fn next_failed(&self) -> Option<usize> {
+        let n = self.rows.len();
+        (1..=n).map(|d| (self.sel + d) % n).find(|i| {
+            let r = &self.rows[*i];
+            r.look == model::Look::Error || r.ok == Some(false) || r.fails > 0
+        })
     }
 
     /// Follows the end of the page, or stays put.
@@ -209,6 +282,7 @@ impl WatchState {
         self.follow = on;
         self.glide.take();
         self.list.set_follow_mode(if on {
+            self.unseen = 0;
             self.sel = self.rows.len().saturating_sub(1);
             FollowMode::Tail
         } else {
@@ -504,12 +578,24 @@ impl TakoApp {
         result: Result<QueryResult, String>,
         cx: &mut Context<Self>,
     ) {
-        let Some(w) = self.watch.as_mut() else {
+        // A pane's page: the answer to the query it last asked. The transcript screen may be
+        // asking the same of the same session, so it is read below as well.
+        if let Some(w) = self
+            .sessions
+            .reads
+            .values_mut()
+            .find(|w| w.pending.as_ref() == Some(params))
+        {
+            w.take(result.clone());
+            cx.notify();
+        }
+        let Some(w) = self
+            .watch
+            .as_mut()
+            .filter(|w| w.pending.as_ref() == Some(params))
+        else {
             return;
         };
-        if w.pending.as_ref() != Some(params) {
-            return;
-        }
         let r = match result {
             Ok(r) => r,
             Err(e) => {
@@ -584,7 +670,7 @@ impl TakoApp {
 
     /// Changes the filters or tab with `f` and asks takod again.
     pub(crate) fn watch_change(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut WatchState)) {
-        let Some(w) = self.watch.as_mut() else {
+        let Some(w) = self.wmut() else {
             return;
         };
         f(w);
@@ -592,6 +678,14 @@ impl TakoApp {
         w.sel = 0;
         w.fresh = true;
         w.glide.take();
+        if w.inline.is_some() {
+            // What is here is laid out again at once; when the change is takod's to match
+            // (a kind, a search), the pane's query goes with the other panes' when they
+            // are next drawn, and its answer replaces this.
+            w.reshow();
+            cx.notify();
+            return;
+        }
         self.watch_send(cx);
     }
 
@@ -797,7 +891,7 @@ impl TakoApp {
     /// j and k: scroll the page, and take the selection along.
     pub(crate) fn watch_move(&mut self, by: isize, cx: &mut Context<Self>) {
         let still = self.prefs.reduce_motion;
-        let Some(w) = self.watch.as_mut() else {
+        let Some(w) = self.wmut() else {
             return;
         };
         if w.rows.is_empty() {
@@ -819,9 +913,93 @@ impl TakoApp {
         cx.notify();
     }
 
+    /// The Watch page the keys go to: the transcript screen when it is open, else the focused
+    /// pane's, when that pane shows its session as a page.
+    pub(crate) fn wref(&self) -> Option<&WatchState> {
+        if self.on_watch() {
+            return self.watch.as_ref();
+        }
+        // Only while its pane is on screen: keys typed elsewhere are never its.
+        if self.shell.destination != Destination::Sessions {
+            return None;
+        }
+        let p = self.sessions.cur().filter(|p| p.page && !p.shell())?;
+        self.sessions.reads.get(&p.session)
+    }
+
+    /// [`Self::wref`], to change.
+    pub(crate) fn wmut(&mut self) -> Option<&mut WatchState> {
+        if self.on_watch() {
+            return self.watch.as_mut();
+        }
+        if self.shell.destination != Destination::Sessions {
+            return None;
+        }
+        let session = self
+            .sessions
+            .cur()
+            .filter(|p| p.page && !p.shell())
+            .map(|p| p.session.clone())?;
+        self.sessions.reads.get_mut(&session)
+    }
+
+    /// Whether the focused pane shows its session as a Watch page.
+    pub(crate) fn pane_reading(&self) -> bool {
+        !self.on_watch()
+            && self.shell.destination == Destination::Sessions
+            && self.sessions.zone == crate::terminal::sessions::Zone::Strip
+            && self.wref().is_some()
+    }
+
+    /// Selects row `ix` of the page in `pane` (its session), or of the transcript screen.
+    pub(super) fn watch_select_in(
+        &mut self,
+        pane: Option<&SharedString>,
+        ix: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(i) = pane.and_then(|s| self.sessions.find(s)) {
+            self.sessions.focus = i;
+        }
+        self.watch_select(ix, cx);
+    }
+
+    /// e: the next entry that failed.
+    pub(crate) fn watch_next_failed(&mut self, cx: &mut Context<Self>) {
+        let Some(w) = self.wmut() else {
+            return;
+        };
+        match w.next_failed() {
+            Some(ix) => {
+                w.set_follow(false);
+                w.sel = ix;
+                w.list.scroll_to_reveal_item(ix);
+                cx.notify();
+            }
+            None => self.toast("Nothing failed in this session".into(), cx),
+        }
+    }
+
+    /// The newest entry again, following.
+    pub(crate) fn watch_latest(&mut self, cx: &mut Context<Self>) {
+        if let Some(w) = self.wmut() {
+            w.set_follow(true);
+            w.list.scroll_to_end();
+        }
+        cx.notify();
+    }
+
+    /// Only what failed, or everything again.
+    pub(crate) fn watch_only_failed(&mut self, cx: &mut Context<Self>) {
+        self.watch_change(cx, |w| {
+            w.filters.failed = !w.filters.failed;
+            w.filters.group = None;
+        });
+    }
+
     /// Selects row `ix` (a click on it).
     fn watch_select(&mut self, ix: usize, cx: &mut Context<Self>) {
-        if let Some(w) = self.watch.as_mut() {
+        if let Some(w) = self.wmut() {
             w.sel = ix.min(w.rows.len().saturating_sub(1));
             // The search stays; its box gives the keys back.
             w.typing = false;
@@ -830,7 +1008,7 @@ impl TakoApp {
     }
 
     fn watch_selected(&self) -> Option<Row> {
-        let w = self.watch.as_ref()?;
+        let w = self.wref()?;
         w.rows.get(w.sel).cloned()
     }
 
@@ -839,17 +1017,36 @@ impl TakoApp {
         let Some(row) = self.watch_selected() else {
             return;
         };
-        let Some(w) = self.watch.as_mut() else {
+        let Some(w) = self.wmut() else {
             return;
         };
+        let call = matches!(
+            row.look,
+            model::Look::Edit | model::Look::Command | model::Look::Tool | model::Look::Chip
+        );
+        let strip = row.look == model::Look::Strip;
         if !w.open.remove(&row.id) {
-            if w.content(&row, false).hidden == 0 {
+            if !call && !strip && w.content(&row, false).hidden == 0 {
                 // It already shows all it has.
                 return;
             }
             w.open.insert(row.id);
         }
-        w.list.remeasure_items(w.sel..w.sel + 1);
+        if strip {
+            // What it folds comes and goes with it; the strip stays selected.
+            let keep = w.follow;
+            w.follow = false;
+            let unseen = w.unseen;
+            w.reshow();
+            w.unseen = unseen;
+            w.follow = keep;
+            w.list.reset(w.rows.len());
+            w.list.scroll_to_reveal_item(w.sel);
+        } else {
+            // A call's answer is the row below it.
+            let end = (w.sel + 2).min(w.rows.len());
+            w.list.remeasure_items(w.sel..end);
+        }
         cx.notify();
     }
 
@@ -892,12 +1089,12 @@ impl TakoApp {
         let Some(key) = crate::keys::plain_key(ks) else {
             return false;
         };
-        if self.watch.is_none() {
+        if self.wref().is_none() {
             return false;
         }
         match key.as_str() {
             "escape" => {
-                let empty = self.watch.as_mut().is_none_or(|w| {
+                let empty = self.wmut().is_none_or(|w| {
                     w.typing = false;
                     w.filters.search.is_empty()
                 });
@@ -908,7 +1105,7 @@ impl TakoApp {
                 }
             }
             "enter" => {
-                if let Some(w) = self.watch.as_mut() {
+                if let Some(w) = self.wmut() {
                     w.typing = false;
                 }
                 cx.notify();
@@ -927,10 +1124,7 @@ impl TakoApp {
 
     /// m: the other view.
     pub(crate) fn watch_toggle_view(&mut self, cx: &mut Context<Self>) {
-        let minimal = self
-            .watch
-            .as_ref()
-            .is_some_and(|w| w.filters.view == View::Minimal);
+        let minimal = self.wref().is_some_and(|w| w.filters.view == View::Minimal);
         let next = if minimal {
             View::Everything
         } else {
@@ -950,12 +1144,14 @@ impl TakoApp {
 
     /// F: follows new entries, or pauses.
     pub(crate) fn watch_toggle_follow(&mut self, cx: &mut Context<Self>) {
-        let follow = self.watch.as_mut().map(|w| {
+        let follow = self.wmut().map(|w| {
             w.typing = false;
             w.set_follow(!w.follow);
             w.follow
         });
-        self.watch_send(cx);
+        if !self.pane_reading() {
+            self.watch_send(cx);
+        }
         let text = if follow == Some(true) {
             "Following new entries"
         } else {
@@ -966,7 +1162,7 @@ impl TakoApp {
 
     /// /: types in the search box.
     pub(crate) fn watch_search(&mut self, cx: &mut Context<Self>) {
-        if let Some(w) = self.watch.as_mut() {
+        if let Some(w) = self.wmut() {
             w.menu = None;
             w.typing = true;
         }
@@ -1030,6 +1226,52 @@ impl TakoApp {
         act!(root, WatchAttach, |a, cx| a.watch_attach_key(cx))
     }
 
+    /// The page of `w`'s rows, for the session `s`: only what is near the view is drawn.
+    fn watch_list(&self, w: &WatchState, s: &SessionInfo, cx: &mut Context<Self>) -> AnyElement {
+        let handle = s.handle.clone();
+        // The status that came with the entries is as old as they are; the Sessions
+        // screen's is live.
+        let status = self.store.finder.rows.iter().find(|r| r.id == s.id);
+        let working = matches!(
+            status.map_or(s.status.as_str(), |r| r.status.as_str()),
+            "starting" | "running" | "waiting_approval"
+        );
+        let pane = w.inline.clone();
+        list(
+            w.list.clone(),
+            cx.processor(move |app: &mut Self, ix: usize, _, cx| {
+                let w = match &pane {
+                    Some(session) => app.sessions.reads.get(session.as_ref()),
+                    None => app.watch.as_ref(),
+                };
+                let Some((w, r)) = w.and_then(|w| Some((w, w.rows.get(ix)?))) else {
+                    return div().into_any_element();
+                };
+                let open = w.open.contains(&r.id);
+                let above = ix.checked_sub(1).and_then(|i| w.rows.get(i));
+                let place = flow::Place {
+                    ix,
+                    above: above.map(|r| r.look),
+                    joined_below: w.rows.get(ix + 1).is_some_and(|r| r.joined),
+                    last: ix + 1 == w.rows.len(),
+                    selected: ix == w.sel,
+                    open,
+                    working,
+                    above_open: above.is_some_and(|a| {
+                        // A failed call shows why without being opened.
+                        w.open.contains(&a.id) || r.look == model::Look::Error
+                    }),
+                    pane: pane.clone(),
+                };
+                flow::row(app, r, &w.content(r, open), &place, &handle, cx)
+            }),
+        )
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .into_any_element()
+    }
+
     /// The screen.
     pub(crate) fn watch_view(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let t = Arc::clone(&self.theme);
@@ -1077,41 +1319,7 @@ impl TakoApp {
             };
             div().flex_1().min_h_0().child(none).into_any_element()
         } else {
-            let handle = s.handle.clone();
-            // The status that came with the entries is as old as they are; the Sessions
-            // screen's is live.
-            let status = self.store.finder.rows.iter().find(|r| r.id == s.id);
-            let working = matches!(
-                status.map_or(s.status.as_str(), |r| r.status.as_str()),
-                "starting" | "running" | "waiting_approval"
-            );
-            list(
-                w.list.clone(),
-                cx.processor(move |app: &mut Self, ix: usize, _, cx| {
-                    let Some((w, r)) = app.watch.as_ref().and_then(|w| Some((w, w.rows.get(ix)?)))
-                    else {
-                        return div().into_any_element();
-                    };
-                    let open = w.open.contains(&r.id);
-                    let place = flow::Place {
-                        ix,
-                        above: ix
-                            .checked_sub(1)
-                            .and_then(|i| w.rows.get(i))
-                            .map(|r| r.look),
-                        joined_below: w.rows.get(ix + 1).is_some_and(|r| r.joined),
-                        last: ix + 1 == w.rows.len(),
-                        selected: ix == w.sel,
-                        open,
-                        working,
-                    };
-                    flow::row(app, r, &w.content(r, open), &place, &handle, cx)
-                }),
-            )
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .into_any_element()
+            self.watch_list(w, s, cx)
         };
         let footer = self.watch_footer(w, cx);
         div()

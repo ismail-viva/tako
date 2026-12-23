@@ -111,14 +111,14 @@ fn a_finished_sessions_transcript_is_browsable(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("enter");
     assert!(view.read_with(cx, |app, _| app.watch.as_ref().unwrap().open.is_empty()));
 
-    // m: minimal asks takod for prompts, replies and summaries only.
+    // m: minimal still asks for every kind, and folds the work into strips here.
     cx.simulate_keystrokes("m");
     cx.run_until_parked();
     let q = sent(&mut asked);
-    assert_eq!(q.params.kinds, model::MINIMAL);
+    assert!(q.params.kinds.is_empty());
     assert!(!q.follow, "paused stays paused");
     answer(&view, cx, &q, Ok(result(&sample, &q.params)));
-    assert_eq!(entries(&view, cx), ["e0", "e6", "e7"]);
+    assert_eq!(entries(&view, cx), ["e0", "strip:e1", "e6", "e7"]);
     cx.simulate_keystrokes("m");
     cx.run_until_parked();
     let q = sent(&mut asked);
@@ -357,7 +357,7 @@ fn every_control_takes_the_mouse(cx: &mut TestAppContext) {
     assert!(asks(cx, &mut asked).follow);
 
     click(cx, "watch-view-1");
-    assert_eq!(asks(cx, &mut asked).params.kinds, model::MINIMAL);
+    assert!(asks(cx, &mut asked).params.kinds.is_empty());
     click(cx, "watch-view-0");
     assert!(asks(cx, &mut asked).params.kinds.is_empty());
 

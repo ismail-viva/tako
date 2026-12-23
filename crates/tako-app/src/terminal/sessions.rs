@@ -137,6 +137,11 @@ pub(crate) struct Sessions {
     pub(crate) strip: gpui::ScrollHandle,
     /// The focused pane's right-click menu, where it opened (window coordinates).
     pub(crate) menu: Option<gpui::Point<gpui::Pixels>>,
+    /// The Watch pages of the panes that show their session as one, by session. A page stays
+    /// when its pane goes back to the terminal, so it is as it was left.
+    pub(crate) reads: std::collections::HashMap<String, crate::watch::WatchState>,
+    /// The queries last sent to takod for those pages.
+    pub(crate) asked: Vec<crate::connection::WatchQuery>,
 }
 
 impl Sessions {
@@ -148,7 +153,9 @@ impl Sessions {
         let mut panes: Vec<TermPane> = Vec::new();
         for p in saved.panes {
             if !panes.iter().any(|q| q.session == p.id) {
+                let page = p.watch;
                 let mut pane = TermPane::new(p.id, p.handle, p.watch || !p.live);
+                pane.page = page;
                 pane.was_watch = p.watch;
                 pane.live = p.live;
                 panes.push(pane);
@@ -191,7 +198,7 @@ impl Sessions {
                 .map(|p| SavedPane {
                     id: p.session.clone(),
                     handle: p.handle.clone(),
-                    watch: p.watch && !p.watch_only && p.subscription.is_some(),
+                    watch: p.page || (p.watch && !p.watch_only && p.subscription.is_some()),
                     live: p.live,
                 })
                 .collect(),
@@ -622,7 +629,7 @@ impl TakoApp {
     pub(crate) fn pane_mode(&self) -> Mode {
         match self.sessions.cur() {
             Some(p) if p.shell() => Mode::Terminal,
-            Some(p) if p.watch && p.subscription.is_some() => Mode::Watch,
+            Some(p) if p.page => Mode::Watch,
             _ => Mode::Attach,
         }
     }

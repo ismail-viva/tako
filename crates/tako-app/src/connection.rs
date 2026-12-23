@@ -103,6 +103,10 @@ pub(crate) enum Request {
     /// Watch mode's `transcript.query` (sent now, and again whenever the session stores new
     /// entries while following), or stop. Answered with [`Update::Transcript`].
     Watch(Option<WatchQuery>),
+    /// The Sessions screen's panes in Watch mode: one `transcript.query` each, sent now and
+    /// again whenever its session stores entries. An empty list stops them. Each is answered
+    /// with [`Update::Transcript`].
+    PaneWatch(Vec<WatchQuery>),
     /// The Activity screen's `activity.feed` (sent now and after every event), or stop.
     /// Answered with [`Update::Feed`].
     Feed(Option<FeedParams>),
@@ -321,6 +325,7 @@ fn run(
         // feed, kept across reconnects.
         let mut watched = None;
         let mut transcript = None;
+        let mut panes = Vec::new();
         let mut feed = None;
         let mut usage = None;
         let mut summary = true;
@@ -336,6 +341,7 @@ fn run(
                 calls,
                 &mut watched,
                 &mut transcript,
+                &mut panes,
                 &mut feed,
                 &mut usage,
                 &mut summary,
@@ -403,6 +409,7 @@ async fn session(
     calls: &mut UnboundedReceiver<TermRequest>,
     watched: &mut Option<String>,
     transcript: &mut Option<WatchQuery>,
+    panes: &mut Vec<WatchQuery>,
     feed: &mut Option<FeedParams>,
     usage: &mut Option<ReportParams>,
     summary: &mut bool,
@@ -418,7 +425,7 @@ async fn session(
         Err(e) => return (false, e.to_string()),
     };
     tokio::select! {
-        ended = serve(client, hello, tx, asked, watched, transcript, feed, usage, summary) => ended,
+        ended = serve(client, hello, tx, asked, watched, transcript, panes, feed, usage, summary) => ended,
         error = serve_terminals(terminals, tx, calls) => (true, error),
     }
 }
@@ -462,6 +469,7 @@ async fn serve(
     asked: &mut UnboundedReceiver<Request>,
     watched: &mut Option<String>,
     transcript: &mut Option<WatchQuery>,
+    panes: &mut Vec<WatchQuery>,
     feed: &mut Option<FeedParams>,
     usage: &mut Option<ReportParams>,
     summary: &mut bool,
@@ -514,6 +522,7 @@ async fn serve(
         || !send_approvals(&mut client, tx).await
         || !send_detail(&mut client, tx, watched.as_deref()).await
         || !send_transcript(&mut client, tx, transcript.as_ref()).await
+        || !send_panes(&mut client, tx, panes, None).await
         || !send_feed(&mut client, tx, feed.as_ref()).await
         || !send_usage(&mut client, tx, usage.as_ref()).await
     {
@@ -564,6 +573,16 @@ async fn serve(
                     }
                     continue;
                 }
+                if let Request::PaneWatch(queries) = request {
+                    // Only the ones that are new are asked now; the rest have their answer.
+                    let had = std::mem::replace(panes, queries);
+                    let new: Vec<WatchQuery> =
+                        panes.iter().filter(|q| !had.contains(q)).cloned().collect();
+                    if !send_panes(&mut client, tx, &new, None).await {
+                        return (true, "the window closed".into());
+                    }
+                    continue;
+                }
                 if !answer(&mut client, request, tx).await {
                     return (true, "the window closed".into());
                 }
@@ -577,17 +596,25 @@ async fn serve(
         // A burst (ten tasks moved at once, an agent writing its transcript) is read once, not
         // once per event: each event would otherwise re-read the board and the dashboard.
         let mut dirty = Dirty::default();
+        let mut stored = Vec::new();
+        stored.extend(stored_in(&event));
         dirty.add(event, transcript.as_ref());
         let burst = tokio::time::Instant::now();
         while burst.elapsed() < BURST_MAX {
             // Cancel safe, as above.
             match tokio::time::timeout(BURST_GAP, client.next_event()).await {
-                Ok(Ok(e)) => dirty.add(e, transcript.as_ref()),
+                Ok(Ok(e)) => {
+                    stored.extend(stored_in(&e));
+                    dirty.add(e, transcript.as_ref());
+                }
                 Ok(Err(e)) => return (true, e.to_string()),
                 Err(_) => break,
             }
         }
         if dirty.transcript && !send_transcript(&mut client, tx, transcript.as_ref()).await {
+            return (true, "the window closed".into());
+        }
+        if !stored.is_empty() && !send_panes(&mut client, tx, panes, Some(&stored)).await {
             return (true, "the window closed".into());
         }
         if dirty.look && !send_look(&mut client, tx).await {
@@ -898,6 +925,7 @@ async fn answer(client: &mut Client, request: Request, tx: &UnboundedSender<Upda
         Request::Term(_)
         | Request::OpenDetail(_)
         | Request::Watch(_)
+        | Request::PaneWatch(_)
         | Request::Feed(_)
         | Request::Usage(_)
         | Request::ShowSummary(_) => {
@@ -1159,6 +1187,39 @@ async fn send_usage(
         result,
     })
     .is_ok()
+}
+
+/// The session a transcript event says stored entries.
+fn stored_in(event: &tako_proto::methods::EventParams) -> Option<String> {
+    if event.topic != topics::TRANSCRIPT {
+        return None;
+    }
+    serde_json::from_value::<Stored>(event.data.clone())
+        .ok()
+        .map(|s| s.session)
+}
+
+/// Runs the panes' queries, all of them or only those of the sessions in `only`; false once
+/// the window has gone.
+async fn send_panes(
+    client: &mut Client,
+    tx: &UnboundedSender<Update>,
+    panes: &[WatchQuery],
+    only: Option<&[String]>,
+) -> bool {
+    for query in panes {
+        let wanted = only.is_none_or(|sessions| {
+            query
+                .params
+                .session
+                .as_ref()
+                .is_some_and(|s| sessions.contains(s))
+        });
+        if wanted && !send_transcript(client, tx, Some(query)).await {
+            return false;
+        }
+    }
+    true
 }
 
 /// Runs Watch mode's query and sends the answer with the query it answers; false once the

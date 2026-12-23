@@ -62,6 +62,10 @@ pub(crate) enum Block {
     Quote(Rich),
     /// Code, a table or output, as written.
     Code(String),
+    /// A fenced block of code and the language its fence names.
+    Fence(String, String),
+    /// A picture: where it is, and what it shows.
+    Image(String, String),
     /// A line across.
     Rule,
     /// Changed lines: `+`, `-`, a space, or `@` for a heading.
@@ -92,6 +96,8 @@ fn fold_lines(r: &Row) -> usize {
         // One line says it: the file read, the search made, how much came back.
         Look::Tool | Look::Output => 0,
         Look::System => 1,
+        // One line each; a chip's call opens like a tool's.
+        Look::Strip | Look::Chip => 0,
     }
 }
 
@@ -126,7 +132,8 @@ pub(crate) fn content(r: &Row, open: bool) -> Content {
         }
         Look::Edit => edit(r, limit),
         Look::Command => code(&command(r), limit),
-        Look::Tool => code(r.body.as_deref().unwrap_or_default(), limit),
+        Look::Tool | Look::Chip => code(r.body.as_deref().unwrap_or_default(), limit),
+        Look::Strip => Content::default(),
         Look::Output | Look::Error => {
             let mut c = code(&plain(r.text()), limit);
             if limit == 0 {
@@ -347,6 +354,10 @@ struct Builder {
     /// The bullet of the item whose first words are still to come.
     bullet: Option<String>,
     code: Option<String>,
+    /// The language the open fence names.
+    lang: String,
+    /// The picture whose words (what it shows) are being read.
+    image: Option<String>,
     table: Vec<Vec<String>>,
     in_table: bool,
 }
@@ -392,7 +403,14 @@ impl Builder {
             }
             Tag::CodeBlock(kind) => {
                 self.flush();
-                let _: CodeBlockKind<'_> = kind;
+                self.lang = match kind {
+                    CodeBlockKind::Fenced(info) => info
+                        .split([' ', ',', '{'])
+                        .next()
+                        .unwrap_or_default()
+                        .to_ascii_lowercase(),
+                    CodeBlockKind::Indented => String::new(),
+                };
                 self.code = Some(String::new());
             }
             Tag::List(first) => {
@@ -417,6 +435,10 @@ impl Builder {
             Tag::Strong => self.mark.bold = true,
             Tag::Emphasis => self.mark.italic = true,
             Tag::Link { .. } => self.mark.link = true,
+            Tag::Image { dest_url, .. } => {
+                self.flush();
+                self.image = Some(dest_url.into_string());
+            }
             Tag::Paragraph | Tag::HtmlBlock => self.flush(),
             _ => {}
         }
@@ -435,7 +457,18 @@ impl Builder {
             TagEnd::CodeBlock => {
                 if let Some(c) = self.code.take() {
                     let lines: Vec<String> = c.trim_end().lines().map(short).collect();
-                    self.out.push(Block::Code(lines.join("\n")));
+                    let lang = std::mem::take(&mut self.lang);
+                    self.out.push(if lang.is_empty() {
+                        Block::Code(lines.join("\n"))
+                    } else {
+                        Block::Fence(lang, lines.join("\n"))
+                    });
+                }
+            }
+            TagEnd::Image => {
+                if let Some(src) = self.image.take() {
+                    let shows = std::mem::take(&mut self.words).text;
+                    self.out.push(Block::Image(src, shows));
                 }
             }
             TagEnd::List(_) => {
@@ -579,7 +612,7 @@ mod tests {
         assert_eq!(b[4], Block::Item(0, "3.".into(), rich("three")));
         assert_eq!(b[5], Block::Quote(rich("quoted")));
         assert_eq!(b[6], Block::Rule);
-        assert_eq!(b[7], Block::Code("fn a() {}".into()));
+        assert_eq!(b[7], Block::Fence("rs".into(), "fn a() {}".into()));
         assert_eq!(b[8], Block::Code("a     bb\n───   ──\nccc   d".into()));
         assert_eq!(b[9], Block::Text(rich("<note>hi</note>")));
     }
