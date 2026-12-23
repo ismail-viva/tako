@@ -972,8 +972,12 @@ impl TakoApp {
                 (false, n) => format!("Paused · {n} new entries"),
             };
             let keys = format!(
-                "{} attach · j k entries · ⏎ expand · a answer",
-                self.hint_or("session.watch@terminal", "w")
+                "{} attach · {} {} entries · {} expand · {} answer",
+                self.hint_or("session.watch@terminal", "w"),
+                self.page_hint("list.next", "j"),
+                self.page_hint("list.prev", "k"),
+                self.page_hint("watch.toggle_fold", "⏎"),
+                self.page_hint("watch.answer", "a"),
             );
             return div()
                 .flex()

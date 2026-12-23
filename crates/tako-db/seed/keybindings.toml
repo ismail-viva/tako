@@ -7,6 +7,10 @@
 # keybinding contexts have no slot for those screens yet, so they are not seeded.
 
 common = [
+  # Watch: the same keys read a session in a pane (w on Sessions) and its transcript (T).
+  { context = "watch", keys = "e", command = "watch.next_failed" },
+  { context = "watch", keys = "E", command = "watch.only_failed" },
+  { context = "watch", keys = "a", command = "watch.answer" },
   { context = "global", keys = "cmd-1", command = "nav.go", args = { screen = "dashboard" } },
   { context = "global", keys = "cmd-2", command = "nav.go", args = { screen = "inbox" } },
   { context = "global", keys = "cmd-3", command = "nav.go", args = { screen = "tasks" } },

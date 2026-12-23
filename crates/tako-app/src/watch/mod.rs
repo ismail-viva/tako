@@ -1193,8 +1193,9 @@ impl TakoApp {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         use crate::shell::actions::{
-            GoWatch, WatchAttach, WatchCopy, WatchFold, WatchFollow, WatchKinds, WatchNextTab,
-            WatchOpenFile, WatchPath, WatchPrevTab, WatchSearch, WatchToggleView, WatchTool,
+            GoWatch, WatchAnswer, WatchAttach, WatchCopy, WatchFold, WatchFollow, WatchKinds,
+            WatchNextFailed, WatchNextTab, WatchOnlyFailed, WatchOpenFile, WatchPath, WatchPrevTab,
+            WatchSearch, WatchToggleView, WatchTool,
         };
         macro_rules! act {
             ($root:expr, $action:ty, $run:expr) => {
@@ -1223,6 +1224,16 @@ impl TakoApp {
         }));
         let root = act!(root, WatchOpenFile, |a, cx| a.watch_open_file(cx));
         let root = act!(root, WatchCopy, |a, cx| a.watch_copy(cx));
+        let root = act!(root, WatchNextFailed, |a, cx| a.watch_next_failed(cx));
+        let root = act!(root, WatchOnlyFailed, |a, cx| a.watch_only_failed(cx));
+        // The transcript has no terminal to type into: a pane in Watch mode does.
+        let root = act!(root, WatchAnswer, |a, cx| {
+            let key = a.hint_or("session.attach@watch", "w");
+            a.toast(
+                format!("Answer from the session's pane: press {key}, then answer there"),
+                cx,
+            );
+        });
         act!(root, WatchAttach, |a, cx| a.watch_attach_key(cx))
     }
 

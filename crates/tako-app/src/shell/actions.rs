@@ -223,6 +223,12 @@ actions!(
         WatchCopy,
         /// Watch: back to the Sessions panes (w).
         WatchAttach,
+        /// Watch: the next entry that failed (e).
+        WatchNextFailed,
+        /// Watch: only what failed, or everything again (E).
+        WatchOnlyFailed,
+        /// Watch: answer the agent from the page (a).
+        WatchAnswer,
     ]
 );
 
