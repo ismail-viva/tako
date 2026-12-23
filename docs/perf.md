@@ -9,8 +9,9 @@ Step 8.3 checks the testing budgets under a realistic load and keeps them in CI.
 1. transcript search in the database: 1 million entries (`tako-db/tests/transcript_bench.rs`);
 2. terminal typing: key to frame in a real pane (`tako-app` `terminal::bench`);
 3. app searches and cold start (`tako-app` `perf`): the palette and the task filter typed a
-   prefix at a time over 5,000 tasks, and spawn to first frame of the release app with a
-   running daemon (skipped on Linux with no display; run it under `xvfb-run`);
+   prefix at a time over 5,000 tasks, spawn to first frame of the release app with a
+   running daemon (skipped on Linux with no display; run it under `xvfb-run`), and ten task
+   changes at once on a 5,000-task home, through the app's real connection to a real takod;
 4. the daemon under load (`tako-daemon/tests/load_bench.rs`): 50 projects, 5,000 tasks,
    1,050 sessions (20 resumed live with the fake agent printing 10,000 lines each) and
    1 million transcript entries.
@@ -36,6 +37,8 @@ budget miss fails the job, so a regression fails the build.
 | Transcript search, 1M entries, over RPC (median of 5) | 50 ms | rare 0.7, common 1.5, phrase 1.9, prefix 30 ms |
 | Palette per keystroke, 5,000 tasks | 16 ms (one frame) | 6.6 ms |
 | Task filter per keystroke, 5,000 tasks | 16 ms (one frame) | 10.3 ms |
+| Ten task changes at once, 5,000 tasks: until the app is up to date (2026-12-23) | 500 ms | 368 ms (was 3,708 ms) |
+| The same: the window's thread, per change | 50 ms | 3.6 ms (was 369 ms) |
 | Task board, 5,000 tasks, one answer (median) | 100 ms (not a plan budget) | 69 ms |
 | Dashboard summary, 5,000 tasks (median) | 100 ms (not a plan budget) | 77 ms |
 
@@ -61,6 +64,17 @@ idle CPU 0.33%, RPC p99 0.03 ms, prefix search 20 ms, board 33 ms and dashboard 
 - The client parsed each answer twice (an untagged enum buffers the whole message): now once.
 - `daemon.stop` could close the caller's connection before its answer went out (CI caught it):
   takod now waits 200 ms before closing connections on that stop.
+
+## What the burst budget fixed (2026-12-23)
+
+- The app's reducer copied the whole store before every update to see whether it changed
+  anything. Each update now compares only the part it replaces.
+- Every activity event re-read the dashboard, the board, approvals and the finder. Events that
+  come within 10 ms of each other (60 ms at most) are now read once.
+- A session or agent event re-read every task for the finder; each list is now read again only
+  when an event is about it.
+- The dashboard's summary is re-read after events only while the Dashboard, Projects or Needs
+  you is on show, and once when one of them comes back.
 
 ## Still needs Ismail's Mac
 
