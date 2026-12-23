@@ -288,6 +288,18 @@ fn field_text(original: &str, edited: &str, multiline: bool) -> String {
     }
 }
 
+#[cfg(unix)]
+fn make_private(dir: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt as _;
+    fs::DirBuilder::new().mode(0o700).create(dir)
+}
+
+/// On Windows the temporary folder is the user's own.
+#[cfg(not(unix))]
+fn make_private(dir: &Path) -> std::io::Result<()> {
+    fs::create_dir(dir)
+}
+
 /// A new folder only this user can read.
 fn new_folder() -> std::io::Result<PathBuf> {
     static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -295,10 +307,7 @@ fn new_folder() -> std::io::Result<PathBuf> {
     loop {
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let dir = base.join(format!("tako-edit-{}-{n}", std::process::id()));
-        let mut make = fs::DirBuilder::new();
-        #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut make, 0o700);
-        match make.create(&dir) {
+        match make_private(&dir) {
             Ok(()) => return Ok(dir),
             // Left by an earlier Tako with the same process id.
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 10_000 => {}
