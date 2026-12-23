@@ -73,6 +73,12 @@ pub(crate) fn dispatch(
                 .and_then(|p| data::restore(shared, &p));
             return Some(answer(restored));
         }
+        // Git runs off the lock.
+        m::TaskCommitDiff::NAME => {
+            let found = parse::<m::TaskCommitDiff>(params.unwrap_or(Value::Null))
+                .and_then(|p| detail::commit_diff(&shared.db, &p));
+            return Some(answer(found.map(|d| json!(d))));
+        }
         // The source's service is asked before any lock is taken.
         m::SourcePreview::NAME => {
             let found = parse::<m::SourcePreview>(params.unwrap_or(Value::Null))

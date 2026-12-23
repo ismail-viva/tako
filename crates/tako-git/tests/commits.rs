@@ -60,6 +60,20 @@ fn a_work_branch_lists_its_own_commits() {
         ("a.rs", Kind::Modified)
     );
     assert_eq!((files[0].added, files[0].removed), (Some(1), Some(0)));
+    let text = commits::diff(repo, &got[1].sha, "a.rs").unwrap();
+    assert!(text.contains("\n 1\n+2\n"), "{text}");
+    assert!(commits::diff(repo, &got[1].sha, "b.rs").unwrap().is_empty());
+    std::fs::write(repo.join("a.rs"), "1\n").unwrap();
+    std::fs::write(repo.join("new.rs"), "x\ny").unwrap();
+    let now = |path| tako_git::changes::uncommitted(repo, path).unwrap();
+    assert!(now("a.rs").contains("\n-2\n"));
+    assert_eq!(now("new.rs"), "@@ -0,0 +1,2 @@\n+x\n+y\n");
+    assert!(
+        now("b.rs").ends_with("+x\n"),
+        "nothing changed: its lines as they are"
+    );
+    git(repo, &["checkout", "-q", "a.rs"]);
+    std::fs::remove_file(repo.join("new.rs")).unwrap();
     // The first commit of a repo adds everything it holds.
     assert_eq!(commits::files(repo, &base).unwrap()[0].kind, Kind::Added);
 

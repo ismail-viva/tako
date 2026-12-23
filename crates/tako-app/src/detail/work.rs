@@ -561,7 +561,7 @@ impl TakoApp {
 }
 
 /// A row of chips in one frame, as the segmented control looks.
-fn group(t: &Theme) -> Div {
+pub(super) fn group(t: &Theme) -> Div {
     div()
         .flex()
         .flex_none()
@@ -575,7 +575,7 @@ fn group(t: &Theme) -> Div {
 }
 
 /// One choice in a [`group`].
-fn chip(t: &Theme, id: impl Into<gpui::ElementId>, on: bool) -> gpui::Stateful<Div> {
+pub(super) fn chip(t: &Theme, id: impl Into<gpui::ElementId>, on: bool) -> gpui::Stateful<Div> {
     div()
         .id(id)
         .flex()

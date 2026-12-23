@@ -538,6 +538,27 @@ pub struct DetailFile {
     pub removed: Option<u32>,
 }
 
+/// Asks what one file's lines were before and after a commit.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommitDiffParams {
+    /// The task workspace's id ([`DetailWorkspace::id`]).
+    pub workspace: String,
+    /// The commit's hash; none for what isn't committed yet.
+    #[serde(default)]
+    pub sha: Option<String>,
+    /// One of its files.
+    pub path: String,
+}
+
+/// What a file's lines were before and after.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommitDiff {
+    /// A unified diff, as git prints it; empty when only the file's mode changed.
+    pub diff: String,
+    /// It is longer than takod sends.
+    pub cut: bool,
+}
+
 /// A handoff from one attempt to the next.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DetailHandoff {

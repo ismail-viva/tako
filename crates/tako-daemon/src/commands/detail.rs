@@ -1,15 +1,21 @@
 //! `task.detail` (step 7.4): one task with everything the task tables hold about it, for the
 //! app's task detail screen. Read only.
 
+use std::path::Path;
+use std::sync::Mutex;
+
 use anyhow::{Result, anyhow};
 use rusqlite::types::ValueRef;
-use rusqlite::{Connection, ToSql};
+use rusqlite::{Connection, OptionalExtension as _, ToSql};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Number, Value};
-use tako_proto::detail::{Detail, DetailItem, DetailWorkspace, TaskRef};
+use tako_proto::detail::{
+    CommitDiff, CommitDiffParams, Detail, DetailItem, DetailWorkspace, TaskRef,
+};
 
 use super::dashboard::seq;
 use super::runs::FileRow;
+use crate::command;
 use crate::lifecycle::now;
 
 /// The newest timeline entries shown.
@@ -246,6 +252,53 @@ fn commits(c: &Connection, w: &mut DetailWorkspace) -> Result<()> {
             .map(|l| l.0.clone());
     }
     Ok(())
+}
+
+/// The longest diff sent, in bytes.
+const DIFF: usize = 200 * 1024;
+
+/// What a file of a task's commit changed, or what isn't committed yet in it. Only commits and
+/// files the task lists are read.
+pub(crate) fn commit_diff(db: &Mutex<Connection>, p: &CommitDiffParams) -> Result<CommitDiff> {
+    let dir: Option<Option<String>> = {
+        let c = command::lock(db);
+        match &p.sha {
+            Some(sha) => c.query_row(
+                "SELECT w.path FROM task_commit k
+                 JOIN commit_file f ON f.task_commit_id = k.id
+                 JOIN task_workspace tw ON tw.id = k.task_workspace_id
+                 JOIN workspace w ON w.id = tw.workspace_id
+                 WHERE tw.id = ?1 AND k.sha = ?2 AND f.path = ?3",
+                [&p.workspace, sha, &p.path],
+                |r| r.get(0),
+            ),
+            None => c.query_row(
+                "SELECT (SELECT worktree_path FROM agent_session
+                         WHERE task_workspace_id = f.task_workspace_id
+                         ORDER BY closed_at IS NOT NULL, rowid DESC LIMIT 1)
+                 FROM uncommitted_file f WHERE f.task_workspace_id = ?1 AND f.path = ?2",
+                [&p.workspace, &p.path],
+                |r| r.get(0),
+            ),
+        }
+        .optional()?
+    };
+    let dir = dir
+        .flatten()
+        .ok_or_else(|| anyhow!("{} isn't a changed file there any more", p.path))?;
+    let mut diff = match &p.sha {
+        Some(sha) => tako_git::commits::diff(Path::new(&dir), sha, &p.path)?,
+        None => tako_git::changes::uncommitted(Path::new(&dir), &p.path)?,
+    };
+    let cut = diff.len() > DIFF;
+    if cut {
+        let mut end = DIFF;
+        while !diff.is_char_boundary(end) {
+            end -= 1;
+        }
+        diff.truncate(end);
+    }
+    Ok(CommitDiff { diff, cut })
 }
 
 #[cfg(test)]

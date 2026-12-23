@@ -1205,6 +1205,25 @@ fn a_tasks_commits_are_tracked_per_workspace() {
         ("a.rs", Some(2))
     );
     assert_eq!(w.uncommitted[0].path, "b.rs");
+    let diff = |sha: Option<&String>, path: &str| {
+        crate::commands::detail::commit_diff(
+            db,
+            &tako_proto::detail::CommitDiffParams {
+                workspace: w.id.clone(),
+                sha: sha.cloned(),
+                path: path.into(),
+            },
+        )
+    };
+    assert!(
+        diff(Some(&first.sha), "a.rs")
+            .unwrap()
+            .diff
+            .contains("+1\n+2\n")
+    );
+    assert!(diff(None, "b.rs").unwrap().diff.contains("+1\n"));
+    // Only what the task lists.
+    assert!(diff(Some(&base), "a.rs").is_err() && diff(None, "../secret").is_err());
     let events = told(commits::COMMITTED);
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].0, "agent", "the agent whose stage made it");

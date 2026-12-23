@@ -1,13 +1,15 @@
-//! The task page: a header with what waits for you, then four tabs. Overview has the goal,
-//! criteria, results, notes; Run and Delivery show their stages as one graph; Activity is what
-//! happened. The panel on the right always shows the details of the selection: the task's on
-//! Overview and Activity, the selected stage's on Run and Delivery.
+//! The task page: a header with what waits for you, then five tabs. Overview has the goal,
+//! criteria, results, notes; Run and Delivery show their stages as one graph; Git has the commits;
+//! Activity is what happened. The panel on the right always shows the details of the selection: the task's on
+//! Overview and Activity, the selected stage's on Run and Delivery, the selected commit's on Git.
 //!
 //! It opens over Tasks or the Dashboard (Enter), reads takod's `task.detail` through the
 //! connection thread (re-read after every event) and runs its actions: Attach (a), Watch (w),
 //! Terminal (s) and what needs you (n). Escape goes back.
 
 mod blocks;
+pub(crate) mod git;
+mod git_view;
 pub(crate) mod graph;
 pub(crate) mod model;
 pub(crate) mod runs;
@@ -73,6 +75,8 @@ pub(crate) struct DetailState {
     pub(crate) source: bool,
     /// What the Activity tab shows.
     pub(crate) filter: model::Kind,
+    /// What the Git tab has picked.
+    pub(crate) git: git::GitState,
 }
 
 impl DetailState {
@@ -97,6 +101,7 @@ impl DetailState {
             brief: false,
             source: false,
             filter: model::Kind::default(),
+            git: git::GitState::default(),
         }
     }
 }
@@ -258,6 +263,7 @@ impl TakoApp {
         };
         let tab = state.tab;
         let work = self.detail_work();
+        let git = self.git_tab();
         // Not measured before the first frame.
         let narrow = (1.0..NARROW).contains(&state.page.get().0);
         let scrolls = |id: &'static str, inside: AnyElement| {
@@ -272,13 +278,24 @@ impl TakoApp {
         let main = match (&work, tab) {
             (Some(w), _) => self.work_view(w, tab, cx).into_any_element(),
             (None, runs::Tab::Activity) => self.detail_activity(&m, cx),
+            (None, runs::Tab::Git) => match &git {
+                Some(g) => div()
+                    .relative()
+                    .child(work::measure(&state.git.width))
+                    .child(self.git_view(g, cx))
+                    .into_any_element(),
+                None => div().into_any_element(),
+            },
             _ => self.detail_overview(&m, cx),
         };
         let side = match work.as_ref().map(|w| w.panel.as_ref()) {
             Some(Some(p)) => Some(self.stage_view(p, cx).into_any_element()),
             // An empty graph has nothing selected.
             Some(None) => None,
-            None => Some(self.detail_side(&m).into_any_element()),
+            None => Some(match &git {
+                Some(g) => self.git_side(g, cx).into_any_element(),
+                None => self.detail_side(&m).into_any_element(),
+            }),
         };
         let aside = |d: gpui::Div| d.bg(t.glass.pane(t.c.win)).border_color(hsla(t.c.line));
         let body = if !narrow {

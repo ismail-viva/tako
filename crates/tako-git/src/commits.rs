@@ -152,6 +152,31 @@ pub fn files(repo: &Path, rev: &str) -> Result<Vec<Change>, GitError> {
     Ok(parse(&text).into_values().take(MAX_FILES).collect())
 }
 
+/// The changed lines of `path` in `rev`, against its first parent.
+///
+/// # Errors
+///
+/// [`GitError`] when `rev` isn't in the repo or git can't run.
+pub fn diff(repo: &Path, rev: &str, path: &str) -> Result<String, GitError> {
+    let sha = resolve(repo, rev)?;
+    raw(
+        repo,
+        &[
+            "show",
+            "--format=",
+            "--diff-merges=first-parent",
+            "--no-color",
+            "--no-renames",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-show-signature",
+            &sha,
+            "--",
+            &format!(":(top,literal){path}"),
+        ],
+    )
+}
+
 /// Reads what [`FORMAT`] wrote, a NUL between commits.
 fn read(text: &str) -> Vec<Commit> {
     let short = |s: &str, max: usize| s.chars().take(max).collect::<String>();

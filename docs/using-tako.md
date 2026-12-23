@@ -211,7 +211,7 @@ in its workspaces, o shows that worktree in Finder (File Explorer, or your file 
 in your editor and Esc goes back. The editor is `$TAKO_EDITOR` if you set it (for example
 `code --wait`), else the first of zed, cursor, code, subl or idea on your PATH.
 
-A task has four tabs: Overview (1), Run (2), Delivery (3, or d) and Activity (4). A bar above them
+A task has five tabs: Overview (1), Run (2), Delivery (3, or d), Git (4) and Activity (5). A bar above them
 says what waits for you, and n goes to it.
 
 - **Overview**: the goal, acceptance criteria (ticked from the newest checks), check results,
@@ -222,6 +222,10 @@ says what waits for you, and n goes to it.
   its checks, output, the handoff note it got and, with i, everything it received.
 - **Delivery**: the same graph for changes ready, merge approval, merge, deploy, release, cleanup
   and complete.
+- **Git**: each workspace's branch, with the branch and commit it started from, how far that branch
+  has moved on since, and every commit of the task: who made it in which stage, its message, files
+  and changed lines. Work that isn't committed yet is on top, and a commit that was amended or
+  rebased away stays in the list, struck through.
 - **Activity**: who did what, newest first; f filters it to work, checks or decisions.
 
 | Key | On the graph |
@@ -239,8 +243,20 @@ says what waits for you, and n goes to it.
 | u | Resume a blocked track |
 | a and Shift+X | Approve a stage that waits for you, or send it back |
 
+![The Git tab](screenshots/task-git.png)
+
+| Key | On the Git tab |
+| --- | --- |
+| j and k | The next and the previous commit |
+| h and l | One workspace, or all of them |
+| J and K | The commit's next and previous file |
+| Enter | Show or hide the file's changed lines |
+| y and Shift+Y | Copy the commit's hash, or the branch's name |
+| g | Go to the stage that made the commit |
+| o | Show the worktree in your file manager |
+
 Tako asks first when a retry, a new agent or a skip would stop an attempt that is still running. The
-files of a running stage are read again while it works, so the list grows as the agent edits.
+files of a running stage are read again while it works, so the list grows as the agent edits. The commits are read again then too.
 
 Colors come from your theme: green passed, red failed, orange waits for you, blue is running.
 Markdown shows words like PASS and FAIL, task keys and priorities as pills, and notes such as

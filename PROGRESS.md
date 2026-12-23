@@ -23,6 +23,10 @@ Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
 
+### Git tab on the task page - 2026-12-23 - see the step report for the commit - no tag
+Verified: fmt, clippy, nextest, the e2e scenarios and cargo deny on Linux; used under Xvfb with takod reading two real repos (an amend, uncommitted work, main moving on) in Tokyo Night and Tako Light at 1440 and 820 px. New tests: tako-git commits, `a_tasks_commits_are_tracked_per_workspace`, detail git.
+Notes: Ismail approved the design first ("Build it"). Migration 0027 adds `task_commit`, `commit_file`, `uncommitted_file` and the base columns of `task_workspace`. `orchestrator/commits.rs` reads them in the queue's loop, at most every 10 s while a stage runs, for 10 minutes after, and once for older tasks (from the merge commit when the branch is gone). A commit belongs to the attempt that was running when it was made; with stages at the same time, to the one that started last. New events: `task.committed` (Activity) and `task.git_changed` (hidden). `task.commit_diff` gives one file's lines on demand. Activity moved to key 5. Not tested: macOS and Windows windows, real agent CLIs.
+
 ### Task page redesign - 2026-12-23 - see the step report for the commit - no tag
 Verified: CI on Linux and Windows (gate, e2e scenarios, budgets, fuzz); /security-review with no findings; used under Xvfb with sample data in Tokyo Night and Solarized Light at 1440, 1280 and 900 px. New tests: flow (layout, keys), prose, detail, theme (a picked colour stays readable), tako-git changes, stage files.
 Notes: Ismail approved the design first ("Build it") and asked for the tables and the data behind it too. Tabs: Overview, Run, Delivery, Activity; Run and Delivery are one graph (`flow/`) with a details panel; `prose/` draws Markdown with pills. Migration 0026 adds `stage_file` and a stage's start and end commits; the queue's loop refreshes a running stage's files every 10 s. A check now belongs to its stage, and `task.detail` sends every workflow edge. Not there yet: live diff text of a running stage, resuming a failed delivery (no RPC). Not tested: macOS CI, real agent CLIs.

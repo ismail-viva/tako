@@ -215,6 +215,13 @@ pub(crate) enum Update {
     /// The watched task's detail, read when opened and after any event, or why takod refused
     /// it (the task is gone).
     Detail(Result<Box<Detail>, String>),
+    /// The changed lines of a file of a task's commit.
+    CommitDiff {
+        /// What was asked.
+        params: tako_proto::detail::CommitDiffParams,
+        /// The lines, or why takod can't read them.
+        result: Result<tako_proto::detail::CommitDiff, String>,
+    },
     /// A workflow definition for the builder, or why takod refused it.
     Workflow(Result<Box<tako_proto::setup::WorkflowView>, String>),
     /// A builder change went through: the definition to read again and a toast.
@@ -473,6 +480,7 @@ impl Store {
             | Update::Transcript { .. }
             | Update::Feed { .. }
             | Update::Usage { .. }
+            | Update::CommitDiff { .. }
             | Update::Intake { .. }
             | Update::Workflow(_)
             | Update::WorkflowDone(_)

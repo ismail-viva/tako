@@ -111,6 +111,8 @@ pub(crate) enum Request {
     Usage(Option<ReportParams>),
     /// The Dashboard's `usage.report`, once; answered with [`Update::Usage`] too.
     WeekUsage(ReportParams),
+    /// The changed lines of a file of a task's commit.
+    CommitDiff(tako_proto::detail::CommitDiffParams),
     /// Whether a screen that reads the dashboard's summary is on show. Off it, events don't
     /// re-read the summary; it is read when such a screen comes back. Answered with
     /// [`Update::Summary`] when the one the app has is out of date.
@@ -880,6 +882,18 @@ async fn answer(client: &mut Client, request: Request, tx: &UnboundedSender<Upda
             Update::Preview {
                 body,
                 result: out.map_err(|e| e.to_string()),
+            }
+        }
+        Request::CommitDiff(params) => {
+            let out = client
+                .call::<tako_proto::setup::TaskCommitDiff>(&params)
+                .await;
+            Update::CommitDiff {
+                params,
+                result: out.map_err(|e| match e {
+                    ClientError::Rpc(e) => e.message,
+                    e => e.to_string(),
+                }),
             }
         }
         Request::Shells(task) => {
