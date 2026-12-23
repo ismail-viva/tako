@@ -154,6 +154,18 @@ pub(crate) fn contrast(a: Rgba, b: Rgba) -> f32 {
     (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
 }
 
+/// The text colour for a fill of `bg`: white, or near-black where that reads better.
+#[must_use]
+pub(crate) fn ink_on(bg: Rgba) -> Rgba {
+    let grey = |r: f32, g: f32, b: f32| Rgba { r, g, b, a: 1.0 };
+    let (light, dark) = (grey(1.0, 1.0, 1.0), grey(0.063, 0.067, 0.094));
+    if contrast(light, bg) >= contrast(dark, bg) {
+        light
+    } else {
+        dark
+    }
+}
+
 macro_rules! colors {
     ($($(#[$doc:meta])* $field:ident),* $(,)?) => {
         /// A theme's colours (the design's CSS variables).
@@ -814,6 +826,17 @@ impl ThemeExt for App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_on_an_accent_reads_in_every_theme() {
+        for t in Themes::builtin().all() {
+            let ratio = contrast(ink_on(t.c.accent), t.c.accent);
+            assert!(ratio >= 4.5, "{}: {ratio}", t.name);
+        }
+        let hex = |s| ink_on(parse_color(s).unwrap()).r > 0.5;
+        assert!(hex("#5856D6"), "white on indigo");
+        assert!(!hex("#7AA2F7"), "dark on a light blue");
+    }
 
     #[test]
     fn colours_parse_hex_and_rgba_and_reject_junk() {

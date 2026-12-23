@@ -78,11 +78,12 @@ fn palette(t: &Theme) -> [Rgba; 6] {
 }
 
 /// The chart's colours: tokens in one, time as running, waiting and idle.
-fn time_colors(t: &Theme) -> [gpui::Hsla; 3] {
+pub(crate) fn time_colors(t: &Theme) -> [gpui::Hsla; 3] {
     [hsla(t.c.blue), hsla(t.c.orange), wash(t.c.fg3, 0.55)]
 }
 
-fn now_ms() -> i64 {
+/// The system clock, in Unix ms.
+pub(crate) fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
@@ -491,7 +492,8 @@ fn cells() -> gpui::Div {
         .px(px(10.0))
 }
 
-fn card(t: &Theme) -> gpui::Div {
+/// A raised panel, for its children to be added to.
+pub(crate) fn card(t: &Theme) -> gpui::Div {
     div()
         .flex()
         .flex_col()
@@ -553,7 +555,7 @@ fn fmt(tab: Tab, v: i64) -> String {
 const HOUR: i64 = 3_600_000;
 
 /// An axis tick: whole hours read `20h`, the rest as [`fmt`].
-fn axis(tab: Tab, v: i64) -> String {
+pub(crate) fn axis(tab: Tab, v: i64) -> String {
     if v == 0 {
         "0".to_owned()
     } else if tab == Tab::Time && v >= HOUR && v % HOUR == 0 {
@@ -693,7 +695,7 @@ fn stats(
 }
 
 /// The stacked parts of one bucket, bottom first, with their colours.
-fn parts(t: &Theme, tab: Tab, s: &Totals) -> Vec<(i64, gpui::Hsla)> {
+pub(crate) fn parts(t: &Theme, tab: Tab, s: &Totals) -> Vec<(i64, gpui::Hsla)> {
     match tab {
         Tab::Tokens => vec![(s.tokens, hsla(t.c.blue))],
         Tab::Time => {
@@ -725,13 +727,7 @@ fn chart(t: &Theme, u: &UsageState, series: &[Totals]) -> AnyElement {
         .map(|s| model::measure(s, u.tab))
         .max()
         .unwrap_or(0);
-    // Thirds that read as round numbers.
-    let unit = match u.tab {
-        Tab::Tokens => 1,
-        Tab::Time if max > 3 * HOUR => HOUR,
-        Tab::Time => 60_000,
-    };
-    let step = model::nice_max((max + 3 * unit - 1) / (3 * unit)).max(1) * unit;
+    let step = model::axis_step(max, u.tab);
     let top = step * 3;
     let legends = match u.tab {
         Tab::Tokens => div().child(legend(t, "Tokens", hsla(t.c.blue))),

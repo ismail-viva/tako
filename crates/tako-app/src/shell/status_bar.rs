@@ -95,12 +95,14 @@ pub(crate) fn hints(app: &TakoApp) -> &'static [(&'static str, &'static str)] {
     }
     match app.shell.destination {
         Destination::Dashboard => &[
-            ("j k", "task"),
+            ("j k", "move"),
             ("⏎", "open"),
-            ("[ ]", "needs you"),
             ("a", "approve"),
             ("c", "changes"),
             ("x", "deny"),
+            ("1–9", "pick"),
+            ("h l", "day"),
+            ("m", "time or tokens"),
             ("⌘P", "commands"),
         ],
         // What a, c and x do depends on what is asked, as the buttons say.

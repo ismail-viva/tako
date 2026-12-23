@@ -297,6 +297,16 @@ pub(crate) fn nice_max(max: i64) -> i64 {
     }
 }
 
+/// A third of the chart's height, for bars up to `max`: thirds that read as round numbers.
+pub(crate) fn axis_step(max: i64, tab: Tab) -> i64 {
+    let unit = match tab {
+        Tab::Tokens => 1,
+        Tab::Time if max > 3 * HOUR => HOUR,
+        Tab::Time => MIN,
+    };
+    nice_max((max + 3 * unit - 1) / (3 * unit)).max(1) * unit
+}
+
 /// Tokens in a few characters: `950`, `12.4k`, `3.1M`.
 pub(crate) fn tokens(n: i64) -> String {
     let f = n as f64;

@@ -23,6 +23,10 @@ Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
 
+### Dashboard redesign - 2026-12-23 - see the step report for the commit - no tag
+Verified: fmt, clippy, nextest, the e2e scenarios, doc tests and cargo deny on Linux; used under Xvfb with sample data in Tokyo Night, Tokyo Day, Gruvbox Dark, Nord and Tako Dark, at 1520, 1280 and 900 px, with a busy, a quiet and an empty project. New tests: dashboard (model, work, tests), theme (text on an accent).
+Notes: Ismail approved the design first ("Build it"). Decisions are made on the page with their buttons and options; the side panel holds the agents and the activity only, and folds under 1440 px. The charts come from one `usage.report` of seven local days by hour (`Request::WeekUsage`), asked again when older than 30 s; takod is unchanged. `theme::ink_on` picks white or dark text for primary buttons by contrast. `describe` now has words for lifecycle, progress and stage events. Not tested: macOS and Windows windows, real agent CLIs.
+
 ### Glass on every board stage - 2026-12-23 - see the step report for the commit - no tag
 Verified: cargo xtask ci on Linux; checked by eye under Xvfb, dark and light. No compositor blur there.
 Notes: Ismail: glass on all stages, and an active mark. Each column is a see-through gradient in its stage's colour (`stage_glass`); the current one has its name on an accent pill, a bar along its top and an accent outline.

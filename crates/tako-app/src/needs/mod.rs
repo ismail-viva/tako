@@ -99,8 +99,7 @@ impl TakoApp {
         self.needs.reveal.follow(by);
     }
 
-    /// Opens Needs you on `task`'s oldest approval (r on a task, or a dashboard decision that
-    /// needs a note).
+    /// Opens Needs you on `task`'s oldest approval (r on a task).
     pub(crate) fn needs_open_for(&mut self, task: &str, cx: &mut Context<Self>) {
         let id = self
             .needs_rows()
@@ -161,25 +160,33 @@ impl TakoApp {
         cx.notify();
     }
 
-    /// The Dashboard's a, c and x: the selected task's oldest approval. Asking for changes
-    /// needs a note, so that one opens Needs you.
-    pub(crate) fn dashboard_decide(&mut self, act: Act, cx: &mut Context<Self>) {
-        let Some(task) = self.dashboard_selected_key() else {
-            return;
-        };
-        let Some(row) = self
+    /// Decides the approval `id` from the Dashboard, with `note` as its answer or note. One
+    /// that needs more words opens Needs you with what there is.
+    pub(crate) fn needs_decide_id(
+        &mut self,
+        id: &str,
+        act: Act,
+        note: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let sent = self
             .needs_rows()
             .into_iter()
-            .find(|r| r.task.as_deref() == Some(task.as_str()))
-            .cloned()
-        else {
-            self.toast(format!("{task} has nothing waiting for you"), cx);
-            return;
-        };
-        match model::decision(&row, act, "") {
-            Ok(params) => self.send_decision(Ok(params), cx),
-            // It needs words: write them on Needs you.
-            Err(_) => self.needs_open_for(&task, cx),
+            .find(|r| r.id == id)
+            .map(|r| model::decision(r, act, note));
+        match sent {
+            Some(Ok(params)) => self.send_decision(Ok(params), cx),
+            _ => self.needs_open_id(id, note, cx),
+        }
+    }
+
+    /// Opens Needs you on the approval `id`, with `note` in its note.
+    pub(crate) fn needs_open_id(&mut self, id: &str, note: &str, cx: &mut Context<Self>) {
+        self.go(Destination::NeedsYou, cx);
+        let known = self.needs_rows().iter().any(|r| r.id == id);
+        self.needs_select(known.then(|| id.to_owned()), cx);
+        if known && !note.is_empty() {
+            note.clone_into(&mut self.needs.note);
         }
     }
 
@@ -592,7 +599,7 @@ impl TakoApp {
 }
 
 /// The icon for an approval type (the design's inbox row tiles).
-fn type_icon(kind: &str) -> Glyph {
+pub(crate) fn type_icon(kind: &str) -> Glyph {
     match kind {
         "clarification" => path::MESSAGE,
         "plan" => path::PLAN,
@@ -846,6 +853,8 @@ mod tests {
         let mut plan = row("b1", "plan", 1);
         plan.task = Some(key);
         set(&view, cx, vec![plan]);
+        // The Dashboard asked for its charts.
+        while asked.try_recv().is_ok() {}
         cx.simulate_keystrokes("a");
         cx.run_until_parked();
         sent(&mut asked, "b1", "approve", None, None);

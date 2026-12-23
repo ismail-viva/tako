@@ -37,10 +37,41 @@ tako task new --project SHOP "Add CSV export to the reports page"
 
 ![Dashboard](screenshots/dashboard.png)
 
-The Dashboard (Ctrl+1) is the overview of the current project: what needs you, what is in
-progress, what is queued and what finished lately. The right panel lists live agent sessions
-and recent activity. Use j and k (or the arrows) to move, Enter to open a task, and A to show
-only active tasks. With a task selected, a approves its waiting approval.
+The Dashboard (Ctrl+1) is the overview of the current project. Four tiles come first: what needs
+you and how long it has waited, the tasks running against the project's slots, the tasks done this
+week with how long one usually takes, and today's tokens against yesterday's until the same time.
+
+Under them, on the left:
+
+- **Needs you:** every decision, longest wait first. The selected one shows its answers and
+  buttons, so you can decide without leaving the page. A task that is blocked is listed too.
+- **In progress:** each running task with its agents, and every workspace's stage and progress.
+- **Up next:** the queue, with what starts next and what waits for another task.
+
+On the right:
+
+- **Last 7 days:** agent time (running, waiting for you and idle) or tokens for each day. Point at
+  a day, or pick it with h and l, to read its numbers. m switches between time and tokens.
+- **Where tasks stand:** how many tasks wait for you, run, are queued, are in the inbox or backlog,
+  or were done this week.
+- **Finished lately:** the last tasks done, with how long each took from created to done.
+
+| Key | What it does |
+|---|---|
+| j k, 0 $ | Move over the decisions and the tasks; first and last |
+| Enter | Open the selected task |
+| a c x | Approve or answer, ask for changes, deny, as the buttons say |
+| 1 to 9 | Pick an option of the selected question |
+| h l | The day before or after in the chart |
+| m | Agent time or tokens |
+| A | Only active tasks: hides Up next and Finished lately |
+| w | Watch the selected task's agents |
+
+A decision that needs words from you, like asking for changes, opens in Needs you.
+
+The side panel lists the agents by what they are doing, ringed in that status's colour, and the
+latest activity. In a window narrower than 1440 px it folds to the agents' faces; its button or
+Ctrl+Alt+B opens it.
 
 ## The which-key panel
 
