@@ -649,7 +649,11 @@ impl TakoApp {
             }
             (Mode::Watch, Some((id, handle))) => {
                 self.open_pane(id, handle, true);
-                if self.sessions.cur().is_some_and(TermPane::attached) {
+                if self
+                    .sessions
+                    .cur()
+                    .is_some_and(|p| p.attached() || p.over())
+                {
                     self.term_toggle_watch(cx);
                 }
                 cx.notify();

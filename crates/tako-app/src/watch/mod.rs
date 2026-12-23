@@ -3,8 +3,8 @@
 //! Tasks or a task's detail watches that task's sessions (a tab for each agent, and under it one for
 //! each of its sessions; with several agents running, `crate::picker` asks which), and `T` on
 //! Sessions opens the focused or selected session's. (`w` on Sessions watches the terminals where
-//! they are: `TakoApp::panes_watch_key`.) It reads takod, never the worktree, so a finished
-//! session reads the same after its worktree is gone.
+//! they are, or opens this for a session that isn't running: `TakoApp::panes_watch_key`.) It reads
+//! takod, never the worktree, so a finished session reads the same after its worktree is gone.
 //!
 //! The transcript reads as one page (`flow`): j/k scroll it and the selection follows. The
 //! controls around it (`bar`) take the mouse as well as their keys.

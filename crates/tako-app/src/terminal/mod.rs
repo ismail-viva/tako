@@ -262,6 +262,13 @@ impl TermPane {
         self.session.starts_with(SHELL_PREFIX)
     }
 
+    /// Whether the pane shows an agent's session that has no program: its last screen is all
+    /// there is here, and what it did before is in its transcript.
+    #[must_use]
+    pub(crate) fn over(&self) -> bool {
+        !self.live && !self.shell()
+    }
+
     /// The call that fills the pane: attach when live, else the saved screen.
     #[must_use]
     pub(crate) fn connect(&self) -> TermRequest {
@@ -782,8 +789,8 @@ impl TakoApp {
     /// `w`: the agents on screen switch between Attach and Watch, by the focused one.
     pub(crate) fn panes_watch_key(&mut self, cx: &mut Context<Self>) {
         let can = |p: &TermPane| !p.shell() && p.live && !p.watch_only;
-        let on = match self.sessions.cur().filter(|p| can(p)) {
-            Some(p) => !p.watch,
+        let on = match self.sessions.cur().filter(|p| can(p) || p.over()) {
+            Some(p) => p.over() || !p.watch,
             // With no pane open, the one that opens is watched.
             None => {
                 self.sessions.panes.is_empty()
@@ -795,11 +802,20 @@ impl TakoApp {
 
     /// Watches every agent on screen read-only (`on`), or attaches to them all. The panes, their
     /// layout, the focus and what is scrolled back stay; so do your own shells. With no pane open
-    /// the selected session's opens.
+    /// the selected session's opens. Watching a session that isn't running reads its transcript.
     pub(crate) fn panes_watch(&mut self, on: bool, cx: &mut Context<Self>) {
+        if on && self.sessions.cur().is_some_and(TermPane::over) {
+            self.go_watch(cx);
+            return;
+        }
         if self.sessions.panes.is_empty() {
             match self.selected_row() {
-                Some((id, handle)) => self.open_pane(id, handle, on),
+                Some((id, handle)) => {
+                    self.open_pane(id, handle, on);
+                    if on && self.sessions.cur().is_some_and(TermPane::over) {
+                        self.go_watch(cx);
+                    }
+                }
                 None => self.toast("No session to watch yet".into(), cx),
             }
             cx.notify();
@@ -853,6 +869,10 @@ impl TakoApp {
 
     /// `W`: switches the focused pane alone between watching and attaching.
     pub(crate) fn term_toggle_watch(&mut self, cx: &mut Context<Self>) {
+        if self.sessions.cur().is_some_and(TermPane::over) {
+            self.go_watch(cx);
+            return;
+        }
         let Some(p) = self.sessions.cur_mut() else {
             return;
         };
@@ -973,7 +993,9 @@ impl TakoApp {
     }
 
     /// Scrolls pane `i` by `lines` (up is more than 0), at the cell under the pointer: its
-    /// scrollback, or its full-screen program. `own` keeps it to the scrollback.
+    /// scrollback, or its full-screen program. `own` keeps it to the scrollback. Up from the last
+    /// screen of a session that isn't running goes on in its transcript: a full-screen program
+    /// leaves no scrollback.
     fn term_scroll(
         &mut self,
         i: usize,
@@ -985,6 +1007,11 @@ impl TakoApp {
         let Some(p) = self.sessions.panes.get_mut(i).filter(|_| lines != 0) else {
             return;
         };
+        if lines > 0 && p.over() && p.term.as_ref().is_none_or(|t| t.back().is_empty()) {
+            self.focus_pane(i);
+            self.go_watch(cx);
+            return;
+        }
         let modes = p.modes();
         let one = match p.wheel_to() {
             _ if own => None,
@@ -1482,16 +1509,19 @@ impl TakoApp {
                 .flex_none()
                 .gap_3()
                 .when(p.attached(), |d| d.child(hint(&insert_key, "insert")))
-                .when(!p.watch_only && p.subscription.is_some(), |d| {
-                    d.child(hint(
-                        &watch_key,
-                        match (p.watch, p.shell()) {
-                            (true, _) => "attach",
-                            (false, true) => "read-only",
-                            (false, false) => "watch",
-                        },
-                    ))
-                })
+                .when(
+                    p.over() || (!p.watch_only && p.subscription.is_some()),
+                    |d| {
+                        d.child(hint(
+                            &watch_key,
+                            match (p.watch && !p.over(), p.shell()) {
+                                (true, _) => "attach",
+                                (false, true) => "read-only",
+                                (false, false) => "watch",
+                            },
+                        ))
+                    },
+                )
                 .when(room > 760.0 && !p.shell(), |d| {
                     d.child(hint(&transcript_key, "transcript"))
                 })
@@ -1548,7 +1578,9 @@ impl TakoApp {
                 .key_hint("session.resume@terminal")
                 .unwrap_or_else(|| "r".into());
             Some((
-                format!("This session isn't running. Press {resume} to resume it"),
+                format!(
+                    "This session isn't running. Press {watch_key} or scroll up to read it, {resume} to resume it"
+                ),
                 c.fg3,
             ))
         } else if p.watch {
@@ -2735,10 +2767,11 @@ mod tests {
         }
     }
 
-    /// With nothing to switch, w opens the selected session read-only, or says why not.
+    /// With no pane open, w opens the selected session read-only; one that isn't running reads as
+    /// its transcript, without resuming it.
     #[gpui::test]
-    fn w_opens_the_selected_session_or_says_why_not(cx: &mut TestAppContext) {
-        let (view, cx, _asked) = crate::tasks::tests::open(1, cx);
+    fn a_session_that_is_not_running_is_watched_without_resuming(cx: &mut TestAppContext) {
+        let (view, cx, mut asked) = crate::tasks::tests::open(1, cx);
         view.update(cx, |app, cx| {
             app.store.finder.rows = vec![row(1)];
             app.go(crate::shell::nav::Destination::Sessions, cx);
@@ -2747,15 +2780,41 @@ mod tests {
         cx.simulate_keystrokes("w");
         attach_live(&view, cx, 1);
         assert!(view.read_with(cx, |app, _| app.sessions.panes[0].watch));
-        // Stopped: only its last screen is there, and its transcript.
+        // Stopped: w, W, the button and scrolling up all read its transcript, and w comes back to
+        // its last screen. Nothing starts it.
         view.update(cx, |app, cx| {
             app.store.finder.rows[0].status = "completed".into();
             app.sessions_sync(cx);
         });
-        cx.simulate_keystrokes("w");
-        let toast = view.read_with(cx, |app, _| app.toast.clone().unwrap());
-        assert!(toast.contains("isn't running"), "{toast}");
-        assert!(toast.contains("transcript"), "{toast}");
+        term_requests(&mut asked);
+        for open in ["w", "W", "ctrl-u", "wheel", "click"] {
+            draw(cx);
+            match open {
+                "wheel" => view.update(cx, |app, cx| app.term_scroll(0, 1, None, false, cx)),
+                "click" => {
+                    let at = cx.debug_bounds("mode-watch").expect(open).center();
+                    cx.simulate_click(at, gpui::Modifiers::none());
+                }
+                keys => cx.simulate_keystrokes(keys),
+            }
+            view.read_with(cx, |app, _| {
+                assert!(app.on_watch(), "{open}");
+                assert_eq!(app.watch.as_ref().unwrap().session().unwrap().id, "s1");
+            });
+            cx.simulate_keystrokes("w");
+            view.read_with(cx, |app, _| {
+                assert!(app.on_terminal(), "{open}");
+                assert_eq!(app.sessions.panes.len(), 1);
+            });
+        }
+        // The same with no pane open yet.
+        cx.simulate_keystrokes("x w");
+        assert!(view.read_with(cx, |app, _| app.on_watch()));
+        let asked = term_requests(&mut asked);
+        assert!(
+            !asked.iter().any(|r| matches!(r, TermRequest::Attach(_))),
+            "{asked:?}"
+        );
     }
 
     /// The pane's screen and a stream whose program asked for `modes`.

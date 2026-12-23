@@ -246,6 +246,9 @@ sessions, now read-only. The agents get no keys and no clicks, so you can scroll
 without touching their work. w again, or Attach, gives you the keys back. Your own terminals stay as
 they are; W switches only the focused pane.
 
+A session that isn't running shows its last screen. Press w, W or the Watch button, or scroll up, to
+read everything it did as its transcript (Watch mode, below), without resuming it. w goes back.
+
 ![Two agents in Watch mode](screenshots/sessions-watch.png)
 
 ### Terminals
@@ -283,7 +286,7 @@ takod stops, and when a finished task's worktrees are removed. a goes back to th
 | Ctrl+U, Ctrl+D | Scroll half a screen (vim preset) |
 | Page Up, Page Down | Scroll a screen |
 | g g, G | Scroll to the oldest or the newest line (Home, End on the Mac preset) |
-| w | Switch every agent on screen between Attach and Watch, in place |
+| w | Switch every agent on screen between Attach and Watch, in place; on a session that isn't running, read its transcript |
 | W | The same for the focused pane alone (also a terminal of yours) |
 | T | The session's transcript, as one page (below; Shift+Cmd+Y on the Mac preset) |
 | / | Search the terminal, scrollback included (Enter next, Shift+Enter previous) |
