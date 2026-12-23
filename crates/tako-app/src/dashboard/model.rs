@@ -461,6 +461,11 @@ pub(crate) fn describe(action: &str, task: Option<&str>, data: Option<&str>) -> 
             format!("brought{on} to {}%", data["progress"])
         }
         ("task.priority_changed", _) => format!("changed the priority of{on}"),
+        ("task.committed", _) if data["subject"].is_string() => format!(
+            "committed “{}”{}",
+            data["subject"].as_str().unwrap_or_default(),
+            task.map(|k| format!(" to {k}")).unwrap_or_default()
+        ),
         ("setting.changed", _) => "changed a setting".into(),
         (stage, _) if stage.starts_with("stage.") && data["stage"].is_string() => {
             let name = stage_words(data["stage"].as_str().unwrap_or_default());

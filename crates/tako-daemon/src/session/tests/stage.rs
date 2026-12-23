@@ -1128,3 +1128,128 @@ fn a_stage_keeps_what_it_changed_and_its_checks() {
     assert_eq!(d.checks[0].stage.as_ref(), Some(&built.id));
     assert!(d.checks[0].criteria_json.is_some());
 }
+
+/// Every commit on the task's branch is kept with the stage that made it, where the branch
+/// started, what isn't committed yet, and the commits an amend threw away.
+#[test]
+fn a_tasks_commits_are_tracked_per_workspace() {
+    use crate::orchestrator::commits;
+
+    let r = setup_with(&fix_loop(2));
+    let repo = tako_testkit::TempRepo::new().unwrap();
+    let main = repo.branch().unwrap();
+    let base = repo.head().unwrap();
+    let db = &r.f.db;
+    let path = repo.path().display().to_string();
+    {
+        let conn = db.lock().unwrap();
+        conn.execute(
+            "UPDATE workspace SET path = ?1, default_branch = ?2",
+            [&path, &main],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE task_workspace SET base_commit = ?1, branch = 'work'",
+            [&base],
+        )
+        .unwrap();
+    }
+    let bus = crate::bus::new(64);
+    let read = || {
+        let conn = db.lock().unwrap();
+        let of = tako_proto::detail::TaskRef {
+            task: r.f.task.to_string(),
+        };
+        crate::commands::detail::detail(&conn, &of).unwrap()
+    };
+    let told = |action: &str| -> Vec<(String, Option<String>)> {
+        read()
+            .timeline
+            .into_iter()
+            .filter(|e| e.action == action)
+            .map(|e| (e.actor_type, e.data_json))
+            .collect()
+    };
+    // Before any stage, and before the branch is there: where it will start.
+    commits::refresh(db, &bus).unwrap();
+    let w = read().workspaces.remove(0);
+    assert_eq!(w.base_branch.as_ref(), Some(&main));
+    assert!(w.base_subject.is_some() && w.base_author.is_some() && w.base_committed_at.is_some());
+    assert!(w.commits.is_empty());
+
+    repo.git(["checkout", "-q", "-b", "work"]).unwrap();
+    {
+        let mut conn = db.lock().unwrap();
+        start(&mut conn, &r, "build", r.f.agent, "nova@SHOP-1.be").unwrap();
+        conn.execute("UPDATE agent_session SET worktree_path = ?1", [&path])
+            .unwrap();
+        conn.execute("UPDATE stage_execution SET start_commit = ?1", [&base])
+            .unwrap();
+    }
+    repo.write_file("a.rs", "1\n2\n").unwrap();
+    repo.commit_all("Add a\n\nBecause.").unwrap();
+    repo.write_file("b.rs", "1\n").unwrap();
+    commits::refresh(db, &bus).unwrap();
+    let d = read();
+    let (w, stage) = (&d.workspaces[0], &d.runs[0].tracks[0].attempts[0]);
+    assert_eq!(w.commits.len(), 1);
+    let first = w.commits[0].clone();
+    assert_eq!(
+        (first.subject.as_str(), first.body.as_str()),
+        ("Add a", "Because.")
+    );
+    assert_eq!(first.parents, base);
+    assert_eq!(first.stage.as_ref(), Some(&stage.id));
+    assert_eq!(
+        (first.files[0].path.as_str(), first.files[0].added),
+        ("a.rs", Some(2))
+    );
+    assert_eq!(w.uncommitted[0].path, "b.rs");
+    let events = told(commits::COMMITTED);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].0, "agent", "the agent whose stage made it");
+    assert!(events[0].1.as_ref().unwrap().contains("Add a"));
+    // Nothing new, nothing told.
+    commits::refresh(db, &bus).unwrap();
+    assert_eq!(told(commits::COMMITTED).len(), 1);
+
+    // b.rs goes into the same commit, and main moves on.
+    repo.git(["add", "-A"]).unwrap();
+    repo.git(["commit", "-q", "--amend", "--no-edit"]).unwrap();
+    repo.git(["checkout", "-q", &main]).unwrap();
+    repo.write_file("c.rs", "1\n").unwrap();
+    repo.commit_all("Someone else").unwrap();
+    repo.git(["checkout", "-q", "work"]).unwrap();
+    commits::refresh(db, &bus).unwrap();
+    let w = read().workspaces.remove(0);
+    assert_eq!(w.commits.len(), 2, "the one that is gone stays listed");
+    assert_eq!(w.commits[0].files.len(), 2);
+    assert!(w.commits[0].dropped_at.is_none() && w.commits[1].dropped_at.is_some());
+    assert_eq!(w.commits[1].replaced_by.as_ref(), Some(&w.commits[0].sha));
+    assert!(w.uncommitted.is_empty());
+    assert_eq!(w.base_moved, 1);
+    assert_eq!(told(commits::COMMITTED).len(), 1, "the same commit again");
+    assert!(told(commits::CHANGED).is_empty(), "not for the timeline");
+
+    // Merged: the branch is gone and nothing on it is lost.
+    repo.git(["checkout", "-q", &main]).unwrap();
+    repo.git(["merge", "-q", "--no-ff", "--no-edit", "work"])
+        .unwrap();
+    repo.git(["branch", "-D", "work"]).unwrap();
+    commits::refresh(db, &bus).unwrap();
+    assert!(read().workspaces[0].commits[0].dropped_at.is_none());
+
+    // A task from before Tako read commits gets them from its merge.
+    db.lock()
+        .unwrap()
+        .execute_batch(&format!(
+            "DELETE FROM task_commit; UPDATE stage_execution SET status = 'passed', finished_at = 1;
+             UPDATE task_workspace SET commits_read_at = NULL, merged_at = 1, merge_commit = '{}'",
+            repo.head().unwrap()
+        ))
+        .unwrap();
+    commits::refresh(db, &bus).unwrap();
+    let w = read().workspaces.remove(0);
+    assert_eq!(w.commits.len(), 1);
+    assert_eq!(w.commits[0].subject, "Add a");
+}

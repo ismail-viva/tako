@@ -35,6 +35,10 @@ The tables the workflow engine adds (migrations 0006 to 0009 in `crates/tako-db/
 | `stage_execution` | One attempt of one stage on a track: agent, session, inputs, outputs, artifacts, result, deadline, and the handoff it received (0023). Retries and loops add attempts. |
 | `stage_execution.start_commit`, `end_commit` (0026) | The commit the worktree was on when the attempt started and when it ended. |
 | `stage_file` (0026) | One file an attempt changed since its start commit, committed or not: added, modified or deleted, with the lines added and removed. Read with git when the agent ends the stage; at most 500 per attempt. Stages running at the same time in one workspace share a worktree, so each lists what both changed. |
+| `task_workspace.base_branch`, `base_subject`, `base_author`, `base_committed_at`, `base_moved` (0027) | Where the work branch started: the branch, what `base_commit` says, and how many commits the branch has now that the work doesn't. `commits_read_at` is when takod last read the branch. |
+| `task_commit` (0027) | A commit on a task's branch in one workspace: hash, parents, message, author, time and the stage attempt that was running then. Commits that came in from the base branch aren't listed. One that was amended or rebased away stays, with `dropped_at`. |
+| `commit_file` (0027) | One file a commit changed against its first parent, at most 500 per commit. |
+| `uncommitted_file` (0027) | One file changed in the worktree of a running stage since its last commit. |
 | `agent_handoff` | The summary passed when the next stage on a track runs with another agent. |
 | `delivery_run` | Delivery of a finished run: the pipeline snapshot (merge approval, release tag, cleanup, per-workspace health and deploy) and its status. |
 | `delivery_step` | One step of a delivery run (changes ready, merge approval, a merge per workspace, deploy, release, cleanup, complete) with its result. |

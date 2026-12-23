@@ -31,7 +31,7 @@ pub(crate) fn feed(c: &Connection, p: &FeedParams) -> Result<Feed> {
              THEN (SELECT handle FROM agent_session WHERE id = entity_id) END,
            data_json, created_at
          FROM (SELECT l.*, {TASK_OF} AS task_id FROM activity_log l
-               WHERE l.action <> 'stage.files_changed' AND (?1 IS NULL OR l.project_id = ?1)
+               WHERE l.action NOT IN ('stage.files_changed', 'task.git_changed') AND (?1 IS NULL OR l.project_id = ?1)
                  AND (?3 IS NULL OR (l.actor_type = 'agent' AND l.actor_id = ?3))
                  AND (?4 IS NULL OR l.entity_type = ?4)
                  AND (?5 IS NULL OR l.seq < ?5))

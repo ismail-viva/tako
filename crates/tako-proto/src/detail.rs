@@ -150,6 +150,56 @@ pub struct DetailWorkspace {
     pub merged_at: Option<i64>,
     /// The merge commit.
     pub merge_commit: Option<String>,
+    /// The branch it started from; none until takod has read the repo.
+    #[serde(default)]
+    pub base_branch: Option<String>,
+    /// The first line of the base commit's message.
+    #[serde(default)]
+    pub base_subject: Option<String>,
+    /// Who wrote the base commit.
+    #[serde(default)]
+    pub base_author: Option<String>,
+    /// Unix ms the base commit was made.
+    #[serde(default)]
+    pub base_committed_at: Option<i64>,
+    /// Commits the base branch has now that the work doesn't.
+    #[serde(default)]
+    pub base_moved: u32,
+    /// Every commit made for the task here, newest first, the ones gone from the branch too.
+    #[serde(default)]
+    pub commits: Vec<DetailCommit>,
+    /// The files changed since the last commit.
+    #[serde(default)]
+    pub uncommitted: Vec<DetailFile>,
+}
+
+/// A commit on a task's branch.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DetailCommit {
+    /// The row's id.
+    pub id: String,
+    /// Its hash.
+    pub sha: String,
+    /// Its parents' hashes, first one first, with a space between.
+    pub parents: String,
+    /// The first line of its message.
+    pub subject: String,
+    /// The rest of its message, Markdown.
+    pub body: String,
+    /// Who wrote it, as git has it.
+    pub author: String,
+    /// Unix ms.
+    pub committed_at: i64,
+    /// The attempt that made it ([`DetailAttempt::id`]).
+    pub stage: Option<String>,
+    /// Unix ms it was found gone from the branch.
+    pub dropped_at: Option<i64>,
+    /// For one that is gone: the hash of the commit that took its place, when there is one.
+    #[serde(default)]
+    pub replaced_by: Option<String>,
+    /// What it changed against its first parent, by path.
+    #[serde(default)]
+    pub files: Vec<DetailFile>,
 }
 
 /// An agent on the task (an assignment).

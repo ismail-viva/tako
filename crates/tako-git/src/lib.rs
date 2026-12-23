@@ -8,6 +8,7 @@ use std::process::Command;
 
 pub mod branch;
 pub mod changes;
+pub mod commits;
 pub mod merge;
 pub mod worktree;
 

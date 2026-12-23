@@ -330,8 +330,8 @@ string_enums! {
         TimedOut => "timed_out",
     }
 
-    /// What an attempt of a stage did to a file.
-    FileChangeKind ("file change") ["stage_file.kind"] {
+    /// What an attempt of a stage, or a commit, did to a file.
+    FileChangeKind ("file change") ["stage_file.kind", "commit_file.kind", "uncommitted_file.kind"] {
         Added => "added",
         Modified => "modified",
         Deleted => "deleted",
@@ -782,6 +782,8 @@ mod tests {
             "pending, running, waiting, passed, failed, skipped, cancelled, timed_out",
         ),
         ("stage_file.kind", "added, modified, deleted"),
+        ("commit_file.kind", "added, modified, deleted"),
+        ("uncommitted_file.kind", "added, modified, deleted"),
         (
             "delivery_run.status",
             "pending, running, awaiting_approval, done, failed, cancelled",

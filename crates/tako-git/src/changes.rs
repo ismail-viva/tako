@@ -91,7 +91,7 @@ pub fn since(worktree: &Path, commit: &str) -> Result<Vec<Change>, GitError> {
     Ok(found.into_values().take(MAX_FILES).collect())
 }
 
-fn raw(dir: &Path, args: &[&str]) -> Result<String, GitError> {
+pub(crate) fn raw(dir: &Path, args: &[&str]) -> Result<String, GitError> {
     let out = output(dir, args)?;
     if !out.status.success() {
         return Err(GitError::Failed {
@@ -104,7 +104,7 @@ fn raw(dir: &Path, args: &[&str]) -> Result<String, GitError> {
 
 /// Reads `git diff --raw --numstat -z`: `:<modes> <hashes> <letter>`, then the path, for every
 /// file, followed by `<added>\t<removed>\t<path>` for every file.
-fn parse(text: &str) -> BTreeMap<String, Change> {
+pub(crate) fn parse(text: &str) -> BTreeMap<String, Change> {
     let mut found = BTreeMap::new();
     let mut parts = text.split('\0');
     while let Some(part) = parts.next() {

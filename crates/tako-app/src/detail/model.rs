@@ -995,6 +995,11 @@ fn said(d: &Detail, e: &tako_proto::setup::SummaryActivity) -> String {
     if let (Some(what), Some(kind)) = (e.action.strip_prefix("check_run."), get("kind")) {
         return format!("checked **{}**: {what}", check_kind(kind));
     }
+    if let ("task.committed", Some(subject), Some(place)) =
+        (e.action.as_str(), get("subject"), get("workspace"))
+    {
+        return format!("committed **{subject}** in {place}");
+    }
     describe(&e.action, None, e.data_json.as_deref())
 }
 
@@ -1073,6 +1078,7 @@ pub(crate) mod tests {
                 status: "merged".into(),
                 merged_at: Some(98 * H),
                 merge_commit: Some("9876543210".into()),
+                ..DetailWorkspace::default()
             }],
             agents: vec![DetailAgent {
                 id: "X1".into(),
@@ -1156,6 +1162,15 @@ pub(crate) mod tests {
                 ..DetailRun::default()
             }],
             timeline: vec![
+                SummaryActivity {
+                    actor: Some("Nova".into()),
+                    actor_type: "agent".into(),
+                    action: "task.committed".into(),
+                    data_json: Some(
+                        r#"{"workspace":"Backend","sha":"4f1c","subject":"Add a"}"#.into(),
+                    ),
+                    ..SummaryActivity::default()
+                },
                 SummaryActivity {
                     actor: Some("Nova".into()),
                     actor_type: "agent".into(),
@@ -1314,6 +1329,7 @@ pub(crate) mod tests {
             "Note: Keep it small",
             "decided 5h ago",
             "finished **Build** in Backend",
+            "committed **Add a** in Backend",
             // timeline, with lifecycle moves and decisions mixed in
             "moved it Ready → In progress: first track started",
             "overrode workflow in be: TDD",
