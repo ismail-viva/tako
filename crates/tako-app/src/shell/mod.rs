@@ -49,6 +49,7 @@ use crate::components::menu::{Menu, MenuItem};
 use crate::components::toast::{Toast, ToastKind};
 use crate::keys::{FIRST, LAST};
 use crate::needs::model::Act;
+use crate::parts::Part;
 use crate::selection::SelectText as _;
 use crate::store::ProjectInfo;
 
@@ -105,6 +106,7 @@ impl TakoApp {
     pub(crate) fn go(&mut self, to: Destination, cx: &mut Context<Self>) {
         self.switcher_open = false;
         self.picked = None;
+        self.parts.reset();
         // A half-typed workflow field never follows you to another screen: it would take
         // every key there, with nothing on show to say so.
         self.workflows.typing = None;
@@ -142,6 +144,7 @@ impl TakoApp {
             self.switcher_open = false;
             self.workflows.typing = None;
             self.detail = None;
+            self.parts.reset();
             self.save_shell();
             self.activity_sync();
             self.usage_sync();
@@ -258,6 +261,7 @@ impl TakoApp {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let t = std::sync::Arc::clone(&self.theme);
+        self.parts.begin();
         crate::selection::begin_frame(hsla(t.c.accent).opacity(0.35), cx);
         let to = self.shell.destination;
         // New task shows in place of the screen it was opened on.
@@ -269,7 +273,10 @@ impl TakoApp {
             && !crowded
             && !self.on_detail()
             && self.shell.side_panel != PanelMode::Hidden)
-            .then(|| self.side_panel(to).into_any_element());
+            .then(|| {
+                let panel = div().flex_none().h_full().child(self.side_panel(to));
+                self.part(Part::Panel, panel).into_any_element()
+            });
         let column = div()
             .flex_1()
             .min_w_0()
@@ -284,7 +291,10 @@ impl TakoApp {
                     .flex()
                     .flex_row()
                     // Clipped, or a screen too wide for its room shows through a glass side panel.
-                    .child(div().flex_1().min_w_0().overflow_hidden().child(main))
+                    .child(self.part(
+                        Part::Page,
+                        div().flex_1().min_w_0().overflow_hidden().child(main),
+                    ))
                     .children(side_panel),
             );
         let mut root = div()
@@ -474,7 +484,7 @@ impl TakoApp {
             .on_action(|_: &CloseWindow, window, _| window.remove_window());
         // Before the click reaches what is under it, which may select another.
         root = root.capture_any_mouse_down(cx.listener(|app, _, _, cx| {
-            if app.picked.take().is_some() {
+            if app.picked.take().is_some() | app.parts.on.take().is_some() {
                 cx.notify();
             }
         }));

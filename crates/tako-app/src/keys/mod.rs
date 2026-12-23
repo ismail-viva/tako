@@ -238,6 +238,17 @@ impl TakoApp {
             self.leader_key(ks, window, cx);
             return true;
         }
+        // Before the forms too: from a field, and back to it with what you typed still there.
+        let recording = self.settings_ui.recording.is_some() && self.on_settings();
+        if !recording && !self.term_typing() {
+            if let Some(direction) = self.keymap.part_direction(ks) {
+                self.part_move(direction, cx);
+                return true;
+            }
+            if self.part_key(ks, cx) {
+                return true;
+            }
+        }
         if self.projects_ui.form.is_some() && self.on_projects() {
             return self.projects_form_key(ks, cx);
         }
@@ -1264,7 +1275,7 @@ mod tests {
         assert!(panel.top() >= px(0.0) && panel.bottom() <= px(480.0));
     }
 
-    /// ⌘K opens the palette; typing narrows it; Enter runs the row; tasks are found too.
+    /// ⌘P opens the palette; typing narrows it; Enter runs the row; tasks are found too.
     #[gpui::test]
     fn the_palette_finds_and_runs(cx: &mut TestAppContext) {
         let (view, cx, tx) = open(cx);
@@ -1278,7 +1289,7 @@ mod tests {
         }))
         .unwrap();
         cx.run_until_parked();
-        cx.simulate_keystrokes(&platform_keys("cmd-k"));
+        cx.simulate_keystrokes(&platform_keys("cmd-p"));
         view.read_with(cx, |app, _| assert!(app.palette.is_some()));
         cx.simulate_keystrokes("u s a g");
         view.read_with(cx, |app, _| {
@@ -1290,12 +1301,12 @@ mod tests {
             assert!(app.palette.is_none());
             assert_eq!(app.shell.destination, Destination::Usage);
         });
-        cx.simulate_keystrokes(&platform_keys("cmd-k"));
+        cx.simulate_keystrokes(&platform_keys("cmd-p"));
         cx.simulate_keystrokes("c s v enter");
         view.read_with(cx, |app, _| {
             assert_eq!(app.shell.destination, Destination::Tasks)
         });
-        cx.simulate_keystrokes(&platform_keys("cmd-k"));
+        cx.simulate_keystrokes(&platform_keys("cmd-p"));
         cx.simulate_keystrokes("escape");
         view.read_with(cx, |app, _| assert!(app.palette.is_none()));
     }
@@ -1364,7 +1375,7 @@ mod tests {
         }
         let (view, cx, _tx) = open(cx);
         cx.simulate_resize(gpui::size(px(1280.0), px(820.0)));
-        cx.simulate_keystrokes(&platform_keys("cmd-k"));
+        cx.simulate_keystrokes(&platform_keys("cmd-p"));
         let many = hugs(cx);
         assert_eq!(bounds(cx, "palette-list").size.height, px(400.0));
 
@@ -1394,7 +1405,7 @@ mod tests {
         // A small window: the list gives way, the footer stays on screen.
         cx.simulate_keystrokes("escape");
         cx.simulate_resize(gpui::size(px(800.0), px(480.0)));
-        cx.simulate_keystrokes(&platform_keys("cmd-k"));
+        cx.simulate_keystrokes(&platform_keys("cmd-p"));
         hugs(cx);
         assert!(bounds(cx, "palette").bottom() <= px(480.0 - 24.0));
     }

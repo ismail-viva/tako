@@ -285,6 +285,12 @@ impl TermPane {
         self.insert && !self.watch && self.subscription.is_some()
     }
 
+    /// Whether keys are still dropped because the session ended while you typed.
+    #[must_use]
+    pub(crate) fn lost(&self) -> bool {
+        self.lost.is_some()
+    }
+
     /// The search hits for the current query.
     #[must_use]
     pub(crate) fn hits(&self) -> Vec<Hit> {
@@ -1462,7 +1468,7 @@ impl TakoApp {
                         "No pane open",
                         crate::shell::actions::key(
                             "Pick a session above and press Enter, or open one from ⌘K.",
-                            "Pick a session above and press Enter, or open one from ⌃K.",
+                            "Pick a session above and press Enter, or open one from ⌃P.",
                         ),
                     ),
                 ))

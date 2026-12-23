@@ -24,6 +24,7 @@ mod inbox;
 mod keys;
 mod needs;
 mod new_task;
+mod parts;
 #[cfg(test)]
 mod perf;
 mod picker;

@@ -18,6 +18,7 @@ use crate::components::badge::{Kbd, StatusBadge};
 use crate::components::hsla;
 use crate::components::icon::{Icon, path};
 use crate::confirm::{Confirm, ConfirmAction, SessionAct};
+use crate::parts::Part;
 use crate::refs::Ref;
 use crate::selection::SelectText as _;
 use crate::shell::actions::{
@@ -608,6 +609,12 @@ impl TakoApp {
             }
             Zone::Modes => Zone::Strip,
         };
+        if matches!(self.parts.on, Some(Part::Strip | Part::Modes)) {
+            self.parts.on = Some(match self.sessions.zone {
+                Zone::Strip => Part::Strip,
+                Zone::Modes => Part::Modes,
+            });
+        }
         cx.notify();
     }
 
@@ -723,15 +730,6 @@ impl TakoApp {
         self.sessions.zoom = !self.sessions.zoom;
         self.sessions.save();
         cx.notify();
-    }
-
-    /// The leader's `w h/j/k/l`: focuses the neighbouring pane.
-    pub(crate) fn pane_focus(&mut self, direction: Direction, cx: &mut Context<Self>) {
-        let rects = self.sessions.split();
-        if let Some(i) = layout::neighbor(&rects, self.sessions.focus, direction) {
-            self.focus_pane(i);
-            cx.notify();
-        }
     }
 
     /// Focuses pane `i` (typing stays with the pane that had it).
@@ -871,10 +869,6 @@ impl TakoApp {
         let root = act!(root, PaneZoom, |a, cx| a.pane_zoom(cx));
         let root = act!(root, PaneEarlier, |a, cx| a.pane_move(-1, cx));
         let root = act!(root, PaneLater, |a, cx| a.pane_move(1, cx));
-        let root = act!(root, PaneLeft, |a, cx| a.pane_focus(Direction::Left, cx));
-        let root = act!(root, PaneDown, |a, cx| a.pane_focus(Direction::Down, cx));
-        let root = act!(root, PaneUp, |a, cx| a.pane_focus(Direction::Up, cx));
-        let root = act!(root, PaneRight, |a, cx| a.pane_focus(Direction::Right, cx));
         let root = act!(root, StopSession, |a, cx| a
             .session_ask(SessionAct::Stop, cx));
         let root = act!(root, ResumeSession, |a, cx| a
@@ -895,6 +889,12 @@ impl TakoApp {
             .term_scroll_key(Scroll::End(true), cx));
         let root = act!(root, ScrollBottom, |a, cx| a
             .term_scroll_key(Scroll::End(false), cx));
+        // From any part of any screen.
+        let root = root
+            .on_action(cx.listener(|a, _: &PaneLeft, _, cx| a.part_move(Direction::Left, cx)))
+            .on_action(cx.listener(|a, _: &PaneDown, _, cx| a.part_move(Direction::Down, cx)))
+            .on_action(cx.listener(|a, _: &PaneUp, _, cx| a.part_move(Direction::Up, cx)))
+            .on_action(cx.listener(|a, _: &PaneRight, _, cx| a.part_move(Direction::Right, cx)));
         act!(root, RestartSession, |a, cx| a
             .session_ask(SessionAct::Restart, cx))
     }

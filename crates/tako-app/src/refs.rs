@@ -73,6 +73,8 @@ impl TakoApp {
             .cursor_pointer()
             .hover(|s| s.bg(hsla(c.hover)))
             .relative()
+            .children(self.parts.mark_link(&picked))
+            .children(self.parts.panel.mark(on))
             // Drawn over the edge, not as a border: selecting must not move anything.
             .when(on, |d| {
                 d.bg(hsla(c.accent_soft)).child(

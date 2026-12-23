@@ -24,6 +24,7 @@ use crate::components::feedback::StateView;
 use crate::components::icon::path;
 use crate::components::reveal::Reveal;
 use crate::connection::Request;
+use crate::parts::Part;
 use crate::selection::SelectText as _;
 use crate::shell::nav::Destination;
 
@@ -35,7 +36,7 @@ pub(crate) struct DetailState {
     /// The screen it opened over; it shows while that screen is the destination.
     pub(crate) from: Destination,
     /// The page's scroll, which keeps the focused stage in view.
-    reveal: Reveal,
+    pub(crate) reveal: Reveal,
     /// The tab on show.
     pub(crate) tab: runs::Tab,
     /// The run chosen on the Runs tab (0 = newest).
@@ -49,6 +50,7 @@ pub(crate) struct DetailState {
 impl TakoApp {
     /// Opens `task`'s detail over the current screen and asks takod to watch it.
     pub(crate) fn open_detail(&mut self, task: String, cx: &mut Context<Self>) {
+        self.parts.reset();
         self.store.detail = None;
         self.detail = Some(DetailState {
             task: task.clone(),
@@ -254,27 +256,33 @@ impl TakoApp {
             .flex()
             .flex_row()
             .child(
-                div()
-                    .id("task-detail")
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .overflow_y_scroll()
-                    .track_scroll(state.reveal.handle())
-                    .child(
+                self.part(
+                    Part::Detail,
+                    div().flex_1().min_w_0().h_full().child(
                         div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(16.0))
-                            .pt(px(22.0))
-                            .px(px(26.0))
-                            .pb(px(30.0))
-                            .child(self.detail_header(&m, buttons))
-                            .child(div().flex().flex_row().child(tabs))
-                            .children(body),
+                            .id("task-detail")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(state.reveal.handle())
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(16.0))
+                                    .pt(px(22.0))
+                                    .px(px(26.0))
+                                    .pb(px(30.0))
+                                    .child(self.detail_header(&m, buttons))
+                                    .child(div().flex().flex_row().child(tabs))
+                                    .children(body),
+                            ),
                     ),
+                ),
             )
-            .child(self.detail_side(&m))
+            .child(self.part(
+                Part::Panel,
+                div().flex_none().h_full().child(self.detail_side(&m)),
+            ))
             .into_any_element()
     }
 }

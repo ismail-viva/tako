@@ -57,7 +57,8 @@ pub(crate) struct Rect {
 }
 
 impl Rect {
-    const FULL: Self = Self {
+    /// All of it.
+    pub(crate) const FULL: Self = Self {
         x: 0.0,
         y: 0.0,
         w: 1.0,
@@ -168,12 +169,12 @@ pub(crate) enum Direction {
     Right,
 }
 
-/// The pane nearest `from` in `direction`, if any: the closest centre on that side, preferring
-/// panes that overlap it across the move. With none on that side, the farthest one the other way.
+/// The place nearest `from` in `direction`, if any: the closest centre on that side, of those
+/// that overlap it across the move. With none on that side, the farthest one the other way.
 #[must_use]
 pub(crate) fn neighbor(rects: &[Rect], from: usize, direction: Direction) -> Option<usize> {
     let at = *rects.get(from)?;
-    nearest(rects, from, at, direction, false).or_else(|| {
+    nearest(rects, from, at, direction).or_else(|| {
         // Nothing on that side: go on from the other edge, in the same row or column.
         let past = match direction {
             Direction::Left => Rect {
@@ -193,19 +194,15 @@ pub(crate) fn neighbor(rects: &[Rect], from: usize, direction: Direction) -> Opt
                 ..at
             },
         };
-        nearest(rects, from, past, direction, true)
+        nearest(rects, from, past, direction)
     })
 }
 
-/// The pane nearest `at` in `direction` besides `from`; with `aligned` only one that overlaps it
-/// across the move.
-fn nearest(
-    rects: &[Rect],
-    from: usize,
-    at: Rect,
-    direction: Direction,
-    aligned: bool,
-) -> Option<usize> {
+/// The place nearest `at` in `direction` besides `from`, of those that overlap it across the move
+/// (sharing an edge isn't overlapping).
+fn nearest(rects: &[Rect], from: usize, at: Rect, direction: Direction) -> Option<usize> {
+    let meet =
+        |a: f32, a_len: f32, b: f32, b_len: f32| a + 1e-4 < b + b_len && b + 1e-4 < a + a_len;
     let (cx, cy) = at.center();
     rects
         .iter()
@@ -214,19 +211,15 @@ fn nearest(
         .filter_map(|(i, r)| {
             let (x, y) = r.center();
             let (ahead, across, overlap) = match direction {
-                Direction::Left => (cx - x, y - cy, r.y < at.y + at.h && at.y < r.y + r.h),
-                Direction::Right => (x - cx, y - cy, r.y < at.y + at.h && at.y < r.y + r.h),
-                Direction::Up => (cy - y, x - cx, r.x < at.x + at.w && at.x < r.x + r.w),
-                Direction::Down => (y - cy, x - cx, r.x < at.x + at.w && at.x < r.x + r.w),
+                Direction::Left => (cx - x, y - cy, meet(r.y, r.h, at.y, at.h)),
+                Direction::Right => (x - cx, y - cy, meet(r.y, r.h, at.y, at.h)),
+                Direction::Up => (cy - y, x - cx, meet(r.x, r.w, at.x, at.w)),
+                Direction::Down => (y - cy, x - cx, meet(r.x, r.w, at.x, at.w)),
             };
-            (ahead > 1e-4 && (overlap || !aligned)).then_some((i, !overlap, ahead + across.abs()))
+            (ahead > 1e-4 && overlap).then_some((i, ahead + across.abs()))
         })
-        .min_by(|a, b| {
-            (a.1, a.2)
-                .partial_cmp(&(b.1, b.2))
-                .unwrap_or(std::cmp::Ordering::Equal)
-        })
-        .map(|(i, _, _)| i)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(i, _)| i)
 }
 
 /// An open pane as saved.

@@ -318,6 +318,7 @@ impl TakoApp {
             .id("project-detail")
             .size_full()
             .overflow_y_scroll()
+            .track_scroll(&self.parts.scroll)
             .child(
                 page()
                     .children(top)

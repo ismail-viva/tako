@@ -17,6 +17,7 @@ use crate::components::hsla;
 use crate::components::icon::{Icon, path};
 use crate::components::tooltip::Tooltip;
 use crate::keys::registry;
+use crate::parts::Part;
 
 /// Width with labels.
 pub(crate) const FULL_WIDTH: f32 = 232.0;
@@ -72,7 +73,7 @@ impl TakoApp {
                 row += 1;
             }
         }
-        div()
+        let side = div()
             .id("sidebar")
             .w(px(self.sidebar_width()))
             .flex_none()
@@ -159,8 +160,8 @@ impl TakoApp {
                         d.children(leader)
                             .children(pair(self.key_hint("palette.open"), "Commands"))
                     }),
-            )
-            .into_any_element()
+            );
+        self.part(Part::Sidebar, side).into_any_element()
     }
 
     /// A section head in the sidebar, with an optional button at its right.
@@ -531,6 +532,10 @@ impl TakoApp {
             .when_some(self.nav_focus.get(index), |el, focus| el.track_focus(focus))
             .key_context("Focusable")
             .focus_visible(|s| s.border_color(hsla(t.c.accent_ring)))
+            .when(
+                self.parts.on == Some(Part::Sidebar) && self.parts.row == index,
+                |el| el.border_color(hsla(t.c.accent)),
+            )
             .when(on, |el| el.bg(hsla(t.c.sel)))
             .when(!on, |el| el.hover(|s| s.bg(hsla(t.c.hover))))
             .tooltip(Tooltip::with_shortcut(t, d.label(), hint.clone()))

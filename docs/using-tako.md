@@ -60,6 +60,24 @@ End do. In Watch mode they are the first and last entry, in Sessions the first a
 on the task board the first and last card of the column. In a text field, and in Insert mode, they
 are typed as usual.
 
+### Between the parts of a screen
+
+Ctrl+H, Ctrl+J, Ctrl+K and Ctrl+L move the keys left, down, up and right between the parts of the
+window: the sidebar, a screen's list and what it shows, the session cards, buttons and panes, and
+the side panel. Past the edge they go on from the other side. A ring shows the part you are in, and
+a click ends it.
+
+| In | Keys |
+| --- | --- |
+| The sidebar | j, k and Enter open a screen; Esc goes back |
+| A list | j, k pick an item |
+| What a list shows | j, k scroll it, or move in its own list |
+| A session's pane | j, k scroll it; Enter or i types to the agent |
+| The side panel | j, k pick a task or agent named there and Enter opens it; Esc goes back |
+
+In Insert mode every key still goes to the agent: press Ctrl+Space first. Ctrl+P opens the command
+palette (on a Mac Cmd+K does too).
+
 ## Opening what you see
 
 Every task, agent and session named on a screen can be opened from there: a card, a row, an avatar,
@@ -277,7 +295,7 @@ takod stops, and when a finished task's worktrees are removed. a goes back to th
 | f | Next status filter: All, Running, Needs you, Stopped |
 | L | Next layout: Auto, Columns, Rows, Main |
 | Z | Zoom the focused pane, or go back to the split |
-| Space w h, j, k, l | Move focus to the pane left, below, above or right (Alt+Cmd+arrows on the Mac preset) |
+| Ctrl+H, J, K, L | Move to the pane left, below, above or right, and on to the cards, buttons, sidebar and side panel (also Space w h, j, k, l, and Alt+Cmd+arrows on the Mac preset) |
 | <, > | Move the focused pane earlier or later |
 | s, r, R | Stop, resume or restart the focused session, after a confirmation (s ends a terminal) |
 | i | Insert mode: every key goes to the agent |
@@ -304,7 +322,7 @@ agent goes on; "↓ lines" in the pane's footer goes back to the newest. A full-
 the mouse also gets your clicks and drags; hold Shift to select text instead.
 
 ![The terminal's right-click menu](screenshots/terminal-menu.png) You
-can also open a session from the palette (Ctrl+K, then its name, like atlas@SHOP-1).
+can also open a session from the palette (Ctrl+P, then its name, like atlas@SHOP-1).
 
 ## Watch mode
 

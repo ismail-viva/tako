@@ -327,6 +327,8 @@ pub(crate) struct TakoApp {
     pub(crate) confirm: Option<crate::confirm::Confirm>,
     /// The open agent picker (Attach and Watch).
     pub(crate) picker: Option<crate::picker::AgentPicker>,
+    /// The parts of the window ctrl-h, j, k and l move between.
+    pub(crate) parts: crate::parts::Parts,
     /// The keys pressed since the leader, while the which-key panel is open.
     pub(crate) leader: Option<Vec<String>>,
     /// Where the which-key panel is scrolled to, in a window too small for all of it.
@@ -582,6 +584,7 @@ impl TakoApp {
             palette: None,
             confirm: None,
             picker: None,
+            parts: crate::parts::Parts::default(),
             leader: None,
             leader_scroll: gpui::ScrollHandle::new(),
             new_task: None,

@@ -34,6 +34,7 @@ use crate::components::feedback::StateView;
 use crate::components::hsla;
 use crate::connection::{Request, SetupCall};
 use crate::keys::{list_step, plain_key};
+use crate::parts::Part;
 use crate::shell::nav::Destination;
 use crate::store::Link;
 use crate::theme::Theme;
@@ -364,12 +365,29 @@ impl TakoApp {
         true
     }
 
+    /// Whether a project's own page shows, not its Sources or Delivery.
+    pub(crate) fn on_projects_overview(&self) -> bool {
+        self.on_projects() && self.projects_ui.tab == Tab::Overview
+    }
+
+    /// Picks the project `by` rows down the list.
+    pub(crate) fn projects_move(&mut self, by: isize) {
+        let rows = self.project_rows();
+        let at = self
+            .projects_detail()
+            .and_then(|d| rows.iter().position(|r| r.id == d.id))
+            .unwrap_or(0);
+        if let Some(r) = rows.get(crate::keys::wrap(at, by, rows.len())) {
+            self.projects_pick(&r.id);
+            self.projects_ui.reveal.follow(by);
+        }
+    }
+
     /// A key on Projects; true when it was used.
     pub(crate) fn projects_key(&mut self, ks: &Keystroke, cx: &mut Context<Self>) -> bool {
         let Some(key) = plain_key(ks) else {
             return false;
         };
-        let rows = self.project_rows();
         let detail = self.projects_detail();
         let overview = self.projects_ui.tab == Tab::Overview;
         // On the other tabs the list keys move in the tab's own list.
@@ -380,15 +398,7 @@ impl TakoApp {
             _ => None,
         };
         if let Some(by) = step {
-            let at = detail
-                .as_ref()
-                .and_then(|d| rows.iter().position(|r| r.id == d.id))
-                .unwrap_or(0);
-            if let Some(r) = rows.get(crate::keys::wrap(at, by, rows.len())) {
-                let id = r.id.clone();
-                self.projects_pick(&id);
-                self.projects_ui.reveal.follow(by);
-            }
+            self.projects_move(by);
             cx.notify();
             return true;
         }
@@ -542,8 +552,8 @@ impl TakoApp {
             .size_full()
             .flex()
             .flex_row()
-            .child(nav)
-            .child(div().flex_1().min_w_0().h_full().child(main))
+            .child(self.part(Part::List, div().flex_none().h_full().child(nav)))
+            .child(self.part(Part::Detail, div().flex_1().min_w_0().h_full().child(main)))
             .into_any_element()
     }
 

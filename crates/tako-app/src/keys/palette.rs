@@ -249,7 +249,7 @@ mod tests {
             .iter()
             .find(|i| i.label == "Open the command palette")
             .unwrap();
-        assert_eq!(palette.keys, Some(map.show("cmd-k")));
+        assert_eq!(palette.keys, map.hint("palette.open"));
     }
 
     #[test]

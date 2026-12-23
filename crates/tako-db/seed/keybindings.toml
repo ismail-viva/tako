@@ -17,6 +17,12 @@ common = [
   { context = "global", keys = "cmd-8", command = "nav.go", args = { screen = "agents" } },
   { context = "global", keys = "cmd-,", command = "nav.go", args = { screen = "settings" } },
   { context = "global", keys = "cmd-k", command = "palette.open" },
+  # Off a Mac cmd is Ctrl, and Ctrl+K moves between the parts of the window (below).
+  { context = "global", keys = "cmd-p", command = "palette.open" },
+  { context = "global", keys = "ctrl-h", command = "pane.focus", args = { direction = "left" } },
+  { context = "global", keys = "ctrl-j", command = "pane.focus", args = { direction = "down" } },
+  { context = "global", keys = "ctrl-k", command = "pane.focus", args = { direction = "up" } },
+  { context = "global", keys = "ctrl-l", command = "pane.focus", args = { direction = "right" } },
   { context = "global", keys = "cmd-n", command = "task.new" },
   { context = "global", keys = "ctrl-g", command = "field.editor" },
   { context = "global", keys = "cmd-b", command = "sidebar.cycle" },

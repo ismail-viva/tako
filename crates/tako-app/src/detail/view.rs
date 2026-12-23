@@ -412,6 +412,7 @@ impl TakoApp {
         let t = &self.theme;
         div()
             .id("detail-side")
+            .track_scroll(self.parts.panel.handle())
             .w(px(SIDE))
             .flex_none()
             .h_full()

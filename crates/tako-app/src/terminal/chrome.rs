@@ -23,6 +23,7 @@ use crate::components::hsla;
 use crate::components::icon::{Icon, path};
 use crate::components::look;
 use crate::components::tooltip::Tooltip;
+use crate::parts::Part;
 use crate::session_tabs::lineage;
 use crate::store::SessionRow;
 use crate::theme::Theme;
@@ -264,7 +265,7 @@ impl TakoApp {
                 .children(cards)
                 .into_any_element()
         };
-        div()
+        let strip = div()
             .flex()
             .flex_none()
             .flex_col()
@@ -291,8 +292,8 @@ impl TakoApp {
                         }),
                 )
             })
-            .child(body)
-            .into_any_element()
+            .child(body);
+        self.part(Part::Strip, strip).into_any_element()
     }
 
     /// One session's card (the design's `.scard`).
@@ -544,7 +545,7 @@ impl TakoApp {
             (1, false) => "1 pane".to_owned(),
             (n, false) => format!("{n} panes · {}", current.label()),
         };
-        div()
+        let bar = div()
             .flex()
             .items_center()
             .flex_none()
@@ -604,8 +605,8 @@ impl TakoApp {
                     )
                     .on_click(cx.listener(|app, _, _, cx| app.cycle_side_panel(cx))),
                 )
-            })
-            .into_any_element()
+            });
+        self.part(Part::Modes, bar).into_any_element()
     }
 
     /// The open panes in their layout, each in its frame.
@@ -628,10 +629,14 @@ impl TakoApp {
                     .child(frame),
             );
         }
+        // Zoomed, the others keep their places: a move goes to them as in the split.
+        let places = self.sessions.split().into_iter().enumerate();
+        let places = places.map(|(i, r)| (Part::Pane(i), r)).collect();
         div()
             .relative()
             .size_full()
             .children(out)
+            .child(self.parts.mark(places))
             .into_any_element()
     }
 

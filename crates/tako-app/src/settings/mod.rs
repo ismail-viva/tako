@@ -39,6 +39,7 @@ use crate::components::toggle::Toggle;
 use crate::connection::Request;
 use crate::keys::{list_step, plain_key};
 use crate::new_task::{chips, text_box};
+use crate::parts::Part;
 use crate::projects::{Tab, section_title};
 use crate::selection::SelectText as _;
 use crate::shell::actions::key;
@@ -597,6 +598,16 @@ impl TakoApp {
         self.go(crate::shell::nav::Destination::Settings, cx);
     }
 
+    /// Shows the section `by` rows down the list.
+    pub(crate) fn settings_section(&mut self, by: isize) {
+        self.settings_go(crate::keys::wrap(
+            self.settings_ui.section,
+            by,
+            SECTIONS.len(),
+        ));
+        self.settings_ask_preview();
+    }
+
     /// Shows section `at` from its top.
     fn settings_go(&mut self, at: usize) {
         self.settings_ui.section = at.min(SECTIONS.len() - 1);
@@ -710,8 +721,11 @@ impl TakoApp {
             .size_full()
             .flex()
             .flex_row()
-            .child(self.settings_nav(&t, at))
-            .child(div().flex_1().min_w_0().h_full().child(main))
+            .child(self.part(
+                Part::List,
+                div().flex_none().h_full().child(self.settings_nav(&t, at)),
+            ))
+            .child(self.part(Part::Detail, div().flex_1().min_w_0().h_full().child(main)))
             .into_any_element()
     }
 

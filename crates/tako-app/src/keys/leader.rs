@@ -137,7 +137,7 @@ const MOVING_KEYS: &[&str] = &[
     // Listed one by one.
     "⌃U ⌃D",
     "␣",
-    "⌘K",
+    "⌘P",
     "drag",
 ];
 
@@ -529,7 +529,7 @@ mod tests {
             ("j k", "item"),
             ("a", "approve"),
             ("⏎", "open"),
-            ("⌘K", "commands"),
+            ("⌘P", "commands"),
             ("1–3", "tabs"),
             ("⇧W", "rewrite"),
         ];

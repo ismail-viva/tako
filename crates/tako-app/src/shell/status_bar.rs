@@ -95,7 +95,7 @@ pub(crate) fn hints(app: &TakoApp) -> &'static [(&'static str, &'static str)] {
             ("a", "approve"),
             ("c", "changes"),
             ("x", "deny"),
-            ("⌘K", "commands"),
+            ("⌘P", "commands"),
         ],
         Destination::NeedsYou => &[
             ("j k", "move"),
@@ -159,8 +159,8 @@ pub(crate) fn hints(app: &TakoApp) -> &'static [(&'static str, &'static str)] {
             ("o", "only this"),
             ("/", "find"),
         ],
-        Destination::Activity => &[("j k", "event"), ("f", "kind"), ("⌘K", "commands")],
-        Destination::Usage => &[("⌘K", "commands")],
+        Destination::Activity => &[("j k", "event"), ("f", "kind"), ("⌘P", "commands")],
+        Destination::Usage => &[("⌘P", "commands")],
         Destination::Projects => match app.projects_ui.tab {
             crate::projects::Tab::Overview => &[
                 ("j k", "project"),
@@ -202,7 +202,7 @@ pub(crate) fn hints(app: &TakoApp) -> &'static [(&'static str, &'static str)] {
             ("x", "archive"),
             ("b", "reset a built-in one"),
         ],
-        Destination::Settings => &[("j k", "section"), ("⌘K", "commands")],
+        Destination::Settings => &[("j k", "section"), ("⌘P", "commands")],
     }
 }
 

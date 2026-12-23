@@ -30,6 +30,7 @@ use crate::components::reveal::Reveal;
 use crate::components::{hsla, wash};
 use crate::connection::Request;
 use crate::dashboard::model::{age, approval_status};
+use crate::parts::Part;
 use crate::refs::Ref;
 use crate::selection::SelectText as _;
 use crate::shell::nav::Destination;
@@ -339,8 +340,11 @@ impl TakoApp {
             .flex()
             .flex_row()
             .size_full()
-            .child(list)
-            .children(detail)
+            .child(self.part(Part::List, div().flex_none().h_full().child(list)))
+            .children(detail.map(|d| {
+                let d = div().flex().flex_1().min_w_0().h_full().child(d);
+                self.part(Part::Detail, d)
+            }))
             .into_any_element()
     }
 
@@ -420,6 +424,7 @@ impl TakoApp {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .track_scroll(&self.parts.scroll)
             .px(px(28.0))
             .py(px(22.0))
             .flex()

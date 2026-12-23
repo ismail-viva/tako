@@ -33,6 +33,7 @@ use crate::components::reveal::Reveal;
 use crate::components::{hsla, wash};
 use crate::confirm::{Confirm, ConfirmAction};
 use crate::connection::Request;
+use crate::parts::Part;
 use crate::selection::SelectText as _;
 use crate::shell::nav::Destination;
 use crate::tasks::card::hex_color;
@@ -264,15 +265,18 @@ impl TakoApp {
             .size_full()
             .flex()
             .flex_row()
-            .child(list)
+            .child(self.part(Part::List, div().flex_none().h_full().child(list)))
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .flex()
-                    .flex_col()
-                    .child(card),
+                self.part(
+                    Part::Detail,
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .flex()
+                        .flex_col()
+                        .child(card),
+                ),
             )
             .into_any_element()
     }
@@ -438,6 +442,7 @@ impl TakoApp {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .track_scroll(&self.parts.scroll)
             .px(px(28.0))
             .py(px(22.0))
             .flex()
