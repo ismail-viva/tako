@@ -22,6 +22,7 @@ pub(crate) mod recovery;
 pub(crate) mod scope;
 pub(crate) mod shell;
 pub(crate) mod transcript;
+pub(crate) mod usage;
 
 #[cfg(test)]
 pub(crate) mod tests {

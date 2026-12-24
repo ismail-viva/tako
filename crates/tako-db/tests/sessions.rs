@@ -510,6 +510,8 @@ fn entry<'a>(
         tool_name: None,
         file_path: None,
         tokens: Some(12),
+        model: None,
+        split: None,
     }
 }
 
@@ -532,8 +534,8 @@ fn activity_entry(seq: i64) -> ActivityLog {
 fn all_45_tables_exist_strict_with_their_triggers() {
     let db = db();
     let c = &db.conn;
-    assert_eq!(migrate::latest_version(), 28);
-    assert_eq!(migrate::current_version(c).unwrap(), 28);
+    assert_eq!(migrate::latest_version(), 29);
+    assert_eq!(migrate::current_version(c).unwrap(), 29);
     let mut stmt = c
         .prepare(
             "SELECT name FROM pragma_table_list \
@@ -1412,4 +1414,77 @@ fn usage_sums_tokens_and_status_time_by_bucket() {
         ..window
     };
     assert!(usage::report(c, empty).unwrap().is_empty());
+}
+
+/// Usage by model: tokens summed apart by model, prompt length and whether their kinds are
+/// known, so each sum has one price.
+#[test]
+fn usage_sums_tokens_by_model_and_prompt_length() {
+    use tako_core::tokens::Split;
+    use tako_db::repo::usage::{self, Window};
+    let db = db();
+    let c = &db.conn;
+    let w = work(c);
+    let s = session(c, &w);
+    let t0 = 1_800_000_000_000_i64;
+    let split = |input, cache_read, output| Split {
+        input,
+        cache_write: 30,
+        cache_write_long: 20,
+        cache_read,
+        output,
+    };
+    let rows = [
+        (0, Some("opus"), Some(split(10, 100, 5))),
+        (10, Some("opus"), Some(split(20, 100, 5))),
+        // Longer than the first two of the prompt steps.
+        (20, Some("opus"), Some(split(10, 250_000, 5))),
+        (30, Some("opus"), None),
+        (40, None, None),
+        (1_000, Some("haiku"), Some(split(1, 0, 1))),
+        (5_000, Some("haiku"), Some(split(1, 0, 1))),
+    ];
+    for (seq, (at, model, split)) in (0_u32..).zip(rows) {
+        let mut e = entry(s, seq, "work", None);
+        e.ts = UnixMs::from_millis(t0 + at);
+        e.tokens = Some(split.map_or(7, |s| s.total()));
+        e.model = model;
+        e.split = split;
+        transcript::insert(c, new_id!(TranscriptEntryId), &e).unwrap();
+    }
+    let window = Window {
+        from: t0,
+        to: t0 + 2_000,
+        bucket_ms: 1_000,
+        now: t0 + 2_000,
+    };
+    let got: Vec<_> = usage::used(c, window)
+        .unwrap()
+        .into_iter()
+        .map(|(_, at, u)| (at, u.model, u.band, u.tokens, u.split))
+        .collect();
+    let opus = || Some("opus".to_owned());
+    let both = Split {
+        input: 30,
+        cache_write: 60,
+        cache_write_long: 40,
+        cache_read: 200,
+        output: 10,
+    };
+    let mut want = vec![
+        (0, None, 0, 7, None),
+        (1, Some("haiku".to_owned()), 0, 32, Some(split(1, 0, 1))),
+        (0, opus(), 0, 7, None),
+        (0, opus(), 0, 300, Some(both)),
+        (0, opus(), 2, 250_045, Some(split(10, 250_000, 5))),
+    ];
+    let mut got = got;
+    got.sort_by_key(|r| (r.1.clone(), r.2, r.3));
+    want.sort_by_key(|r| (r.1.clone(), r.2, r.3));
+    assert_eq!(got, want);
+    // The newest entry that names a model, for a reader that starts in the middle.
+    assert_eq!(
+        transcript::last_model(c, s).unwrap().as_deref(),
+        Some("haiku")
+    );
 }

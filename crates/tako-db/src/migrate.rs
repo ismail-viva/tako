@@ -164,6 +164,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "keybinding_keys_per_owner",
         sql: include_str!("../migrations/0028_keybinding_keys_per_owner.sql"),
     },
+    Migration {
+        version: 29,
+        name: "token_split",
+        sql: include_str!("../migrations/0029_token_split.sql"),
+    },
 ];
 
 /// The current time in unix ms, as SQL.

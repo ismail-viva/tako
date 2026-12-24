@@ -5,12 +5,14 @@
 //! - [`agent`]: the rules every agent row follows (permissions, retirement).
 //! - [`lookup`]: a setting's value for an agent, workspace and project (agent, workspace,
 //!   project, global, then the default).
+//! - [`prices`]: what each model costs: the built-in prices and yours over them.
 //! - [`template`]: template variables and the renderer.
 //! - [`toml_io`]: export and import of keybindings, themes, templates, settings (policy),
 //!   CLI adapters and agents, checked before anything is written.
 
 pub mod agent;
 pub mod lookup;
+pub mod prices;
 pub mod schema;
 pub mod template;
 pub mod toml_io;

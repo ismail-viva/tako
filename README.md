@@ -140,7 +140,7 @@ So urgent tasks go first, less important ones wait their turn, and started work 
 - **All settings in the app.** Sources, task types, workflows, agents, approvals, limits and delivery
   are all set up in Tako's own screens. Only the sign-ins for your sources live outside it.
 - **Work goes on in the background.** Close the Tako window and the agents keep working.
-- **Clear usage numbers.** See how many tokens and how much time your agents use.
+- **Clear usage numbers.** See the tokens, time and estimated cost of your agents.
 - **Keyboard or mouse.** Use whichever you like.
 
 | | |

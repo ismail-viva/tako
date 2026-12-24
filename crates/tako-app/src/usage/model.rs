@@ -1,17 +1,16 @@
-//! Usage's pure part: the date ranges (in the local calendar), the groupings, and the sums the
-//! screen shows from takod's `usage.report`.
+//! Usage's dates and numbers: the date ranges in the local calendar, and how tokens, times and
+//! dollars read. What the page adds up is in [`super::page`].
 
-use std::collections::BTreeMap;
-
+use jiff::civil::Date;
 use jiff::tz::TimeZone;
-use jiff::{Timestamp, Zoned};
-use tako_proto::usage::{Report, ReportParams, SessionUsage, Totals};
+use jiff::{Timestamp, ToSpan as _, Zoned};
+use tako_proto::usage::{ReportParams, Totals};
 
 const MIN: i64 = 60_000;
 const HOUR: i64 = 60 * MIN;
 const DAY: i64 = 24 * HOUR;
 
-/// What the chart and the table measure.
+/// What the dashboard's chart measures.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum Tab {
     /// Tokens the CLIs reported.
@@ -21,7 +20,7 @@ pub(crate) enum Tab {
     Time,
 }
 
-/// A date range, as the design's chips.
+/// A date range to pick.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum Range {
     /// Since midnight, by hour.
@@ -37,20 +36,44 @@ pub(crate) enum Range {
     Week,
     /// The last 30 days, by 2 days.
     Month,
+    /// From one day to another, by day (or by more, to stay readable).
+    Custom,
+}
+
+/// A bucket's label under its bar, and in full.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Label {
+    /// Under the bar: `Thu`, `15`, `:05`.
+    pub(crate) short: String,
+    /// In its details: `Thu 24 Dec, 15:00`.
+    pub(crate) long: String,
+}
+
+/// The most bars a range of your own is cut into.
+const CUSTOM_BARS: i64 = 31;
+
+/// The days a range of your own starts with: the last two weeks.
+pub(crate) fn two_weeks(now: i64, tz: &TimeZone) -> (Date, Date) {
+    let today = Timestamp::from_millisecond(now)
+        .unwrap_or_default()
+        .to_zoned(tz.clone())
+        .date();
+    (today.saturating_sub(13.days()), today)
 }
 
 impl Range {
     /// Every range, in chip order.
-    pub(crate) const ALL: [Self; 6] = [
+    pub(crate) const ALL: [Self; 7] = [
         Self::Today,
         Self::Hour,
         Self::Hours12,
         Self::Hours24,
         Self::Week,
         Self::Month,
+        Self::Custom,
     ];
 
-    /// The chip's label.
+    /// Its label in the control.
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Today => "Today",
@@ -59,6 +82,7 @@ impl Range {
             Self::Hours24 => "24h",
             Self::Week => "1w",
             Self::Month => "1m",
+            Self::Custom => "Custom",
         }
     }
 
@@ -71,6 +95,20 @@ impl Range {
             Self::Hours24 => "Last 24 hours",
             Self::Week => "Last 7 days",
             Self::Month => "Last 30 days",
+            Self::Custom => "By day",
+        }
+    }
+
+    /// The range before it, which it is compared with.
+    pub(crate) fn before(self) -> &'static str {
+        match self {
+            Self::Today => "yesterday",
+            Self::Hour => "the hour before",
+            Self::Hours12 => "the 12 hours before",
+            Self::Hours24 => "the 24 hours before",
+            Self::Week => "the 7 days before",
+            Self::Month => "the 30 days before",
+            Self::Custom => "the period before",
         }
     }
 
@@ -81,8 +119,14 @@ impl Range {
         Self::ALL[(at as isize + by).rem_euclid(n) as usize]
     }
 
-    /// The params to ask for at `now`, in `tz`, with each bucket's label.
-    pub(crate) fn window(self, now: i64, tz: &TimeZone) -> (ReportParams, Vec<String>) {
+    /// The params to ask for at `now`, in `tz`, with each bucket's label. `days` are the first
+    /// and the last day of [`Self::Custom`].
+    pub(crate) fn window(
+        self,
+        now: i64,
+        tz: &TimeZone,
+        days: Option<(Date, Date)>,
+    ) -> (ReportParams, Vec<Label>) {
         let zoned = |ms: i64| Timestamp::from_millisecond(ms).map(|t| t.to_zoned(tz.clone()));
         let midnight = zoned(now)
             .and_then(|z| z.start_of_day())
@@ -97,12 +141,22 @@ impl Range {
             Self::Hours24 => (up(HOUR) - 24 * HOUR, up(HOUR), 2 * HOUR),
             Self::Week => (midnight - 6 * DAY, midnight + DAY, DAY),
             Self::Month => (midnight - 29 * DAY, midnight + DAY, 2 * DAY),
+            Self::Custom => {
+                let (first, last) = days.unwrap_or_else(|| two_weeks(now, tz));
+                let from = first
+                    .to_zoned(tz.clone())
+                    .map_or(midnight - 13 * DAY, |z| z.timestamp().as_millisecond());
+                let n = i64::from((last - first).get_days()).max(0) + 1;
+                let step = (n + CUSTOM_BARS - 1) / CUSTOM_BARS;
+                let bars = (n + step - 1) / step;
+                (from, from + bars * step * DAY, step * DAY)
+            }
         };
         let n = (to - from) / bucket_ms;
         let labels = (0..n)
             .map(|i| {
-                let at = from + i * bucket_ms;
-                zoned(at).map_or_else(|_| String::new(), |z| self.label_at(&z, i))
+                zoned(from + i * bucket_ms)
+                    .map_or_else(|_| Label::default(), |z| self.label_at(&z, i, bucket_ms))
             })
             .collect();
         (
@@ -110,108 +164,31 @@ impl Range {
                 from,
                 to,
                 bucket_ms,
+                detail: true,
             },
             labels,
         )
     }
 
-    fn label_at(self, z: &Zoned, i: i64) -> String {
-        let hour = z.hour().to_string();
-        match self {
-            Self::Today | Self::Hours12 | Self::Hours24 => hour,
+    fn label_at(self, z: &Zoned, i: i64, step: i64) -> Label {
+        let short = match self {
+            Self::Today | Self::Hours12 | Self::Hours24 => z.hour().to_string(),
             Self::Hour => format!(":{:02}", z.minute()),
             Self::Week => z.strftime("%a").to_string(),
-            Self::Month if i == 0 || z.day() <= 2 => {
+            Self::Month | Self::Custom if i == 0 || i64::from(z.day()) <= step / DAY => {
                 format!("{} {}", z.strftime("%b"), z.day())
             }
-            Self::Month => z.day().to_string(),
+            Self::Month | Self::Custom => z.day().to_string(),
+        };
+        let long = if step < DAY {
+            z.strftime("%a %-d %b, %H:%M")
+        } else {
+            z.strftime("%a %-d %b")
+        };
+        Label {
+            short,
+            long: long.to_string(),
         }
-    }
-}
-
-/// What the breakdown groups by.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) enum Group {
-    /// The session's task (or "Project work" for planners).
-    #[default]
-    Task,
-    /// The agent.
-    Agent,
-    /// The project.
-    Project,
-    /// The agent's CLI.
-    Cli,
-}
-
-impl Group {
-    /// Every grouping, in segment order.
-    pub(crate) const ALL: [Self; 4] = [Self::Task, Self::Agent, Self::Project, Self::Cli];
-
-    /// The segment's label.
-    pub(crate) fn label(self) -> &'static str {
-        match self {
-            Self::Task => "Task",
-            Self::Agent => "Agent",
-            Self::Project => "Project",
-            Self::Cli => "CLI",
-        }
-    }
-
-    /// What Enter on a row of this grouping shows next.
-    pub(crate) fn drill(self) -> Self {
-        match self {
-            Self::Task | Self::Cli => Self::Agent,
-            Self::Agent | Self::Project => Self::Task,
-        }
-    }
-
-    /// `s`'s key in this grouping.
-    pub(crate) fn key(self, s: &SessionUsage) -> String {
-        match self {
-            Self::Task => s.task.clone().unwrap_or_else(|| PROJECT_WORK.to_owned()),
-            Self::Agent => s.agent.clone(),
-            Self::Project => s.project.clone(),
-            Self::Cli => s.cli.clone(),
-        }
-    }
-}
-
-/// The task key of sessions that have no task, such as the planner's.
-pub(crate) const PROJECT_WORK: &str = "Project work";
-
-/// A drill-in: only sessions whose `group` key is `key`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Filter {
-    /// The grouping the row was in.
-    pub(crate) group: Group,
-    /// The row's key.
-    pub(crate) key: String,
-}
-
-impl Filter {
-    /// The chip's label, e.g. `Task SHOP-1`.
-    pub(crate) fn label(&self) -> String {
-        format!("{} {}", self.group.label(), self.key)
-    }
-}
-
-/// One row of the breakdown.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct Row {
-    /// Its key (task key, agent, project or CLI).
-    pub(crate) key: String,
-    /// A dim note after it: the task's project, the agent's CLI.
-    pub(crate) sub: String,
-    /// Its sums.
-    pub(crate) totals: Totals,
-    /// Sessions in it.
-    pub(crate) sessions: usize,
-}
-
-impl Row {
-    /// What the tab measures, for sorting and shares.
-    pub(crate) fn measure(&self, tab: Tab) -> i64 {
-        measure(&self.totals, tab)
     }
 }
 
@@ -221,63 +198,6 @@ pub(crate) fn measure(t: &Totals, tab: Tab) -> i64 {
         Tab::Tokens => t.tokens,
         Tab::Time => t.running_ms + t.waiting_ms + t.idle_ms,
     }
-}
-
-/// The sessions the filter keeps.
-pub(crate) fn kept<'a>(
-    report: &'a Report,
-    filter: Option<&'a Filter>,
-) -> impl Iterator<Item = &'a SessionUsage> + 'a {
-    report
-        .sessions
-        .iter()
-        .filter(move |s| filter.is_none_or(|f| f.group.key(s) == f.key))
-}
-
-/// The sums of everything the filter keeps.
-pub(crate) fn total(report: &Report, filter: Option<&Filter>) -> (Totals, usize) {
-    let mut t = Totals::default();
-    let mut n = 0;
-    for s in kept(report, filter) {
-        t.add(&s.totals);
-        n += 1;
-    }
-    (t, n)
-}
-
-/// The breakdown by `group`, biggest first by what `tab` measures (then by key).
-pub(crate) fn rows(report: &Report, filter: Option<&Filter>, group: Group, tab: Tab) -> Vec<Row> {
-    let mut by: BTreeMap<String, Row> = BTreeMap::new();
-    for s in kept(report, filter) {
-        let key = group.key(s);
-        let row = by.entry(key.clone()).or_insert_with(|| Row {
-            key,
-            sub: match group {
-                Group::Task if s.task.is_some() => s.project.clone(),
-                Group::Agent => s.cli.clone(),
-                _ => String::new(),
-            },
-            ..Row::default()
-        });
-        row.totals.add(&s.totals);
-        row.sessions += 1;
-    }
-    let mut out: Vec<Row> = by.into_values().collect();
-    out.sort_by(|a, b| b.measure(tab).cmp(&a.measure(tab)).then(a.key.cmp(&b.key)));
-    out
-}
-
-/// The chart: each bucket's sums, for `n` buckets.
-pub(crate) fn series(report: &Report, filter: Option<&Filter>, n: usize) -> Vec<Totals> {
-    let mut out = vec![Totals::default(); n];
-    for s in kept(report, filter) {
-        for b in &s.buckets {
-            if let Some(t) = out.get_mut(b.at as usize) {
-                t.add(&b.totals);
-            }
-        }
-    }
-    out
 }
 
 /// A round number at least `max`: 1, 2, 2.5 or 5 times a power of ten (2.5 from 25 up).
@@ -343,27 +263,11 @@ pub(crate) fn percent(part: i64, whole: i64) -> i64 {
     }
 }
 
-/// The breakdown as CSV, with a header row; minutes for time.
-pub(crate) fn csv(group: Group, rows: &[Row]) -> String {
-    let mut out =
-        String::from("group,name,tokens,entries,sessions,running_min,waiting_min,idle_min\n");
-    for r in rows {
-        let name = if r.key.contains([',', '"', '\n']) {
-            format!("\"{}\"", r.key.replace('"', "\"\""))
-        } else {
-            r.key.clone()
-        };
-        let t = &r.totals;
-        out.push_str(&format!(
-            "{},{name},{},{},{},{},{},{}\n",
-            group.label().to_lowercase(),
-            t.tokens,
-            t.entries,
-            r.sessions,
-            t.running_ms / MIN,
-            t.waiting_ms / MIN,
-            t.idle_ms / MIN
-        ));
+/// Millionths of a dollar as dollars and cents: `$12.40`, and `<$0.01` for less than a cent.
+pub(crate) fn dollars(micros: i64) -> String {
+    let cents = (micros + 5_000) / 10_000;
+    if micros > 0 && cents == 0 {
+        return "<$0.01".into();
     }
-    out
+    format!("${}.{:02}", cents / 100, cents % 100)
 }

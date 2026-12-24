@@ -13,7 +13,8 @@ Three parts work together:
 - The Tako app, the desktop window this guide is about. It starts `takod` if it isn't running.
 
 The screenshots below are from a real run of the app against `takod`, with Tako's scripted test
-agents playing the team (that is why several tasks share one title).
+agents playing the team (that is why several tasks share one title). The Usage ones show made-up
+sample work.
 
 ## Get started
 
@@ -486,29 +487,49 @@ The cards and the search cover the newest 1,000 events that match your other fil
 
 ## Usage
 
-Usage shows how many tokens agents used and how they spent their time, over a date range. Tokens
-come from each agent CLI's transcript; working time comes from session status changes: running,
-waiting for you (an approval) and idle. The cards sum the range, the chart splits it into hours
-or days in your local calendar, the side card shows tokens by CLI (or time by agent), and the
-breakdown groups it by task, agent, project or CLI. It updates as agents work.
+Usage shows what agents used and did over a date range: tokens, working time, estimated cost and
+stage runs. The four cards sum the range and compare it with the same length of time before it;
+the card you choose is what the chart, the rankings and the breakdown measure. The page updates as
+agents work, and its colours follow your theme.
 
 ![Usage: tokens, in Tako Dark](screenshots/usage.png)
 
-![Usage: working time by agent, in Tako Light](screenshots/usage-time.png)
+![Usage: working time, in Tako Light](screenshots/usage-time.png)
+
+- The chart splits the range into hours or days in your local calendar. The line across a bar is
+  the period before. Point at a bar for its numbers, or at a model or agent to see its part.
+- Working time is running, waiting for you (an approval) and idle, from session status changes. A
+  session's time counts for the model it used most.
+- What the cost pays for splits the cost into input, cache writes, cache reads and output.
+- Worth knowing picks out what stands out, such as the model that costs most and how long agents
+  waited for you.
+- Breakdown groups the range by task, agent, model, project, workspace or CLI. History lists the
+  stage runs: when, which agent and model, how long, tokens, cost and result.
 
 | Key | Does |
 | --- | --- |
-| 1, 2 | Tokens or Working time |
-| r, R | Next or previous range: Today, 1h, 12h, 24h, 1w, 1m |
-| b | Next grouping: task, agent, project, CLI |
-| j, k | Move through the breakdown |
-| Enter | Drill in: a task's agents, an agent's tasks, a project's tasks, a CLI's agents |
-| x, Esc | Clear the drill-in filter |
-| e | Export the breakdown as CSV to Downloads (tako-usage.csv) |
+| 1, 2, 3, 4 | Tokens, Working time, Estimated cost, Stage runs |
+| r, R | Next or previous range: Today, 1h, 12h, 24h, 1w, 1m, Custom (two dates) |
+| p, w, a, m | Filter by project, workspace, agent or model |
+| v | Breakdown or History |
+| b | Next grouping: task, agent, model, project, workspace, CLI |
+| j, k | Move through the rows |
+| Enter | Breakdown: show only that row. History: open the run's task |
+| x, Esc | Clear the filters |
+| c | Model prices |
+| e | Export the list as CSV to Downloads (tako-usage.csv or tako-stage-runs.csv) |
 
-Clicking a tab, range or grouping does the same; a double click on a row drills in. Sessions
-with no task (such as the planner's) show as Project work. Costs need a price table, which
-Tako doesn't have yet, so Usage shows tokens only.
+Clicking does the same; a double click opens a row. Work with no task (such as the planner's)
+shows as Project work.
+
+Tokens and models come from each agent CLI's transcript. "Not reported" is a session whose CLI
+gives no tokens; "Not recorded" is tokens stored without a model, such as those from before Tako
+saved it. They count as tokens but have no cost.
+
+Costs are estimates, not a bill: a subscription plan is charged differently. Tako comes with prices
+for common models, in US dollars per 1M tokens. Model prices (c) lists the models you used; type
+over a price to use your own, or clear a row to go back to the built-in one. A model with no price
+is left out of the cost, and the page names it.
 
 ## Projects
 

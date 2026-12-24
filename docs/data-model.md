@@ -64,6 +64,8 @@ Migration 0020 added `archived_at` to `cli_adapter` and `prompt_template`. `arch
 
 ## The old pipeline retired (0012)
 
+Migration 0029 added `model` and the token split (`input_tokens`, `cache_write_tokens`, `cache_write_long_tokens`, `cache_read_tokens`, `output_tokens`) to `transcript_entry`, for the models and costs on the Usage page. Entries stored before it leave them empty.
+
 Migration 0012 moved every task left on the old pipeline to the workflow engine: tasks not started yet (backlog, clarifying, todo, planned) went back to Inbox; started ones (in progress, testing, in review, awaiting approval, merging, blocked) went to Blocked, back to Ready when you unblock them, with their legacy runs cancelled.
 
 Migration 0015 then dropped what was left of it: `task.status` (`lifecycle_state` is the only status a task has), `task.engine`, `task.plan_approval`, `task.work_mode_id`, `task_type.work_mode_code` and the `work_mode` table. A task with no type got the one its work mode maps to, and prompt templates that used the `work_mode.*` variables got the Standard mode's text. The `work_item` tables stay for the history of older tasks (the task detail still shows it); nothing writes them.

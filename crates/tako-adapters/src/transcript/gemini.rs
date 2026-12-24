@@ -6,6 +6,7 @@
 
 use serde_json::Value;
 use tako_core::status::TranscriptKind;
+use tako_core::tokens::Split;
 
 use super::{Entry, count, text_of, time, tool_call, tool_result};
 
@@ -72,9 +73,24 @@ fn message(m: &Value) -> Vec<Entry> {
     }
     let tokens = m.get("tokens").and_then(|t| count(t.get("total")));
     if let (Some(tokens), Some(first)) = (tokens, out.first_mut()) {
-        first.tokens = Some(tokens);
+        let model = m.get("model").and_then(Value::as_str);
+        first.used(tokens, model, m.get("tokens").and_then(split));
     }
     out
+}
+
+/// A message's tokens by kind. The CLI counts cached tokens in the input, and thoughts and tool
+/// prompts apart from both.
+fn split(tokens: &Value) -> Option<Split> {
+    let n = |k: &str| count(tokens.get(k)).unwrap_or(0);
+    let input = count(tokens.get("input"))?;
+    let cached = n("cached").min(input);
+    Some(Split {
+        input: (input - cached).saturating_add(n("tool")),
+        cache_read: cached,
+        output: count(tokens.get("output"))?.saturating_add(n("thoughts")),
+        ..Split::default()
+    })
 }
 
 /// A tool result's text: the function responses' `output` fields, else the JSON.

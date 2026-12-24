@@ -143,6 +143,8 @@ fn search_over_a_million_entries_meets_the_budget() {
                 tool_name: (kind == TranscriptKind::ToolCall).then_some("Read"),
                 file_path: (kind == TranscriptKind::ToolCall).then_some(path.as_str()),
                 tokens: Some(i64::from(n % 900)),
+                model: None,
+                split: None,
             },
         )
         .unwrap();

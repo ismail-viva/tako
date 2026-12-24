@@ -29,6 +29,8 @@ pub enum SettingType {
     Choice(&'static [&'static str]),
     /// A list of distinct values, each from `values`.
     List(&'static [&'static str]),
+    /// Your model prices ([`crate::prices`]).
+    Prices,
 }
 
 /// One setting key.
@@ -108,6 +110,11 @@ impl SettingDef {
             return Err(self.invalid(format!("can't be set per {scope}")));
         }
         let ok = match self.ty {
+            SettingType::Prices => {
+                return crate::prices::yours(value)
+                    .map(drop)
+                    .map_err(|e| self.invalid(e));
+            }
             SettingType::Bool => value.is_boolean(),
             SettingType::Int { min, max } => {
                 value.as_i64().is_some_and(|n| (min..=max).contains(&n))
@@ -146,6 +153,7 @@ impl SettingDef {
             SettingType::Bool => "true or false".into(),
             SettingType::Int { min, max } => format!("a whole number from {min} to {max}"),
             SettingType::Text { .. } => "text".into(),
+            SettingType::Prices => "models with their prices".into(),
             SettingType::Choice([]) => "a name".into(),
             SettingType::Choice(values) => format!("one of {}", values.join(", ")),
             SettingType::List([]) => "a list of distinct names".into(),
@@ -199,7 +207,7 @@ macro_rules! defs {
     };
 }
 
-use SettingType::{Bool, Choice, Int, List, Text};
+use SettingType::{Bool, Choice, Int, List, Prices, Text};
 
 defs! {
     "automation.auto_merge", Bool, "false", Project, "Delivery merges without your approval once every workspace's workflow is done";
@@ -220,6 +228,7 @@ defs! {
     "resume.recap", Bool, "true", Global, "Paste a recap when there is no resume token";
     "session.heartbeat_seconds", Int { min: 1, max: 30 }, "5", Global, "Heartbeat every this many seconds while a session is alive";
     "session.failed_after_seconds", Int { min: 10, max: 300 }, "30", Global, "Seconds with no heartbeat and no process before a session counts as failed";
+    "usage.model_prices", Prices, "{}", Global, "Your model prices for Usage's cost estimates, in US dollars per 1M tokens, over the built-in ones";
     "ui.theme", Choice(ANY_NAME), r#""tako-dark""#, Global, "Theme when the system appearance is not followed";
     "ui.theme_light", Choice(ANY_NAME), r#""tako-light""#, Global, "Light theme when following the system";
     "ui.theme_dark", Choice(ANY_NAME), r#""tako-dark""#, Global, "Dark theme when following the system";

@@ -515,7 +515,7 @@ impl Conn {
         }
         let params: tako_proto::usage::ReportParams = parse(params)?;
         let db = std::sync::Arc::clone(&self.shared.db);
-        tokio::task::spawn_blocking(move || crate::session::transcript::usage(&db, params))
+        tokio::task::spawn_blocking(move || crate::session::usage::report(&db, params))
             .await
             .map_err(|e| ErrorObject::new(ErrorCode::Internal, e.to_string()))?
     }

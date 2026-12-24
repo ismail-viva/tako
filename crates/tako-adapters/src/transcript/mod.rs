@@ -19,6 +19,7 @@ mod time;
 use serde_json::Value;
 use tako_core::UnixMs;
 use tako_core::status::{TranscriptFormat, TranscriptKind};
+use tako_core::tokens::Split;
 
 pub use gemini::gemini;
 pub use pty::Cutter;
@@ -47,6 +48,10 @@ pub struct Entry {
     pub file_path: Option<String>,
     /// Tokens the CLI reported for this turn.
     pub tokens: Option<i64>,
+    /// The model that used them, when the CLI says.
+    pub model: Option<String>,
+    /// `tokens` by kind, when the CLI says.
+    pub split: Option<Split>,
 }
 
 impl Entry {
@@ -60,8 +65,27 @@ impl Entry {
             tool_name: None,
             file_path: None,
             tokens: None,
+            model: None,
+            split: None,
         }
     }
+
+    /// Says what the entry's turn used.
+    pub(crate) fn used(&mut self, tokens: i64, model: Option<&str>, split: Option<Split>) {
+        self.tokens = Some(tokens);
+        self.model = model.and_then(model_name);
+        self.split = split;
+    }
+}
+
+/// Longest model name kept.
+const MODEL_CHARS: usize = 100;
+
+/// A model's name as stored: none when blank, or when it stands for no model at all (Claude
+/// Code writes `<synthetic>` for messages it made up itself).
+fn model_name(name: &str) -> Option<String> {
+    let name = name.trim();
+    (!name.is_empty() && !name.starts_with('<')).then(|| name.chars().take(MODEL_CHARS).collect())
 }
 
 /// What [`Parser::feed`] read.
@@ -90,6 +114,12 @@ impl Parser {
             claude: claude::State::default(),
             codex: codex::State::default(),
         }
+    }
+
+    /// Says which model an earlier part of the transcript was on, for a parser that starts
+    /// after it: codex_jsonl names the model only when a turn starts.
+    pub fn on_model(&mut self, model: Option<String>) {
+        self.codex.model = model;
     }
 
     /// Parses the whole lines in `data`. A line that isn't JSON is skipped; a line longer than
@@ -229,6 +259,8 @@ pub(crate) fn tool_call(ts: Option<UnixMs>, name: &str, input: &Value) -> Entry 
         tool_name: Some(name.to_owned()),
         file_path,
         tokens: None,
+        model: None,
+        split: None,
     }
 }
 
@@ -254,6 +286,8 @@ pub(crate) fn tool_result(
         tool_name: name.map(str::to_owned),
         file_path: None,
         tokens: None,
+        model: None,
+        split: None,
     }
 }
 

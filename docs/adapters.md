@@ -97,6 +97,8 @@ summary and body indexed in `transcript_fts`) and reports each batch on the `tra
   Summaries are one line of at most 200 characters; bodies are cut at 256 KiB.
 - Tokens: claude, the message's input, cache and output tokens once per message; codex, each
   `token_count` event as a `system` entry; gemini, each message's total.
+  The model and the split into input, cache write, cache read and output are stored with them when
+  the CLI gives them; Usage prices them from there.
 - `transcript.query` (Watch mode, `tako log`) and `transcript.usage` (Usage) are user-only; to
   follow, subscribe to `transcript` and query again with `after`.
 

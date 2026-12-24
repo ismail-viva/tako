@@ -505,6 +505,7 @@ impl Run {
             from,
             to,
             bucket_ms: 86_400_000,
+            detail: false,
         })?;
         let mut groups: BTreeMap<(String, String, String), (i64, i64)> = BTreeMap::new();
         for s in &report.sessions {

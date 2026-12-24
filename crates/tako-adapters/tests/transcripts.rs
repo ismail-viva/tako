@@ -17,7 +17,8 @@ fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
-/// One line per entry: time, kind, tool, file, tokens, summary, body size.
+/// One line per entry: time, kind, tool, file, tokens (with their model and kinds: input, cache
+/// write, cache read, output), summary, body size.
 fn render(entries: &[Entry]) -> String {
     let mut out = String::new();
     for e in entries {
@@ -28,12 +29,25 @@ fn render(entries: &[Entry]) -> String {
             e.kind,
             e.tool_name.as_deref().unwrap_or("-"),
             e.file_path.as_deref().unwrap_or("-"),
-            e.tokens.map_or("-".to_owned(), |t| t.to_string()),
+            used(e),
             e.summary,
             e.body.as_ref().map_or(0, String::len),
         );
     }
     out
+}
+
+fn used(e: &Entry) -> String {
+    let Some(tokens) = e.tokens else {
+        return "-".to_owned();
+    };
+    let model = e.model.as_deref().unwrap_or("?");
+    e.split.map_or(format!("{tokens} {model}"), |s| {
+        format!(
+            "{tokens} {model} {}/{}/{}/{}",
+            s.input, s.cache_write, s.cache_read, s.output
+        )
+    })
 }
 
 fn kinds(entries: &[Entry]) -> Vec<TranscriptKind> {
@@ -331,4 +345,64 @@ proptest! {
             let _ = Parser::new(format).feed(line.as_bytes());
         }
     }
+}
+
+fn feed(format: TranscriptFormat, lines: &[&str]) -> Vec<Entry> {
+    let mut data = lines.join("\n");
+    data.push('\n');
+    Parser::new(format).feed(data.as_bytes()).entries
+}
+
+#[test]
+fn a_claude_message_that_starts_with_nothing_to_show_keeps_its_tokens() {
+    let usage = r#""usage":{"input_tokens":1,"cache_creation_input_tokens":20,"cache_creation":{"ephemeral_5m_input_tokens":5,"ephemeral_1h_input_tokens":15},"cache_read_input_tokens":300,"output_tokens":4000}"#;
+    let line = |content: &str| {
+        format!(
+            r#"{{"type":"assistant","message":{{"id":"m1","model":"claude-opus-5-6","content":[{content}],{usage}}}}}"#
+        )
+    };
+    let entries = feed(
+        TranscriptFormat::ClaudeJsonl,
+        &[
+            &line(r#"{"type":"thinking","thinking":""}"#),
+            &line(r#"{"type":"text","text":"Done."}"#),
+            &line(r#"{"type":"text","text":"Really."}"#),
+        ],
+    );
+    assert_eq!(entries.len(), 2);
+    assert_eq!(used(&entries[0]), "4321 claude-opus-5-6 1/20/300/4000");
+    assert_eq!(entries[0].split.unwrap().cache_write_long, 15);
+    assert_eq!(entries[1].tokens, None);
+}
+
+#[test]
+fn a_made_up_claude_message_names_no_model() {
+    let entries = feed(
+        TranscriptFormat::ClaudeJsonl,
+        &[
+            r#"{"type":"assistant","isApiErrorMessage":true,"message":{"id":"m1","model":"<synthetic>","content":[{"type":"text","text":"API Error"}],"usage":{"input_tokens":0,"output_tokens":0}}}"#,
+        ],
+    );
+    assert_eq!(entries[0].model, None);
+}
+
+#[test]
+fn codex_tokens_are_the_model_s_of_their_turn() {
+    let turn =
+        |model: &str| format!(r#"{{"type":"turn_context","payload":{{"model":"{model}"}}}}"#);
+    let count = r#"{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":100,"cached_input_tokens":60,"output_tokens":7,"total_tokens":107}}}}"#;
+    let entries = feed(
+        TranscriptFormat::CodexJsonl,
+        &[&turn("gpt-6.2-sol"), count, &turn("gpt-6-luna"), count],
+    );
+    let got: Vec<String> = entries.iter().map(used).collect();
+    assert_eq!(
+        got,
+        ["107 gpt-6.2-sol 40/0/60/7", "107 gpt-6-luna 40/0/60/7"]
+    );
+    // A parser that starts after the turn did is told.
+    let mut late = Parser::new(TranscriptFormat::CodexJsonl);
+    late.on_model(Some("gpt-6.2-sol".into()));
+    let fed = late.feed(format!("{count}\n").as_bytes());
+    assert_eq!(used(&fed.entries[0]), "107 gpt-6.2-sol 40/0/60/7");
 }

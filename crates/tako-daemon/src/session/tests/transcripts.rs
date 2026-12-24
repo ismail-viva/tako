@@ -212,12 +212,13 @@ async fn claude_transcript_is_copied_as_it_grows() {
     assert_eq!((usage[0].entries, usage[0].tokens), (4, 42));
     // usage.report (step 7.14) counts the same tokens, and refuses a bad range.
     let report = |from: i64, to: i64, bucket_ms: i64| {
-        transcript::usage(
+        crate::session::usage::report(
             &live.db,
             tako_proto::usage::ReportParams {
                 from,
                 to,
                 bucket_ms,
+                detail: false,
             },
         )
     };
@@ -314,4 +315,114 @@ fn gemini_document_is_stored_message_by_message() {
     again.poll(db, events, true).unwrap();
     assert_eq!(live.entries(id).len(), 5);
     assert_eq!(live.entries(id)[4].seq, 4);
+}
+
+/// With `detail`, `usage.report` prices each model's tokens (yours over the built-in price),
+/// and sets the part of the range before that has passed beside the whole of it.
+#[test]
+fn a_detailed_report_prices_models_and_looks_back() {
+    use tako_core::ids::TranscriptEntryId;
+    use tako_core::time::UnixMs;
+    use tako_core::tokens::Split;
+    use tako_proto::usage::{PriceSource, Report, ReportParams};
+    const HOUR: i64 = 3_600_000;
+    let live = live();
+    let id = {
+        let conn = command::lock(&live.db);
+        lifecycle::create(&conn, &new_session(&live.f), now())
+            .unwrap()
+            .0
+            .id
+    };
+    let now = crate::lifecycle::now().as_millis();
+    // Half of this range has passed.
+    let (from, to) = (now - 10 * HOUR, now + 10 * HOUR);
+    let entry = |seq: u32, ts: i64, model: &str, input: i64| {
+        let split = Split {
+            input,
+            output: 100_000,
+            ..Split::default()
+        };
+        let conn = command::lock(&live.db);
+        let new = entries::NewEntry {
+            session_id: id,
+            seq,
+            kind: TranscriptKind::AssistantText,
+            tool_name: None,
+            file_path: None,
+            summary: "work",
+            body: None,
+            tokens: Some(split.total()),
+            model: Some(model),
+            split: Some(split),
+            ts: UnixMs::from_millis(ts),
+        };
+        entries::insert(
+            &conn,
+            TranscriptEntryId::from_parts(UnixMs::from_millis(ts), u128::from(seq)),
+            &new,
+        )
+        .unwrap();
+    };
+    entry(0, from - 19 * HOUR, "claude-opus-4-5", 1_000_000);
+    entry(1, from - HOUR, "claude-opus-4-5", 2_000_000);
+    entry(2, from + HOUR, "claude-opus-4-5", 1_000_000);
+    entry(3, from + 2 * HOUR, "homemade", 1_000_000);
+    let report = || -> Report {
+        let params = ReportParams {
+            from,
+            to,
+            bucket_ms: 10 * HOUR,
+            detail: true,
+        };
+        serde_json::from_value(crate::session::usage::report(&live.db, params).unwrap()).unwrap()
+    };
+    let cost = |r: &Report, model: &str| {
+        let m = r.sessions[0]
+            .models
+            .iter()
+            .find(|m| m.model.as_deref() == Some(model));
+        m.unwrap().buckets[0].1
+    };
+    let r = report();
+    // $5 a million in, $25 a million out.
+    assert_eq!(cost(&r, "claude-opus-4-5").cost.input, 5_000_000);
+    assert_eq!(cost(&r, "claude-opus-4-5").cost.output, 2_500_000);
+    let homemade = cost(&r, "homemade");
+    assert_eq!((homemade.tokens, homemade.priced), (1_100_000, 0));
+    let sources: Vec<_> = r
+        .prices
+        .iter()
+        .map(|p| (p.model.as_str(), p.source))
+        .collect();
+    assert_eq!(
+        sources,
+        [
+            ("claude-opus-4-5", PriceSource::BuiltIn),
+            ("homemade", PriceSource::Missing)
+        ]
+    );
+    let tokens =
+        |s: &[tako_proto::usage::SessionUsage]| -> i64 { s.iter().map(|s| s.totals.tokens).sum() };
+    assert_eq!(tokens(&r.before.sessions), 3_200_000);
+    assert_eq!(tokens(&r.before.so_far), 1_100_000);
+    assert!((r.before.until - (from - 10 * HOUR)).abs() < 60_000);
+
+    // Yours replace both, from the next report on.
+    {
+        let conn = command::lock(&live.db);
+        let yours = serde_json::json!({
+            "homemade": {"input": 1, "output": 10},
+            "claude-opus-4-5": {"input": 2, "output": 2},
+        });
+        conn.execute(
+            "UPDATE setting SET value_json = ?2 WHERE scope = 'global' AND key = ?1",
+            (tako_config::prices::SETTING, yours.to_string()),
+        )
+        .unwrap();
+    }
+    let r = report();
+    assert_eq!(cost(&r, "homemade").cost.total(), 2_000_000);
+    assert_eq!(cost(&r, "claude-opus-4-5").cost.total(), 2_200_000);
+    assert!(r.prices.iter().all(|p| p.source == PriceSource::Yours));
 }

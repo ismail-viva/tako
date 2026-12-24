@@ -607,6 +607,11 @@ impl TakoApp {
         if let Some(picker) = self.agent_picker_view(window, cx) {
             root = root.child(picker);
         }
+        if self.on_usage()
+            && let Some(sheet) = self.usage_prices_view(cx)
+        {
+            root = root.child(sheet);
+        }
         if let Some(sheet) = self.field_edit_view(window, cx) {
             root = root.child(sheet);
         }

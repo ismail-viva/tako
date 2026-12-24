@@ -8,6 +8,7 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 use tako_core::status::TranscriptKind;
+use tako_core::tokens::Split;
 
 use super::{Entry, count, text_of, time, tool_call, tool_result};
 
@@ -78,9 +79,13 @@ impl State {
                         out.push(Entry::text(ts, TranscriptKind::AssistantText, &text));
                     }
                 }
-                let tokens = message.and_then(|m| self.tokens(m));
-                if let (Some(tokens), Some(entry)) = (tokens, out.get_mut(first)) {
-                    entry.tokens = Some(tokens);
+                // A line that shows nothing (thinking the CLI leaves empty) must not use up the
+                // message's count: the message's next line repeats it.
+                if let (Some(message), Some(entry)) = (message, out.get_mut(first))
+                    && let Some(split) = self.tokens(message)
+                {
+                    let model = message.get("model").and_then(Value::as_str);
+                    entry.used(split.total(), model, Some(split));
                 }
             }
             _ => {}
@@ -154,7 +159,7 @@ impl State {
     }
 
     /// The message's tokens (input, cache and output), once per API message.
-    fn tokens(&mut self, message: &Value) -> Option<i64> {
+    fn tokens(&mut self, message: &Value) -> Option<Split> {
         let usage = message.get("usage")?;
         let id = message.get("id").and_then(Value::as_str);
         if let Some(id) = id {
@@ -163,15 +168,18 @@ impl State {
             }
             self.counted = Some(id.to_owned());
         }
-        let total = [
-            "input_tokens",
-            "cache_creation_input_tokens",
-            "cache_read_input_tokens",
-            "output_tokens",
-        ]
-        .iter()
-        .filter_map(|k| count(usage.get(*k)))
-        .fold(0_i64, i64::saturating_add);
-        Some(total)
+        let n = |k: &str| count(usage.get(k)).unwrap_or(0);
+        let long = usage
+            .get("cache_creation")
+            .and_then(|c| count(c.get("ephemeral_1h_input_tokens")))
+            .unwrap_or(0);
+        let cache_write = n("cache_creation_input_tokens");
+        Some(Split {
+            input: n("input_tokens"),
+            cache_write,
+            cache_write_long: long.min(cache_write),
+            cache_read: n("cache_read_input_tokens"),
+            output: n("output_tokens"),
+        })
     }
 }

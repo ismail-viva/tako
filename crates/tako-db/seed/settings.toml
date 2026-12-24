@@ -20,6 +20,8 @@
 "session.heartbeat_seconds" = 5
 "session.failed_after_seconds" = 30
 
+"usage.model_prices" = {}
+
 "ui.theme" = "tako-dark"
 "ui.theme_light" = "tako-light"
 "ui.theme_dark" = "tako-dark"

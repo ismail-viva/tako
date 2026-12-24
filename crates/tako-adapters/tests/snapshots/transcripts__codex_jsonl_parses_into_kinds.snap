@@ -7,9 +7,9 @@ expression: render(&fed.entries)
 1797238803000 thinking tool=- file=- tokens=- | **Finding the report command** | body 30
 1797238804000 tool_call tool=shell file=- tokens=- | shell: rg -n 'fn report' src | body 67
 1797238804500 tool_result tool=shell file=- tokens=- | src/cli/report.rs:12:pub fn report(args: Args) { | body 49
-1797238805000 system tool=- file=- tokens=9120 | 9120 tokens | body 11
+1797238805000 system tool=- file=- tokens=9120 gpt-5 5000/0/4000/120 | 9120 tokens | body 11
 1797238807000 tool_call tool=apply_patch file=src/cli/report.rs tokens=- | apply_patch: src/cli/report.rs | body 137
 1797238807200 tool_result tool=apply_patch file=- tokens=- | Success. Updated the following files: | body 58
 1797238809000 error tool=- file=- tokens=- | stream disconnected before completion; retrying 1/5 | body 51
 1797238812000 assistant_text tool=- file=- tokens=- | Added `--json` to `report`; it prints the rows as JSON. | body 55
-1797238812500 system tool=- file=- tokens=9380 | 9380 tokens | body 11
+1797238812500 system tool=- file=- tokens=9380 gpt-5 9300/0/0/80 | 9380 tokens | body 11

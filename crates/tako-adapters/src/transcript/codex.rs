@@ -8,6 +8,7 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 use tako_core::status::TranscriptKind;
+use tako_core::tokens::Split;
 
 use super::{Entry, count, text_of, time, tool_call, tool_result};
 
@@ -23,6 +24,8 @@ const CONTEXT_PREFIXES: &[&str] = &[
 
 #[derive(Debug, Default)]
 pub(super) struct State {
+    /// The model of the turn being read.
+    pub(super) model: Option<String>,
     tools: HashMap<String, String>,
 }
 
@@ -35,6 +38,11 @@ impl State {
         let Some(p) = v.get("payload") else { return };
         let kind = p.get("type").and_then(Value::as_str);
         match v.get("type").and_then(Value::as_str) {
+            Some("turn_context") => {
+                if let Some(model) = p.get("model").and_then(Value::as_str) {
+                    self.model = Some(model.to_owned());
+                }
+            }
             Some("response_item") => self.item(ts, kind, p, out),
             Some("event_msg") => match kind {
                 Some("token_count") => {
@@ -42,7 +50,7 @@ impl State {
                     if let Some(tokens) = usage.and_then(|u| count(u.get("total_tokens"))) {
                         let mut entry =
                             Entry::text(ts, TranscriptKind::System, &format!("{tokens} tokens"));
-                        entry.tokens = Some(tokens);
+                        entry.used(tokens, self.model.as_deref(), usage.and_then(split));
                         out.push(entry);
                     }
                 }
@@ -153,6 +161,21 @@ impl State {
             _ => {}
         }
     }
+}
+
+/// The last request's tokens by kind. Codex counts cached tokens in the input and reasoning in
+/// the output.
+fn split(usage: &Value) -> Option<Split> {
+    let input = count(usage.get("input_tokens"))?;
+    let cached = count(usage.get("cached_input_tokens"))
+        .unwrap_or(0)
+        .min(input);
+    Some(Split {
+        input: input - cached,
+        cache_read: cached,
+        output: count(usage.get("output_tokens"))?,
+        ..Split::default()
+    })
 }
 
 /// Shell calls name their command as an argv; `bash -lc "<script>"` shows as the script.

@@ -4,10 +4,11 @@
 //! the entry's rowid) can't read them from the table: [`insert`] writes the entry and its index
 //! row together. Entries are append-only; deleting one (also by cascade) removes its index row.
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension as _, params};
 use tako_core::UnixMs;
 use tako_core::ids::{SessionId, TranscriptEntryId};
 use tako_core::status::TranscriptKind;
+use tako_core::tokens::Split;
 
 use super::{Record, Row, read_record, select_list, table_row, write};
 use crate::{DbError, blob};
@@ -36,6 +37,18 @@ table_row! {
         file_path: Option<String>,
         /// Tokens used, when the CLI reports them.
         tokens: Option<i64>,
+        /// The model that used them, when the CLI says.
+        model: Option<String>,
+        /// Of `tokens`: input at the full price. The five kinds are set together or not at all.
+        input_tokens: Option<i64>,
+        /// Of `tokens`: written to the prompt cache.
+        cache_write_tokens: Option<i64>,
+        /// Of `cache_write_tokens`: kept for an hour.
+        cache_write_long_tokens: Option<i64>,
+        /// Of `tokens`: read from the prompt cache.
+        cache_read_tokens: Option<i64>,
+        /// Of `tokens`: output.
+        output_tokens: Option<i64>,
     }
 }
 
@@ -60,6 +73,10 @@ pub struct NewEntry<'a> {
     pub file_path: Option<&'a str>,
     /// Tokens used.
     pub tokens: Option<i64>,
+    /// The model that used them.
+    pub model: Option<&'a str>,
+    /// `tokens` by kind.
+    pub split: Option<Split>,
 }
 
 /// Stores an entry (body compressed) and indexes its summary and body, in one write.
@@ -82,6 +99,12 @@ pub fn insert(
         tool_name: entry.tool_name.map(str::to_owned),
         file_path: entry.file_path.map(str::to_owned),
         tokens: entry.tokens,
+        model: entry.model.map(str::to_owned),
+        input_tokens: entry.split.map(|s| s.input),
+        cache_write_tokens: entry.split.map(|s| s.cache_write),
+        cache_write_long_tokens: entry.split.map(|s| s.cache_write_long),
+        cache_read_tokens: entry.split.map(|s| s.cache_read),
+        output_tokens: entry.split.map(|s| s.output),
     };
     write(conn, |conn| {
         let record = super::insert(conn, id, &data)?;
@@ -277,6 +300,22 @@ pub fn next_seq(conn: &Connection, session_id: SessionId) -> Result<u32, DbError
         |r| r.get(0),
     )?;
     Ok(max.map_or(0, |m| u32::try_from(m + 1).unwrap_or(u32::MAX)))
+}
+
+/// The model the session's newest entry that names one used.
+///
+/// # Errors
+///
+/// [`DbError::Sqlite`] when the query fails.
+pub fn last_model(conn: &Connection, session_id: SessionId) -> Result<Option<String>, DbError> {
+    Ok(conn
+        .query_row(
+            "SELECT model FROM transcript_entry WHERE session_id = ?1 AND model IS NOT NULL
+             ORDER BY seq DESC LIMIT 1",
+            params![session_id.to_string()],
+            |r| r.get(0),
+        )
+        .optional()?)
 }
 
 /// One session's totals.

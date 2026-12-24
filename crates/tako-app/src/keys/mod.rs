@@ -219,6 +219,9 @@ impl TakoApp {
         if self.picker.is_some() {
             return self.picker_key(ks, cx);
         }
+        if self.usage.sheet.is_some() && self.on_usage() {
+            return self.usage_sheet_key(ks, cx);
+        }
         if self.avatar_open() {
             return self.avatar_key(ks, cx);
         }
@@ -289,6 +292,9 @@ impl TakoApp {
             return self.needs_note_key(ks, cx);
         }
         if self.activity_typing() && self.activity_type_key(ks, cx) {
+            return true;
+        }
+        if self.usage_typing() && self.usage_type_key(ks, cx) {
             return true;
         }
         if self.watch_menu_key(ks, cx) {

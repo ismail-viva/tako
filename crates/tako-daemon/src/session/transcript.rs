@@ -1,5 +1,5 @@
 //! Transcripts (step 3.4): each live session's CLI transcript copied into `transcript_entry`,
-//! and the `transcript.*` methods Watch mode, `tako log` and Usage read them with.
+//! and the `transcript.*` methods Watch mode and `tako log` read them with.
 //!
 //! A [`Tail`] belongs to one session actor. It finds the file from the adapter's locator
 //! ([`tako_adapters::transcript::locate`]), watches its folder with `notify` and also looks every
@@ -114,9 +114,37 @@ impl Tail {
             seen: None,
         };
         if let Some(path) = tail.path.clone() {
+            tail.catch_up(conn, &path)?;
             tail.watch(&path);
         }
         Ok(tail)
+    }
+
+    /// Gives a new parser what it would know had it read the file from the start: the model
+    /// the session is on, and what the lines just before the offset say (their tool names, and
+    /// the message whose tokens are counted already).
+    fn catch_up(&mut self, conn: &Connection, path: &Path) -> Result<()> {
+        if self.offset == 0
+            || !matches!(
+                self.format,
+                TranscriptFormat::ClaudeJsonl | TranscriptFormat::CodexJsonl
+            )
+        {
+            return Ok(());
+        }
+        self.parser.on_model(transcript::last_model(conn, self.id)?);
+        let Ok(mut file) = File::open(path) else {
+            return Ok(());
+        };
+        let back = self.offset.min(CHUNK as u64);
+        let mut buf = Vec::new();
+        // The file may be cut short or gone by now; then the parser just knows less.
+        if file.seek(SeekFrom::Start(self.offset - back)).is_ok()
+            && file.take(back).read_to_end(&mut buf).is_ok()
+        {
+            let _stored_already = self.parser.feed(&buf);
+        }
+        Ok(())
     }
 
     /// A reader that reads nothing.
@@ -350,6 +378,8 @@ impl Tail {
                     tool_name: e.tool_name.as_deref(),
                     file_path: e.file_path.as_deref(),
                     tokens: e.tokens,
+                    model: e.model.as_deref(),
+                    split: e.split,
                 };
                 transcript::insert(c, entry_id, &new)?;
                 last = Some(entry_id);
@@ -394,63 +424,6 @@ fn taken(conn: &Connection, id: SessionId) -> Result<Vec<PathBuf>> {
         .into_iter()
         .map(PathBuf::from)
         .collect())
-}
-
-/// Answers `usage.report`: tokens and working time per session, by bucket.
-pub(crate) fn usage(
-    db: &Mutex<Connection>,
-    params: tako_proto::usage::ReportParams,
-) -> Result<serde_json::Value, ErrorObject> {
-    use tako_proto::usage::{Bucket, MAX_BUCKETS, Report, SessionUsage, Totals};
-    let bad = |m: &str| Err(ErrorObject::new(ErrorCode::InvalidParams, m.to_owned()));
-    if params.to <= params.from {
-        return bad("to must be after from");
-    }
-    if params.bucket_ms < 1
-        || (params.to - params.from + params.bucket_ms - 1) / params.bucket_ms > MAX_BUCKETS
-    {
-        return bad("bucket_ms must cut the range into 1 to 400 buckets");
-    }
-    let window = tako_db::repo::usage::Window {
-        from: params.from,
-        to: params.to,
-        bucket_ms: params.bucket_ms,
-        now: crate::lifecycle::now().as_millis(),
-    };
-    let rows = {
-        let conn = command::lock(db);
-        tako_db::repo::usage::report(&conn, window)
-            .map_err(|e| ErrorObject::new(ErrorCode::Internal, e.to_string()))?
-    };
-    let totals = |t: &tako_db::repo::usage::Totals| Totals {
-        tokens: t.tokens,
-        entries: t.entries,
-        running_ms: t.running_ms,
-        waiting_ms: t.waiting_ms,
-        idle_ms: t.idle_ms,
-    };
-    let sessions = rows
-        .into_iter()
-        .map(|r| SessionUsage {
-            totals: totals(&r.totals),
-            buckets: r
-                .buckets
-                .iter()
-                .map(|(at, t)| Bucket {
-                    at: *at,
-                    totals: totals(t),
-                })
-                .collect(),
-            session: r.session,
-            handle: r.handle,
-            project: r.project,
-            task: r.task,
-            agent: r.agent,
-            cli: r.cli,
-        })
-        .collect();
-    serde_json::to_value(Report { params, sessions })
-        .map_err(|e| ErrorObject::new(ErrorCode::Internal, e.to_string()))
 }
 
 /// Answers `transcript.query` and `transcript.usage`.

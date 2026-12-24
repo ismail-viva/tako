@@ -39,6 +39,7 @@ pub(crate) fn params(now: i64, tz: &TimeZone) -> Option<ReportParams> {
         from,
         to: from + hours * HOUR,
         bucket_ms: HOUR,
+        detail: false,
     })
 }
 
@@ -211,12 +212,17 @@ pub(crate) mod tests {
                 session: "s1".into(),
                 handle: "nova@SHOP-2.be".into(),
                 project: "Shop".into(),
+                workspace: Some("Backend".into()),
                 task: Some("SHOP-2".into()),
                 agent: "Nova".into(),
                 cli: "claude".into(),
                 totals: Totals::default(),
                 buckets,
+                models: Vec::new(),
             }],
+            runs: Vec::new(),
+            prices: Vec::new(),
+            before: tako_proto::usage::Before::default(),
         }
     }
 
