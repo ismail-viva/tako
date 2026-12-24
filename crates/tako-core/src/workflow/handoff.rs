@@ -20,7 +20,8 @@ use crate::placeholder::{self, Piece};
 pub const START: &str = "@start";
 
 /// Names `from.` and `stages.KEY.` already have, so no field can take them.
-const RESERVED: &[&str] = &["name", "agent", "summary", "failure", "artifacts", "result"];
+pub(super) const RESERVED: &[&str] =
+    &["name", "agent", "summary", "failure", "artifacts", "result"];
 
 /// Your own template for one route.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -72,7 +73,7 @@ pub struct Variable {
 }
 
 /// The placeholders that don't depend on the workflow: name, help, sample.
-const FIXED: &[(&str, &str, &str)] = &[
+pub(super) const FIXED: &[(&str, &str, &str)] = &[
     ("task.key", "The task's key", "SHOP-42"),
     ("task.title", "The task's title", "Add CSV export"),
     (
@@ -549,6 +550,15 @@ fn paragraphs(template: &str) -> Vec<String> {
 /// An unclosed `{{`.
 pub fn render(
     template: &str,
+    value: impl FnMut(&str) -> Option<String>,
+) -> Result<String, placeholder::Unclosed> {
+    render_by(template, is_label, value)
+}
+
+/// [`render`], with `label` saying which placeholders are names and labels.
+pub(super) fn render_by(
+    template: &str,
+    label: fn(&str) -> bool,
     mut value: impl FnMut(&str) -> Option<String>,
 ) -> Result<String, placeholder::Unclosed> {
     // The whole text first: an unclosed one may only show across paragraphs.
@@ -562,7 +572,7 @@ pub fn render(
                 Piece::Var { name, .. } => {
                     let v = value(name).unwrap_or_default();
                     let v = v.trim();
-                    if !is_label(name) {
+                    if !label(name) {
                         content = true;
                         filled |= !v.is_empty();
                     }

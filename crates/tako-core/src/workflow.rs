@@ -6,6 +6,10 @@
 //! fail, on a condition) and loops; a loop must carry `max_attempts`. Parallel groups run their
 //! stages together and continue once all of them finish.
 //!
+//! Format 2 ([`doc`]) holds up to three graphs per workflow, one per [`Profile`], with groups,
+//! explicit edges and one template per edge ([`edge`]); [`talk`] is the rule for who may message
+//! whom. A stored format 1 graph is upgraded when it is read ([`WorkflowDoc::from_json`]).
+//!
 //! [`WorkflowGraph::validate`] is the one checker the builder, the CLI and the daemon share; it
 //! is pure and returns every problem as a named [`GraphError`]. [`templates`] holds the built-in
 //! workflow templates.
@@ -172,6 +176,15 @@ pub struct Stage {
     /// ([`handoff::passes`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub passes: Option<Vec<Output>>,
+    /// Format 2: your own stage type's code, on a [`StageType::Custom`] stage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// Format 2: an Open stage may ask anyone on the task ([`talk`]).
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub open: bool,
+    /// Format 2: what wraps a question an Open stage sends; required when `open`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub open_template: String,
 }
 
 impl Stage {
@@ -192,6 +205,9 @@ impl Stage {
             on_failure: FailureAction::Block,
             inputs: Vec::new(),
             passes: None,
+            kind: None,
+            open: false,
+            open_template: String::new(),
         }
     }
 }
@@ -742,8 +758,15 @@ impl WorkflowGraph {
     }
 }
 
+pub mod doc;
+pub mod edge;
 pub mod handoff;
+pub mod talk;
 pub mod templates;
 
+pub use doc::{DOC_FORMAT, Edge, EdgeKind, Graph, Group, Problem, Profile, WorkflowDoc};
+
+#[cfg(test)]
+mod doc_tests;
 #[cfg(test)]
 mod tests;
