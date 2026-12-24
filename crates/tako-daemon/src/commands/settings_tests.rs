@@ -142,6 +142,66 @@ fn keybindings_rebind_refuse_clashes_and_reset() {
     assert!(key(&s, "global", "cmd-9").is_none());
     assert_eq!(key(&s, "global", "cmd-1").unwrap()["disabled"], 0);
 
+    // Add keeps the built-in's keys and gives the command another set.
+    call(
+        &s,
+        "keybinding.rebind",
+        json!({"id": id, "keys": "cmd-9", "add": true}),
+    )
+    .unwrap();
+    assert_eq!(key(&s, "global", "cmd-1").unwrap()["disabled"], 0);
+    let added = key(&s, "global", "cmd-9").unwrap();
+    assert_eq!(added["command"], builtin["command"]);
+
+    // Take over turns the other command's keys off and puts these on them; Reset on the
+    // other side is refused while they are taken.
+    let other = key(&s, "global", "cmd-2").unwrap();
+    call(
+        &s,
+        "keybinding.rebind",
+        json!({"id": added["id"], "keys": "cmd-2", "take_over": true}),
+    )
+    .unwrap();
+    let both: Vec<Value> = rows(&s, "keybinding")
+        .into_iter()
+        .filter(|r| r["context"] == "global" && r["keys"] == "cmd-2")
+        .collect();
+    assert_eq!(both.len(), 2, "Tako's row stays, turned off, under yours");
+    assert!(
+        both.iter()
+            .any(|r| r["id"] == other["id"] && r["disabled"] == 1)
+    );
+    assert!(
+        both.iter()
+            .any(|r| r["is_builtin"] == 0 && r["disabled"] == 0)
+    );
+    let back = call(
+        &s,
+        "keybinding.disable",
+        json!({"id": other["id"], "disabled": false}),
+    );
+    assert!(back.unwrap_err().contains("already runs"));
+    let mine = both.iter().find(|r| r["is_builtin"] == 0).unwrap();
+    call(&s, "keybinding.reset", json!({"id": mine["id"]})).unwrap();
+    call(
+        &s,
+        "keybinding.disable",
+        json!({"id": other["id"], "disabled": false}),
+    )
+    .unwrap();
+
+    // Rebinding back onto the built-in's own keys turns the built-in on again.
+    call(&s, "keybinding.rebind", json!({"id": id, "keys": "cmd-9"})).unwrap();
+    let mine = key(&s, "global", "cmd-9").unwrap();
+    call(
+        &s,
+        "keybinding.rebind",
+        json!({"id": mine["id"], "keys": "cmd-1"}),
+    )
+    .unwrap();
+    assert!(key(&s, "global", "cmd-9").is_none());
+    assert_eq!(key(&s, "global", "cmd-1").unwrap()["disabled"], 0);
+
     call(
         &s,
         "keybinding.disable",

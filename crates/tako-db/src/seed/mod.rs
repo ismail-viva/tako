@@ -325,7 +325,8 @@ where
         ""
     };
     let sql = format!(
-        "SELECT id, ({condition}{builtin}) FROM {} WHERE {condition}",
+        // A built-in first: a keybinding of yours can hold the same key as one that is off.
+        "SELECT id, ({condition}{builtin}) FROM {} WHERE {condition} ORDER BY 2 DESC LIMIT 1",
         T::TABLE
     );
     let params: Vec<&dyn ToSql> = values.iter().map(AsRef::as_ref).collect();

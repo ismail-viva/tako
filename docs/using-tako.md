@@ -622,10 +622,19 @@ the code font from General and keep 10,000 lines per session.
 
 ![Settings: Keybindings](screenshots/settings-keybindings.png)
 
-Keybindings shows every row of the key table. Switch between the Vim and Mac standard presets
-with p, and filter by context with f or the chips. Change (Enter) records the next keys you
-press; Esc cancels. If the keys already run another command in the same context, takod refuses
-them and says which. x turns a row off, and Shift+R puts a changed row back to what Tako ships.
+Keybindings lists every action with the keys that run it: its name, its command underneath, and
+all its key sets on one row. The places on the left (Everywhere, Dashboard, Task list, Task,
+Approval, Watch, Terminal) choose where; h and l step through them, and a dot marks a place with
+changed or conflicting keys. Inside a place the actions sit under what they are for. / finds an
+action by name, command or key; ? then any key shows everything that key runs and where; f steps
+through All, Changed, Off and Conflicts. p switches between the Vim and Mac standard presets.
+
+On the focused action, Enter records new keys: press them, and a second key within a second makes
+a sequence such as g t; Esc cancels. a adds a second set of keys instead of replacing the first.
+If the keys already run another action in the same place, Tako says which and offers to use them
+here and turn the other off (Enter), try other keys (Backspace) or cancel. x turns an action off
+or on, Shift+R puts it back to the keys Tako ships, and Reset these does that for every action
+listed, after asking.
 
 ![Settings: Themes, in Tako Light](screenshots/settings-themes.png)
 
@@ -655,7 +664,8 @@ the same file `tako config export` makes. Restart daemon (Shift+R) stops takod a
 | Shift+R | Reset a built-in to what Tako ships |
 | a | Make the chosen template active for its kind |
 | t | On Agent CLIs, test launch the chosen CLI |
-| Enter, x, f, p | On Keybindings: change keys, turn a row off, filter, switch preset |
+| Enter, a, x, Shift+R | On Keybindings: change keys, add a set, turn an action off, reset it |
+| h l, /, ?, f, p | On Keybindings: change place, find, look up a key, filter, switch preset |
 | Enter, s | On Themes: use the theme, follow the system |
 | b, Enter, x, Shift+R | On Data and daemon: back up, restore, export, restart takod |
 

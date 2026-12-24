@@ -7,15 +7,13 @@ use std::sync::Arc;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement as _, Keystroke,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use serde_json::json;
-use tako_proto::setup::{
-    AdapterCodeParams, DaemonInfo, DisableParams, IdParams, PresetParams, RebindParams,
-};
+use tako_proto::setup::{AdapterCodeParams, DaemonInfo};
 
-use super::model::{self, Adapter, Form, KEY_CONTEXTS, KeyRow, Scope};
-use crate::agents::{mono_pill, pill, setcard, srow};
+use super::model::{self, Adapter, Form, Scope};
+use crate::agents::{pill, setcard, srow};
 use crate::app::TakoApp;
 use crate::components::badge::Kbd;
 use crate::components::button::{Button, ButtonKind};
@@ -24,16 +22,12 @@ use crate::components::toggle::Toggle;
 use crate::components::{hsla, wash};
 use crate::connection::{Request, SetupCall};
 use crate::keys::plain_key;
-use crate::new_task::chips;
 use crate::projects::section_title;
 use crate::selection::SelectText as _;
 use crate::theme::{Appearance, Theme};
 
 /// The agent CLIs Tako ships (their rows can be reset).
 pub(crate) const BUILTIN_CLIS: [&str; 6] = ["claude", "codex", "gemini", "opencode", "omp", "pi"];
-
-/// The keybinding presets, as the seed names them.
-const PRESETS: [&str; 2] = ["vim", "mac"];
 
 impl TakoApp {
     pub(super) fn settings_adapters(&self) -> Vec<Adapter> {
@@ -87,100 +81,6 @@ impl TakoApp {
         self.chosen_adapter()
             .filter(|a| BUILTIN_CLIS.contains(&a.code.as_str()))
             .map(|a| SetupCall::ResetAdapter(AdapterCodeParams { code: a.code }))
-    }
-
-    /// The keybinding rows the table shows, filtered by the chosen context.
-    pub(super) fn settings_key_rows(&self) -> Vec<KeyRow> {
-        let all = self
-            .store
-            .setup
-            .as_deref()
-            .map(model::keybindings)
-            .unwrap_or_default();
-        match self.settings_ui.key_context.as_deref() {
-            Some(ctx) => all.into_iter().filter(|r| r.context == ctx).collect(),
-            None => all,
-        }
-    }
-
-    fn focused_key_row(&self) -> Option<KeyRow> {
-        let rows = self.settings_key_rows();
-        rows.get(self.settings_ui.row.min(rows.len().saturating_sub(1)))
-            .cloned()
-    }
-
-    /// The preset takod's rows hold.
-    fn key_preset(&self) -> String {
-        self.store
-            .setup
-            .as_deref()
-            .and_then(|s| model::global(s, "keys.preset"))
-            .and_then(|v| v.as_str().map(str::to_owned))
-            .unwrap_or_else(|| "vim".to_owned())
-    }
-
-    pub(super) fn settings_set_preset(&mut self, preset: &str, cx: &mut Context<Self>) {
-        self.projects_send(
-            SetupCall::KeyPreset(PresetParams {
-                preset: preset.to_owned(),
-            }),
-            cx,
-        );
-    }
-
-    pub(super) fn settings_cycle_context(&mut self) {
-        let next = match self.settings_ui.key_context.as_deref() {
-            None => Some(KEY_CONTEXTS[0]),
-            Some(c) => KEY_CONTEXTS
-                .iter()
-                .position(|x| *x == c)
-                .and_then(|i| KEY_CONTEXTS.get(i + 1))
-                .copied(),
-        };
-        self.settings_ui.key_context = next.map(str::to_owned);
-        self.settings_ui.row = 0;
-    }
-
-    /// Starts recording new keys for the focused row.
-    pub(super) fn settings_change_key(&mut self) {
-        self.settings_ui.recording = self.focused_key_row().map(|r| r.id);
-    }
-
-    pub(super) fn settings_toggle_key(&mut self, cx: &mut Context<Self>) {
-        if let Some(r) = self.focused_key_row() {
-            self.projects_send(
-                SetupCall::DisableKey(DisableParams {
-                    id: r.id,
-                    disabled: !r.disabled,
-                }),
-                cx,
-            );
-        }
-    }
-
-    pub(super) fn reset_key(&self) -> Option<SetupCall> {
-        self.focused_key_row()
-            .filter(|r| !r.builtin)
-            .map(|r| SetupCall::ResetKey(IdParams { id: r.id }))
-    }
-
-    /// The keystroke that ends a recording: Esc cancels, anything else is sent.
-    pub(crate) fn settings_record(&mut self, ks: &Keystroke, cx: &mut Context<Self>) -> bool {
-        let Some(id) = self.settings_ui.recording.clone() else {
-            return false;
-        };
-        if ks.key == "escape" && !ks.modifiers.modified() {
-            self.settings_ui.recording = None;
-            cx.notify();
-            return true;
-        }
-        let Some(keys) = stroke(ks) else {
-            return true;
-        };
-        self.settings_ui.recording = None;
-        self.projects_send(SetupCall::Rebind(RebindParams { id, keys }), cx);
-        cx.notify();
-        true
     }
 
     fn settings_themes(&self) -> Vec<Arc<Theme>> {
@@ -296,221 +196,6 @@ impl TakoApp {
             self.settings_ui.daemon_asked = false;
             self.toast("Restarting takod…".into(), cx);
         }
-    }
-
-    /// Keybindings: preset, context filter, the table and the recording state.
-    pub(super) fn settings_keymap_view(&self, t: &Arc<Theme>) -> AnyElement {
-        let c = &t.c;
-        let rows = self.settings_key_rows();
-        let preset = self.key_preset();
-        let weak = self.settings_ui.weak.clone();
-        let presets = crate::components::segmented::Segmented::new(
-            t,
-            "settings-preset",
-            ["Vim".to_owned(), "Mac standard".to_owned()],
-            usize::from(preset == "mac"),
-        )
-        .on_select(move |i, _, cx| {
-            if let Some(this) = &weak {
-                let _gone = this.update(cx, |app, cx| {
-                    app.settings_set_preset(PRESETS[i.min(1)], cx);
-                    cx.notify();
-                });
-            }
-        });
-        let filter = {
-            let chosen = self.settings_ui.key_context.clone();
-            let mut items: Vec<(SharedString, bool, bool, crate::agents::OnClick)> = Vec::new();
-            let all = self.settings_click(|app, _| {
-                app.settings_ui.key_context = None;
-                app.settings_ui.row = 0;
-            });
-            items.push(("All".into(), chosen.is_none(), false, all));
-            for ctx in KEY_CONTEXTS {
-                let pick = self.settings_click(move |app, _| {
-                    app.settings_ui.key_context = Some(ctx.to_owned());
-                    app.settings_ui.row = 0;
-                });
-                items.push((
-                    context_label(ctx).into(),
-                    chosen.as_deref() == Some(ctx),
-                    false,
-                    pick,
-                ));
-            }
-            chips(t, items.into_iter())
-        };
-        let top = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(10.0))
-            .child(Kbd::new(t, "p"))
-            .child(presets)
-            .child(div().flex_1())
-            .child(
-                div()
-                    .text_size(px(t.sizes.small))
-                    .text_color(hsla(c.fg3))
-                    .child(format!("{} keybindings", rows.len())),
-            );
-        let header = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(10.0))
-            .px(px(14.0))
-            .py(px(8.0))
-            .border_b_1()
-            .border_color(hsla(c.line))
-            .text_size(px(11.5))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(hsla(c.fg3))
-            .child(div().w(px(96.0)).flex_none().child("Context"))
-            .child(div().w(px(150.0)).flex_none().child("Keys"))
-            .child(div().flex_1().min_w_0().child("Command"))
-            .child(div().w(px(150.0)).flex_none().child(""));
-        let mut table = div().flex().flex_col().child(header);
-        let focus = self.settings_ui.row.min(rows.len().saturating_sub(1));
-        for (i, r) in rows.iter().enumerate() {
-            table = table.child(self.key_table_row(t, r, i, i == focus, i + 1 == rows.len()));
-        }
-        if rows.is_empty() {
-            table = table.child(
-                div()
-                    .px(px(14.0))
-                    .py(px(16.0))
-                    .text_color(hsla(c.fg3))
-                    .child("No keybindings in this context."),
-            );
-        }
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(10.0))
-            .child(top)
-            .child(filter)
-            .child(
-                div()
-                    .rounded(px(t.radii.window))
-                    .bg(hsla(c.raised))
-                    .border_1()
-                    .border_color(hsla(c.line))
-                    .overflow_hidden()
-                    .child(table),
-            )
-            .child(
-                div()
-                    .text_size(px(t.sizes.small))
-                    .text_color(hsla(c.fg3))
-                    .child(
-                        "Change, then press the new keys; Esc cancels. x turns a row off, ⇧R \
-                         puts a changed row back, f filters by context. Tako keys inside a \
-                         terminal start with ⌃Space.",
-                    ),
-            )
-            .into_any_element()
-    }
-
-    fn key_table_row(
-        &self,
-        t: &Arc<Theme>,
-        r: &KeyRow,
-        i: usize,
-        focused: bool,
-        last: bool,
-    ) -> AnyElement {
-        let c = &t.c;
-        let recording = self.settings_ui.recording.as_deref() == Some(r.id.as_str());
-        let keys = if recording {
-            pill(t, "Press the new keys", c.accent)
-        } else {
-            mono_pill(t, &self.keymap.show(&r.keys))
-        };
-        let pick = self.settings_click(move |app, _| app.settings_ui.row = i);
-        let change = self.settings_click(move |app, _| {
-            app.settings_ui.row = i;
-            app.settings_change_key();
-        });
-        let reset = self.settings_click(move |app, cx| {
-            app.settings_ui.row = i;
-            if let Some(call) = app.reset_key() {
-                app.projects_send(call, cx);
-            }
-        });
-        let weak = self.settings_ui.weak.clone();
-        let toggle =
-            Toggle::new(t, ("settings-key-on", i), !r.disabled).on_toggle(move |_, _, cx| {
-                if let Some(this) = &weak {
-                    let _gone = this.update(cx, |app, cx| {
-                        app.settings_ui.row = i;
-                        app.settings_toggle_key(cx);
-                        cx.notify();
-                    });
-                }
-            });
-        div()
-            .id(("settings-key", i))
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(10.0))
-            .px(px(14.0))
-            .min_h(px(38.0))
-            .when(!last, |d| d.border_b_1().border_color(hsla(c.line)))
-            .when(focused, |d| d.bg(hsla(c.accent_soft)))
-            .when(!focused, |d| d.hover(|s| s.bg(hsla(c.hover))))
-            .cursor_pointer()
-            .on_click(pick)
-            .children(self.settings_ui.reveal.mark(focused))
-            .child(
-                div()
-                    .w(px(96.0))
-                    .flex_none()
-                    .text_size(px(t.sizes.small))
-                    .text_color(hsla(c.fg2))
-                    .child(context_label(&r.context)),
-            )
-            .child(div().w(px(150.0)).flex_none().flex().child(keys))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(6.0))
-                    .child(
-                        div()
-                            .truncate()
-                            .font(t.fonts.mono.clone())
-                            .text_size(px(12.0))
-                            .text_color(hsla(if r.disabled { c.fg3 } else { c.fg }))
-                            .child(r.command_label()),
-                    )
-                    .when(!r.builtin, |d| d.child(pill(t, "Changed", c.orange))),
-            )
-            .child(
-                div()
-                    .w(px(150.0))
-                    .flex_none()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_end()
-                    .gap(px(6.0))
-                    .when(!r.builtin, |d| {
-                        d.child(small_button(t, ("settings-key-reset", i), "Reset", reset))
-                    })
-                    .child(small_button(
-                        t,
-                        ("settings-key-change", i),
-                        "Change",
-                        change,
-                    ))
-                    .child(toggle),
-            )
-            .into_any_element()
     }
 
     /// Themes: follow the system, and a card for each theme with a small preview.
@@ -934,47 +619,6 @@ pub(crate) fn stroke(ks: &Keystroke) -> Option<String> {
     Some(parts.join("-"))
 }
 
-fn context_label(ctx: &str) -> String {
-    match ctx {
-        "global" => "Everywhere".into(),
-        "task_list" => "Task list".into(),
-        "task" => "Task".into(),
-        other => {
-            let mut s = other.replace('_', " ");
-            if let Some(f) = s.get(..1) {
-                let up = f.to_uppercase();
-                s.replace_range(..1, &up);
-            }
-            s
-        }
-    }
-}
-
-/// A small bordered button with a label and no arrow.
-fn small_button(
-    t: &Arc<Theme>,
-    id: impl Into<gpui::ElementId>,
-    label: &'static str,
-    on: crate::agents::OnClick,
-) -> AnyElement {
-    let c = &t.c;
-    div()
-        .id(id)
-        .px(px(9.0))
-        .py(px(2.0))
-        .rounded(px(t.radii.input))
-        .bg(hsla(c.raised2))
-        .border_1()
-        .border_color(hsla(c.line2))
-        .text_size(px(12.0))
-        .text_color(hsla(c.fg))
-        .hover(|s| s.bg(hsla(c.hover)))
-        .cursor_pointer()
-        .on_click(on)
-        .child(label)
-        .into_any_element()
-}
-
 fn card(t: &Arc<Theme>) -> gpui::Div {
     div()
         .flex()
@@ -1191,8 +835,8 @@ mod tests {
 
     #[test]
     fn contexts_read_as_words() {
-        assert_eq!(context_label("global"), "Everywhere");
-        assert_eq!(context_label("task_list"), "Task list");
-        assert_eq!(context_label("watch"), "Watch");
+        assert_eq!(super::super::keymap::place_label("global"), "Everywhere");
+        assert_eq!(super::super::keymap::place_label("task_list"), "Task list");
+        assert_eq!(super::super::keymap::place_label("watch"), "Watch");
     }
 }

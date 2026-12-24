@@ -225,6 +225,8 @@ fn settings_part_two_round_trips(cx: &mut TestAppContext) {
                "args_json": "{\"screen\":\"dashboard\"}", "is_builtin": 1, "disabled": 0}),
         json!({"id": "k2", "context": "watch", "keys": "f", "command": "watch.follow",
                "is_builtin": 1, "disabled": 0}),
+        json!({"id": "k3", "context": "watch", "keys": "z", "command": "watch.zzz",
+               "is_builtin": 1, "disabled": 0}),
     ];
     tx.unbounded_send(Update::Setup(Box::new(rows))).unwrap();
     cx.run_until_parked();
@@ -261,15 +263,31 @@ fn settings_part_two_round_trips(cx: &mut TestAppContext) {
     };
     assert_eq!((p.key.as_str(), p.value), ("resume.on_start", json!(false)));
 
-    // Keybindings: ⏎ records the next keys; Esc cancels; x turns a row off; p flips presets.
+    // Keybindings: ⏎ records keys until a pause; Esc cancels; x turns an action off; p flips
+    // presets.
+    let pause = |cx: &mut gpui::VisualTestContext| {
+        cx.executor()
+            .advance_clock(super::keymap::SEQUENCE_WAIT * 2);
+        cx.run_until_parked();
+    };
     cx.simulate_keystrokes("8 enter escape");
     view.update(cx, |app, _| assert!(app.settings_ui.recording.is_none()));
     assert!(calls(&mut asked).0.is_empty());
     cx.simulate_keystrokes("enter alt-9");
+    assert!(calls(&mut asked).0.is_empty(), "a sequence may follow");
+    pause(cx);
     let SetupCall::Rebind(p) = one(&mut asked) else {
         panic!("not keybinding.rebind");
     };
     assert_eq!((p.id.as_str(), p.keys.as_str()), ("k1", "alt-9"));
+    assert!(!p.add && !p.take_over);
+    // Two keys in time are one sequence.
+    cx.simulate_keystrokes("enter g t");
+    pause(cx);
+    let SetupCall::Rebind(p) = one(&mut asked) else {
+        panic!("not keybinding.rebind");
+    };
+    assert_eq!(p.keys, "g t");
     cx.simulate_keystrokes("j x");
     assert_eq!(
         one(&mut asked),
@@ -285,9 +303,42 @@ fn settings_part_two_round_trips(cx: &mut TestAppContext) {
             preset: "mac".into()
         })
     );
-    // f shows only the global context.
+    // Keys another action has in the same place are asked about; ⏎ takes them over.
+    cx.simulate_keystrokes("j enter f");
+    pause(cx);
+    assert!(calls(&mut asked).0.is_empty(), "taken keys aren't sent");
+    view.update(cx, |app, _| {
+        let clash = app
+            .settings_ui
+            .recording
+            .as_ref()
+            .and_then(|r| r.clash.clone());
+        assert_eq!(clash.as_deref(), Some("watch.follow"));
+    });
+    cx.simulate_keystrokes("enter");
+    let SetupCall::Rebind(p) = one(&mut asked) else {
+        panic!("not keybinding.rebind");
+    };
+    assert_eq!(
+        (p.id.as_str(), p.keys.as_str(), p.take_over),
+        ("k3", "f", true)
+    );
+    // a adds a second set of keys.
+    cx.simulate_keystrokes("a alt-7");
+    pause(cx);
+    let SetupCall::Rebind(p) = one(&mut asked) else {
+        panic!("not keybinding.rebind");
+    };
+    assert_eq!(
+        (p.id.as_str(), p.keys.as_str(), p.add),
+        ("k3", "alt-7", true)
+    );
+    // l shows the next place: Everywhere. f then shows only what changed there.
+    cx.simulate_keystrokes("l");
+    view.update(cx, |app, _| assert_eq!(app.keymap_len(), 1));
     cx.simulate_keystrokes("f");
-    view.update(cx, |app, _| assert_eq!(app.settings_key_rows().len(), 1));
+    view.update(cx, |app, _| assert_eq!(app.keymap_len(), 0));
+    cx.simulate_keystrokes("f f f h");
 
     // Themes: ⏎ uses the focused theme, s follows the system.
     cx.simulate_keystrokes("9 enter");

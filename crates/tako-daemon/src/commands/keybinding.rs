@@ -17,11 +17,43 @@ pub(super) fn rebind(c: &Connection, p: &RebindParams) -> Result<(Value, Vec<Cha
     let keys = normal(&p.keys)?;
     let row = get(c, &p.id)?;
     let ctx = row.data.context.to_string();
-    clash(c, &ctx, &keys, &row)?;
-    let r = if row.data.is_builtin {
-        let mut off = Map::new();
-        off.insert("disabled".into(), json!(true));
-        update_row::<Keybinding>(c, &p.id, &off, &["disabled"])?;
+    let mut changes = Vec::new();
+    for id in clash(c, &ctx, &keys, &row)? {
+        if !p.take_over {
+            let other = get(c, &id)?.data;
+            bail!("{keys} already runs {} in {ctx}", other.command);
+        }
+        changes.push(entry(&turn_off(c, &id)?, "keybinding.updated"));
+    }
+    // A row of yours already on these keys is off, or was just turned off: these replace it.
+    c.execute(
+        "DELETE FROM keybinding WHERE context = ?1 AND keys = ?2 AND is_builtin = 0 AND id <> ?3",
+        params![ctx, keys, p.id],
+    )?;
+    // The action's own built-in on these keys: turning it back on is the change.
+    let own: Option<String> = c
+        .query_row(
+            "SELECT id FROM keybinding WHERE context = ?1 AND keys = ?2 AND is_builtin = 1
+             AND command = ?3 AND args_json IS ?4 AND id <> ?5",
+            params![ctx, keys, row.data.command, row.data.args_json, p.id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let r = if let Some(own) = own {
+        if !p.add {
+            if row.data.is_builtin {
+                turn_off(c, &p.id)?;
+            } else {
+                c.execute("DELETE FROM keybinding WHERE id = ?1", [&p.id])?;
+            }
+        }
+        let mut on = Map::new();
+        on.insert("disabled".into(), json!(false));
+        update_row::<Keybinding>(c, &own, &on, &["disabled"])?
+    } else if row.data.is_builtin || p.add {
+        if !p.add {
+            turn_off(c, &p.id)?;
+        }
         let mut fields = Map::new();
         fields.insert("context".into(), json!(ctx));
         fields.insert("keys".into(), json!(keys));
@@ -33,13 +65,25 @@ pub(super) fn rebind(c: &Connection, p: &RebindParams) -> Result<(Value, Vec<Cha
         fields.insert("keys".into(), json!(keys));
         update_row::<Keybinding>(c, &p.id, &fields, &["keys"])?
     };
-    done(&r, entry(&r, "keybinding.rebound"))
+    let (value, mut done) = done(&r, entry(&r, "keybinding.rebound"))?;
+    changes.append(&mut done);
+    Ok((value, changes))
+}
+
+fn turn_off(c: &Connection, id: &str) -> Result<Record<Keybinding>> {
+    let mut off = Map::new();
+    off.insert("disabled".into(), json!(true));
+    update_row::<Keybinding>(c, id, &off, &["disabled"])
 }
 
 pub(super) fn disable(c: &Connection, p: &DisableParams) -> Result<(Value, Vec<Change>)> {
     let row = get(c, &p.id)?;
     if !p.disabled {
-        clash(c, &row.data.context.to_string(), &row.data.keys, &row)?;
+        let ctx = row.data.context.to_string();
+        if let Some(id) = clash(c, &ctx, &row.data.keys, &row)?.first() {
+            let other = get(c, id)?.data;
+            bail!("{} already runs {} in {ctx}", row.data.keys, other.command);
+        }
     }
     let mut fields = Map::new();
     fields.insert("disabled".into(), json!(p.disabled));
@@ -100,9 +144,10 @@ fn normal(keys: &str) -> Result<String> {
     Ok(out)
 }
 
-/// Refuses `keys` when they, or a sequence they start or extend, already run another command
-/// in `ctx` (rows that are off, `row` itself, and the built-in it replaces don't count).
-fn clash(c: &Connection, ctx: &str, keys: &str, row: &Record<Keybinding>) -> Result<()> {
+/// The rows `keys` clash with: those in `ctx` whose keys are the same, or a sequence these start
+/// or extend, and that run another command (rows that are off, `row` itself, and the built-in
+/// it replaces don't count).
+fn clash(c: &Connection, ctx: &str, keys: &str, row: &Record<Keybinding>) -> Result<Vec<String>> {
     let mut stmt = c.prepare(
         "SELECT id, keys, command, args_json FROM keybinding
          WHERE context = ?1 AND disabled = 0 AND id <> ?2",
@@ -110,6 +155,7 @@ fn clash(c: &Connection, ctx: &str, keys: &str, row: &Record<Keybinding>) -> Res
     let others = stmt
         .query_map(params![ctx, row.id.to_string()], |r| {
             Ok((
+                r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
                 r.get::<_, Option<String>>(3)?,
@@ -117,15 +163,16 @@ fn clash(c: &Connection, ctx: &str, keys: &str, row: &Record<Keybinding>) -> Res
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mine: Vec<&str> = keys.split_whitespace().collect();
-    for (other_keys, command, args) in others {
+    let mut out = Vec::new();
+    for (id, other_keys, command, args) in others {
         let same = command == row.data.command && args == row.data.args_json;
         let theirs: Vec<&str> = other_keys.split_whitespace().collect();
         let n = mine.len().min(theirs.len());
         if mine[..n] == theirs[..n] && !same {
-            bail!("{keys} already runs {command} in {ctx}");
+            out.push(id);
         }
     }
-    Ok(())
+    Ok(out)
 }
 
 fn get(c: &Connection, id: &str) -> Result<Record<Keybinding>> {

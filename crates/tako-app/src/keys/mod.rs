@@ -242,7 +242,7 @@ impl TakoApp {
             return true;
         }
         // Before the forms too: from a field, and back to it with what you typed still there.
-        let recording = self.settings_ui.recording.is_some() && self.on_settings();
+        let recording = self.keymap_capturing() && self.on_settings();
         if !recording && !self.term_typing() {
             if let Some(direction) = self.keymap.part_direction(ks) {
                 self.part_move(direction, cx);
@@ -267,7 +267,7 @@ impl TakoApp {
         if (self.on_settings() || self.on_projects()) && self.pane_form().is_some() {
             return self.settings_form_key(ks, cx);
         }
-        if self.settings_ui.recording.is_some() && self.on_settings() {
+        if self.keymap_capturing() && self.on_settings() {
             return self.settings_record(ks, cx);
         }
         if self.tasks.typing && self.on_tasks() {
