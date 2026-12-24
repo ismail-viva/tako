@@ -169,10 +169,18 @@ impl Live {
 async fn wait_live_screen(registry: &Registry, id: SessionId, needle: &str) {
     let deadline = Instant::now() + scaled(WAIT);
     loop {
-        if let Attached::Live { screen, .. } = registry.attach(id).unwrap()
-            && screen.contains(needle)
-        {
-            return;
+        if let Attached::Live { screen, .. } = registry.attach(id).unwrap() {
+            // As one line: what the agent prints can land in the middle of the terminal's echo of
+            // a long paste, and wrap there.
+            let text: String = screen
+                .scrollback
+                .iter()
+                .chain(&screen.lines)
+                .map(|line| line.text())
+                .collect();
+            if text.contains(needle) {
+                return;
+            }
         }
         assert!(
             Instant::now() < deadline,
