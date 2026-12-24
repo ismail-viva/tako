@@ -22,7 +22,7 @@ pub(crate) struct Section {
 pub(crate) const SECTIONS: [Section; 10] = [
     Section {
         name: "General",
-        desc: "Glass, fonts and how Tako starts.",
+        desc: "Text, the window, and how Tako starts. Changes apply at once.",
     },
     Section {
         name: "Automation",
@@ -144,26 +144,8 @@ const fn key(
     }
 }
 
-/// General: Appearance.
-pub(crate) const APPEARANCE: [Key; 5] = [
-    key(
-        "ui.glass",
-        "Glass effect",
-        "Behind the sidebar or the whole window; auto is the sidebar where the system blurs",
-        Kind::Choice(&["auto", "off", "sidebar", "window"]),
-        "\"auto\"",
-    ),
-    key(
-        "ui.glass_opacity",
-        "Glass opacity",
-        "Percent; lower lets more of the desktop through",
-        Kind::Int {
-            min: 40,
-            max: 100,
-            by: 5,
-        },
-        "85",
-    ),
+/// General: Text.
+pub(crate) const TEXT: [Key; 3] = [
     key(
         "ui.font",
         "Interface font",
@@ -174,7 +156,7 @@ pub(crate) const APPEARANCE: [Key; 5] = [
     key(
         "ui.font_size",
         "Interface size",
-        "Points; every screen scales with it",
+        "In points",
         Kind::Int {
             min: 11,
             max: 16,
@@ -185,9 +167,31 @@ pub(crate) const APPEARANCE: [Key; 5] = [
     key(
         "ui.font_mono",
         "Code font",
-        "Keys, ids and handles; Tako bundles JetBrainsMono Nerd Font",
+        "For keys, ids, handles and terminals",
         Kind::Font,
         "\"JetBrainsMono Nerd Font\"",
+    ),
+];
+
+/// General: Window.
+pub(crate) const WINDOW: [Key; 2] = [
+    key(
+        "ui.glass",
+        "Glass effect",
+        "A soft blur of what is behind the window",
+        Kind::Choice(&["auto", "off", "sidebar", "window"]),
+        "\"auto\"",
+    ),
+    key(
+        "ui.glass_opacity",
+        "Glass opacity",
+        "Lower lets more of the desktop through",
+        Kind::Int {
+            min: 40,
+            max: 100,
+            by: 5,
+        },
+        "85",
     ),
 ];
 
@@ -195,8 +199,8 @@ pub(crate) const APPEARANCE: [Key; 5] = [
 pub(crate) const APP: [Key; 2] = [
     key(
         "ui.launch_at_login",
-        "Open at login",
-        "The daemon keeps running either way",
+        "Open Tako at login",
+        "The background daemon keeps running either way",
         Kind::Bool,
         "false",
     ),
@@ -352,7 +356,11 @@ pub(crate) const MERGE: [Key; 2] = [
 /// A section's titled groups of setting rows: title, the hint beside it, the rows.
 pub(crate) fn groups(at: usize) -> Vec<(&'static str, &'static str, &'static [Key])> {
     match at {
-        GENERAL => vec![("Appearance", "", &APPEARANCE), ("App", "", &APP)],
+        GENERAL => vec![
+            ("Text", "every screen scales with the size", &TEXT),
+            ("Window", "how much of the desktop shows through", &WINDOW),
+            ("Startup and notifications", "", &APP),
+        ],
         AUTOMATION => vec![
             ("Policy", "space flips", &POLICY),
             ("Limits", "− + change", &LIMITS),

@@ -75,17 +75,23 @@ fn settings_round_trip_from_the_keys(cx: &mut TestAppContext) {
     view.update(cx, |app, cx| app.go(Destination::Settings, cx));
     cx.run_until_parked();
 
-    // General: the first row is the glass effect; space moves it on globally.
-    cx.simulate_keystrokes("space");
+    // General: the size is the second row; l makes the text a point larger, globally.
+    cx.simulate_keystrokes("j l");
     let SetupCall::SetSetting(p) = next_call(&mut asked) else {
         panic!("not setting.set");
     };
     assert_eq!(
         (p.key.as_str(), p.scope.as_str(), p.value),
-        ("ui.glass", "global", json!("off"))
+        ("ui.font_size", "global", json!(14))
     );
-    // Open at login comes after the two glass rows and the three font rows.
-    cx.simulate_keystrokes("j j j j j space");
+    // The glass effect comes after the three text rows; space moves it on.
+    cx.simulate_keystrokes("j j space");
+    let SetupCall::SetSetting(p) = next_call(&mut asked) else {
+        panic!("not setting.set");
+    };
+    assert_eq!((p.key.as_str(), p.value), ("ui.glass", json!("off")));
+    // Open at login comes after the opacity.
+    cx.simulate_keystrokes("j j space");
     let SetupCall::SetSetting(p) = next_call(&mut asked) else {
         panic!("not setting.set");
     };
@@ -93,6 +99,33 @@ fn settings_round_trip_from_the_keys(cx: &mut TestAppContext) {
         (p.key.as_str(), p.value),
         ("ui.launch_at_login", json!(true))
     );
+    // Nothing differs from its default here, so r has nothing to put back.
+    view.read_with(cx, |app, _| assert!(app.general_changes().is_empty()));
+    // Enter on a font opens its list; typing narrows it, Enter uses the font the keys are on.
+    cx.simulate_keystrokes("k k k k k enter");
+    view.update(cx, |app, _| {
+        assert_eq!(app.settings_ui.font_picker, Some("ui.font"));
+        assert_eq!(
+            app.general_fonts().first().map(String::as_str),
+            Some("System")
+        );
+    });
+    cx.simulate_keystrokes("j e t b");
+    view.read_with(cx, |app, _| {
+        assert_eq!(app.general_fonts(), [crate::components::icon::NERD_FAMILY]);
+    });
+    cx.simulate_keystrokes("enter");
+    let SetupCall::SetSetting(p) = next_call(&mut asked) else {
+        panic!("not setting.set");
+    };
+    assert_eq!(
+        (p.key.as_str(), p.value),
+        ("ui.font", json!(crate::components::icon::NERD_FAMILY))
+    );
+    view.read_with(cx, |app, _| assert_eq!(app.settings_ui.font_picker, None));
+    // Esc closes the list and changes nothing.
+    cx.simulate_keystrokes("enter x escape");
+    view.read_with(cx, |app, _| assert_eq!(app.settings_ui.font_picker, None));
 
     // Automation: + on Tasks running at once sends 3 globally, then 3 for Shop after g.
     cx.simulate_keystrokes("2 j +");

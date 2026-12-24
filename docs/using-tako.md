@@ -606,8 +606,17 @@ away and applies at once: takod reads a setting each time it uses it, so there i
 
 ![Settings: Automation](screenshots/settings.png)
 
-General sets the glass effect and fonts, and whether Tako opens at login; the
-daemon keeps running either way. Themes picks the theme, or light and dark themes that follow
+General sets the text, the window and how Tako starts, beside a sample that shows the fonts
+and size in use. Text has the interface font, the size (11 to 16 points) and the code font: Enter
+on a font opens a list you can type in to search, with each name drawn in its own font. Window
+has the glass effect as four pictures (Auto, Off, Sidebar, Whole window) and its opacity. Startup
+and notifications has Open Tako at login (the daemon keeps running either way) and the Needs you
+count. A setting that differs from its default is tagged Changed: r puts the focused one back,
+and Shift+R puts them all back after you confirm.
+
+![Settings: General](screenshots/settings-general.png)
+
+Themes picks the theme, or light and dark themes that follow
 the system, and the accent colour. Automation holds the merge switch (merge without your approval) and
 the limits, each with its range: tasks running at once per project and workflow stages running
 at once. Switch the scope between Global and the current project with g; each row says whether

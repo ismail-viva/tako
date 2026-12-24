@@ -270,6 +270,9 @@ impl TakoApp {
         if self.settings_ui.theme_find.on && self.on_settings() {
             return self.settings_find_key(|app| &mut app.settings_ui.theme_find, ks, cx);
         }
+        if self.settings_ui.font_picker.is_some() && self.on_settings() {
+            return self.general_font_key(ks, cx);
+        }
         if self.settings_ui.table_find.on && self.on_settings() {
             return self.settings_find_key(|app| &mut app.settings_ui.table_find, ks, cx);
         }

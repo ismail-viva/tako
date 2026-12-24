@@ -12,6 +12,7 @@
 mod clis;
 pub(crate) mod data;
 pub(crate) mod flow;
+mod general;
 pub(crate) mod keymap;
 pub(crate) mod model;
 mod panes;
@@ -137,6 +138,12 @@ pub(crate) struct SettingsState {
     pub(crate) weak: Option<gpui::WeakEntity<TakoApp>>,
     /// The font setting whose list is open.
     pub(crate) font_picker: Option<&'static str>,
+    /// The find box over the open font list.
+    pub(crate) font_find: templates::Find,
+    /// The font the keys are on in the open list.
+    pub(crate) font_at: usize,
+    /// Scrolls the open font list.
+    pub(crate) font_scroll: gpui::ScrollHandle,
     /// Fonts installed on this computer (and the bundled one), read once.
     fonts: Vec<String>,
     /// The chosen task type's id (step 11.7).
@@ -606,6 +613,7 @@ impl TakoApp {
             k if section == model::KEYS && self.keymap_key(k, cx) => {}
             k if section == model::THEMES && self.themes_key(k, cx) => {}
             k if section == model::DATA && self.data_key(k, cx) => {}
+            k if section == model::GENERAL && self.general_key(k, cx) => {}
             _ if !model::keys(section).is_empty() => {
                 let keys = model::keys(section);
                 let Some(k) = keys.get(self.settings_ui.row.min(keys.len().saturating_sub(1)))
@@ -696,6 +704,7 @@ impl TakoApp {
         self.settings_ui.key_find.on = false;
         self.settings_ui.theme_find.on = false;
         self.settings_ui.table_find.on = false;
+        self.general_close_fonts();
         self.settings_ui.theme_focus = None;
         self.settings_ui.theme_hover = None;
         self.settings_ui.moment_find.on = false;
@@ -753,6 +762,7 @@ impl TakoApp {
             (Some(_), model::KEYS) => self.settings_keymap_view(&t),
             (Some(_), model::THEMES) => self.settings_themes_view(&t),
             (Some(_), model::DATA) => self.settings_data_view(&t),
+            (Some(_), model::GENERAL) => self.settings_general_view(&t),
             (Some(_), model::WORKFLOWS) => self.workflows_view(&t, cx),
             (Some(_), _) => self.settings_keys_view(&t, at),
         };
@@ -792,7 +802,7 @@ impl TakoApp {
                         .max_w(px(match at {
                             model::WORKFLOWS => 1120.0,
                             model::TEMPLATES => 1280.0,
-                            model::KEYS | model::THEMES | model::DATA => 1120.0,
+                            model::KEYS | model::THEMES | model::DATA | model::GENERAL => 1120.0,
                             _ => 860.0,
                         }))
                         .px(px(PAD))
@@ -1039,56 +1049,14 @@ impl TakoApp {
                 )
             }
             Kind::Text => self.text_setting_cell(t, k, &value, index),
-            Kind::Font => {
-                let now = value.as_str().unwrap_or_default().to_owned();
-                let which = k.key;
-                let open = self.settings_click(move |app, cx| {
-                    app.settings_ui.font_picker = if app.settings_ui.font_picker == Some(which) {
-                        None
-                    } else {
-                        Some(which)
-                    };
-                    cx.notify();
-                });
-                let family = if now == "System" {
-                    self.theme.fonts.ui.clone()
-                } else {
-                    gpui::font(now.clone())
-                };
-                div()
-                    .id(("settings-font", index))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(8.0))
-                    .px(px(10.0))
-                    .py(px(4.0))
-                    .max_w(px(260.0))
-                    .rounded(px(t.radii.input))
-                    .bg(hsla(c.raised2))
-                    .border_1()
-                    .border_color(hsla(c.line))
-                    .hover(|s| s.bg(hsla(c.hover)))
-                    .cursor_pointer()
-                    .on_click(open)
-                    .child(
-                        div()
-                            .truncate()
-                            .font(family)
-                            .text_color(hsla(c.fg))
-                            .child(now),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(10.0))
-                            .text_color(hsla(c.fg3))
-                            .child("⌃⌄"),
-                    )
-                    .into_any_element()
-            }
+            // Fonts are picked on General, which draws its own rows.
+            Kind::Font => choice_pill(
+                t,
+                ("settings-font", index),
+                value.as_str().unwrap_or_default(),
+                self.settings_click(move |app, cx| app.settings_poke(&key_copy, false, cx)),
+            ),
         };
-        let picker = (k.kind == Kind::Font && self.settings_ui.font_picker == Some(k.key))
-            .then(|| self.font_list(t, k, value.as_str().unwrap_or_default()));
         div()
             .rounded(px(t.radii.control))
             .when(focused, |d| {
@@ -1098,7 +1066,6 @@ impl TakoApp {
                     .ml(px(-12.0))
             })
             .child(key_row(t, k, note, control, last))
-            .children(picker)
             .children(self.settings_ui.reveal.mark(focused))
             .into_any_element()
     }
@@ -1580,66 +1547,6 @@ pub(crate) fn code_block(t: &Arc<Theme>, text: &str) -> AnyElement {
 }
 
 /// A value that moves on to the next choice when clicked (a popup button, macOS style).
-impl TakoApp {
-    /// The open font list under a font row: each name set in its own font.
-    fn font_list(&self, t: &Arc<Theme>, k: &Key, now: &str) -> AnyElement {
-        let c = &t.c;
-        let key_copy = *k;
-        let mut list = div()
-            .id(gpui::SharedString::from(format!("font-list-{}", k.key)))
-            .flex()
-            .flex_col()
-            .max_h(px(260.0))
-            .overflow_y_scroll()
-            .mx(px(12.0))
-            .mb(px(10.0))
-            .p(px(4.0))
-            .rounded(px(t.radii.panel))
-            .bg(hsla(c.raised2))
-            .border_1()
-            .border_color(hsla(c.line2));
-        for (i, name) in font_choices(k.key, &self.settings_ui.fonts)
-            .into_iter()
-            .enumerate()
-        {
-            let on = name == now;
-            let pick = name.clone();
-            let click = self.settings_click(move |app, cx| {
-                app.settings_ui.font_picker = None;
-                app.settings_write(&key_copy, json!(pick.clone()), cx);
-            });
-            let family = if name == "System" {
-                t.fonts.ui.clone()
-            } else {
-                gpui::font(name.clone())
-            };
-            list = list.child(
-                div()
-                    .id(("font", i))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(8.0))
-                    .px(px(8.0))
-                    .py(px(4.0))
-                    .rounded(px(t.radii.control))
-                    .cursor_pointer()
-                    .when(on, |d| d.bg(hsla(c.accent_soft)))
-                    .hover(|s| s.bg(hsla(c.hover)))
-                    .on_click(click)
-                    .child(div().flex_1().truncate().font(family).child(name))
-                    .when(on, |d| {
-                        d.child(crate::components::icon::Icon::new(
-                            crate::components::icon::path::CHECK,
-                            c.accent_fg,
-                        ))
-                    }),
-            );
-        }
-        list.into_any_element()
-    }
-}
-
 pub(crate) fn choice_pill(
     t: &Arc<Theme>,
     id: impl Into<gpui::ElementId>,
