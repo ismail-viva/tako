@@ -17,6 +17,7 @@ mod panes;
 mod templates;
 #[cfg(test)]
 mod tests;
+pub(crate) mod themes;
 
 use std::sync::Arc;
 
@@ -85,6 +86,16 @@ pub(crate) struct SettingsState {
     pub(crate) key_context: Option<String>,
     /// The keybinding row waiting for its new keys.
     pub(crate) recording: Option<keymap::Recording>,
+    /// The find box over the themes.
+    pub(crate) theme_find: templates::Find,
+    /// Which themes show: all, dark or light.
+    pub(crate) theme_kind: themes::Kind,
+    /// The theme the keys moved to on Themes; the one in use when `None`.
+    pub(crate) theme_focus: Option<String>,
+    /// The theme the pointer is over on Themes.
+    pub(crate) theme_hover: Option<String>,
+    /// The name of the theme the app wears.
+    pub(crate) theme_used: String,
     /// The find box over the actions on Keybindings.
     pub(crate) key_find: templates::Find,
     /// Which actions Keybindings shows.
@@ -572,8 +583,6 @@ impl TakoApp {
             }
             "]" => self.settings_go(section + 1),
             "[" => self.settings_go(section.saturating_sub(1)),
-            "l" | "right" if section == model::THEMES => self.settings_move(1),
-            "h" | "left" if section == model::THEMES => self.settings_move(-1),
             "l" | "right" if section == model::TEMPLATES => self.templates_move_variant(1),
             "h" | "left" if section == model::TEMPLATES => self.templates_move_variant(-1),
             "f" if section == model::TEMPLATES => self.templates_find_moment(),
@@ -590,13 +599,7 @@ impl TakoApp {
                 self.settings_ui.cli_transcript_open = !self.settings_ui.cli_transcript_open;
             }
             k if section == model::KEYS && self.keymap_key(k, cx) => {}
-            "enter" | "space" | " " if section == model::THEMES => {
-                self.settings_apply_focused_theme(cx);
-            }
-            "s" if section == model::THEMES => {
-                let on = !self.look_choice().follow_system;
-                self.settings_follow_system(on, cx);
-            }
+            k if section == model::THEMES && self.themes_key(k, cx) => {}
             "b" if section == model::DATA => self.settings_backup(cx),
             "enter" if section == model::DATA => self.settings_restore(cx),
             "x" if section == model::DATA => self.settings_export(cx),
@@ -653,10 +656,7 @@ impl TakoApp {
                 let n = self.keymap_len();
                 self.settings_ui.row = step(self.settings_ui.row, n);
             }
-            model::THEMES => {
-                let n = self.themes.all().len();
-                self.settings_ui.row = step(self.settings_ui.row, n);
-            }
+            model::THEMES => self.themes_move(by),
             model::DATA => {
                 let n = match &self.store.daemon {
                     Some(Ok(d)) => d.backups.len(),
@@ -692,6 +692,9 @@ impl TakoApp {
         self.settings_ui.recording = None;
         self.settings_ui.key_lookup = None;
         self.settings_ui.key_find.on = false;
+        self.settings_ui.theme_find.on = false;
+        self.settings_ui.theme_focus = None;
+        self.settings_ui.theme_hover = None;
         self.settings_ui.moment_find.on = false;
         self.settings_ui.var_find.on = false;
         self.workflows.typing = None;
@@ -786,7 +789,7 @@ impl TakoApp {
                         .max_w(px(match at {
                             model::WORKFLOWS => 1120.0,
                             model::TEMPLATES => 1280.0,
-                            model::KEYS => 1120.0,
+                            model::KEYS | model::THEMES => 1120.0,
                             _ => 860.0,
                         }))
                         .px(px(PAD))

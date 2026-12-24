@@ -691,6 +691,7 @@ impl TakoApp {
         let theme = self
             .themes
             .resolve(&choice, Appearance::of_window(window.appearance()));
+        self.settings_ui.theme_used.clone_from(&theme.name);
         let named = self
             .store
             .look

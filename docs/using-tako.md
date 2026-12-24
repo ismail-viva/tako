@@ -574,9 +574,9 @@ away and applies at once: takod reads a setting each time it uses it, so there i
 
 ![Settings: Automation](screenshots/settings.png)
 
-General sets the accent colour, glass effect and fonts, and whether Tako opens at login; the
+General sets the glass effect and fonts, and whether Tako opens at login; the
 daemon keeps running either way. Themes picks the theme, or light and dark themes that follow
-the system. Automation holds the merge switch (merge without your approval) and
+the system, and the accent colour. Automation holds the merge switch (merge without your approval) and
 the limits, each with its range: tasks running at once per project and workflow stages running
 at once. Switch the scope between Global and the current project with g; each row says whether
 its value is set globally or for this project. Raising tasks running at once starts a waiting
@@ -637,9 +637,17 @@ listed, after asking.
 
 ![Settings: Themes, in Tako Light](screenshots/settings-themes.png)
 
-Themes shows a small preview of each theme. Click one, or move with the arrows and press Enter,
-to use it; with Follow system appearance on (s), a light theme becomes the light-mode theme and a
-dark one the dark-mode theme.
+Themes opens on a large preview of the theme in use: a small Tako window in its colours. Below
+it every theme sits under its family (Tako, Tokyo Night, Catppuccin and so on). Move onto a theme
+with h j k l or the pointer and the large preview shows it without changing the app; Enter or a
+click uses it, and Esc goes back to the one in use. / finds a theme by name and f steps through
+All, Dark and Light.
+
+Appearance picks Light, Dark or Follow system (s). Light and Dark stop following the system and,
+if the theme in use is the other kind, switch to the theme kept for that mode. While following
+the system, two slots show the theme for light mode and the one for dark mode; click a slot to
+see the themes that fit it, then pick one. Accent chooses the accent colour (a steps to the
+next): Auto takes the system's accent, else the theme's own.
 
 ![Settings: Data and daemon](screenshots/settings-data.png)
 
@@ -665,7 +673,8 @@ the same file `tako config export` makes. Restart daemon (Shift+R) stops takod a
 | t | On Agent CLIs, test launch the chosen CLI |
 | Enter, a, x, Shift+R | On Keybindings: change keys, add a set, turn an action off, reset it |
 | h l, /, ?, f, p | On Keybindings: change place, find, look up a key, filter, switch preset |
-| Enter, s | On Themes: use the theme, follow the system |
+| Enter, Esc, s, a | On Themes: use the theme, stop previewing, follow the system, next accent |
+| h j k l, /, f | On Themes: move between themes, find one, show all, dark or light |
 | b, Enter, x, Shift+R | On Data and daemon: back up, restore, export, restart takod |
 
 In a form, Tab moves between fields, ← and → pick an option, Shift+Enter starts a new line in a
