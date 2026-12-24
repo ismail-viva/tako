@@ -254,4 +254,4 @@ Tako is pre-release. These are the gaps you are most likely to meet:
   workspaces.
 - Tako reads each agent CLI's prompt from its terminal. A CLI update that changes its input box can
   hold a job back; Needs you says so, and **Settings › Agent CLIs** has the patterns.
-- Signed macOS bundles, the system tray and VoiceOver support are still to come.
+- Signed installers for macOS and Windows, the system tray and VoiceOver support are still to come.

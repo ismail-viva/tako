@@ -8,7 +8,8 @@ First release: security pass, performance, installers, release candidate. In thi
 
 - Security: done (see the log).
 - Performance: done (see the log and docs/perf.md).
-- Installers: next. Release candidate: not started. A licence for the repo, signing certificates for macOS and Windows, and publishing are Ismail's to decide.
+- Installers: done (`cargo xtask dist`, docs/development.md).
+- Release candidate: 0.1.0-rc.1 is prepared (CHANGELOG.md). Tagging and publishing wait for Ismail, and so do signing certificates.
 
 Local note: where Rust 1.100 can't be installed, the gate runs on 1.97 with RUSTC_BOOTSTRAP=1, rust-version lowered locally and a rustc wrapper that turns on `trim_prefix_suffix` and `drop_guard` for gpui's crates only (never committed).
 
@@ -20,6 +21,10 @@ Local note: where Rust 1.100 can't be installed, the gate runs on 1.97 with RUST
 Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
+
+### Installers, licence and the release candidate - 2026-12-24 - see the step report for the commit - no tag
+Verified: fmt, clippy, nextest and cargo deny on Linux; `install.sh` installed, updated and removed Tako in an empty home; the CI workflow with `installers` does the same on Ubuntu 22.04, macOS and Windows. New tests: launch (the shell's PATH), `tako daemon stop`, xtask dist.
+Notes: Ismail chose GPUI's licence, Apache 2.0. `xtask/src/dist.rs` and `packaging/` make the packages; nothing in CI publishes. takod is started with a hidden console on Windows (its children share it) and with the login shell's PATH on a Mac with no terminal. The icon is the octopus on a dark plate (`packaging/icons/make.py`), scaled up from 256 px. `tako daemon stop` is new. Not there: signing and notarizing (certificates), an update check, Linux on ARM, an AUR package.
 
 ### Performance pass - 2026-12-24 - see the step report for the commit - no tag
 Verified: fmt, clippy, nextest and the e2e scenarios on Linux; the load tests before and after with the same data; /security-review for the socket change. New checks: a task page and realistic tasks in the daemon's load test, one frame of the board and the list in `perf`.

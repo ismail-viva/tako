@@ -17,7 +17,8 @@ agents playing the team (that is why several tasks share one title).
 
 ## Get started
 
-Build from source (Rust stable, see rust-toolchain.toml), then start the app:
+[Install Tako](../README.md#install), or build it from source (Rust stable, see
+rust-toolchain.toml) and start the app:
 
 ```sh
 cargo build --release

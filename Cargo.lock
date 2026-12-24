@@ -5666,7 +5666,7 @@ dependencies = [
 
 [[package]]
 name = "tako-adapters"
-version = "0.0.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "insta",
  "proptest",
@@ -5681,7 +5681,7 @@ dependencies = [
 
 [[package]]
 name = "tako-app"
-version = "0.0.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "dirs 7.0.0",
  "embed-resource",
@@ -5712,7 +5712,7 @@ dependencies = [
 
 [[package]]
 name = "tako-cli"
-version = "0.0.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "anyhow",
  "assert_cmd",
@@ -5728,7 +5728,7 @@ dependencies = [
 
 [[package]]
 name = "tako-client"
-version = "0.0.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "dirs 7.0.0",
  "interprocess",
@@ -5743,7 +5743,7 @@ dependencies = [
 
 [[package]]
 name = "tako-config"
-version = "0.0.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "rusqlite",
  "serde",
@@ -5757,7 +5757,7 @@ dependencies = [
 
 [[package]]
 name = "tako-core"
-version = "0.0.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "proptest",
  "serde",
@@ -5768,7 +5768,7 @@ dependencies = [
 
 [[package]]
 name = "tako-daemon"
-version = "0.0.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "anyhow",
  "dirs 7.0.0",
@@ -5799,7 +5799,7 @@ dependencies = [
 
 [[package]]
 name = "tako-db"
-version = "0.0.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "rusqlite",
  "serde",
@@ -5813,7 +5813,7 @@ dependencies = [
 
 [[package]]
 name = "tako-fake-agent"
-version = "0.0.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -5823,7 +5823,7 @@ dependencies = [
 
 [[package]]
 name = "tako-git"
-version = "0.0.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "tempfile",
  "thiserror 2.0.21",
@@ -5831,7 +5831,7 @@ dependencies = [
 
 [[package]]
 name = "tako-proto"
-version = "0.0.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "hex",
  "proptest",
@@ -5844,7 +5844,7 @@ dependencies = [
 
 [[package]]
 name = "tako-pty"
-version = "0.0.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "alacritty_terminal",
  "portable-pty",
@@ -5858,7 +5858,7 @@ dependencies = [
 
 [[package]]
 name = "tako-testkit"
-version = "0.0.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "tempfile",
  "thiserror 2.0.21",
@@ -7455,7 +7455,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.0.0"
+version = "0.1.0-rc.1"
 dependencies = [
  "serde_json",
 ]

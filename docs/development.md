@@ -55,4 +55,8 @@ files aren't signed yet.
 the old takod has stopped. The Windows installer and `install.sh` stop it. After a new `.deb` or
 `.dmg`, run `tako daemon restart`. The database moves forward only: an older Tako can't open it.
 
+**Releasing.** Set the version in `Cargo.toml` (`[workspace.package]`), write its entry in
+[CHANGELOG.md](../CHANGELOG.md), run the CI workflow with **installers** and **keep** on, and
+attach those files to the GitHub release.
+
 The app icon is made by `packaging/icons/make.py`.
