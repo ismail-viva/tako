@@ -16,4 +16,5 @@ Options:
       --ask                     Have the Analyst ask you about the goal before it writes the task
       --workspace <WORKSPACES>  A workspace the task touches (repeat for more); the Writer picks when left out
       --after <DEPENDS_ON>      A task this one waits for (repeat for more)
+      --profile <PROFILE>       The profile it runs on; the project's when left out [possible values: economy, balanced, performance]
   -h, --help                    Print help
