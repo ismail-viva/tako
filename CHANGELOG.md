@@ -2,7 +2,7 @@
 
 What changed in each version of Tako. The newest comes first.
 
-## 0.1.0-rc.1 - not released yet
+## 0.1.0-rc.1 - 2026-12-24
 
 The first version you can install. It is a release candidate: try it, but keep a copy of what
 matters to you.
@@ -22,7 +22,7 @@ matters to you.
 
 | System | File |
 | --- | --- |
-| Debian, Ubuntu | `tako_0.1.0~rc.1_amd64.deb`, then `sudo apt install ./tako_*.deb` |
+| Debian, Ubuntu | `tako_0.1.0-rc.1_amd64.deb`, then `sudo apt install ./tako_*.deb` |
 | Other Linux (glibc 2.35 or newer) | `tako-0.1.0-rc.1-linux-x86_64.tar.gz`, unpack it and run `./install.sh` |
 | macOS 11 or newer, Apple silicon and Intel | `Tako-0.1.0-rc.1.dmg`, drag Tako to Applications |
 | Windows 10 or 11 | `Tako-0.1.0-rc.1-setup.exe` |

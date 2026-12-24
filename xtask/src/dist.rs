@@ -177,7 +177,8 @@ fn linux(root: &Path, work: &Path, out: &Path) -> Result<Vec<PathBuf>> {
     let file = deb.join("DEBIAN/control");
     fs::create_dir_all(deb.join("DEBIAN")).map_err(said(&deb))?;
     fs::write(&file, control).map_err(said(&file))?;
-    let package = out.join(format!("tako_{}_{}.deb", deb_version(VERSION), deb_arch()));
+    // GitHub allows no `~` in a file's name, so the version there is Tako's own.
+    let package = out.join(format!("tako_{VERSION}_{}.deb", deb_arch()));
     call(
         Command::new("dpkg-deb")
             .args(["--root-owner-group", "--build"])
