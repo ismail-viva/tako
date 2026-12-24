@@ -89,9 +89,9 @@ first, and before the first comes the last. In Watch mode j and k scroll, and go
 last entry to the first.
 
 0 goes to the first item and $ to the last, on every screen with a list; on the Mac preset, Home and
-End do. In Watch mode they are the first and last entry, in Sessions the first and last session, and
-on the task board the first and last card of the column. In a text field, and in Insert mode, they
-are typed as usual.
+End do. In Watch mode they are the first and last entry, and g g and G do the same; in Sessions the
+first and last session, and on the task board the first and last card of the column. In a text field,
+and in Insert mode, they are typed as usual.
 
 ### Between the parts of a screen
 
@@ -116,7 +116,7 @@ palette (on a Mac Cmd+K does too).
 Every task, agent and session named on a screen can be opened from there: a card, a row, an avatar,
 a dependency, a line of recent activity. The first click selects it and shows a ring around it; a
 second click, or Enter, opens it. A task opens in its detail view and an agent opens its session. A
-session that has ended opens as its saved transcript.
+session that has ended opens on Sessions in Watch mode.
 
 ## Selecting and copying text
 
@@ -322,8 +322,8 @@ it to open it alone.
 
 When an agent has had more than one session, because the last one ended or its conversation was
 cleared, its earlier sessions are tabs above its terminal. The current one is open and carries a dot
-in its status color. An earlier tab shows that session's transcript; click the current tab to come
-back to the terminal. Tako notices a cleared conversation by the agent CLI's Clear setting
+in its status color. An earlier tab shows what that session did, in Watch mode; click the current tab
+to come back to the terminal. Tako notices a cleared conversation by the agent CLI's Clear setting
 (Settings, Agent CLIs), which only Claude Code has set by default.
 
 An attached pane is a real terminal with two modes, shown at its bottom left:
@@ -355,7 +355,7 @@ without touching their work. w again, or Attach, gives you the keys back. Your o
 they are; W switches only the focused pane.
 
 A session that isn't running shows its last screen. Press w, W or the Watch button, or scroll up, to
-read everything it did as its transcript (Watch mode, below), without resuming it. w goes back.
+read everything it did (Watch mode, below), without resuming it. w goes back.
 
 ![Two agents in Watch mode](screenshots/sessions-watch.png)
 
@@ -394,9 +394,8 @@ takod stops, and when a finished task's worktrees are removed. a goes back to th
 | Ctrl+U, Ctrl+D | Scroll half a screen (vim preset) |
 | Page Up, Page Down | Scroll a screen |
 | g g, G | Scroll to the oldest or the newest line (Home, End on the Mac preset) |
-| w | Switch every agent on screen between Attach and Watch, in place; on a session that isn't running, read its transcript |
+| w | Switch every agent on screen between Attach and Watch, in place; on a session that isn't running, read what it did |
 | W | The same for the focused pane alone (also a terminal of yours) |
-| T | The session's transcript, as one page (below; Shift+Cmd+Y on the Mac preset) |
 | / | Search the terminal, scrollback included (Enter next, Shift+Enter previous) |
 | x | Detach the focused pane |
 | Ctrl+C, Ctrl+V | Copy the selection, paste into the session (Cmd on a Mac; in Insert mode add Shift) |
@@ -416,37 +415,70 @@ can also open a session from the palette (Ctrl+P, then its name, like atlas@SHOP
 
 ## Watch mode
 
-Watch mode's transcript shows what an agent did as one page to read instead of a terminal. Each kind of entry
-has its own look: a prompt is a tinted card, the agent's words are plain text, a summary is a
-green card, an edit is a diff, a command is a small terminal with its output below, a failure is
-red, and reads and searches take one quiet line. The agent's last reply before you prompt it
-again, or before it stops, shows as its summary. A line separates each prompt from what came
-before. Long entries are folded; Enter or "Show more" opens them. Times count from the first
-entry shown. Press w on a task (Dashboard, Tasks or Task detail) to watch its agents, or T
-on a session in Sessions (or click Transcript there). When several agents run, Tako asks which to watch, as Attach does. Each
-agent is a tab, and an agent with several sessions has a tab for each, with a dot on the current
-one. It reads Tako's own copy of the
-transcript, so finished sessions stay readable after their worktrees are gone.
+Watch mode turns a session's pane into a page to read. There is no separate transcript screen: a
+running session, a stopped one and one that ended long ago all open the same way, with the same
+keys, on Sessions. Press w on Sessions, or w on a task (Dashboard, Tasks or Task detail) to watch
+its agents. When several agents run, Tako asks which to watch, as Attach does. Space g w opens
+Sessions in Watch mode from anywhere, and Esc goes back to the screen you came from.
 
 ![Watch mode](screenshots/watch.png)
 
-Every control takes a click as well as its key: Following and Everything or Minimal at the top, a
-list each for the kinds, tools and files, the search field, Clear for all filters at once, and the
-buttons at the bottom for the selected entry. A click on an entry selects it.
+Each kind of entry has its own look:
+
+| Entry | Looks like |
+| --- | --- |
+| Prompt | A card in your accent color, with its turn's number |
+| Agent output | Plain text under the agent's name, with headings, lists, tables and code |
+| Summary | A green card: the agent's last reply before you prompt it again, or before it stops |
+| Thinking | Quiet italics beside a yellow line |
+| Tool call | One line: the tool, what it worked on, how long it took and a tick or a cross |
+| File edit | The same line with the lines added and removed; Enter shows the diff |
+| Command | The same line with the command; Enter shows all of it |
+| Tool output | Dimmed text beside a line, under its call |
+| Failure | A red card with the reason |
+| Message, question | A card in blue or in your attention color |
+
+It opens on prompts, agent outputs and summaries. What you don't see is one quiet line that counts
+it, like "2 tool calls, 1 edit, 1 failed"; Enter opens that line in place. A question for you
+always shows. Times count from the first entry shown. An agent with several sessions has a tab for
+each, with a dot on the current one. Watch mode reads Tako's own copy of the transcript, so
+finished sessions stay readable after their worktrees are gone.
+
+### Choosing what shows
+
+f opens a list of the kinds with how many of each there are:
+
+![The filter list](screenshots/watch-filter.png)
+
+| Key | Does |
+| --- | --- |
+| j, k | Move (0 and $, or g g and G, go to the ends) |
+| Space | Tick or untick the kind |
+| a, d | All or none, or back to the default three |
+| Enter | Show what is ticked; the page stays where you were reading |
+| Esc | Close the list and change nothing |
+
+### Keys
+
+These act on the pane that has the keys. Everything takes a click too.
 
 | Key | Does |
 | --- | --- |
 | j, k | Scroll the page; the mark on the left follows and shows which entry the other keys act on (k and the mouse wheel pause following) |
-| Enter, z a | Show or hide the entry's full text |
-| m | Minimal (prompts, replies, summaries) or every entry |
-| f | Next kind: messages, tool calls, edits, commands, results, then all |
-| t, p | Next tool, next file (each ends back at all) |
+| Ctrl+U, Ctrl+D, Page Up, Page Down | Scroll half a page or a page |
+| g g, 0 | The first entry (Home on the Mac preset) |
+| G, $ | The newest entry (End on the Mac preset) |
+| Enter, z a | Show or hide the entry's full text, or what a quiet line folds |
+| f | Choose the kinds that show |
+| m | Switch between the default kinds and everything |
+| e, E | The next failure, or only the failures |
 | / | Search the transcript (Enter keeps it, Esc clears it) |
 | F | Follow new entries live, or pause |
-| o | Open the entry's file (or filter by it when the path is relative) |
+| g t, g T | The agent's next or previous session (Ctrl+Tab on the Mac preset) |
+| g f | Open the entry's file |
 | y | Copy the entry |
-| h, l | Previous or next session tab (or click one; g t is also next; Left and Right on the Mac preset) |
-| w | The session's terminal, among the panes as you left them |
+| a | Answer the question at the bottom of the page |
+| w | Back to the terminal |
 | Esc | Back to where you were |
 
 Watch mode shows the newest 1,000 entries that match; search or filter to reach older ones.

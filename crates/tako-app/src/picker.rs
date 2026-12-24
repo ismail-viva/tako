@@ -3,7 +3,7 @@
 //! lists them, all selected, for the keyboard (j/k move, Space picks, `a` all or none, 1 to 9,
 //! Enter opens, Escape cancels) and the mouse. Attach also lists the task's stopped agents, not
 //! selected: picking one resumes its conversation. With none running it says so: Attach then
-//! offers the stopped ones alone, and Watch shows the saved transcripts. Terminal asks the same
+//! offers the stopped ones alone, and Watch opens what they did. Terminal asks the same
 //! way for the task's workspaces and opens your shell in each.
 
 use std::sync::Arc;
@@ -25,7 +25,6 @@ use crate::selection::SelectText as _;
 use crate::shell::nav::Destination;
 use crate::store::SessionRow;
 use crate::terminal::sessions::live;
-use crate::watch::Target;
 
 /// What the picked agents (or workspaces) are opened for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,7 +33,7 @@ pub(crate) enum Purpose {
     Attach,
     /// Terminals of agents that have no program: attaching starts it again.
     Resume,
-    /// Transcripts of running agents.
+    /// What running agents do, as pages.
     Watch,
     /// Your shell in the task's workspaces.
     Terminal,
@@ -325,21 +324,51 @@ impl TakoApp {
     pub(crate) fn watch_task(&mut self, task: &str, cx: &mut Context<Self>) {
         let all = self.task_sessions(task);
         let running: Vec<SessionRow> = all.iter().filter(|r| live(&r.status)).cloned().collect();
-        let target = Target::Task(task.to_owned());
+        let open = |rows: &[SessionRow]| -> Vec<(String, String)> {
+            rows.iter()
+                .map(|r| (r.id.clone(), r.handle.clone()))
+                .collect()
+        };
         match running.as_slice() {
+            [] if all.is_empty() => self.watch_closed(task, cx),
             [] => {
-                self.open_watch(target, Vec::new(), cx);
-                if !all.is_empty() {
-                    self.toast(
-                        format!("No agent is running on {task}: these are the saved transcripts"),
-                        cx,
-                    );
-                }
+                self.watch_sessions(&open(&all), cx);
+                self.toast(
+                    format!("No agent is running on {task}: this is what they did"),
+                    cx,
+                );
             }
-            [one] => self.open_watch(target, vec![one.id.clone()], cx),
+            [one] => self.watch_sessions(&open(std::slice::from_ref(one)), cx),
             many => self.picker = Some(AgentPicker::new(Purpose::Watch, task, many)),
         }
         cx.notify();
+    }
+
+    /// Every session of `task` is closed: its agents open at their newest one.
+    fn watch_closed(&mut self, task: &str, cx: &mut Context<Self>) {
+        let newest = self
+            .store
+            .work
+            .as_deref()
+            .map(|w| crate::session_tabs::of_task(w, task))
+            .unwrap_or_default();
+        let Some(((id, handle), rest)) = newest.split_first() else {
+            self.toast(
+                format!("{task} has no sessions yet. They start with the task"),
+                cx,
+            );
+            return;
+        };
+        while !self.sessions.panes.is_empty() {
+            self.close_pane(0);
+        }
+        self.open_page(id.clone(), handle.clone(), cx);
+        let from = self.sessions.from;
+        for (id, handle) in rest {
+            self.open_page(id.clone(), handle.clone(), cx);
+        }
+        self.focus_pane(0);
+        self.sessions.from = from;
     }
 
     /// A key while the picker is open: it takes them all.
@@ -401,10 +430,7 @@ impl TakoApp {
             Purpose::Attach | Purpose::Resume | Purpose::Terminal => {
                 self.attach_sessions(&picked, start, cx);
             }
-            Purpose::Watch => {
-                let ids = picked.into_iter().map(|(id, _)| id).collect();
-                self.open_watch(Target::Task(p.task), ids, cx);
-            }
+            Purpose::Watch => self.watch_sessions(&picked, cx),
         }
         cx.notify();
     }
@@ -911,13 +937,85 @@ mod tests {
         });
         while asked.try_recv().is_ok() {}
         cx.simulate_keystrokes("space enter");
-        view.read_with(cx, |app, _| {
-            assert!(app.on_watch());
-            assert_eq!(app.watch.as_ref().unwrap().picked, ["s2"]);
-        });
-        let Ok(Request::Watch(Some(q))) = asked.try_recv() else {
-            panic!("no query");
+        let read = |view: &Entity<TakoApp>, cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            view.read_with(cx, |app, _| {
+                assert!(app.on_terminal());
+                assert!(app.sessions.panes.iter().all(|p| p.page && p.watch));
+            });
+            panes(view, cx)
         };
-        assert_eq!(q.params.task.as_deref(), Some(task.as_str()));
+        assert_eq!(read(&view, cx), ["s2"], "in its pane on Sessions");
+        // Escape goes back to the task, as it does from every page opened there.
+        cx.simulate_keystrokes("escape");
+        assert!(view.read_with(cx, |app, _| app.on_tasks()));
+
+        // One running agent opens at once; with none, the stopped ones are read, not started.
+        for (running, want) in [(true, vec!["s0"]), (false, vec!["s0", "s1", "s2"])] {
+            view.update(cx, |app, _| {
+                for r in app
+                    .store
+                    .finder
+                    .rows
+                    .iter_mut()
+                    .filter(|r| r.task_key == task)
+                {
+                    let on = running && r.id == "s0";
+                    r.status = if on { "running" } else { "stopped" }.into();
+                }
+                app.sessions.panes.clear();
+            });
+            while asked.try_recv().is_ok() {}
+            cx.simulate_keystrokes("w");
+            assert_eq!(read(&view, cx), want);
+            let started = attached(&mut asked);
+            assert_eq!(started, if running { vec!["s0"] } else { Vec::new() });
+            cx.simulate_keystrokes("escape");
+        }
+    }
+
+    /// A finished task's sessions are all closed: w still reads what its agents did.
+    #[gpui::test]
+    fn a_finished_tasks_agents_are_read(cx: &mut TestAppContext) {
+        use serde_json::json;
+
+        let (view, cx, mut asked, task) = open(&[], cx);
+        cx.simulate_keystrokes("w");
+        view.read_with(cx, |app, _| {
+            assert!(app.on_tasks());
+            assert!(app.toast.as_deref().unwrap().contains("no sessions yet"));
+        });
+        view.update(cx, |app, _| {
+            let row = |id: &str, agent: &str, at: i64| {
+                json!({"id": id, "task_id": "T1", "seq": at, "status": "closed",
+                       "handle": format!("{agent}@{task}"), "created_at": at})
+            };
+            let work = crate::store::WorkRows {
+                sessions: vec![
+                    row("c1", "nova", 1),
+                    row("c2", "nova", 2),
+                    row("c3", "iris", 3),
+                ],
+                tasks: vec![json!({"id": "T1", "key": task})],
+            };
+            app.store.apply(crate::store::Update::Work(Box::new(work)));
+        });
+        while asked.try_recv().is_ok() {}
+        cx.simulate_keystrokes("w");
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(panes(&view, cx), ["c2", "c3"], "each at its newest");
+        assert!(attached(&mut asked).is_empty(), "nothing starts");
+        view.read_with(cx, |app, _| {
+            assert!(app.sessions.panes.iter().all(|p| p.page));
+            assert_eq!(
+                app.wref().unwrap().sessions.len(),
+                2,
+                "nova's earlier one too"
+            );
+        });
+        cx.simulate_keystrokes("escape");
+        assert!(view.read_with(cx, |app, _| app.on_tasks()));
     }
 }

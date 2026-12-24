@@ -2,6 +2,20 @@
 
 What changed in each version of Tako. The newest comes first.
 
+## Unreleased
+
+### Watch mode
+
+- **One way to read a session.** The separate transcript screen is gone: every session, running or
+  stopped, reads in its own pane. `T` and the Transcript button went with it.
+- **Easier to read.** Prompts, replies, summaries, thinking, tool calls, edits, commands, outputs and
+  failures each have their own look.
+- **`f` picks what shows,** in a list you move through with `j` and `k`, tick with Space and apply
+  with Enter. It starts on prompts, agent outputs and summaries.
+- **`g g` and `G`** go to the first and the newest entry, exactly as `0` and `$` do.
+- **Moved keys:** `g t` and `g T` change the agent's session (they were `l` and `h`), `g f` opens an
+  entry's file (it was `o`). The tool (`t`) and file (`p`) filters are gone; search finds both.
+
 ## 0.1.0-rc.1 - 2026-12-24
 
 The first version you can install. It is a release candidate: try it, but keep a copy of what

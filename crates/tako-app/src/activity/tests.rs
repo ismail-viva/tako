@@ -332,7 +332,7 @@ fn lists_and_small_windows(cx: &mut TestAppContext) {
     }
 }
 
-/// Enter on a closed session's row opens its transcript, and an error shows its reason.
+/// Enter on a closed session's row opens what it did, Escape comes back, and an error shows its reason.
 #[gpui::test]
 fn sessions_open_and_errors_show(cx: &mut TestAppContext) {
     let (view, cx, mut asked) = crate::tasks::tests::open(1, cx);
@@ -340,8 +340,9 @@ fn sessions_open_and_errors_show(cx: &mut TestAppContext) {
     let p = last(&mut asked);
     answer(&view, cx, &p, feed());
     cx.simulate_keystrokes("enter");
-    assert!(view.read_with(cx, |app, _| app.on_watch()));
-    view.update(cx, |app, cx| app.close_watch(cx));
+    draw(cx);
+    assert!(view.read_with(cx, |app, _| app.on_terminal() && app.wref().is_some()));
+    cx.simulate_keystrokes("escape");
     assert!(view.read_with(cx, |app, _| app.on_activity()));
     let p = last(&mut asked);
     view.update(cx, |app, cx| {

@@ -1,29 +1,16 @@
-//! Watch mode's view model (step 7.8): what a session's transcript entries look like on screen,
-//! and which `transcript.query` the filters ask takod for. Pure, so it is tested without a
-//! window.
+//! Watch mode's view model: what a session's transcript entries look like on screen, which of
+//! them the filters show, and which `transcript.query` asks takod for them. Pure, so it is
+//! tested without a window.
 //!
-//! Entries come from 3.4's parsers through `transcript_entry`, so a finished session reads the
-//! same after its worktree is gone. The plan's kinds are groups of the stored kinds: a message
-//! (prompts, replies, thinking, agent messages, summaries), a tool call, an edit (a tool call
-//! that writes a file), a command (a shell tool call) and a result (tool results, errors and
-//! permission prompts).
+//! Every entry has one [`Kind`], which the popup on `f` picks from. What isn't picked is folded
+//! into one quiet line between the entries that show, so nothing goes missing unsaid.
 
 use tako_proto::transcript::{Item, QueryParams};
 
 /// Entries asked for per query: takod's most.
 pub(crate) const LIMIT: u32 = 1000;
 
-/// What the screen shows of each kind.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) enum View {
-    /// Prompts, replies and summaries only.
-    Minimal,
-    /// Every entry.
-    #[default]
-    Everything,
-}
-
-/// A kind of entry, as the plan groups them.
+/// A kind of entry, as the Activity screen groups them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Group {
     /// Prompts, replies, thinking, agent messages, summaries and system lines.
@@ -36,46 +23,6 @@ pub(crate) enum Group {
     Command,
     /// Tool results, errors and permission prompts.
     Result,
-}
-
-impl Group {
-    /// Every group, in the order `f` cycles them.
-    pub(crate) const ALL: [Self; 5] = [
-        Self::Message,
-        Self::ToolCall,
-        Self::Edit,
-        Self::Command,
-        Self::Result,
-    ];
-
-    /// The chip's label.
-    #[must_use]
-    pub(crate) fn label(self) -> &'static str {
-        match self {
-            Self::Message => "Messages",
-            Self::ToolCall => "Tool calls",
-            Self::Edit => "Edits",
-            Self::Command => "Commands",
-            Self::Result => "Results",
-        }
-    }
-
-    /// The stored kinds takod is asked for.
-    fn kinds(self) -> &'static [&'static str] {
-        match self {
-            Self::Message => &[
-                "user_input",
-                "assistant_text",
-                "thinking",
-                "message_in",
-                "message_out",
-                "summary",
-                "system",
-            ],
-            Self::ToolCall | Self::Edit | Self::Command => &["tool_call"],
-            Self::Result => &["tool_result", "error", "permission"],
-        }
-    }
 }
 
 /// Tools that change a file, across the CLIs' names.
@@ -100,6 +47,11 @@ const COMMAND_TOOLS: &[&str] = &[
     "local_shell",
     "terminal",
 ];
+
+/// Whether this is what an edit answers when it worked.
+fn is_receipt(look: Look, tool: &str) -> bool {
+    look == Look::Output && EDIT_TOOLS.contains(&tool.to_ascii_lowercase().as_str())
+}
 
 /// Whether `tool` runs shell commands.
 #[must_use]
@@ -148,74 +100,188 @@ pub(crate) fn kind_label(kind: &str, tool: Option<&str>) -> &'static str {
     }
 }
 
-/// The screen's filters.
+/// What the popup on `f` picks from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Kind {
+    /// What the agent was asked, slash commands too.
+    Prompt,
+    /// The agent's words.
+    Output,
+    /// Stored summaries, and the reply that closes a turn.
+    Summary,
+    /// The agent's reasoning.
+    Thinking,
+    /// Reads, searches, skills and connected servers' tools.
+    Tool,
+    /// Tool calls that write a file.
+    Edit,
+    /// Shell commands.
+    Command,
+    /// What tools gave back.
+    Result,
+    /// Failed tools, and the CLI's errors.
+    Error,
+    /// Between agents.
+    Message,
+    /// The CLI's own lines.
+    System,
+}
+
+impl Kind {
+    /// Every kind, in the popup's order.
+    pub(crate) const ALL: [Self; 11] = [
+        Self::Prompt,
+        Self::Output,
+        Self::Summary,
+        Self::Thinking,
+        Self::Tool,
+        Self::Edit,
+        Self::Command,
+        Self::Result,
+        Self::Error,
+        Self::Message,
+        Self::System,
+    ];
+
+    /// Its name in the popup.
+    #[must_use]
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Prompt => "Prompts",
+            Self::Output => "Agent outputs",
+            Self::Summary => "Summaries",
+            Self::Thinking => "Thinking",
+            Self::Tool => "Tool calls",
+            Self::Edit => "File edits",
+            Self::Command => "Commands",
+            Self::Result => "Tool outputs",
+            Self::Error => "Errors",
+            Self::Message => "Agent messages",
+            Self::System => "System lines",
+        }
+    }
+
+    /// What it covers, in a few words.
+    #[must_use]
+    pub(crate) fn about(self) -> &'static str {
+        match self {
+            Self::Prompt => "What the agent was asked",
+            Self::Output => "What the agent says",
+            Self::Summary => "How a turn or a session ended",
+            Self::Thinking => "The agent's reasoning",
+            Self::Tool => "Reads, searches, skills, MCP",
+            Self::Edit => "Changed lines, file by file",
+            Self::Command => "What it ran in the shell",
+            Self::Result => "What tools and commands gave back",
+            Self::Error => "Failed calls and CLI errors",
+            Self::Message => "Between agents",
+            Self::System => "The CLI's own notes",
+        }
+    }
+
+    /// The kind an entry drawn as `look` belongs to. None for what always shows: a question for
+    /// you, and the line that stands for what is folded.
+    #[must_use]
+    pub(crate) fn of(look: Look) -> Option<Self> {
+        Some(match look {
+            Look::Prompt | Look::Slash => Self::Prompt,
+            Look::Reply => Self::Output,
+            Look::Summary => Self::Summary,
+            Look::Thinking => Self::Thinking,
+            Look::Tool | Look::Chip => Self::Tool,
+            Look::Edit => Self::Edit,
+            Look::Command => Self::Command,
+            Look::Output => Self::Result,
+            Look::Error => Self::Error,
+            Look::Message => Self::Message,
+            Look::System => Self::System,
+            Look::Permission | Look::Strip => return None,
+        })
+    }
+
+    fn bit(self) -> u16 {
+        1 << self as u16
+    }
+}
+
+/// The kinds that show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Kinds(u16);
+
+impl Kinds {
+    /// Every kind.
+    pub(crate) const ALL: Self = Self((1 << Kind::ALL.len()) - 1);
+    /// None of them.
+    pub(crate) const NONE: Self = Self(0);
+
+    /// Whether `kind` shows.
+    #[must_use]
+    pub(crate) fn has(self, kind: Kind) -> bool {
+        self.0 & kind.bit() != 0
+    }
+
+    /// Turns `kind` on or off.
+    pub(crate) fn toggle(&mut self, kind: Kind) {
+        self.0 ^= kind.bit();
+    }
+
+    /// These, in a few words: `Prompts, agent outputs, summaries`, `Commands + 4`.
+    #[must_use]
+    pub(crate) fn words(self) -> String {
+        if self == Self::ALL {
+            return "Everything".to_owned();
+        }
+        if self == Self::default() {
+            return "Prompts, outputs, summaries".to_owned();
+        }
+        let on: Vec<&str> = Kind::ALL
+            .into_iter()
+            .filter(|k| self.has(*k))
+            .map(Kind::label)
+            .collect();
+        match on.as_slice() {
+            [] => "Nothing".to_owned(),
+            [one] => (*one).to_owned(),
+            [one, two] => format!("{one}, {}", two.to_lowercase()),
+            [one, rest @ ..] => format!("{one} + {}", rest.len()),
+        }
+    }
+
+    /// Whether a row shows. The reply that closes a turn is an output and a summary.
+    fn shows(self, r: &Row) -> bool {
+        (r.last_word && self.has(Kind::Summary)) || Kind::of(r.look).is_none_or(|k| self.has(k))
+    }
+}
+
+impl Default for Kinds {
+    /// The conversation: prompts, what the agent says and summaries.
+    fn default() -> Self {
+        Self(Kind::Prompt.bit() | Kind::Output.bit() | Kind::Summary.bit())
+    }
+}
+
+/// The page's filters.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Filters {
-    /// Minimal or everything (m).
-    pub(crate) view: View,
-    /// One kind only (f cycles), or every kind.
-    pub(crate) group: Option<Group>,
-    /// One tool only (t cycles).
-    pub(crate) tool: Option<String>,
-    /// One file only (p cycles); takod matches it as a prefix.
-    pub(crate) path: Option<String>,
+    /// The kinds that show (f).
+    pub(crate) kinds: Kinds,
     /// The search box's text.
     pub(crate) search: String,
-    /// Only what failed (e).
+    /// Only what failed (E).
     pub(crate) failed: bool,
 }
 
 impl Filters {
-    /// The next kind filter: every kind, then each group, then every kind again. A kind
-    /// filter shows everything, so it also leaves the minimal view.
-    pub(crate) fn cycle_group(&mut self) {
-        self.set_group(match self.group {
-            None => Some(Group::ALL[0]),
-            Some(g) => Group::ALL
-                .iter()
-                .position(|x| *x == g)
-                .and_then(|i| Group::ALL.get(i + 1).copied()),
-        });
-    }
-
-    /// One kind only, or every kind.
-    pub(crate) fn set_group(&mut self, group: Option<Group>) {
-        self.group = group;
-        self.failed = false;
-        if self.group.is_some() {
-            self.view = View::Everything;
-        }
-    }
-
-    /// The query for `session`'s entries that match the filters takod can apply. Edits,
-    /// commands and other tool calls are all `tool_call` to takod; [`rows`] tells them apart.
+    /// The query for `session`'s entries: every kind, since what isn't picked is counted.
     #[must_use]
     pub(crate) fn params(&self, session: &str) -> QueryParams {
-        let kinds: Vec<String> = match (self.group, self.view) {
-            (Some(g), _) => g.kinds().iter().map(|k| (*k).to_owned()).collect(),
-            // The minimal view counts what it folds away, so it reads every kind too.
-            (None, _) => Vec::new(),
-        };
         QueryParams {
             session: Some(session.to_owned()),
-            kinds,
-            tool: self.tool.clone(),
-            path: self.path.clone(),
             search: fts(&self.search),
             limit: Some(LIMIT),
             bodies: true,
             ..QueryParams::default()
         }
-    }
-
-    /// Whether any filter is set.
-    #[must_use]
-    pub(crate) fn any(&self) -> bool {
-        self.group.is_some()
-            || self.tool.is_some()
-            || self.path.is_some()
-            || !self.search.trim().is_empty()
-            || self.failed
     }
 }
 
@@ -257,17 +323,19 @@ pub(crate) enum Look {
     Permission,
     /// The CLI's own lines.
     System,
-    /// The work between two messages, folded into one line (the minimal view).
+    /// What isn't picked between two entries that show, in one line.
     Strip,
-    /// A skill, a slash command or a connected server's tool: one small chip.
+    /// A skill or a connected server's tool.
     Chip,
+    /// A slash command you gave.
+    Slash,
 }
 
 impl Look {
     fn of(kind: &str, tool: Option<&str>, summary: &str) -> Self {
         match kind {
             "user_input" if summary.trim_start().starts_with('/') && !summary.contains('\n') => {
-                Self::Chip
+                Self::Slash
             }
             "user_input" => Self::Prompt,
             "assistant_text" => Self::Reply,
@@ -336,8 +404,8 @@ pub(crate) struct Row {
     pub(crate) ok: Option<bool>,
     /// How long a call took, once it answered (`12.4s`).
     pub(crate) took: String,
-    /// A strip's failed calls.
-    pub(crate) fails: usize,
+    /// What a strip folds: how many of each kind.
+    pub(crate) folds: Vec<(Kind, usize)>,
 }
 
 impl Row {
@@ -363,8 +431,8 @@ pub(crate) fn rows(entries: &[Item], filters: &Filters) -> Vec<Row> {
     rows_with(entries, filters, &std::collections::HashSet::new())
 }
 
-/// The rows for `entries` (oldest first) under `filters`. In the minimal view the work between
-/// two messages is one strip; a strip whose id is in `open` is followed by what it folds.
+/// The rows for `entries` (oldest first) under `filters`. What isn't picked between two entries
+/// that show is one strip; a strip whose id is in `open` is followed by what it folds.
 #[must_use]
 pub(crate) fn rows_with(
     entries: &[Item],
@@ -375,21 +443,15 @@ pub(crate) fn rows_with(
     let mut times: Vec<i64> = Vec::new();
     let mut rows: Vec<Row> = entries
         .iter()
-        .filter_map(|e| {
+        .map(|e| {
             let tool = e.tool_name.as_deref();
-            if filters
-                .group
-                .is_some_and(|want| want != group(&e.kind, tool))
-            {
-                return None;
-            }
             let body = e
                 .body
                 .as_ref()
                 .filter(|b| b.trim() != e.summary.trim())
                 .cloned();
             times.push(e.ts);
-            Some(Row {
+            Row {
                 id: e.id.clone(),
                 time: elapsed(start, e.ts),
                 kind: kind_label(&e.kind, tool),
@@ -404,14 +466,15 @@ pub(crate) fn rows_with(
                 turn: 0,
                 ok: None,
                 took: String::new(),
-                fails: 0,
-            })
+                folds: Vec::new(),
+            }
         })
         .collect();
-    // A search or a tool or file filter leaves gaps, so what ends a turn isn't known.
-    let whole = filters.tool.is_none() && filters.path.is_none() && filters.search.is_empty();
-    link(&mut rows, whole);
+    // A search leaves gaps, so what ends a turn isn't known.
+    link(&mut rows, filters.search.is_empty());
     answer(&mut rows, &times);
+    // "The file has been updated" says nothing its edit's tick doesn't.
+    rows.retain(|r| !(r.joined && is_receipt(r.look, &r.tool)));
     if filters.failed {
         let keep: Vec<bool> = (0..rows.len())
             .map(|i| {
@@ -421,19 +484,11 @@ pub(crate) fn rows_with(
             .collect();
         let mut keep = keep.into_iter();
         rows.retain(|_| keep.next().unwrap_or(false));
-    } else if filters.view == View::Minimal && filters.group.is_none() {
-        rows = fold(rows, open);
+    } else {
+        rows = fold(rows, filters.kinds, open);
     }
     name(&mut rows);
     rows
-}
-
-/// Whether the minimal view shows a row as it is.
-fn minimal(look: Look) -> bool {
-    matches!(
-        look,
-        Look::Prompt | Look::Reply | Look::Summary | Look::Permission
-    )
 }
 
 /// The id of the strip that starts at the entry `first`.
@@ -442,80 +497,105 @@ pub(crate) fn strip_id(first: &str) -> String {
     format!("strip:{first}")
 }
 
-/// Folds each run of work between messages into a strip; an open strip keeps its rows after it.
-fn fold(rows: Vec<Row>, open: &std::collections::HashSet<String>) -> Vec<Row> {
+/// The entry that a strip's id starts at.
+#[must_use]
+pub(crate) fn strip_first(id: &str) -> Option<&str> {
+    id.strip_prefix("strip:")
+}
+
+/// Whether a strip says that `kind` was folded. The rest comes and goes with the work, and a
+/// line for each thought or note between two calls would say little.
+fn told(kind: Kind) -> bool {
+    !matches!(kind, Kind::Thinking | Kind::System | Kind::Result)
+}
+
+/// Folds each run of rows that `kinds` leaves out into a strip; an open strip keeps its rows
+/// after it. A call's answer stays with a call that shows.
+fn fold(rows: Vec<Row>, kinds: Kinds, open: &std::collections::HashSet<String>) -> Vec<Row> {
+    if kinds == Kinds::ALL {
+        return rows;
+    }
     let mut out: Vec<Row> = Vec::with_capacity(rows.len());
     let mut run: Vec<Row> = Vec::new();
-    let close = |out: &mut Vec<Row>, run: &mut Vec<Row>| {
-        let Some(first) = run.first() else {
-            return;
-        };
-        let id = strip_id(&first.id);
-        let shown = open.contains(&id);
-        out.push(Row {
-            id,
-            time: first.time.clone(),
-            kind: "Work",
-            look: Look::Strip,
-            summary: strip_line(run),
-            tool: String::new(),
-            file: None,
-            body: None,
-            lead: false,
-            joined: false,
-            last_word: false,
-            turn: 0,
-            ok: None,
-            took: String::new(),
-            fails: run.iter().filter(|r| r.look == Look::Error).count(),
-        });
-        if shown {
-            out.append(run);
-        } else {
-            run.clear();
-        }
-    };
-    for r in rows {
-        if minimal(r.look) {
-            close(&mut out, &mut run);
+    // Whether the row before was pushed as it is.
+    let mut shown = false;
+    for mut r in rows {
+        if (r.joined && shown) || kinds.shows(&r) {
+            close(&mut out, &mut run, open);
+            // Without its call it stands alone.
+            r.joined &= shown;
             out.push(r);
+            shown = true;
         } else {
             run.push(r);
+            shown = false;
         }
     }
-    close(&mut out, &mut run);
+    close(&mut out, &mut run, open);
     out
 }
 
-/// What a strip says it folds: `12 tool calls · 3 edits · 2 commands`.
-fn strip_line(run: &[Row]) -> String {
-    let count = |f: fn(&Row) -> bool| run.iter().filter(|r| f(r)).count();
-    let parts = [
-        // A chip with no tool is a slash command the user typed.
-        (
-            count(|r| r.look == Look::Tool || (r.look == Look::Chip && !r.tool.is_empty())),
-            "tool call",
-        ),
-        (count(|r| r.look == Look::Edit), "edit"),
-        (count(|r| r.look == Look::Command), "command"),
-        (
-            count(|r| r.look == Look::Chip && r.tool.is_empty()),
-            "slash command",
-        ),
-        (count(|r| r.look == Look::Message), "message"),
-        (count(|r| r.look == Look::Thinking), "thought"),
-    ];
-    let said: Vec<String> = parts
-        .iter()
-        .filter(|(n, _)| *n > 0)
-        .map(|(n, what)| format!("{n} {what}{}", if *n == 1 { "" } else { "s" }))
+/// Ends a run of folded rows with its strip.
+fn close(out: &mut Vec<Row>, run: &mut Vec<Row>, open: &std::collections::HashSet<String>) {
+    let folds: Vec<(Kind, usize)> = Kind::ALL
+        .into_iter()
+        .filter(|k| told(*k))
+        .map(|k| {
+            (
+                k,
+                run.iter().filter(|r| Kind::of(r.look) == Some(k)).count(),
+            )
+        })
+        .filter(|(_, n)| *n > 0)
         .collect();
-    if said.is_empty() {
-        let n = run.len();
-        format!("{n} {}", if n == 1 { "entry" } else { "entries" })
+    let first = run.first().map(|r| (strip_id(&r.id), r.time.clone()));
+    let Some((id, time)) = first.filter(|_| !folds.is_empty()) else {
+        run.clear();
+        return;
+    };
+    let shown = open.contains(&id);
+    let said: Vec<String> = folds.iter().map(|(k, n)| counted(*k, *n)).collect();
+    out.push(Row {
+        id,
+        time,
+        kind: "Folded",
+        look: Look::Strip,
+        summary: said.join(" · "),
+        tool: String::new(),
+        file: None,
+        body: None,
+        lead: false,
+        joined: false,
+        last_word: false,
+        turn: 0,
+        ok: None,
+        took: String::new(),
+        folds,
+    });
+    if shown {
+        out.append(run);
     } else {
-        said.join(" · ")
+        run.clear();
     }
+}
+
+/// `1 edit`, `12 tool calls`, `2 failed`.
+#[must_use]
+pub(crate) fn counted(kind: Kind, n: usize) -> String {
+    let (one, many) = match kind {
+        Kind::Prompt => ("prompt", "prompts"),
+        Kind::Output => ("reply", "replies"),
+        Kind::Summary => ("summary", "summaries"),
+        Kind::Thinking => ("thought", "thoughts"),
+        Kind::Tool => ("tool call", "tool calls"),
+        Kind::Edit => ("edit", "edits"),
+        Kind::Command => ("command", "commands"),
+        Kind::Result => ("output", "outputs"),
+        Kind::Error => ("failed", "failed"),
+        Kind::Message => ("message", "messages"),
+        Kind::System => ("note", "notes"),
+    };
+    format!("{n} {}", if n == 1 { one } else { many })
 }
 
 /// Tells each call how its answer went and how long it took.
@@ -555,9 +635,8 @@ fn name(rows: &mut [Row]) {
                 r.turn = turn;
                 named = false;
             }
-            Look::System | Look::Message => {}
             // A slash command is yours, not the agent's.
-            Look::Chip if r.tool.is_empty() => {}
+            Look::System | Look::Message | Look::Slash => {}
             _ => {
                 r.lead = !named;
                 named = true;
@@ -566,20 +645,9 @@ fn name(rows: &mut [Row]) {
     }
 }
 
-/// How many entries there are of each kind the chips show.
+/// How many entries there are of each kind, as the popup shows them.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct Counts {
-    /// Prompts, replies and the rest of the words.
-    pub(crate) messages: usize,
-    /// Reads, searches and other tools.
-    pub(crate) tools: usize,
-    /// Edits.
-    pub(crate) edits: usize,
-    /// Shell commands.
-    pub(crate) commands: usize,
-    /// Failed calls and the CLI's errors.
-    pub(crate) errors: usize,
-}
+pub(crate) struct Counts([usize; Kind::ALL.len()]);
 
 impl Counts {
     /// The counts of `entries`.
@@ -587,30 +655,21 @@ impl Counts {
     pub(crate) fn of(entries: &[Item]) -> Self {
         let mut c = Self::default();
         for e in entries {
-            let tool = e.tool_name.as_deref();
-            match group(&e.kind, tool) {
-                Group::Message => c.messages += 1,
-                Group::ToolCall => c.tools += 1,
-                Group::Edit => c.edits += 1,
-                Group::Command => c.commands += 1,
-                Group::Result => {
-                    c.errors += usize::from(Look::of(&e.kind, tool, &e.summary) == Look::Error);
-                }
+            let look = Look::of(&e.kind, e.tool_name.as_deref(), &e.summary);
+            if is_receipt(look, e.tool_name.as_deref().unwrap_or_default()) {
+                continue;
+            }
+            if let Some(kind) = Kind::of(look) {
+                c.0[kind as usize] += 1;
             }
         }
         c
     }
 
-    /// The count a group's chip shows.
+    /// The entries of `kind`.
     #[must_use]
-    pub(crate) fn get(self, group: Group) -> usize {
-        match group {
-            Group::Message => self.messages,
-            Group::ToolCall => self.tools,
-            Group::Edit => self.edits,
-            Group::Command => self.commands,
-            Group::Result => self.errors,
-        }
+    pub(crate) fn get(self, kind: Kind) -> usize {
+        self.0[kind as usize]
     }
 }
 
@@ -699,43 +758,6 @@ fn elapsed(start: i64, at: i64) -> String {
     }
 }
 
-/// The distinct values of one field, sorted, for t and p to cycle through.
-#[must_use]
-pub(crate) fn options<'a>(entries: impl Iterator<Item = &'a Option<String>>) -> Vec<String> {
-    let mut out: Vec<String> = entries.flatten().cloned().collect();
-    out.sort_unstable();
-    out.dedup();
-    out
-}
-
-/// The next of `options` after `current`, then none (every value).
-#[must_use]
-pub(crate) fn next_option(options: &[String], current: Option<&str>) -> Option<String> {
-    match current {
-        None => options.first().cloned(),
-        Some(c) => options
-            .iter()
-            .position(|o| o == c)
-            .and_then(|i| options.get(i + 1))
-            .cloned(),
-    }
-}
-
-/// The count line (`42 entries`, `3 of 42 entries match`).
-#[must_use]
-pub(crate) fn count_line(shown: usize, loaded: usize, filtered: bool) -> String {
-    let more = if loaded >= LIMIT as usize {
-        " (the newest 1,000)"
-    } else {
-        ""
-    };
-    if filtered {
-        format!("{shown} matching entries{more}")
-    } else {
-        format!("{shown} entries{more}")
-    }
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -763,6 +785,14 @@ pub(crate) mod tests {
         }
     }
 
+    /// Every kind.
+    pub(crate) fn everything() -> Filters {
+        Filters {
+            kinds: Kinds::ALL,
+            ..Filters::default()
+        }
+    }
+
     pub(crate) fn sample() -> Vec<Item> {
         vec![
             item(0, "user_input", "Add the CSV export"),
@@ -781,7 +811,7 @@ pub(crate) mod tests {
 
     #[test]
     fn every_kind_has_its_label_and_group() {
-        let r = rows(&sample(), &Filters::default());
+        let r = rows(&sample(), &everything());
         let kinds: Vec<_> = r.iter().map(|r| r.kind).collect();
         assert_eq!(
             kinds,
@@ -824,7 +854,7 @@ pub(crate) mod tests {
     }
 
     fn looks_of(entries: &[Item]) -> Vec<Row> {
-        rows(entries, &Filters::default())
+        rows(entries, &everything())
     }
 
     #[test]
@@ -845,7 +875,7 @@ pub(crate) mod tests {
         // A search shows only some entries, so nothing is known to close a turn.
         let f = Filters {
             search: "added".into(),
-            ..Filters::default()
+            ..everything()
         };
         assert!(rows(&entries, &f).iter().all(|r| !r.last_word));
     }
@@ -894,100 +924,147 @@ pub(crate) mod tests {
         assert_eq!(step(0, false, false, 0, (0, 9)), 0);
     }
 
-    #[test]
-    fn minimal_keeps_prompts_replies_and_summaries_and_folds_the_work() {
-        let f = Filters {
-            view: View::Minimal,
+    fn kinds_of(on: &[Kind]) -> Filters {
+        let mut kinds = Kinds::NONE;
+        for k in on {
+            kinds.toggle(*k);
+        }
+        Filters {
+            kinds,
             ..Filters::default()
-        };
+        }
+    }
+
+    fn ids(rows: &[Row]) -> Vec<&str> {
+        rows.iter().map(|r| r.id.as_str()).collect()
+    }
+
+    #[test]
+    fn a_page_starts_with_the_conversation_and_folds_the_work() {
+        let f = Filters::default();
         let r = rows(&sample(), &f);
-        assert_eq!(
-            r.iter().map(|r| r.kind).collect::<Vec<_>>(),
-            ["Prompt", "Work", "Reply", "Summary"]
-        );
+        assert_eq!(ids(&r), ["e0", "strip:e1", "e6", "e7"]);
         // The work between them is one strip that says what it folds; opened, its rows follow.
         let strip = &r[1];
         assert_eq!(strip.look, Look::Strip);
-        assert!(strip.summary.contains("tool call"), "{}", strip.summary);
+        assert_eq!(strip.summary, "1 tool call · 1 edit · 1 command");
         let open = std::collections::HashSet::from([strip.id.clone()]);
-        assert!(rows_with(&sample(), &f, &open).len() > r.len());
-        // Every kind is asked for: the strips are counted here.
+        assert_eq!(rows_with(&sample(), &f, &open).len(), 9);
+        // Every kind is asked for: what is folded is counted here.
         assert!(f.params("s1").kinds.is_empty());
     }
 
     #[test]
-    fn kind_filters_cycle_and_ask_takod_for_their_kinds() {
-        let mut f = Filters {
-            view: View::Minimal,
-            ..Filters::default()
+    fn the_kinds_that_are_picked_show() {
+        let s = sample();
+        let show = |on: &[Kind]| {
+            let r = rows(&s, &kinds_of(on));
+            ids(&r).into_iter().map(str::to_owned).collect::<Vec<_>>()
         };
-        let mut seen = Vec::new();
-        for _ in 0..6 {
-            f.cycle_group();
-            seen.push(f.group);
-        }
+        assert_eq!(show(&[Kind::Edit]), ["strip:e0", "e3", "strip:e4"]);
+        // A thought alone gets no line of its own.
         assert_eq!(
-            seen,
-            [
-                Some(Group::Message),
-                Some(Group::ToolCall),
-                Some(Group::Edit),
-                Some(Group::Command),
-                Some(Group::Result),
-                None
-            ]
+            show(&[Kind::Prompt, Kind::Tool, Kind::Edit, Kind::Command]),
+            ["e0", "e2", "e3", "e4", "strip:e5"]
         );
-        assert_eq!(f.view, View::Everything, "a kind filter shows everything");
-        f.group = Some(Group::Edit);
-        assert_eq!(f.params("s1").kinds, ["tool_call"]);
-        let r = rows(&sample(), &f);
-        assert_eq!(r.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["e3"]);
-        f.group = Some(Group::Command);
-        assert_eq!(rows(&sample(), &f)[0].id, "e4");
-        f.group = Some(Group::Result);
-        assert_eq!(f.params("s1").kinds, ["tool_result", "error", "permission"]);
+        // The reply that closes a turn is an output and a summary.
+        let last = [
+            item(0, "user_input", "Add it"),
+            tool(1, "Read", None),
+            item(2, "assistant_text", "Added."),
+        ];
+        for k in [Kind::Output, Kind::Summary] {
+            assert_eq!(ids(&rows(&last, &kinds_of(&[k]))), ["strip:e0", "e2"]);
+        }
+        assert_eq!(rows(&s, &everything()).len(), s.len());
     }
 
     #[test]
-    fn tool_path_and_search_go_to_takod() {
+    fn an_edits_receipt_is_its_tick() {
+        let out = |seq, kind: &str| Item {
+            tool_name: Some("Edit".into()),
+            ..item(seq, kind, "The file has been updated.")
+        };
+        let s = [tool(0, "Edit", None), out(1, "tool_result")];
+        let r = rows(&s, &everything());
+        assert_eq!((ids(&r), r[0].ok), (vec!["e0"], Some(true)));
+        assert_eq!(Counts::of(&s).get(Kind::Result), 0);
+        // One that failed says why.
+        let s = [tool(0, "Edit", None), out(1, "error")];
+        assert_eq!(ids(&rows(&s, &everything())), ["e0", "e1"]);
+    }
+
+    #[test]
+    fn a_question_for_you_always_shows() {
+        let s = [item(0, "permission", "Run it?"), item(1, "error", "no")];
+        let r = rows(&s, &kinds_of(&[Kind::Prompt]));
+        assert_eq!(ids(&r), ["e0", "strip:e1"]);
+        assert_eq!(r[1].summary, "1 failed");
+    }
+
+    #[test]
+    fn a_calls_answer_stays_with_the_call_that_shows() {
+        let out = |seq, kind: &str| Item {
+            tool_name: Some("Bash".into()),
+            ..item(seq, kind, "text")
+        };
+        let s = [tool(0, "Bash", None), out(1, "tool_result")];
+        // The call shows: its answer is there, to open with it.
+        let r = rows(&s, &kinds_of(&[Kind::Command]));
+        assert_eq!((ids(&r), r[1].joined), (vec!["e0", "e1"], true));
+        // Only the answers show: each stands alone, and still says how the call went.
+        let r = rows(&s, &kinds_of(&[Kind::Result]));
+        assert_eq!((ids(&r), r[1].joined), (vec!["strip:e0", "e1"], false));
+        // Only what failed: the call and why.
+        let s = [
+            tool(0, "Bash", None),
+            out(1, "tool_result"),
+            tool(2, "Bash", None),
+            out(3, "error"),
+        ];
         let f = Filters {
-            tool: Some("Edit".into()),
-            path: Some("src/export.rs".into()),
+            failed: true,
+            ..Filters::default()
+        };
+        assert_eq!(ids(&rows(&s, &f)), ["e2", "e3"]);
+    }
+
+    #[test]
+    fn the_filter_says_what_it_shows() {
+        let words = |on: &[Kind]| kinds_of(on).kinds.words();
+        assert_eq!(Kinds::default().words(), "Prompts, outputs, summaries");
+        assert_eq!(Kinds::ALL.words(), "Everything");
+        assert_eq!(words(&[Kind::Edit]), "File edits");
+        assert_eq!(words(&[Kind::Tool, Kind::Edit]), "Tool calls, file edits");
+        assert_eq!(
+            words(&[Kind::Tool, Kind::Edit, Kind::Error]),
+            "Tool calls + 2"
+        );
+        for (i, k) in Kind::ALL.into_iter().enumerate() {
+            assert_eq!(k as usize, i, "{k:?} is where its bit and its count are");
+            assert!(!k.label().is_empty() && !k.about().is_empty());
+        }
+    }
+
+    #[test]
+    fn the_search_goes_to_takod() {
+        let f = Filters {
             search: "cook \"rac".into(),
             ..Filters::default()
         };
         let p = f.params("s1");
         assert_eq!(p.session.as_deref(), Some("s1"));
-        assert_eq!(p.tool.as_deref(), Some("Edit"));
-        assert_eq!(p.path.as_deref(), Some("src/export.rs"));
         assert_eq!(p.search.as_deref(), Some("\"cook\"* \"\"\"rac\"*"));
         assert_eq!(p.limit, Some(LIMIT));
         assert!(p.bodies && p.kinds.is_empty());
-        assert!(f.any() && !Filters::default().any());
         assert_eq!(fts("   "), None);
     }
 
     #[test]
-    fn tools_and_paths_cycle_then_clear() {
-        let s = sample();
-        let tools = options(s.iter().map(|e| &e.tool_name));
-        assert_eq!(tools, ["Bash", "Edit", "Read"]);
-        let paths = options(s.iter().map(|e| &e.file_path));
-        assert_eq!(paths, ["src/export.rs"]);
-        assert_eq!(next_option(&tools, None).as_deref(), Some("Bash"));
-        assert_eq!(next_option(&tools, Some("Bash")).as_deref(), Some("Edit"));
-        assert_eq!(next_option(&tools, Some("Read")), None);
-        assert_eq!(next_option(&[], None), None);
-    }
-
-    #[test]
     fn counts_and_times() {
-        assert_eq!(count_line(8, 8, false), "8 entries");
-        assert_eq!(count_line(3, 8, true), "3 matching entries");
-        assert_eq!(
-            count_line(1000, 1000, false),
-            "1000 entries (the newest 1,000)"
-        );
+        let c = Counts::of(&sample());
+        assert_eq!((c.get(Kind::Prompt), c.get(Kind::Result)), (1, 1));
+        assert_eq!((c.get(Kind::Edit), c.get(Kind::Error)), (1, 0));
         assert_eq!(elapsed(0, 3_723_000), "+1:02:03");
     }
 
@@ -1012,15 +1089,12 @@ pub(crate) mod tests {
                 )
             })
             .collect();
-        let f = Filters {
-            group: Some(Group::Edit),
-            ..Filters::default()
-        };
+        let f = Filters::default();
         let started = std::time::Instant::now();
         for _ in 0..10 {
             let r = rows(&entries, &f);
             assert!(!r.is_empty());
-            let _ = options(entries.iter().map(|e| &e.file_path));
+            let _ = Counts::of(&entries);
         }
         let each = started.elapsed() / 10;
         // A debug build; release is about ten times faster.

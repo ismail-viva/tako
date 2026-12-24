@@ -140,8 +140,10 @@ pub(crate) struct Sessions {
     /// The Watch pages of the panes that show their session as one, by session. A page stays
     /// when its pane goes back to the terminal, so it is as it was left.
     pub(crate) reads: std::collections::HashMap<String, crate::watch::WatchState>,
+    /// The screen a page was opened from: Escape goes back there.
+    pub(crate) from: Option<crate::shell::nav::Destination>,
     /// The queries last sent to takod for those pages.
-    pub(crate) asked: Vec<crate::connection::WatchQuery>,
+    pub(crate) asked: Vec<tako_proto::transcript::QueryParams>,
 }
 
 impl Sessions {
@@ -267,6 +269,7 @@ impl TakoApp {
             .map(|p| p.session.clone())
             .collect();
         let mut calls = Vec::new();
+        let mut moved = Vec::new();
         for p in self.sessions.panes.iter_mut().filter(|p| !p.shell()) {
             match rows.iter().find(|r| r.id == p.session) {
                 Some(r) if live(&r.status) => {
@@ -290,7 +293,8 @@ impl TakoApp {
                         } else {
                             p.watch = p.was_watch;
                         }
-                        p.session.clone_from(&next.id);
+                        let was = std::mem::replace(&mut p.session, next.id.clone());
+                        moved.push((was, next.clone()));
                         p.status.clone_from(&next.status);
                         p.live = true;
                         calls.push(p.connect());
@@ -299,6 +303,15 @@ impl TakoApp {
                     }
                 }
             }
+        }
+        for (was, next) in moved {
+            let next = tako_proto::transcript::SessionInfo {
+                id: next.id,
+                handle: next.handle,
+                seq: 0,
+                status: next.status,
+            };
+            self.page_moved(&was, &next);
         }
         if !calls.is_empty() {
             self.sessions.save();
@@ -324,7 +337,40 @@ impl TakoApp {
         start: bool,
         cx: &mut Context<Self>,
     ) {
-        self.drop_watch();
+        self.side_by_side(picked, |app| {
+            let Some(p) = app.sessions.cur_mut() else {
+                return;
+            };
+            if p.subscription.is_some() && p.watch {
+                // It was open read-only: attaching takes the keys again.
+                p.set_watch(false);
+            } else if start && !p.live {
+                p.was_watch = false;
+                p.page = false;
+                let call = p.revive();
+                app.term_send(call);
+            }
+        });
+        self.go(crate::shell::nav::Destination::Sessions, cx);
+    }
+
+    /// Shows exactly `picked` side by side as pages (Watch mode); Escape goes back to the
+    /// screen they were opened from.
+    pub(crate) fn watch_sessions(&mut self, picked: &[(String, String)], cx: &mut Context<Self>) {
+        self.side_by_side(picked, |app| {
+            if let Some(p) = app.sessions.cur_mut() {
+                p.show_page(true);
+            }
+        });
+        let from = self.shell.destination;
+        let to = crate::shell::nav::Destination::Sessions;
+        self.go(to, cx);
+        self.sessions.from = (from != to).then_some(from);
+    }
+
+    /// Opens panes for exactly `picked`, in that order, and runs `each` with each one focused;
+    /// the first ends up focused.
+    fn side_by_side(&mut self, picked: &[(String, String)], each: impl Fn(&mut Self)) {
         while let Some(i) = self
             .sessions
             .panes
@@ -338,22 +384,12 @@ impl TakoApp {
             let i = self.sessions.focus;
             self.sessions.panes.swap(i, at);
             self.sessions.focus = at;
-            let Some(p) = self.sessions.cur_mut() else {
-                continue;
-            };
-            if p.subscription.is_some() && p.watch {
-                // It was open read-only: attaching takes the keys again.
-                p.set_watch(false);
-            } else if start && !p.live {
-                p.was_watch = false;
-                let call = p.revive();
-                self.term_send(call);
-            }
+            each(self);
         }
         self.sessions.focus = 0;
+        self.sessions.zone = Zone::Strip;
         self.sessions.zoom = false;
         self.sessions.save();
-        self.go(crate::shell::nav::Destination::Sessions, cx);
     }
 
     /// The task of the focused pane, else of the strip's selection, by key.
@@ -402,27 +438,16 @@ impl TakoApp {
     pub(crate) fn sessions_panel(&self) -> AnyElement {
         let t = std::sync::Arc::clone(&self.theme);
         let c = &t.c;
-        let watched = self.watch.as_ref().filter(|_| self.on_watch());
-        let id = watched
-            .and_then(crate::watch::WatchState::session)
-            .map(|s| s.id.clone())
-            .or_else(|| self.sessions.cur().map(|p| p.session.clone()))
-            .or_else(|| self.selected_row().map(|(id, _)| id));
-        if let Some(p) = self
+        let id = self
             .sessions
             .cur()
-            .filter(|p| watched.is_none() && p.shell())
-        {
+            .map(|p| p.session.clone())
+            .or_else(|| self.selected_row().map(|(id, _)| id));
+        if let Some(p) = self.sessions.cur().filter(|p| p.shell()) {
             return self.shell_panel(p);
         }
         let rows = &self.store.finder.rows;
-        // An earlier session shows its agent's current one.
-        let row = id
-            .and_then(|id| rows.iter().find(|r| r.id == id))
-            .or_else(|| {
-                let on = watched.and_then(crate::watch::WatchState::session)?;
-                rows.iter().find(|r| r.handle == on.handle)
-            });
+        let row = id.and_then(|id| rows.iter().find(|r| r.id == id));
         let Some(row) = row else {
             return div()
                 .text_size(px(t.sizes.small))
@@ -473,7 +498,6 @@ impl TakoApp {
                 "Insert mode: type to the agent",
             ),
             (hint("session.watch@terminal", "w"), "Watch or attach"),
-            (hint("session.transcript@terminal", "T"), "Transcript"),
             (hint("session.stop@terminal", "s"), "Stop"),
             (hint("session.resume@terminal", "r"), "Resume"),
         ];
@@ -506,25 +530,23 @@ impl TakoApp {
                     .child(field("Agent", row.agent.clone(), false, None))
                     .child(field("Session", row.id.clone(), true, None)),
             )
-            .when(watched.is_none(), |d| {
-                d.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.0))
-                        .children(keys.into_iter().map(|(k, what)| {
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(8.0))
-                                .text_size(px(12.0))
-                                .text_color(hsla(c.fg2))
-                                .child(Kbd::new(&t, k))
-                                .child(what)
-                        })),
-                )
-            })
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .children(keys.into_iter().map(|(k, what)| {
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.0))
+                            .text_size(px(12.0))
+                            .text_color(hsla(c.fg2))
+                            .child(Kbd::new(&t, k))
+                            .child(what)
+                    })),
+            )
             .into_any_element()
     }
 

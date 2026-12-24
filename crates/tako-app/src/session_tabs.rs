@@ -1,7 +1,7 @@
 //! An agent's sessions on one piece of work, as tabs: when its session was closed and a new one
 //! made, or its conversation was cleared (`/clear`, `/new`), takod keeps the earlier session and
 //! numbers the next. The current one, the one that isn't closed, carries a dot in its status
-//! colour. The terminal panes and Watch mode both show them.
+//! colour. A pane shows them over its terminal or its page.
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -90,6 +90,36 @@ pub(crate) fn agent_session(
         .map(info)
 }
 
+/// The sessions to read on the task `key`, id and handle: each of its agents' current one, else
+/// its newest, in the order the agents started.
+#[must_use]
+pub(crate) fn of_task(work: &WorkRows, key: &str) -> Vec<(String, String)> {
+    let task = work.tasks.iter().find(|t| text(t, "key") == key);
+    let Some(task) = task.map(|t| text(t, "id")) else {
+        return Vec::new();
+    };
+    let mut rows: Vec<&Value> = work
+        .sessions
+        .iter()
+        .filter(|s| text(s, "task_id") == task)
+        .collect();
+    rows.sort_by_key(|s| made(s));
+    let mut handles: Vec<&str> = Vec::new();
+    for h in rows.iter().map(|s| text(s, "handle")) {
+        if !handles.contains(&h) {
+            handles.push(h);
+        }
+    }
+    handles
+        .into_iter()
+        .filter_map(|h| {
+            let all = lineage(Some(work), h);
+            let s = all.get(newest(&all))?;
+            Some((s.id.clone(), s.handle.clone()))
+        })
+        .collect()
+}
+
 /// The index of the session to show first: the newest current one, else the newest.
 #[must_use]
 pub(crate) fn newest(sessions: &[SessionInfo]) -> usize {
@@ -122,7 +152,7 @@ impl TakoApp {
             let tip = if current(s) {
                 format!("Current session · {}", status_label(&s.status))
             } else {
-                "Earlier session · its transcript".to_owned()
+                "Earlier session · read what it did".to_owned()
             };
             div()
                 .id(id)
@@ -207,6 +237,17 @@ mod tests {
         assert_eq!(newest(&all), 2);
         assert_eq!(newest(&all[..2]), 1, "all closed: the newest");
         assert!(lineage(None, "nova@T1").is_empty());
+    }
+
+    #[test]
+    fn a_tasks_agents_are_read_at_their_newest_session() {
+        let ids = |key| {
+            let all = of_task(&work(), key);
+            all.into_iter().map(|(id, _)| id).collect::<Vec<_>>()
+        };
+        assert_eq!(ids("SHOP-1"), ["s3"]);
+        assert_eq!(ids("SHOP-2"), ["s4", "s5"]);
+        assert!(ids("SHOP-9").is_empty());
     }
 
     #[test]

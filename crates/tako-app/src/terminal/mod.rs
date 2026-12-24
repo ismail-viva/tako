@@ -192,7 +192,7 @@ pub(crate) struct TermPane {
     pub(crate) subscription: Option<u64>,
     /// Read-only: the program gets no keys and no mouse, only the pane's size.
     pub(crate) watch: bool,
-    /// Watch mode: the pane shows the session's transcript as a page, not its terminal.
+    /// Watch mode: the pane shows what the session did as a page, not its terminal.
     pub(crate) page: bool,
     /// The worktree is gone, so the session can only be watched.
     pub(crate) watch_only: bool,
@@ -273,7 +273,7 @@ impl TermPane {
     }
 
     /// Whether the pane shows an agent's session that has no program: its last screen is all
-    /// there is here, and what it did before is in its transcript.
+    /// there is here, and what it did before is on its page.
     #[must_use]
     pub(crate) fn over(&self) -> bool {
         !self.live && !self.shell()
@@ -329,6 +329,17 @@ impl TermPane {
         self.insert = false;
         self.marked = None;
         self.held = None;
+    }
+
+    /// Shows the session as a page, or its terminal again. A terminal that is read-only as it is
+    /// stays so.
+    pub(crate) fn show_page(&mut self, on: bool) {
+        if self.watch_only || !self.live {
+            self.was_watch = on;
+            self.page = on;
+        } else {
+            self.set_watch(on);
+        }
     }
 
     /// Whether the pane may send to the program: attached to a live session, not read-only.
@@ -616,7 +627,7 @@ impl TakoApp {
     /// Whether the Sessions screen shows a pane.
     #[must_use]
     pub(crate) fn on_terminal(&self) -> bool {
-        self.shell.destination == Destination::Sessions && !self.on_watch()
+        self.shell.destination == Destination::Sessions
     }
 
     /// Whether keys go to the pane's program.
@@ -633,13 +644,24 @@ impl TakoApp {
         handle: String,
         cx: &mut Context<Self>,
     ) {
-        self.drop_watch();
         self.open_pane(session, handle, false);
         self.go(Destination::Sessions, cx);
     }
 
     /// Opens a pane (attaching) or focuses the open one; saves the layout.
     pub(crate) fn open_pane(&mut self, session: String, handle: String, watch: bool) {
+        self.open_pane_as(session, handle, watch, false);
+    }
+
+    /// [`Self::open_pane`]; `closed` when the session is one of an agent's earlier ones, which
+    /// is read and never started.
+    pub(crate) fn open_pane_as(
+        &mut self,
+        session: String,
+        handle: String,
+        watch: bool,
+        closed: bool,
+    ) {
         if let Some(i) = self.sessions.find(&session) {
             self.focus_pane(i);
         } else {
@@ -649,7 +671,8 @@ impl TakoApp {
                 .rows
                 .iter()
                 .find(|r| r.id == session)
-                .map(|r| r.status.clone());
+                .map(|r| r.status.clone())
+                .or_else(|| closed.then(|| "closed".to_owned()));
             let mut p = TermPane::new(session, handle, watch);
             p.page = watch;
             // A session with no program is only read until it is resumed (r): attaching would
@@ -831,7 +854,7 @@ impl TakoApp {
 
     /// Watches every agent on screen read-only (`on`), or attaches to them all. The panes, their
     /// layout, the focus and what is scrolled back stay; so do your own shells. With no pane open
-    /// the selected session's opens. Watching a session that isn't running reads its transcript.
+    /// the selected session's opens. A session that isn't running reads the same way.
     pub(crate) fn panes_watch(&mut self, on: bool, cx: &mut Context<Self>) {
         if self.sessions.panes.is_empty() {
             match self.selected_row() {
@@ -845,13 +868,7 @@ impl TakoApp {
         for p in self.sessions.panes.iter_mut().filter(|p| !p.shell()) {
             agents += 1;
             changed += usize::from(p.page != on);
-            if p.watch_only || !p.live {
-                // Its terminal is read-only as it is: only what the pane shows changes.
-                p.was_watch = on;
-                p.page = on;
-            } else {
-                p.set_watch(on);
-            }
+            p.show_page(on);
         }
         if agents == 0 {
             let text = format!(
@@ -1009,8 +1026,8 @@ impl TakoApp {
 
     /// Scrolls pane `i` by `lines` (up is more than 0), at the cell under the pointer: its
     /// scrollback, or its full-screen program. `own` keeps it to the scrollback. Up from the last
-    /// screen of a session that isn't running goes on in its transcript: a full-screen program
-    /// leaves no scrollback.
+    /// screen of a session that isn't running goes on in its page, in the same pane: a
+    /// full-screen program leaves no scrollback.
     fn term_scroll(
         &mut self,
         i: usize,
@@ -1023,8 +1040,9 @@ impl TakoApp {
             return;
         };
         if lines > 0 && p.over() && p.term.as_ref().is_none_or(|t| t.back().is_empty()) {
-            self.focus_pane(i);
-            self.go_watch(cx);
+            p.show_page(true);
+            self.sessions.save();
+            cx.notify();
             return;
         }
         let modes = p.modes();
@@ -1063,6 +1081,18 @@ impl TakoApp {
 
     /// Normal mode's scroll keys, on the focused pane.
     pub(crate) fn term_scroll_key(&mut self, by: Scroll, cx: &mut Context<Self>) {
+        if self.wref().is_some() {
+            // The pane shows its page: the keys scroll what is on show.
+            let sign = |up: bool| if up { -1 } else { 1 };
+            match by {
+                Scroll::Line(up) => self.watch_move(sign(up), cx),
+                Scroll::Half(up) => self.watch_move(sign(up) * crate::watch::HALF, cx),
+                Scroll::Page(up) => self.watch_move(sign(up) * crate::watch::PAGE, cx),
+                Scroll::End(true) => self.watch_move(crate::keys::FIRST, cx),
+                Scroll::End(false) => self.watch_latest(cx),
+            }
+            return;
+        }
         let i = self.sessions.focus;
         let Some(p) = self.sessions.cur() else { return };
         let rows = p
@@ -1077,6 +1107,8 @@ impl TakoApp {
             Scroll::Page(up) => sign(up) * (rows - 1),
             // A full-screen program has no top or bottom Tako knows of.
             Scroll::End(_) if !ends => return,
+            // Already at the oldest line of a session that is over: its page has its own keys.
+            Scroll::End(true) if far == 0 && p.over() => return,
             Scroll::End(true) => far.max(1),
             Scroll::End(false) => -isize::try_from(p.scroll).unwrap_or(isize::MAX),
         };
@@ -1511,7 +1543,6 @@ impl TakoApp {
         } else {
             self.hint_or("session.watch@terminal", "w")
         };
-        let transcript_key = self.hint_or("session.transcript@terminal", "T");
         let detach_key = self
             .key_hint("pane.detach@terminal")
             .unwrap_or_else(|| "x".into());
@@ -1538,7 +1569,7 @@ impl TakoApp {
                     |d| {
                         d.child(hint(
                             &watch_key,
-                            match (p.watch && !p.over(), p.shell()) {
+                            match (p.page || (p.watch && !p.over()), p.shell()) {
                                 (true, _) => "attach",
                                 (false, true) => "read-only",
                                 (false, false) => "watch",
@@ -1546,9 +1577,6 @@ impl TakoApp {
                         ))
                     },
                 )
-                .when(room > 760.0 && !p.shell(), |d| {
-                    d.child(hint(&transcript_key, "transcript"))
-                })
                 .when(room > 620.0, |d| {
                     d.child(hint(&search_key, "search"))
                         .child(hint(&detach_key, "detach"))
@@ -1593,11 +1621,11 @@ impl TakoApp {
         } else if p.page && !p.shell() {
             Some((
                 format!(
-                    "WATCH · reading {}: {} copy, {} view, {} follow, {} next failure",
+                    "WATCH · reading {}: {} filter, {} search, {} copy, {} next failure",
                     p.handle,
+                    self.page_hint("watch.pick_kinds", "f"),
+                    self.page_hint("watch.search", "/"),
                     self.page_hint("watch.copy_entry", "y"),
-                    self.page_hint("watch.toggle_view", "m"),
-                    self.page_hint("watch.follow_live", "F"),
                     self.page_hint("watch.next_failed", "e"),
                 ),
                 c.fg3,
@@ -2744,7 +2772,7 @@ mod tests {
     }
 
     /// w and the Watch button switch every agent on screen between Attach and Watch where it is:
-    /// no pane, size, focus or stream changes, and T is the way to the transcript.
+    /// no pane, size, focus or stream changes.
     #[gpui::test]
     fn w_watches_the_same_panes_and_attaches_again(cx: &mut TestAppContext) {
         use super::layout::Layout;
@@ -2826,21 +2854,6 @@ mod tests {
         click(cx, "mode-attach");
         assert_eq!(watch(cx), [false; 3]);
         assert_eq!(screen(cx), before);
-
-        // T opens the focused session's transcript, and w there comes back to the same panes.
-        for open in ["T", "click"] {
-            if open == "T" {
-                cx.simulate_keystrokes("T");
-            } else {
-                click(cx, "toolbar-transcript");
-            }
-            view.read_with(cx, |app, _| {
-                assert!(app.on_watch());
-                assert_eq!(app.watch.as_ref().unwrap().session().unwrap().id, "s2");
-            });
-            cx.simulate_keystrokes("w");
-            assert_eq!(screen(cx), before);
-        }
     }
 
     /// With no pane open, w opens the selected session in Watch mode; one that isn't running is
@@ -2865,7 +2878,7 @@ mod tests {
             !p.page && p.attached()
         }));
         // Stopped: w, W and the button read it as a page in its pane, and w or W brings its
-        // last screen back; scrolling that screen up opens its transcript. Nothing starts it.
+        // last screen back; scrolling that screen up goes on in the page. Nothing starts it.
         view.update(cx, |app, cx| {
             app.store.finder.rows[0].status = "completed".into();
             app.sessions_sync(cx);
@@ -2881,7 +2894,7 @@ mod tests {
             }
             draw(cx);
             view.read_with(cx, |app, _| {
-                assert!(app.on_terminal() && !app.on_watch(), "{open}");
+                assert!(app.on_terminal(), "{open}");
                 assert!(app.sessions.panes[0].page, "{open}");
                 assert!(app.sessions.reads.contains_key("s1"), "{open}");
             });
@@ -2897,9 +2910,10 @@ mod tests {
                 "wheel" => view.update(cx, |app, cx| app.term_scroll(0, 1, None, false, cx)),
                 keys => cx.simulate_keystrokes(keys),
             }
+            draw(cx);
             view.read_with(cx, |app, _| {
-                assert!(app.on_watch(), "{open}");
-                assert_eq!(app.watch.as_ref().unwrap().session().unwrap().id, "s1");
+                let w = app.wref().expect(open);
+                assert_eq!(w.session().unwrap().id, "s1", "{open}");
             });
             cx.simulate_keystrokes("w");
             view.read_with(cx, |app, _| {
@@ -2907,6 +2921,9 @@ mod tests {
                 assert_eq!(app.sessions.panes.len(), 1);
             });
         }
+        // Its oldest line shows already: g g stays there, and opens nothing.
+        cx.simulate_keystrokes("g g");
+        assert!(view.read_with(cx, |app, _| app.wref().is_none()));
         // The same with no pane open yet.
         cx.simulate_keystrokes("x w");
         assert!(view.read_with(cx, |app, _| {
@@ -2922,7 +2939,7 @@ mod tests {
     /// The panes' Watch queries the app last sent, if it sent any.
     fn pane_queries(
         asked: &mut UnboundedReceiver<Request>,
-    ) -> Option<Vec<crate::connection::WatchQuery>> {
+    ) -> Option<Vec<tako_proto::transcript::QueryParams>> {
         let mut last = None;
         while let Ok(r) = asked.try_recv() {
             if let Request::PaneWatch(q) = r {
@@ -2937,7 +2954,7 @@ mod tests {
     /// an answer for the agent, and is as it was left when `w` shows it again.
     #[gpui::test]
     fn w_reads_the_session_as_a_page_in_its_pane_and_back(cx: &mut TestAppContext) {
-        use crate::watch::model::{View, tests::item};
+        use crate::watch::model::{Kind, Kinds, tests::item};
         use tako_proto::transcript::{Item, QueryResult};
 
         let (view, cx, mut asked) = crate::tasks::tests::open(1, cx);
@@ -2960,16 +2977,16 @@ mod tests {
         assert_eq!(
             queries
                 .iter()
-                .map(|q| (q.params.session.as_deref(), q.follow))
+                .map(|q| q.session.as_deref())
                 .collect::<Vec<_>>(),
-            [(Some("s1"), true), (Some("s2"), true)]
+            [Some("s1"), Some("s2")]
         );
         view.read_with(cx, |app, _| {
-            assert!(app.on_terminal() && !app.on_watch());
+            assert!(app.on_terminal());
             assert_eq!(app.sessions.panes.len(), 2);
             assert!(app.sessions.panes.iter().all(|p| p.page && p.watch));
             let w = app.wref().expect("the focused pane's page");
-            assert!(w.follow && w.filters.view == View::Minimal);
+            assert!(w.follow && w.filters.kinds == Kinds::default());
         });
 
         // Its entries: the gist, with the work between folded into one strip.
@@ -2984,7 +3001,7 @@ mod tests {
             item(4, "permission", "Skip the flaky test?"),
         ];
         let answer = |view: &Entity<TakoApp>, cx: &mut VisualTestContext, entries: &[Item]| {
-            let q = queries[0].params.clone();
+            let q = queries[0].clone();
             let result = QueryResult {
                 entries: entries.to_vec(),
                 sessions: Vec::new(),
@@ -2999,11 +3016,14 @@ mod tests {
             })
         };
         answer(&view, cx, &entries);
-        assert_eq!(looks(&view, cx), ["Prompt", "Work", "Reply", "Permission"]);
+        assert_eq!(
+            looks(&view, cx),
+            ["Prompt", "Folded", "Reply", "Permission"]
+        );
         view.read_with(cx, |app, _| {
             let w = app.wref().unwrap();
-            assert_eq!(w.rows()[1].fails, 1, "the strip says a call failed");
-            assert_eq!(w.counts.errors, 1);
+            assert_eq!(w.rows()[1].summary, "1 command · 1 failed");
+            assert_eq!(w.counts.get(Kind::Error), 1);
             assert!(
                 app.sessions.reads["s2"].rows().is_empty(),
                 "the other page is its own"
@@ -3065,7 +3085,7 @@ mod tests {
         draw(cx);
         view.read_with(cx, |app, _| {
             let w = app.wref().unwrap();
-            assert_eq!(w.filters.view, View::Everything);
+            assert_eq!(w.filters.kinds, Kinds::ALL);
             assert_eq!(w.rows().len(), 6);
         });
         assert_eq!(pane_queries(&mut asked).map(|q| q.len()), Some(2));

@@ -1,8 +1,8 @@
 //! Markdown for reading: what tasks, results and handoffs say, with task lists, alerts, tables,
 //! diffs, and pills for the words that matter (PASS, P1, SHOP-42, @nova, +31 −6).
 //!
-//! The model is pure and tested without a window; [`view`] draws it. Watch mode has its own,
-//! plainer Markdown (`watch::text`), which keeps a transcript as it was written.
+//! The model is pure and tested without a window; [`view`] draws it. Watch mode reads its own
+//! blocks (`watch::text`), with pictures and code to copy, from the same words.
 
 mod view;
 
@@ -10,7 +10,7 @@ use std::ops::Range;
 
 use pulldown_cmark::{BlockQuoteKind, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
-pub(crate) use view::{box_head, boxed, diff, line, mono, prose, tick};
+pub(crate) use view::{Ink, box_head, boxed, diff, line, mono, prose, table, tick, words_in};
 
 /// The most lines of one code block that are drawn.
 const CODE_LINES: usize = 200;
@@ -68,7 +68,8 @@ pub(crate) struct Words {
 }
 
 impl Words {
-    fn push(&mut self, text: &str, style: Style) {
+    /// Adds `text` in `style`.
+    pub(crate) fn push(&mut self, text: &str, style: Style) {
         let start = self.text.len();
         self.text.push_str(text);
         if style != Style::default() && !text.is_empty() {
@@ -77,7 +78,7 @@ impl Words {
     }
 
     /// Cuts white space off the end.
-    fn trim(&mut self) {
+    pub(crate) fn trim(&mut self) {
         let len = self.text.trim_end().len();
         self.text.truncate(len);
         self.styles.retain(|(r, _)| r.start < len);
@@ -87,7 +88,8 @@ impl Words {
     }
 
     /// Finds the badges, outside code and links.
-    fn mark(mut self) -> Self {
+    #[must_use]
+    pub(crate) fn mark(mut self) -> Self {
         let plain = |at: &Range<usize>| {
             !self
                 .styles

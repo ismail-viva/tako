@@ -13,7 +13,6 @@ use crate::app::TakoApp;
 use crate::components::hsla;
 use crate::session_tabs::agent_session;
 use crate::shell::nav::Destination;
-use crate::watch::Target;
 
 /// What a reference names.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -147,19 +146,18 @@ impl TakoApp {
     /// keys belong to its terminals.
     fn open_task_ref(&mut self, key: String, cx: &mut Context<Self>) {
         if self.shell.destination == Destination::Sessions {
-            self.drop_watch();
             self.go(Destination::Tasks, cx);
         }
         self.open_detail(key, cx);
     }
 
-    /// A session's terminal, or its transcript once it is closed.
+    /// A session's terminal, or its page in Watch mode once it is closed.
     pub(crate) fn open_session(&mut self, id: String, handle: String, cx: &mut Context<Self>) {
         if self.store.finder.rows.iter().any(|r| r.id == id) {
             self.session_select(&id);
             self.open_terminal(id, handle, cx);
         } else {
-            self.open_watch(Target::Session { id, handle }, Vec::new(), cx);
+            self.open_page(id, handle, cx);
         }
     }
 

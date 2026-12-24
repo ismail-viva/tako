@@ -54,6 +54,10 @@ impl Binding {
             return false;
         }
         let keys = platform_keys(&self.keys);
+        // A capital or a sign is what the key types: `G` comes as `g` with Shift.
+        if keys.chars().count() == 1 {
+            return super::plain_key(ks).as_deref() == Some(keys.as_str());
+        }
         let mut parts: Vec<&str> = keys.split('-').collect();
         let key = parts.pop().unwrap_or_default();
         let m = gpui::Modifiers {
@@ -244,6 +248,23 @@ impl Keymap {
                     .ok()
             })
             .collect()
+    }
+
+    /// What the sequence `strokes` (`g g`) runs in `context`.
+    #[must_use]
+    pub(crate) fn sequence(&self, context: &str, strokes: &[&str]) -> Option<&Binding> {
+        self.bindings
+            .iter()
+            .find(|b| b.context == context && b.strokes() == strokes)
+    }
+
+    /// Whether a sequence in `context` starts with `key`.
+    #[must_use]
+    pub(crate) fn starts_sequence(&self, context: &str, key: &str) -> bool {
+        self.bindings.iter().any(|b| {
+            let own = b.strokes();
+            b.context == context && own.len() > 1 && own[0] == key
+        })
     }
 
     /// Whether the single stroke `ks` runs `command` in `context`.

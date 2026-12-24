@@ -1,14 +1,13 @@
-//! Watch mode in a pane of the Sessions screen: `w` swaps each agent's terminal for its
-//! session read as a page, in the same pane, with the layout, the agents and the sessions as
-//! they were. `w` again brings the terminals back, and each page stays as it was left: its
-//! view, its filters and where it was scrolled to.
+//! A page's frame and its keys. `w` swaps each agent's terminal for its session read as a page,
+//! in the same pane, with the layout, the agents and the sessions as they were. `w` again brings
+//! the terminals back, and each page stays as it was left: its filters and where it was scrolled
+//! to.
 //!
-//! While the focused pane is a page it takes the Watch keys of Settings, Keybindings, the ones
-//! the transcript screen has too ([`PAGE_KEYS`]): moving through the entries, opening or
-//! folding one, copying it, the view, following, searching, the next failure, answering the
-//! agent. Every other key is the Sessions screen's.
+//! While the focused pane is a page it takes the Watch keys of Settings, Keybindings
+//! ([`PAGE_KEYS`]), sequences like `g g` too. Every other key is the Sessions screen's.
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -17,20 +16,23 @@ use gpui::{
     px,
 };
 
-use super::model::{Group, View};
-use super::{Target, WatchState};
+use super::model::Kind;
+use super::{HALF, WatchState};
 use crate::app::TakoApp;
 use crate::components::badge::Kbd;
+use crate::components::button::Button;
 use crate::components::feedback::StateView;
+use crate::components::hsla;
 use crate::components::icon::{Icon, path};
-use crate::components::{hsla, wash};
-use crate::connection::{Request, WatchQuery};
-use crate::shell::nav::Destination;
+use crate::connection::Request;
+use crate::session_tabs;
 use crate::terminal::TermRequest;
-use crate::theme::Theme;
+use crate::theme::{Theme, ink_on};
 
 /// The most an answer can be.
 const ANSWER_MAX: usize = 4000;
+/// How long the first key of a sequence waits for the next.
+const SEQUENCE: Duration = Duration::from_secs(1);
 
 impl TakoApp {
     /// Keeps a page for each pane in Watch mode, and asks takod for their entries whenever
@@ -49,28 +51,15 @@ impl TakoApp {
                 .sessions
                 .reads
                 .entry(session.clone())
-                .or_insert_with(|| {
-                    let target = Target::Session {
-                        id: session.clone(),
-                        handle,
-                    };
-                    let mut w =
-                        WatchState::new(target, Vec::new(), Destination::Sessions, Vec::new());
-                    w.inline = Some(session.clone().into());
-                    // A pane reads the gist first; `m` shows every entry.
-                    w.filters.view = View::Minimal;
-                    w
-                });
+                .or_insert_with(|| WatchState::new(&session, &handle));
+            w.known(session_tabs::lineage(self.store.work.as_deref(), &handle));
             // Back at the newest entry, nothing is unseen.
             if w.unseen > 0 && w.live() {
                 w.unseen = 0;
             }
             if let Some(params) = w.query() {
                 w.pending = Some(params.clone());
-                queries.push(WatchQuery {
-                    params,
-                    follow: true,
-                });
+                queries.push(params);
             }
         }
         // A closed pane's page goes with it.
@@ -125,7 +114,8 @@ impl TakoApp {
         else {
             return StateView::loading(&t, "Reading the session…").into_any_element();
         };
-        let Some((key, s)) = w.inline.clone().zip(w.session()) else {
+        let key = w.pane.clone();
+        let Some(s) = w.session() else {
             return div().into_any_element();
         };
         w.animate(window);
@@ -133,9 +123,30 @@ impl TakoApp {
             StateView::loading(&t, "Reading the session…").into_any_element()
         } else if let Some(e) = &w.error {
             StateView::error(&t, "Can't read this session", format!("{e}.")).into_any_element()
-        } else if w.rows().is_empty() && w.filters.any() {
-            StateView::empty(&t, "No entries match", "Change the filters or the search.")
+        } else if w.rows().is_empty() && w.filters.failed {
+            StateView::empty(&t, "Nothing failed", "No call of this session went wrong.")
                 .into_any_element()
+        } else if w.rows().is_empty() && !w.filters.search.is_empty() {
+            StateView::empty(
+                &t,
+                "No entries match",
+                "Change the search, or press Esc in it.",
+            )
+            .into_any_element()
+        } else if w.rows().is_empty() && !w.items.is_empty() {
+            StateView::empty(
+                &t,
+                "Nothing of the kinds you picked",
+                "Pick others, or show everything.",
+            )
+            .action(
+                Button::new(&t, "watch-show-all", "Show everything").on_click(self.page_click(
+                    &key,
+                    cx,
+                    |app, cx| app.watch_clear(cx),
+                )),
+            )
+            .into_any_element()
         } else if w.rows().is_empty() {
             StateView::empty(&t, "No entries yet", "They show here as the agent works.")
                 .into_any_element()
@@ -170,19 +181,19 @@ impl TakoApp {
                         .shadow_md()
                         .text_size(px(t.sizes.small))
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(gpui::white())
+                        .text_color(hsla(ink_on(c.accent)))
                         .cursor_pointer()
                         .on_click(self.page_click(&key, cx, |app, cx| app.watch_latest(cx)))
-                        .child(Icon::new(path::DOWN, gpui::white().into()).size(13.0))
+                        .child(Icon::new(path::DOWN, ink_on(c.accent)).size(13.0))
                         .child(words)
                         .child(
                             div()
                                 .px(px(4.0))
                                 .rounded(px(3.0))
-                                .bg(gpui::black().opacity(0.28))
+                                .bg(gpui::black().opacity(0.16))
                                 .font(t.fonts.mono.clone())
                                 .text_size(px(10.5))
-                                .child(self.page_hint("list.last", "$")),
+                                .child(self.page_hint("list.last", "G")),
                         ),
                 )
         });
@@ -209,7 +220,7 @@ impl TakoApp {
             .into_any_element()
     }
 
-    /// The page's bar: the view, the kinds with how many of each, the search and Follow.
+    /// The page's bar: what shows, what failed, the search and Follow.
     fn page_bar(
         &self,
         t: &Arc<Theme>,
@@ -218,46 +229,21 @@ impl TakoApp {
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let c = &t.c;
-        let minimal = w.filters.view == View::Minimal;
-        let mut half = |label: &'static str, on: bool, view: View| {
-            div()
-                .id(SharedString::from(format!("page-view-{label}-{key}")))
-                .flex()
-                .items_center()
-                .h(px(24.0))
-                .px(px(9.0))
-                .text_size(px(t.sizes.small))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(hsla(if on { c.fg } else { c.fg2 }))
-                .when(on, |d| d.bg(wash(c.accent, 0.22)))
-                .when(!on, |d| d.hover(|s| s.bg(hsla(c.hover))))
-                .cursor_pointer()
-                .on_click(self.page_click(key, cx, move |app, cx| app.watch_set_view(view, cx)))
-                .child(label)
-        };
-        let view = div()
-            .flex()
-            .flex_none()
-            .overflow_hidden()
-            .rounded(px(t.radii.control))
-            .border_1()
-            .border_color(hsla(c.line2))
-            .child(half("Minimal", minimal, View::Minimal))
-            .child(div().w(px(1.0)).bg(hsla(c.line2)))
-            .child(half("Everything", !minimal, View::Everything));
         let chip = |id: &str, on: bool| {
+            let selector = format!("page-{id}-{key}");
             div()
                 .id(SharedString::from(format!("page-{id}-{key}")))
+                .debug_selector(move || selector)
                 .flex()
                 .flex_none()
                 .items_center()
-                .gap(px(5.0))
+                .gap(px(6.0))
                 .h(px(24.0))
-                .px(px(8.0))
+                .px(px(9.0))
                 .rounded_full()
                 .border_1()
-                .border_color(hsla(if on { c.accent } else { c.line2 }))
-                .when(on, |d| d.bg(wash(c.accent, 0.16)))
+                .border_color(hsla(if on { c.accent_ring } else { c.line2 }))
+                .when(on, |d| d.bg(hsla(c.accent_soft)))
                 .when(!on, |d| d.hover(|s| s.bg(hsla(c.hover))))
                 .text_size(px(t.sizes.small - 0.5))
                 .text_color(hsla(if on { c.fg } else { c.fg2 }))
@@ -270,12 +256,21 @@ impl TakoApp {
                 .child(n.to_string())
         };
         let dot = |color| div().size(px(7.0)).rounded_full().bg(hsla(color));
-        let kinds = [
-            (Group::Message, "Messages", c.gray),
-            (Group::ToolCall, "Tools", c.blue),
-            (Group::Edit, "Edits", c.orange),
-            (Group::Command, "Commands", c.green),
-        ];
+        let filter = div()
+            .relative()
+            .flex_none()
+            .child(
+                chip("filter", w.menu.is_some() || !w.filters.failed)
+                    .on_click(self.page_click(key, cx, |app, cx| app.watch_pick_kinds(cx)))
+                    .child(Icon::new(path::FILTER, c.accent_fg).size(12.0))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(w.filters.kinds.words()),
+                    )
+                    .child(Kbd::new(t, self.page_hint("watch.pick_kinds", "f"))),
+            )
+            .children(self.watch_menu(w, cx));
         let mut bar = div()
             .flex()
             .flex_none()
@@ -288,33 +283,15 @@ impl TakoApp {
             .border_b_1()
             .border_color(hsla(c.line))
             .bg(hsla(c.raised))
-            .child(view)
-            .child(Kbd::new(t, self.page_hint("watch.toggle_view", "m")));
-        // The kinds are the detail view's: the minimal one stays quiet until something failed.
-        if !minimal {
-            for (group, label, color) in kinds {
-                let on = w.filters.group == Some(group);
-                bar = bar.child(
-                    chip(label, on)
-                        .on_click(self.page_click(key, cx, move |app, cx| {
-                            app.watch_change(cx, |w| {
-                                let next = (w.filters.group != Some(group)).then_some(group);
-                                w.filters.set_group(next);
-                            });
-                        }))
-                        .child(dot(color))
-                        .child(label)
-                        .child(count(w.counts.get(group))),
-                );
-            }
-        }
-        if w.counts.errors > 0 || w.filters.failed {
+            .child(filter);
+        let errors = w.counts.get(Kind::Error);
+        if errors > 0 || w.filters.failed {
             bar = bar.child(
                 chip("errors", w.filters.failed)
                     .on_click(self.page_click(key, cx, |app, cx| app.watch_only_failed(cx)))
-                    .child(Icon::new(path::CLOSE, c.red).size(11.0))
+                    .child(Icon::new(path::RISK, c.red).size(12.0))
                     .child(div().text_color(hsla(c.red)).child("Failed"))
-                    .child(count(w.counts.errors))
+                    .child(count(errors))
                     .child(Kbd::new(t, self.page_hint("watch.next_failed", "e"))),
             );
         }
@@ -340,7 +317,7 @@ impl TakoApp {
                         .child(Kbd::new(t, self.page_hint("watch.search", "/")))
                 }
             });
-        let following = w.follow;
+        let following = w.live();
         let follow = chip("follow", false)
             .border_color(hsla(if following { c.green } else { c.line2 }))
             .on_click(self.page_click(key, cx, |app, cx| app.watch_toggle_follow(cx)))
@@ -508,52 +485,85 @@ impl TakoApp {
     }
 
     /// A key for the focused pane's page; false for the Sessions screen's own keys.
-    pub(crate) fn pane_page_key(&mut self, ks: &Keystroke, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn pane_page_key(
+        &mut self,
+        ks: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         // Half a page, as the terminal scrolls.
         if ks.modifiers.control && !ks.modifiers.alt && !ks.modifiers.platform {
             match ks.key.as_str() {
-                "u" => self.watch_move(-8, cx),
-                "d" => self.watch_move(8, cx),
+                "u" => self.watch_move(-HALF, cx),
+                "d" => self.watch_move(HALF, cx),
                 _ => return false,
             }
             return true;
         }
-        // The Watch keys of Settings, Keybindings: the ones the transcript screen has too.
-        let Some(run) = PAGE_KEYS
+        let first = self.wmut().and_then(|w| w.prefix.take());
+        let first = first.filter(|(_, at)| at.elapsed() < SEQUENCE);
+        let key = crate::keys::plain_key(ks);
+        if let (Some((first, _)), Some(key)) = (first, key.as_deref()) {
+            let keys = [first.as_str(), key];
+            let runs = self.keymap.sequence("watch", &keys);
+            if let Some(run) = runs.and_then(|b| page_run(&b.command)) {
+                run(self, cx);
+                return true;
+            }
+            // A sequence of the Sessions screen that starts with the same key.
+            let screens = self.keymap.sequence("terminal", &keys);
+            if let Some(c) = screens.and_then(crate::keys::bindings::Binding::target) {
+                window.dispatch_action((c.action)(), cx);
+                return true;
+            }
+        }
+        let run = PAGE_KEYS
             .iter()
             .find(|(command, _)| self.keymap.is_bound(ks, "watch", command))
-            .map(|(_, run)| *run)
-        else {
-            return false;
-        };
-        run(self, cx);
-        true
+            .map(|(_, run)| *run);
+        if let Some(run) = run {
+            run(self, cx);
+            return true;
+        }
+        if let Some(key) = key.filter(|k| self.keymap.starts_sequence("watch", k)) {
+            if let Some(w) = self.wmut() {
+                w.prefix = Some((key, Instant::now()));
+            }
+            return true;
+        }
+        false
     }
 }
 
 /// What a key runs on the page.
 type Run = fn(&mut TakoApp, &mut Context<TakoApp>);
 
-/// What a pane's page does for each Watch command, by the command's name. A command bound to
-/// a sequence of keys (`z a`) works on the transcript screen only: here one key at a time is
-/// read, so the Sessions screen's own keys still work around the page.
-const PAGE_KEYS: [(&str, Run); 13] = [
+/// What the page does for each Watch command, by the command's name.
+const PAGE_KEYS: [(&str, Run); 16] = [
     ("list.next", |a, cx| a.watch_move(1, cx)),
     ("list.prev", |a, cx| a.watch_move(-1, cx)),
     ("list.first", |a, cx| a.watch_move(crate::keys::FIRST, cx)),
     ("list.last", |a, cx| a.watch_latest(cx)),
     ("watch.toggle_fold", |a, cx| a.watch_fold(cx)),
     ("watch.copy_entry", |a, cx| a.watch_copy(cx)),
+    ("watch.open_file", |a, cx| a.watch_open_file(cx)),
     ("watch.toggle_view", |a, cx| a.watch_toggle_view(cx)),
     ("watch.follow_live", |a, cx| a.watch_toggle_follow(cx)),
     ("watch.search", |a, cx| a.watch_search(cx)),
-    ("watch.pick_kinds", |a, cx| {
-        a.watch_change(cx, |w| w.filters.cycle_group());
-    }),
+    ("watch.pick_kinds", |a, cx| a.watch_pick_kinds(cx)),
     ("watch.next_failed", |a, cx| a.watch_next_failed(cx)),
     ("watch.only_failed", |a, cx| a.watch_only_failed(cx)),
+    ("watch.next_tab", |a, cx| a.watch_tab_step(1, cx)),
+    ("watch.prev_tab", |a, cx| a.watch_tab_step(-1, cx)),
     ("watch.answer", |a, cx| a.pane_answer(cx)),
 ];
+
+fn page_run(command: &str) -> Option<Run> {
+    PAGE_KEYS
+        .iter()
+        .find(|(c, _)| *c == command)
+        .map(|(_, run)| *run)
+}
 
 impl TakoApp {
     /// The key that runs Watch command `command`, as Settings has it, or `or`.

@@ -555,18 +555,6 @@ impl TakoApp {
             .border_t_1()
             .border_color(hsla(c.line))
             .child(attach)
-            .child(
-                small_button(
-                    &t,
-                    "toolbar-transcript",
-                    false,
-                    Some(path::BOOK),
-                    if fit.narrow { "" } else { "Transcript" },
-                    self.hint_or("session.transcript@terminal", "T"),
-                )
-                .tooltip(Tooltip::text(&t, "What the agent did, as one page"))
-                .on_click(cx.listener(|app, _, _, cx| app.go_watch(cx))),
-            )
             .when(!fit.snug, |d| {
                 d.child(
                     div()
@@ -673,8 +661,13 @@ impl TakoApp {
         let tabs = (!p.shell())
             .then(|| lineage(self.store.work.as_deref(), &p.handle))
             .and_then(|all| {
-                self.session_tabs(&format!("pane-{i}"), &all, &p.session, |app, s, cx| {
-                    app.pane_tab(s, cx);
+                // A page may read an earlier session than the pane's own.
+                let read = self.sessions.reads.get(&p.session).filter(|_| p.page);
+                let on = read.and_then(crate::watch::WatchState::session);
+                let on = on.map_or(p.session.as_str(), |s| s.id.as_str());
+                let pane = p.session.clone();
+                self.session_tabs(&format!("pane-{i}"), &all, on, move |app, s, cx| {
+                    app.pane_tab(&pane, s, cx);
                 })
             });
         Some(
@@ -702,13 +695,17 @@ impl TakoApp {
                 })
                 .child(self.pane_head(i, p, &status, cx))
                 .children(tabs)
-                // Only the text fades, over the terminal's own color: a light theme must not wash
-                // the whole pane out.
+                // Only the text fades, over the terminal's (or the page's) own color: a light
+                // theme must not wash the whole pane out.
                 .child(
                     div()
                         .flex_1()
                         .min_h_0()
-                        .bg(t.glass.pane(t.terminal.background))
+                        .bg(t.glass.pane(if p.page {
+                            c.content
+                        } else {
+                            t.terminal.background
+                        }))
                         .child(
                             div()
                                 .size_full()
@@ -972,8 +969,9 @@ impl TakoApp {
                 (false, n) => format!("Paused · {n} new entries"),
             };
             let keys = format!(
-                "{} attach · {} {} entries · {} expand · {} answer",
+                "{} attach · {} filter · {} {} scroll · {} expand · {} answer",
                 self.hint_or("session.watch@terminal", "w"),
+                self.page_hint("watch.pick_kinds", "f"),
                 self.page_hint("list.next", "j"),
                 self.page_hint("list.prev", "k"),
                 self.page_hint("watch.toggle_fold", "⏎"),

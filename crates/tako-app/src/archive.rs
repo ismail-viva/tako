@@ -74,9 +74,6 @@ impl TakoApp {
 
     fn archive_target(&mut self) -> Option<Target> {
         const TASK: &str = "It leaves the board and no agent works on it.";
-        if self.on_watch() {
-            return None;
-        }
         if self.on_detail() {
             let task = &self.store.detail.as_ref()?.as_ref().ok()?.task;
             return Some(Target {

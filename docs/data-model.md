@@ -64,6 +64,8 @@ Migration 0020 added `archived_at` to `cli_adapter` and `prompt_template`. `arch
 
 ## The old pipeline retired (0012)
 
+Migration 0030 removed the shortcuts of the separate transcript screen (`session.transcript`, `watch.filter_tool`, `watch.filter_path`, and `h`, `l`, `o` and `x` in Watch). The next start adds the new ones: `g g`, `G`, `g T` and `g f`.
+
 Migration 0029 added `model` and the token split (`input_tokens`, `cache_write_tokens`, `cache_write_long_tokens`, `cache_read_tokens`, `output_tokens`) to `transcript_entry`, for the models and costs on the Usage page. Entries stored before it leave them empty.
 
 Migration 0012 moved every task left on the old pipeline to the workflow engine: tasks not started yet (backlog, clarifying, todo, planned) went back to Inbox; started ones (in progress, testing, in review, awaiting approval, merging, blocked) went to Blocked, back to Ready when you unblock them, with their legacy runs cancelled.

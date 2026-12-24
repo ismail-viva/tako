@@ -391,8 +391,6 @@ pub(crate) struct TakoApp {
     pub(crate) menu_count: Option<u64>,
     /// The Sessions screen: its panes and layout.
     pub(crate) sessions: crate::terminal::sessions::Sessions,
-    /// Watch mode, while open.
-    pub(crate) watch: Option<crate::watch::WatchState>,
     /// The selected reference to a task, agent or session.
     pub(crate) picked: Option<crate::refs::Picked>,
     /// The OS integration (absent in tests, so they never touch the system).
@@ -516,13 +514,9 @@ impl TakoApp {
                     let board = matches!(update, Update::Board(_));
                     let detail = matches!(update, Update::Detail(_));
                     let sessions = matches!(update, Update::Finder(_));
-                    let work = matches!(update, Update::Work(_));
                     if app.store.apply(update) {
                         if sessions {
                             app.sessions_sync(cx);
-                        }
-                        if work {
-                            app.watch_sync(cx);
                         }
                         if keys && let Some((rows, leader)) = app.store.keys.clone() {
                             app.set_keymap(Keymap::load(rows, &leader), cx);
@@ -679,7 +673,6 @@ impl TakoApp {
             settings_ui: crate::settings::SettingsState::default(),
             menu_count: None,
             sessions: crate::terminal::sessions::Sessions::default(),
-            watch: None,
             picked: None,
             native: None,
             prefs: Prefs::default(),
@@ -909,7 +902,6 @@ impl Render for TakoApp {
             )
             .action(self.start_button(cx))
             .into_any_element(),
-            Screen::Counts(_) | Screen::Empty if self.on_watch() => self.watch_view(window, cx),
             Screen::Counts(_) | Screen::Empty if self.on_detail() => self.detail_view(cx),
             Screen::Counts(_) | Screen::Empty if to == Destination::Tasks => self.tasks_view(cx),
             Screen::Counts(_) | Screen::Empty if to == Destination::Inbox => self.inbox_view(cx),

@@ -119,7 +119,7 @@ impl DashState {
 impl TakoApp {
     /// Whether the Dashboard is what shows.
     pub(crate) fn on_dashboard(&self) -> bool {
-        self.shell.destination == Destination::Dashboard && !self.on_detail() && !self.on_watch()
+        self.shell.destination == Destination::Dashboard && !self.on_detail()
     }
 
     /// The model for the project on show.

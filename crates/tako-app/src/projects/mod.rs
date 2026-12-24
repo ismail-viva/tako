@@ -93,7 +93,7 @@ type OnClick = Box<dyn Fn(&ClickEvent, &mut gpui::Window, &mut gpui::App) + 'sta
 impl TakoApp {
     /// Whether Projects is what shows.
     pub(crate) fn on_projects(&self) -> bool {
-        self.shell.destination == Destination::Projects && !self.on_detail() && !self.on_watch()
+        self.shell.destination == Destination::Projects && !self.on_detail()
     }
 
     /// The project rows, once read.

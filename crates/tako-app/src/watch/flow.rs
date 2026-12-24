@@ -1,9 +1,10 @@
-//! Watch mode's page: the transcript as one continuous column, each kind of entry in its own
-//! style. The prompt is a tinted card, the agent's words are plain text, a summary is a card
-//! of its own, commands are small terminals with their output, edits are diffs, and other tools
-//! take one quiet line. A line across starts each turn.
+//! Watch mode's page: what the agent did as one continuous column, each kind of entry in its own
+//! style, told apart by a pill with its icon and colour. What was said stands out (a prompt and
+//! a summary are cards, the agent's words are plain text); the work between is quiet: a call is
+//! one line that says what it touched, how long it took and how it went, and what a tool gave
+//! back hangs under its call on a rail.
 //!
-//! The list draws only what is in view, so a long transcript scrolls as fast as a short one.
+//! The list draws only what is in view, so a long page scrolls as fast as a short one.
 
 use std::sync::Arc;
 
@@ -15,19 +16,21 @@ use gpui::{
     px,
 };
 
-use super::model::{self, Look, Row};
+use super::filter::look_of;
+use super::model::{self, Kind, Look, Row};
 use super::syntax::{self, Token};
-use super::text::{self, Block, Content, Rich};
+use super::text::{self, Block, Content};
 use crate::app::TakoApp;
 use crate::components::icon::{Glyph, Icon, path};
 use crate::components::{hsla, wash};
+use crate::prose::{self, Ink, Words};
 use crate::selection::SelectText as _;
-use crate::theme::Theme;
+use crate::theme::{Theme, ink_on, over};
 
 /// The column's widest: about 100 characters, the most that reads well.
 const COLUMN: f32 = 840.0;
 /// Between the column's edge and the entries; the selection's mark sits in it.
-const GUTTER: f32 = 20.0;
+const GUTTER: f32 = 14.0;
 /// How far a card's words are from its edge.
 const PAD: f32 = 14.0;
 /// Line height of words. j and k scroll by three.
@@ -35,22 +38,24 @@ pub(super) const LINE: f32 = 23.0;
 /// Line height of code.
 const CODE_LINE: f32 = 19.0;
 
+/// Whether a row is part of the work, between what was said.
+fn work(l: Look) -> bool {
+    matches!(
+        l,
+        Look::Tool | Look::Output | Look::Edit | Look::Command | Look::Chip | Look::Error
+    )
+}
+
 /// Space above a row, by what is above it: calls sit close together, a new turn stands apart.
 fn space(above: Option<Look>, r: &Row) -> f32 {
-    let quiet = |l: Look| {
-        matches!(
-            l,
-            Look::Tool | Look::Output | Look::Edit | Look::Command | Look::Chip | Look::Error
-        )
-    };
     match above {
-        None => 8.0,
+        None => 10.0,
         Some(_) if r.joined => 0.0,
-        Some(_) if r.look == Look::Prompt => 32.0,
-        Some(_) if r.look == Look::Strip || above == Some(Look::Strip) => 10.0,
-        Some(_) if r.lead => 24.0,
-        Some(a) if quiet(a) && quiet(r.look) => 2.0,
-        Some(a) if quiet(a) || quiet(r.look) => 12.0,
+        Some(_) if matches!(r.look, Look::Prompt | Look::Slash) => 30.0,
+        Some(_) if r.lead => 22.0,
+        Some(_) if r.look == Look::Strip || above == Some(Look::Strip) => 12.0,
+        Some(a) if work(a) && work(r.look) => 3.0,
+        Some(a) if work(a) || work(r.look) => 12.0,
         Some(_) => 18.0,
     }
 }
@@ -80,8 +85,6 @@ pub(super) struct Place {
     pub(super) ix: usize,
     /// The row above's look.
     pub(super) above: Option<Look>,
-    /// Whether its output is right below, as one piece with it.
-    pub(super) joined_below: bool,
     /// The last row.
     pub(super) last: bool,
     /// The selected one.
@@ -90,18 +93,10 @@ pub(super) struct Place {
     pub(super) open: bool,
     /// The agent works on, so the last reply isn't a summary yet.
     pub(super) working: bool,
-    /// The call right above is shown open, so its output shows too.
-    pub(super) above_open: bool,
-    /// The pane's session when the page is a pane of the Sessions screen: narrower, and a
-    /// click goes to that pane.
-    pub(super) pane: Option<SharedString>,
-}
-
-impl Place {
-    /// Space at the page's sides: less in a pane.
-    fn gutter(&self) -> f32 {
-        if self.pane.is_some() { 12.0 } else { GUTTER }
-    }
+    /// The answer to the call right above shows.
+    pub(super) answered: bool,
+    /// The pane it is in, by its session: a click goes there.
+    pub(super) pane: SharedString,
 }
 
 /// One row of the page.
@@ -119,14 +114,24 @@ pub(super) fn row(
     } else {
         r.look
     };
-    let more = more(t, c, p, cx);
+    let hidden = r.joined && !p.answered;
+    let more = more(t, c, p, cx).filter(|_| !hidden);
     let body = match look {
-        Look::Prompt => card(t, t.c.accent_ring, hsla(t.c.accent_soft))
-            .child(label(t, path::PERSON, t.c.accent_fg, "Prompt", &r.time))
-            .child(blocks(t, &c.blocks, 14.0))
-            .children(more),
+        _ if hidden => div(),
+        Look::Prompt => {
+            let turn = format!("Turn {}", r.turn);
+            card(t, t.c.accent, hsla(t.c.accent_soft))
+                .child(
+                    head(solid(t, path::PERSON, t.c.accent, "Prompt"))
+                        .child(meta(t, turn))
+                        .child(div().flex_1())
+                        .child(time(t, &r.time)),
+                )
+                .child(blocks(t, &c.blocks))
+                .children(more)
+        }
         Look::Reply => div()
-            .child(blocks(t, &c.blocks, 14.0))
+            .child(blocks(t, &c.blocks))
             // The reply being written ends in a caret.
             .when(p.last && p.working, |d| {
                 d.child(
@@ -139,73 +144,59 @@ pub(super) fn row(
                 )
             })
             .children(more),
-        Look::Summary => card(t, t.c.line2, wash(t.c.green, 0.06))
-            .child(label(t, path::CHECK, t.c.green, "Summary", &r.time))
-            .child(blocks(t, &c.blocks, 14.0))
-            .children(more),
-        Look::Message => card(t, t.c.line2, wash(t.c.blue, 0.08))
-            .child(label(t, path::MESSAGE, t.c.blue, r.kind, &r.time))
-            .child(blocks(t, &c.blocks, 14.0))
-            .children(more),
-        Look::Permission => card(t, t.c.orange, wash(t.c.orange, 0.1))
-            .border_color(wash(t.c.orange, 0.5))
-            .child(label(
-                t,
-                path::QUESTION,
-                t.c.orange,
-                "Question for you",
-                &r.time,
-            ))
-            .child(blocks(t, &c.blocks, 14.0))
-            .children(more)
-            .children(answer_button(t, p, app.page_hint("watch.answer", "a"), cx)),
-        Look::Thinking => thinking(t, c).children(more),
-        Look::Tool => tool(t, r, c)
-            // A picture the agent read or made shows under its call.
-            .children(
-                r.file
-                    .as_deref()
-                    .filter(|f| is_picture(f))
-                    .map(|f| {
-                        div()
-                            .mt(px(6.0))
-                            .ml(px(22.0))
-                            .min_w_0()
-                            .overflow_hidden()
-                            .child(picture(t, f, ""))
-                    }),
+        Look::Summary => said(t, r, c, Kind::Summary, "Summary").children(more),
+        Look::Message => said(t, r, c, Kind::Message, r.kind).children(more),
+        Look::Permission => card(t, t.c.orange, wash(t.c.orange, 0.09))
+            .child(
+                head(tag(t, path::QUESTION, t.c.orange, "Question for you"))
+                    .child(div().flex_1())
+                    .child(time(t, &r.time)),
             )
+            .child(blocks(t, &c.blocks))
+            .children(more)
+            .child(answer_button(t, p, app.page_hint("watch.answer", "a"), cx)),
+        Look::Thinking => thinking(t, r, c).children(more.map(|m| div().pl(px(14.0)).child(m))),
+        Look::Tool | Look::Chip => call(t, r, c)
+            .when(p.open && !c.blocks.is_empty(), |d| {
+                d.child(rail(t, t.c.line2).mt(px(4.0)).child(blocks(t, &c.blocks)))
+            })
+            // A picture the agent read or made shows under its call.
+            .children(r.file.as_deref().filter(|f| is_picture(f)).map(|f| {
+                div()
+                    .mt(px(6.0))
+                    .ml(px(10.0))
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(picture(t, f, ""))
+            }))
             .children(more.filter(|_| p.open)),
-        Look::Chip => chip(t, r, c).children(more.filter(|_| p.open)),
+        Look::Slash => head(tag(t, path::COMMAND, t.c.accent_fg, "Slash command"))
+            .child(name(t, r.summary.trim()))
+            .child(div().flex_1())
+            .child(time(t, &r.time)),
         Look::Strip => strip(t, r, p),
-        Look::Edit if p.open => edit(t, r, c, p).children(inset(more)),
-        Look::Command if p.open => command(t, r, c, p).children(inset(more)),
-        Look::Edit | Look::Command => call_line(t, r, c),
-        // A call's answer shows with the call: when it failed, or once the call is opened.
-        Look::Output if r.joined && !p.above_open => div(),
-        Look::Output | Look::Error => output(t, r, c, p, look, more),
+        Look::Edit if p.open => edit(t, r, c).children(inset(more)),
+        Look::Command if p.open => command(t, r, c).children(inset(more)),
+        Look::Edit | Look::Command => call(t, r, c),
+        Look::Output | Look::Error => output(t, r, c, look, more),
         Look::System => system(t, c).children(more.filter(|_| p.open)),
     };
-    let named = r.lead.then(|| {
+    let named = (r.lead && !hidden).then(|| {
         div()
             .flex()
             .items_center()
             .gap(px(8.0))
-            .mb(px(10.0))
+            .mb(px(8.0))
             .child(app.agent_avatar(handle, 22.0))
             .child(
                 div()
-                    .text_size(px(t.sizes.ui))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(px(t.sizes.ui + 0.5))
+                    .font_weight(FontWeight::BOLD)
                     .child(handle.split('@').next().unwrap_or(handle).to_owned()),
             )
             .child(time(t, &r.time))
     });
     let ix = p.ix;
-    // A turn's line is half way between it and the turn before.
-    let hidden = r.look == Look::Output && r.joined && !p.above_open;
-    let gap = if hidden { 0.0 } else { space(p.above, r) };
-    let turn = r.look == Look::Prompt && p.above.is_some();
     let pane = p.pane.clone();
     let entry = div()
         .id(("watch-entry", ix))
@@ -213,87 +204,112 @@ pub(super) fn row(
         .relative()
         .w_full()
         .max_w(px(COLUMN))
-        .px(px(p.gutter()))
+        .px(px(GUTTER))
         .on_click(cx.listener(move |app, _, _, cx| {
-            app.watch_select_in(pane.as_ref(), ix, cx);
+            app.watch_select_in(&pane, ix, cx);
         }))
-        .children(named)
-        .child(body)
-        .when(p.selected, |d| {
+        .when(p.selected && !hidden, |d| {
             d.child(
                 div()
                     .absolute()
-                    .left(px(if p.pane.is_some() { 3.0 } else { 6.0 }))
+                    .left(px(4.0))
                     .top(px(2.0))
                     .bottom(px(2.0))
                     .w(px(3.0))
                     .rounded_full()
                     .bg(hsla(t.c.accent)),
             )
-        });
+        })
+        .children(named)
+        .child(body);
     div()
         .w_full()
         .flex()
         .flex_col()
         .items_center()
-        .pb(px(if p.last { 32.0 } else { 0.0 }))
-        .map(|d| {
-            if turn {
-                d.child(
-                    div()
-                        .w_full()
-                        .max_w(px(COLUMN))
-                        .px(px(p.gutter()))
-                        .py(px(gap - 12.0))
-                        .flex()
-                        .items_center()
-                        .gap(px(10.0))
-                        .child(div().h(px(1.0)).flex_1().bg(hsla(t.c.line)))
-                        .child(
-                            div()
-                                .flex_none()
-                                .text_size(px(t.sizes.small - 0.5))
-                                .text_color(hsla(t.c.fg3))
-                                .child(format!("Turn {} · {}", r.turn, r.time)),
-                        )
-                        .child(div().h(px(1.0)).flex_1().bg(hsla(t.c.line))),
-                )
-            } else {
-                d.pt(px(gap))
-            }
-        })
+        .pt(px(if hidden { 0.0 } else { space(p.above, r) }))
+        .pb(px(if p.last { 36.0 } else { 0.0 }))
         .child(entry)
         .into_any_element()
 }
 
-/// A rounded card for words, washed in its colour.
-fn card(t: &Arc<Theme>, line: Rgba, bg: gpui::Hsla) -> Div {
+/// The size of words: a little larger than the app's own text.
+fn body_size(t: &Theme) -> f32 {
+    t.sizes.ui + 1.0
+}
+
+/// The colour of words: a step back from the text colour, which is kept for what is bold.
+fn body_color(t: &Theme) -> Rgba {
+    over(t.c.fg, t.c.content, 0.9)
+}
+
+/// A card for what was said: washed in its colour, with a thick edge on the left.
+fn card(t: &Arc<Theme>, color: Rgba, bg: gpui::Hsla) -> Div {
     div()
         .px(px(PAD))
-        .py(px(12.0))
-        .rounded(px(t.radii.panel))
-        .border_1()
-        .border_color(hsla(line))
+        .py(px(11.0))
+        .rounded(px(t.radii.control))
+        .border_l_3()
+        .border_color(hsla(color))
         .bg(bg)
 }
 
-/// A card's name with its icon, and the time on the right.
-fn label(t: &Arc<Theme>, icon: Glyph, color: Rgba, name: &'static str, at: &str) -> Div {
+/// A card of `kind`, called `name`, with its words.
+fn said(t: &Arc<Theme>, r: &Row, c: &Content, kind: Kind, name: &'static str) -> Div {
+    let (icon, color) = look_of(t, kind);
+    card(t, color, wash(color, 0.07))
+        .child(
+            head(tag(t, icon, color, name))
+                .child(div().flex_1())
+                .child(time(t, &r.time)),
+        )
+        .child(blocks(t, &c.blocks))
+}
+
+/// A row that starts with a pill.
+fn head(pill: Div) -> Div {
     div()
         .flex()
         .items_center()
-        .gap(px(6.0))
-        .mb(px(6.0))
-        .child(Icon::new(icon, color).size(14.0))
-        .child(
-            div()
-                .text_size(px(t.sizes.small))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(hsla(color))
-                .child(name),
-        )
-        .child(div().flex_1())
-        .child(time(t, at))
+        .gap(px(8.0))
+        .mb(px(7.0))
+        .child(pill)
+}
+
+/// A pill: an icon and a name on a wash of their colour.
+fn tag(t: &Arc<Theme>, icon: Glyph, color: Rgba, name: impl Into<SharedString>) -> Div {
+    let ink = t.readable(color);
+    pill(t, icon, ink, name).bg(wash(color, 0.15))
+}
+
+/// A pill filled with its colour, for what starts a turn.
+fn solid(t: &Arc<Theme>, icon: Glyph, color: Rgba, name: impl Into<SharedString>) -> Div {
+    pill(t, icon, ink_on(color), name).bg(hsla(color))
+}
+
+fn pill(t: &Arc<Theme>, icon: Glyph, ink: Rgba, name: impl Into<SharedString>) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(5.0))
+        .h(px(20.0))
+        .px(px(7.0))
+        .rounded(px(6.0))
+        .text_size(px(t.sizes.small - 0.5))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(hsla(ink))
+        .child(Icon::new(icon, ink).size(12.0))
+        .child(name.into())
+}
+
+/// A small quiet word beside a pill.
+fn meta(t: &Arc<Theme>, words: String) -> Div {
+    div()
+        .flex_none()
+        .text_size(px(t.sizes.small))
+        .text_color(hsla(t.c.fg2))
+        .child(words)
 }
 
 fn time(t: &Arc<Theme>, at: &str) -> Div {
@@ -337,6 +353,7 @@ fn more(
         div()
             .id(("watch-more", ix))
             .flex()
+            .flex_none()
             .items_center()
             .gap(px(4.0))
             .mt(px(6.0))
@@ -347,7 +364,7 @@ fn more(
             .hover(|d| d.text_color(hsla(t.c.fg)))
             .on_click(cx.listener(move |app, _, _, cx| {
                 cx.stop_propagation();
-                app.watch_select_in(pane.as_ref(), ix, cx);
+                app.watch_select_in(&pane, ix, cx);
                 app.watch_fold(cx);
             }))
             .child(Icon::new(if p.open { path::UP } else { path::DOWN }, color).size(13.0))
@@ -360,56 +377,91 @@ fn inset(more: Option<gpui::Stateful<Div>>) -> Option<Div> {
     more.map(|m| div().px(px(PAD)).pb(px(9.0)).child(m))
 }
 
-fn thinking(t: &Arc<Theme>, c: &Content) -> Div {
+/// What hangs under the entry it belongs to.
+fn rail(t: &Arc<Theme>, line: Rgba) -> Div {
+    div()
+        .ml(px(10.0))
+        .pl(px(12.0))
+        .py(px(2.0))
+        .min_w_0()
+        .border_l_2()
+        .border_color(hsla(line))
+        .text_size(px(t.sizes.small))
+}
+
+fn thinking(t: &Arc<Theme>, r: &Row, c: &Content) -> Div {
+    let (icon, color) = look_of(t, Kind::Thinking);
     let words = match c.blocks.first() {
         Some(Block::Text(r)) => r.text.clone(),
         _ => String::new(),
     };
     div()
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .mb(px(2.0))
-                .child(Icon::new(path::BULB, t.c.fg3).size(13.0))
-                .child(
-                    div()
-                        .text_size(px(t.sizes.small))
-                        .text_color(hsla(t.c.fg3))
-                        .child("Thinking"),
-                ),
+            head(tag(t, icon, color, "Thinking"))
+                .mb(px(4.0))
+                .child(div().flex_1())
+                .child(hover_time(t, &r.time)),
         )
         .child(
-            div()
-                .pl(px(19.0))
+            rail(t, wash_of(t, color))
                 .italic()
                 .text_size(px(t.sizes.ui))
-                .line_height(px(21.0))
+                .line_height(px(20.0))
                 .text_color(hsla(t.c.fg2))
                 .child(words),
         )
 }
 
-/// A tool's one line: what it is, what it works on.
-fn tool(t: &Arc<Theme>, r: &Row, c: &Content) -> Div {
-    let line = div()
+/// A line's colour: `color` faded into the page.
+fn wash_of(t: &Theme, color: Rgba) -> Rgba {
+    over(color, t.c.content, 0.4)
+}
+
+/// The name of what an entry is about, in the text colour.
+fn name(t: &Arc<Theme>, words: &str) -> Div {
+    div()
+        .min_w_0()
+        .truncate()
+        .font(t.fonts.mono.clone())
+        .text_size(px(t.sizes.mono))
+        .text_color(hsla(t.c.fg))
+        .child(words.to_owned())
+}
+
+/// A file: its name first, which must never be cut, then where it is, quietly.
+fn file(t: &Arc<Theme>, path: &str) -> Div {
+    let (dir, file) = match path.rfind(['/', '\\']) {
+        Some(i) if i + 1 < path.len() => (&path[..i], &path[i + 1..]),
+        _ => ("", path),
+    };
+    beside(t, file, &near(dir))
+}
+
+/// The end of a long path, which tells files apart: the folders of the worktree are the same
+/// on every line.
+fn near(path: &str) -> String {
+    let sep = if path.contains('/') { '/' } else { '\\' };
+    let parts: Vec<&str> = path.split(sep).filter(|p| !p.is_empty()).collect();
+    match parts.len().checked_sub(3) {
+        Some(cut) if cut > 0 => format!("…{sep}{}", parts[cut..].join(&sep.to_string())),
+        _ => path.to_owned(),
+    }
+}
+
+/// A name that is never cut, and what places it beside it.
+fn beside(t: &Arc<Theme>, words: &str, place: &str) -> Div {
+    div()
         .flex()
-        .items_center()
+        .flex_1()
+        .items_baseline()
         .gap(px(8.0))
-        .min_h(px(26.0))
-        .child(Icon::new(tool_icon(&r.tool), t.c.violet).size(14.0))
+        .min_w_0()
+        .overflow_hidden()
         .child(
-            div()
-                .flex_none()
-                .text_size(px(t.sizes.ui))
+            name(t, words)
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(hsla(t.c.fg2))
-                .child(if r.tool.is_empty() {
-                    r.kind.to_owned()
-                } else {
-                    r.tool.clone()
-                }),
+                .flex_shrink_0()
+                .max_w(gpui::relative(0.85)),
         )
         .child(
             div()
@@ -417,123 +469,183 @@ fn tool(t: &Arc<Theme>, r: &Row, c: &Content) -> Div {
                 .min_w_0()
                 .truncate()
                 .font(t.fonts.mono.clone())
-                .text_size(px(t.sizes.mono))
-                .text_color(hsla(t.c.fg2))
-                .child(r.detail().to_owned()),
+                .text_size(px(t.sizes.small - 0.5))
+                .text_color(hsla(t.c.fg3))
+                .child(place.to_owned()),
         )
+}
+
+/// A call's pill: its tool, in the colour of its kind.
+fn tool_tag(t: &Arc<Theme>, r: &Row) -> Div {
+    let kind = Kind::of(r.look).unwrap_or(Kind::Tool);
+    let (icon, color) = look_of(t, kind);
+    match (r.look, model::chip(&r.tool)) {
+        (Look::Chip, Some((kind @ "Skill", _))) => tag(t, path::SPARKLES, t.c.violet, kind),
+        (Look::Chip, Some((kind, _))) => tag(t, path::PUZZLE, t.c.blue, kind),
+        (Look::Tool, _) if !r.tool.is_empty() => tag(t, tool_icon(&r.tool), color, r.tool.clone()),
+        _ if r.tool.is_empty() => tag(t, icon, color, r.kind),
+        _ => tag(t, icon, color, r.tool.clone()),
+    }
+}
+
+/// A call as one line: its tool, what it works on, how long it took and how it went. Enter
+/// opens it.
+fn call(t: &Arc<Theme>, r: &Row, c: &Content) -> Div {
+    let about = match (r.look, model::chip(&r.tool), &r.file) {
+        (Look::Command, ..) => {
+            let first = match c.blocks.first() {
+                Some(Block::Code(s)) => s.lines().next().unwrap_or_default().to_owned(),
+                _ => r.detail().to_owned(),
+            };
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .font(t.fonts.mono.clone())
+                .text_size(px(t.sizes.mono))
+                .text_color(hsla(t.c.fg))
+                .child(code_text(t, "sh", &first))
+        }
+        (Look::Chip, Some((_, name_of)), _) if !name_of.is_empty() => {
+            div().flex_1().min_w_0().child(name(t, &name_of))
+        }
+        (Look::Tool, ..) if let Some(words) = text::sought(r) => match &r.file {
+            Some(f) => beside(t, &words, &format!("in {}", near(f))),
+            None => beside(t, &words, ""),
+        },
+        (Look::Tool | Look::Edit, _, Some(f)) => file(t, f),
+        _ => div().flex_1().min_w_0().child(name(t, r.detail())),
+    };
+    let line = div()
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .min_h(px(26.0))
+        .when(r.ok == Some(false), |d| {
+            d.mx(px(-6.0))
+                .px(px(6.0))
+                .rounded(px(t.radii.control))
+                .bg(wash(t.c.red, 0.09))
+        })
+        .child(tool_tag(t, r))
+        .child(about)
+        .children(changed(t, c))
         .child(hover_time(t, &r.time))
         .children(took(t, r))
         .children(status(t, r));
-    div().child(line).when(!c.blocks.is_empty(), |d| {
-        d.child(div().ml(px(22.0)).child(blocks(t, &c.blocks, 14.0)))
+    div().child(line)
+}
+
+/// The lines an edit adds and removes, as two small pills.
+fn changed(t: &Arc<Theme>, c: &Content) -> Option<Div> {
+    let (added, removed) = c.changed;
+    let count = |sign: &str, n: usize, color: Rgba| {
+        (n > 0).then(|| {
+            div()
+                .px(px(5.0))
+                .rounded(px(4.0))
+                .bg(wash(color, 0.14))
+                .text_color(hsla(t.readable(color)))
+                .child(format!("{sign}{n}"))
+        })
+    };
+    (added + removed > 0).then(|| {
+        div()
+            .flex()
+            .flex_none()
+            .gap(px(4.0))
+            .font(t.fonts.mono.clone())
+            .text_size(px(t.sizes.small - 0.5))
+            .font_weight(FontWeight::MEDIUM)
+            .children(count("+", added, t.c.green))
+            .children(count("−", removed, t.c.red))
     })
 }
 
-/// The box a command or an edit starts, and its output ends.
-fn panel(t: &Arc<Theme>, joined_below: bool) -> Div {
-    let r = px(t.radii.panel);
+/// The box an open command or edit is drawn in.
+fn panel(t: &Arc<Theme>) -> Div {
     div()
         .overflow_hidden()
         .border_1()
         .border_color(hsla(t.c.line2))
-        .rounded_t(r)
-        .when(!joined_below, |d| d.rounded_b(r))
+        .rounded(px(t.radii.panel))
         .bg(hsla(t.c.term))
 }
 
-fn command(t: &Arc<Theme>, r: &Row, c: &Content, p: &Place) -> Div {
+/// The line over an open command or edit.
+fn panel_head(t: &Arc<Theme>, r: &Row) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .px(px(9.0))
+        .py(px(6.0))
+        .bg(hsla(t.c.raised))
+        .border_b_1()
+        .border_color(hsla(t.c.line))
+        .child(tool_tag(t, r))
+}
+
+fn command(t: &Arc<Theme>, r: &Row, c: &Content) -> Div {
     let words = match c.blocks.first() {
         Some(Block::Code(s)) => s.clone(),
         _ => r.detail().to_owned(),
     };
-    panel(t, p.joined_below)
+    panel(t)
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .px(px(PAD))
-                .pt(px(9.0))
-                .child(Icon::new(path::SESSIONS, t.c.green).size(14.0))
+            panel_head(t, r)
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .truncate()
                         .text_size(px(t.sizes.small))
-                        .text_color(hsla(t.c.fg3))
-                        .child(text::purpose(r).unwrap_or_else(|| "Command".to_owned())),
+                        .text_color(hsla(t.c.fg2))
+                        .child(text::purpose(r).unwrap_or_default()),
                 )
-                .child(hover_time(t, &r.time)),
+                .child(hover_time(t, &r.time))
+                .children(took(t, r))
+                .children(status(t, r)),
         )
         .child(
             div()
                 .flex()
                 .gap(px(8.0))
                 .px(px(PAD))
-                .pt(px(4.0))
-                .pb(px(10.0))
+                .py(px(9.0))
                 .font(t.fonts.mono.clone())
                 .text_size(px(t.sizes.mono))
                 .line_height(px(CODE_LINE))
-                .child(div().flex_none().text_color(hsla(t.c.green)).child("$"))
-                .child(div().flex_1().min_w_0().child(words)),
-        )
-}
-
-fn edit(t: &Arc<Theme>, r: &Row, c: &Content, p: &Place) -> Div {
-    let (added, removed) = c.changed;
-    let count = |sign: &str, n: usize, color: Rgba| {
-        (n > 0).then(|| {
-            div()
-                .flex_none()
-                .font(t.fonts.mono.clone())
-                .text_size(px(t.sizes.small))
-                .text_color(hsla(color))
-                .child(format!("{sign}{n}"))
-        })
-    };
-    panel(t, p.joined_below)
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .px(px(PAD))
-                .py(px(8.0))
-                .bg(hsla(t.c.raised))
-                .border_b_1()
-                .border_color(hsla(t.c.line))
-                .child(Icon::new(path::EDIT, t.c.orange).size(14.0))
                 .child(
                     div()
                         .flex_none()
-                        .text_size(px(t.sizes.ui))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(r.tool.clone()),
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(hsla(t.c.green))
+                        .child("$"),
                 )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .font(t.fonts.mono.clone())
-                        .text_size(px(t.sizes.mono))
-                        .text_color(hsla(t.c.fg2))
-                        .child(r.detail().to_owned()),
-                )
+                .child(div().flex_1().min_w_0().child(code_text(t, "sh", &words))),
+        )
+}
+
+fn edit(t: &Arc<Theme>, r: &Row, c: &Content) -> Div {
+    let named = r.file.as_deref().unwrap_or_else(|| r.detail());
+    let lang = named.rsplit('.').next().unwrap_or_default();
+    panel(t)
+        .child(
+            panel_head(t, r)
+                .child(file(t, named))
+                .children(changed(t, c))
                 .child(hover_time(t, &r.time))
-                .children(count("+", added, t.c.green))
-                .children(count("−", removed, t.c.red)),
+                .children(status(t, r)),
         )
         .children(c.blocks.iter().map(|b| match b {
-            Block::Diff(lines) => diff(t, lines),
+            Block::Diff(lines) => diff(t, lang, lines),
             Block::Code(s) => mono(t, s).px(px(PAD)).py(px(8.0)),
             _ => div(),
         }))
 }
 
-fn diff(t: &Arc<Theme>, lines: &[(char, String)]) -> Div {
+fn diff(t: &Arc<Theme>, lang: &str, lines: &[(char, String)]) -> Div {
     div()
         .py(px(6.0))
         .font(t.fonts.mono.clone())
@@ -556,11 +668,12 @@ fn diff(t: &Arc<Theme>, lines: &[(char, String)]) -> Div {
             div()
                 .flex()
                 .px(px(PAD))
-                .when_some(color, |d, c| d.bg(wash(c, 0.11)))
+                .when_some(color, |d, c| d.bg(wash(c, 0.13)))
                 .child(
                     div()
                         .w(px(16.0))
                         .flex_none()
+                        .font_weight(FontWeight::BOLD)
                         .text_color(hsla(color.unwrap_or(t.c.fg3)))
                         .child(match sign {
                             '-' => "−".to_owned(),
@@ -572,75 +685,77 @@ fn diff(t: &Arc<Theme>, lines: &[(char, String)]) -> Div {
                         .flex_1()
                         .min_w_0()
                         .text_color(hsla(if color.is_some() { t.c.fg } else { t.c.fg2 }))
-                        .child(line.clone()),
+                        .child(code_text(t, lang, line)),
                 )
         }))
 }
 
-/// What a tool gave back. A command's or an edit's ends its box; a read's or a search's is one
-/// line until it is opened; a failure is red wherever it is.
+/// What a tool gave back, on a rail under its call; on its own when the call isn't shown. A
+/// read's or a search's is one line until it is opened, and a failure is red wherever it is.
 fn output(
     t: &Arc<Theme>,
     r: &Row,
     c: &Content,
-    p: &Place,
     look: Look,
     more: Option<gpui::Stateful<Div>>,
 ) -> Div {
     let failed = look == Look::Error;
-    let boxed = r.joined && matches!(p.above, Some(Look::Command | Look::Edit));
-    let color = if failed { t.c.red } else { t.c.fg3 };
-    let radius = px(t.radii.panel);
-    if c.blocks.is_empty() && !boxed {
+    let alone = (!r.joined || failed).then(|| {
+        let kind = Kind::of(look).unwrap_or(Kind::Result);
+        let (icon, color) = look_of(t, kind);
+        let name = match (failed, r.tool.is_empty()) {
+            (true, _) if r.joined => "Why it failed".to_owned(),
+            (true, true) => "Error".to_owned(),
+            (true, false) => format!("{} failed", r.tool),
+            (false, true) => r.kind.to_owned(),
+            (false, false) => format!("{} output", r.tool),
+        };
+        head(tag(t, icon, color, name))
+            .mb(px(4.0))
+            .child(div().flex_1())
+            .child(hover_time(t, &r.time))
+    });
+    if c.blocks.is_empty() {
         // One line: what came back, and how much.
-        return div()
-            .flex()
-            .items_center()
-            .gap(px(8.0))
-            .min_h(px(22.0))
-            .pl(px(22.0))
-            .text_size(px(t.sizes.small))
-            .text_color(hsla(t.c.fg3))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .font(t.fonts.mono.clone())
-                    .child(r.summary.clone()),
-            )
-            .children(more.map(|m| m.mt(px(0.0))));
+        return div().children(alone).child(
+            rail(t, t.c.line2)
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .text_color(hsla(t.c.fg3))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .font(t.fonts.mono.clone())
+                        .child(r.summary.clone()),
+                )
+                .children(more.map(|m| m.mt(px(0.0)))),
+        );
     }
+    let ink = if failed { t.c.fg } else { t.c.fg2 };
     let words = div()
-        .children(failed.then(|| label(t, path::RISK, t.c.red, "Error", &r.time)))
         .children(c.blocks.iter().map(|b| match b {
-            Block::Code(s) => mono(t, s).text_color(hsla(if failed { t.c.fg } else { t.c.fg2 })),
+            Block::Code(s) => mono(t, s).text_color(hsla(ink)),
             _ => div(),
         }))
-        .when(c.blocks.is_empty(), |d| {
-            d.child(mono(t, &r.summary).text_color(hsla(t.c.fg2)))
-        })
         .children(more);
-    let d = div()
-        .px(px(PAD))
-        .py(px(9.0))
-        .border_1()
-        .border_color(if failed {
-            wash(color, 0.35)
-        } else {
-            hsla(t.c.line2)
-        })
-        .bg(if failed {
-            wash(color, 0.08)
-        } else {
-            hsla(t.c.term)
-        })
-        .rounded_b(radius);
-    if boxed {
-        d.border_t_0().child(words)
-    } else {
-        d.rounded_t(radius).child(words)
+    if failed {
+        return div()
+            .mt(px(4.0))
+            .px(px(PAD))
+            .py(px(9.0))
+            .rounded(px(t.radii.control))
+            .border_l_3()
+            .border_color(hsla(t.c.red))
+            .bg(wash(t.c.red, 0.08))
+            .children(alone)
+            .child(words);
     }
+    div()
+        .children(alone)
+        .child(rail(t, t.c.line2).mt(px(2.0)).mb(px(4.0)).child(words))
 }
 
 /// The CLI's own line, small and in the middle.
@@ -678,17 +793,20 @@ fn mono(t: &Arc<Theme>, text: &str) -> Div {
 }
 
 /// Words, headings, lists and code, one below the other.
-fn blocks(t: &Arc<Theme>, blocks: &[Block], size: f32) -> Div {
+fn blocks(t: &Arc<Theme>, blocks: &[Block]) -> Div {
+    let size = body_size(t);
     div()
         .text_size(px(size))
-        .line_height(px(LINE))
+        .line_height(px(LINE.max(size * 1.6)))
+        .text_color(hsla(body_color(t)))
         .children(blocks.iter().enumerate().map(|(i, b)| {
-            let after_item = i > 0 && matches!(blocks[i - 1], Block::Item(..));
-            let gap = match b {
-                _ if i == 0 => 0.0,
-                Block::Item(..) if after_item => 3.0,
-                Block::Heading(..) => 16.0,
-                _ => 10.0,
+            let above = i.checked_sub(1).map(|i| &blocks[i]);
+            let gap = match (above, b) {
+                (None, _) => 0.0,
+                (Some(Block::Item(..)), Block::Item(..)) => 4.0,
+                (_, Block::Heading(..)) => 18.0,
+                (Some(Block::Heading(..)), _) => 6.0,
+                _ => 11.0,
             };
             block(t, b, size).mt(px(gap))
         }))
@@ -699,11 +817,13 @@ fn block(t: &Arc<Theme>, b: &Block, size: f32) -> Div {
         Block::Text(r) => div().child(rich(t, r)),
         Block::Heading(level, r) => div()
             .text_size(px(match level {
-                1 => size + 4.0,
-                2 => size + 2.0,
+                1 => size + 5.0,
+                2 => size + 2.5,
+                3 => size + 1.0,
                 _ => size,
             }))
-            .font_weight(FontWeight::SEMIBOLD)
+            .font_weight(FontWeight::BOLD)
+            .text_color(hsla(t.c.fg))
             .child(rich(t, r)),
         Block::Item(depth, bullet, r) => {
             #[allow(clippy::cast_precision_loss)] // A list's depth is a handful.
@@ -716,7 +836,8 @@ fn block(t: &Arc<Theme>, b: &Block, size: f32) -> Div {
                         .flex_none()
                         .min_w(px(20.0))
                         .pr(px(6.0))
-                        .text_color(hsla(t.c.fg3))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(hsla(t.c.accent_fg))
                         .child(bullet.clone()),
                 )
                 .child(div().flex_1().min_w_0().child(rich(t, r)))
@@ -724,7 +845,7 @@ fn block(t: &Arc<Theme>, b: &Block, size: f32) -> Div {
         Block::Quote(r) => div()
             .pl(px(12.0))
             .border_l_2()
-            .border_color(hsla(t.c.line2))
+            .border_color(hsla(t.c.accent_ring))
             .text_color(hsla(t.c.fg2))
             .child(rich(t, r)),
         Block::Code(s) => mono(t, s)
@@ -734,34 +855,49 @@ fn block(t: &Arc<Theme>, b: &Block, size: f32) -> Div {
             .border_1()
             .border_color(hsla(t.c.line))
             .bg(hsla(t.c.term)),
+        Block::Table(head, rows) => prose::table(t, head, rows),
         Block::Fence(lang, code) => fence(t, lang, code),
         Block::Image(src, shows) => picture(t, src, shows),
         Block::Rule => div().h(px(1.0)).w_full().bg(hsla(t.c.line)),
-        Block::Diff(lines) => diff(t, lines),
+        Block::Diff(lines) => diff(t, "", lines),
     }
 }
 
-fn rich(t: &Arc<Theme>, r: &Rich) -> StyledText {
-    let mono: SharedString = t.fonts.mono.family.clone();
-    StyledText::new(r.text.clone())
-        .with_highlights(r.marks.iter().map(|(range, m)| {
+/// Words with what stands out in them: bold in the full text colour, code on a pill of its own,
+/// and pills for a check's result, a priority, a task.
+fn rich(t: &Arc<Theme>, w: &Words) -> Div {
+    let cyan = t.terminal.ansi[6];
+    let ink = Ink {
+        bold: Some(t.c.fg),
+        code: Some((t.readable(cyan), over(cyan, t.c.content, 0.13))),
+    };
+    prose::words_in(t, w, ink)
+}
+
+/// Code in the theme's terminal colours, when the scanner knows the language.
+fn code_text(t: &Arc<Theme>, lang: &str, code: &str) -> StyledText {
+    let ansi = &t.terminal.ansi;
+    let marks: Vec<_> = syntax::tokens(lang, code)
+        .into_iter()
+        .map(|(range, token)| {
+            let color = match token {
+                Token::Keyword => ansi[5],
+                Token::Text => ansi[2],
+                Token::Number => ansi[3],
+                Token::Call => ansi[4],
+                Token::Comment => t.c.fg3,
+            };
             (
-                range.clone(),
+                range,
                 HighlightStyle {
-                    font_weight: m.bold.then_some(FontWeight::SEMIBOLD),
-                    font_style: m.italic.then_some(FontStyle::Italic),
-                    color: m.link.then(|| hsla(t.c.accent_fg)),
-                    background_color: m.code.then(|| hsla(t.c.hover)),
+                    color: Some(hsla(color)),
+                    font_style: (token == Token::Comment).then_some(FontStyle::Italic),
                     ..HighlightStyle::default()
                 },
             )
-        }))
-        .with_font_family_overrides(
-            r.marks
-                .iter()
-                .filter(|(_, m)| m.code)
-                .map(|(range, _)| (range.clone(), mono.clone())),
-        )
+        })
+        .collect();
+    StyledText::new(code.to_owned()).with_highlights(marks)
 }
 
 /// How long a call took, once it answered.
@@ -782,230 +918,98 @@ fn status(t: &Arc<Theme>, r: &Row) -> Option<Div> {
         true => div()
             .flex_none()
             .child(Icon::new(path::CHECK, t.c.green).size(13.0)),
-        false => div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(3.0))
-            .text_size(px(t.sizes.small))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(hsla(t.c.red))
-            .child(Icon::new(path::CLOSE, t.c.red).size(13.0))
-            .child("failed"),
+        false => tag(t, path::CLOSE, t.c.red, "failed"),
     })
 }
 
-/// A command or an edit as one line: what ran or which file changed, how long it took and how
-/// it went. Enter opens it.
-fn call_line(t: &Arc<Theme>, r: &Row, c: &Content) -> Div {
-    let edit = r.look == Look::Edit;
-    let (icon, color) = if edit {
-        (path::EDIT, t.c.orange)
-    } else {
-        (path::SESSIONS, t.c.green)
-    };
-    let words = match c.blocks.first() {
-        Some(Block::Code(s)) if !edit => s.lines().next().unwrap_or_default().to_owned(),
-        _ => r.detail().to_owned(),
-    };
-    let (added, removed) = c.changed;
-    let count = |sign: &str, n: usize, color: Rgba| {
-        (edit && n > 0).then(|| {
-            div()
-                .flex_none()
-                .font(t.fonts.mono.clone())
-                .text_size(px(t.sizes.small))
-                .text_color(hsla(color))
-                .child(format!("{sign}{n}"))
-        })
-    };
+/// What isn't picked between two entries, in one line: how much of each kind. Enter opens it.
+fn strip(t: &Arc<Theme>, r: &Row, p: &Place) -> Div {
+    let parts = r.folds.iter().map(|(kind, n)| {
+        let words = model::counted(*kind, *n);
+        let (icon, color) = look_of(t, *kind);
+        if *kind == Kind::Error {
+            return tag(t, icon, color, words);
+        }
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(5.0))
+            .child(Icon::new(icon, color).size(12.0))
+            .child(words)
+    });
     div()
         .flex()
         .items_center()
         .gap(px(8.0))
-        .min_h(px(26.0))
-        .when(r.ok == Some(false), |d| {
-            d.px(px(6.0))
-                .rounded(px(t.radii.control))
-                .bg(wash(t.c.red, 0.1))
-        })
-        .child(Icon::new(icon, color).size(14.0))
-        .child(
-            div()
-                .flex_none()
-                .text_size(px(t.sizes.ui))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(hsla(t.c.fg2))
-                .child(if r.tool.is_empty() {
-                    r.kind.to_owned()
-                } else {
-                    r.tool.clone()
-                }),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .font(t.fonts.mono.clone())
-                .text_size(px(t.sizes.mono))
-                .text_color(hsla(t.c.fg))
-                .child(words),
-        )
-        .children(count("+", added, t.c.green))
-        .children(count("−", removed, t.c.red))
-        .child(hover_time(t, &r.time))
-        .children(took(t, r))
-        .children(status(t, r))
-}
-
-/// The work between two messages, in one line: how much of each kind, and what failed.
-fn strip(t: &Arc<Theme>, r: &Row, p: &Place) -> Div {
-    div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap_x(px(10.0))
         .min_h(px(28.0))
-        .px(px(10.0))
+        .px(px(9.0))
         .rounded(px(t.radii.control))
-        .border_1()
-        .border_dashed()
-        .border_color(hsla(t.c.line2))
+        .bg(hsla(t.c.raised))
         .text_size(px(t.sizes.small))
         .text_color(hsla(t.c.fg2))
         .hover(|d| d.bg(hsla(t.c.hover)))
         .cursor_pointer()
         .child(Icon::new(if p.open { path::DOWN } else { path::FORWARD }, t.c.fg3).size(12.0))
-        .child(r.summary.clone())
-        .when(r.fails > 0, |d| {
-            d.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(3.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(hsla(t.c.red))
-                    .child(Icon::new(path::CLOSE, t.c.red).size(12.0))
-                    .child(format!("{} failed", r.fails)),
-            )
-        })
-        .child(div().flex_1())
-        .child(time(t, &r.time))
-}
-
-/// A skill, a slash command or a connected server's tool, as a small chip.
-fn chip(t: &Arc<Theme>, r: &Row, c: &Content) -> Div {
-    let (kind, name, icon, color) = match model::chip(&r.tool) {
-        Some((kind @ "Skill", _)) => (kind, r.detail().to_owned(), path::SPARKLES, t.c.violet),
-        Some((kind, name)) => (kind, name, path::PUZZLE, t.c.blue),
-        None => ("Slash", r.summary.trim().to_owned(), path::COMMAND, t.c.fg2),
-    };
-    let pill = div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(6.0))
-        .h(px(24.0))
-        .max_w_full()
-        .px(px(9.0))
-        .rounded_full()
-        .border_1()
-        .border_color(hsla(t.c.line2))
-        .text_size(px(t.sizes.small))
-        .text_color(hsla(t.c.fg2))
-        .child(Icon::new(icon, color).size(12.0))
-        .child(kind)
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .font(t.fonts.mono.clone())
-                .text_color(hsla(t.c.fg))
-                .child(name),
-        );
-    div()
         .child(
             div()
                 .flex()
+                .flex_1()
+                .flex_wrap()
                 .items_center()
-                .gap(px(8.0))
-                .child(pill)
-                .child(div().flex_1())
-                .children(took(t, r))
-                .children(status(t, r)),
+                .gap_x(px(14.0))
+                .gap_y(px(3.0))
+                .py(px(4.0))
+                .children(parts),
         )
-        .when(!c.blocks.is_empty(), |d| {
-            d.child(div().mt(px(6.0)).child(blocks(t, &c.blocks, 14.0)))
-        })
+        .child(time(t, &r.time))
 }
 
-/// "Answer" under a question, in a pane: it opens the pane's answer box.
+/// "Answer" under a question: it opens the pane's answer box.
 fn answer_button(
     t: &Arc<Theme>,
     p: &Place,
     key: String,
     cx: &mut Context<TakoApp>,
-) -> Option<gpui::Stateful<Div>> {
-    let pane = p.pane.clone()?;
+) -> gpui::Stateful<Div> {
+    let pane = p.pane.clone();
     let ix = p.ix;
-    Some(
-        div()
-            .id(("watch-answer", ix))
-            .mt(px(8.0))
-            .flex()
-            .items_center()
-            .gap(px(6.0))
-            .h(px(28.0))
-            .px(px(10.0))
-            .w(px(96.0))
-            .rounded(px(t.radii.control))
-            .bg(hsla(t.c.accent))
-            .text_size(px(t.sizes.small))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(gpui::white())
-            .cursor_pointer()
-            .on_click(cx.listener(move |app, _, _, cx| {
-                cx.stop_propagation();
-                app.watch_select_in(Some(&pane), ix, cx);
-                app.pane_answer(cx);
-            }))
-            .child("Answer")
-            .child(
-                div()
-                    .px(px(4.0))
-                    .rounded(px(3.0))
-                    .bg(gpui::black().opacity(0.28))
-                    .font(t.fonts.mono.clone())
-                    .text_size(px(10.5))
-                    .child(key),
-            ),
-    )
+    let ink = hsla(ink_on(t.c.accent));
+    div()
+        .id(("watch-answer", ix))
+        .mt(px(8.0))
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .h(px(28.0))
+        .px(px(10.0))
+        .w(px(96.0))
+        .rounded(px(t.radii.control))
+        .bg(hsla(t.c.accent))
+        .text_size(px(t.sizes.small))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(ink)
+        .cursor_pointer()
+        .on_click(cx.listener(move |app, _, _, cx| {
+            cx.stop_propagation();
+            app.watch_select_in(&pane, ix, cx);
+            app.pane_answer(cx);
+        }))
+        .child("Answer")
+        .child(
+            div()
+                .px(px(4.0))
+                .rounded(px(3.0))
+                .bg(gpui::black().opacity(0.16))
+                .font(t.fonts.mono.clone())
+                .text_size(px(10.5))
+                .child(key),
+        )
 }
 
 /// A fenced block of code: its language and a Copy button above it, coloured when the
 /// language is one the scanner knows.
 fn fence(t: &Arc<Theme>, lang: &str, code: &str) -> Div {
-    let ansi = &t.terminal.ansi;
-    let marks = syntax::tokens(lang, code)
-        .into_iter()
-        .map(|(range, token)| {
-            let color = match token {
-                Token::Keyword => ansi[5],
-                Token::Text => ansi[2],
-                Token::Number => ansi[3],
-                Token::Call => ansi[4],
-                Token::Comment => t.c.fg3,
-            };
-            (
-                range,
-                HighlightStyle {
-                    color: Some(hsla(color)),
-                    font_style: (token == Token::Comment).then_some(FontStyle::Italic),
-                    ..HighlightStyle::default()
-                },
-            )
-        });
     let copied = code.to_owned();
     // The id tells one block's button from another's on the same page.
     let id = code.bytes().fold(code.len(), |h, b| {
@@ -1052,7 +1056,7 @@ fn fence(t: &Arc<Theme>, lang: &str, code: &str) -> Div {
                 .font(t.fonts.mono.clone())
                 .text_size(px(t.sizes.mono))
                 .line_height(px(CODE_LINE))
-                .child(StyledText::new(code.to_owned()).with_highlights(marks)),
+                .child(code_text(t, lang, code)),
         )
 }
 
@@ -1157,6 +1161,14 @@ mod tests {
 
     /// Only a picture file on this computer is drawn: a transcript can name any path, and one
     /// on another host must not even be looked for.
+    #[test]
+    fn a_long_path_keeps_its_end() {
+        assert_eq!(near("/home/me/wt/shop/src/orders"), "…/shop/src/orders");
+        assert_eq!(near("src/orders"), "src/orders");
+        assert_eq!(near("C:\\wt\\shop\\src\\orders"), "…\\shop\\src\\orders");
+        assert_eq!(near(""), "");
+    }
+
     #[test]
     fn only_local_picture_files_are_drawn() {
         let dir = tempfile::tempdir().unwrap();

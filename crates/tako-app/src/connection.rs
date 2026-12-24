@@ -102,13 +102,10 @@ pub(crate) enum Request {
     Term(TermRequest),
     /// `shell.list` for a task; answered with [`Update::Shells`].
     Shells(String),
-    /// Watch mode's `transcript.query` (sent now, and again whenever the session stores new
-    /// entries while following), or stop. Answered with [`Update::Transcript`].
-    Watch(Option<WatchQuery>),
-    /// The Sessions screen's panes in Watch mode: one `transcript.query` each, sent now and
+    /// The panes of the Sessions screen in Watch mode: one `transcript.query` each, sent now and
     /// again whenever its session stores entries. An empty list stops them. Each is answered
     /// with [`Update::Transcript`].
-    PaneWatch(Vec<WatchQuery>),
+    PaneWatch(Vec<TranscriptParams>),
     /// The Activity screen's `activity.feed` (sent now and after every event), or stop.
     /// Answered with [`Update::Feed`].
     Feed(Option<FeedParams>),
@@ -208,15 +205,6 @@ pub(crate) enum SetupCall {
     UpdateWorkspace(UpdateParams),
     /// Several calls in order, as one save; stops at the first refusal.
     Batch(Vec<SetupCall>),
-}
-
-/// Watch mode's query, kept across reconnects.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct WatchQuery {
-    /// The query.
-    pub(crate) params: TranscriptParams,
-    /// Ask again when the session stores new entries.
-    pub(crate) follow: bool,
 }
 
 /// The window side's handle on the connection thread.
@@ -327,10 +315,9 @@ fn run(
     };
     runtime.block_on(async {
         let mut failures = 0usize;
-        // The task the detail screen shows, Watch mode's query and the Activity screen's
+        // The task the detail screen shows, the Watch pages' queries and the Activity screen's
         // feed, kept across reconnects.
         let mut watched = None;
-        let mut transcript = None;
         let mut panes = Vec::new();
         let mut feed = None;
         let mut usage = None;
@@ -346,7 +333,6 @@ fn run(
                 asked,
                 calls,
                 &mut watched,
-                &mut transcript,
                 &mut panes,
                 &mut feed,
                 &mut usage,
@@ -414,8 +400,7 @@ async fn session(
     asked: &mut UnboundedReceiver<Request>,
     calls: &mut UnboundedReceiver<TermRequest>,
     watched: &mut Option<String>,
-    transcript: &mut Option<WatchQuery>,
-    panes: &mut Vec<WatchQuery>,
+    panes: &mut Vec<TranscriptParams>,
     feed: &mut Option<FeedParams>,
     usage: &mut Option<ReportParams>,
     summary: &mut bool,
@@ -431,7 +416,7 @@ async fn session(
         Err(e) => return (false, e.to_string()),
     };
     tokio::select! {
-        ended = serve(client, hello, tx, asked, watched, transcript, panes, feed, usage, summary) => ended,
+        ended = serve(client, hello, tx, asked, watched, panes, feed, usage, summary) => ended,
         error = serve_terminals(terminals, tx, calls) => (true, error),
     }
 }
@@ -474,8 +459,7 @@ async fn serve(
     tx: &UnboundedSender<Update>,
     asked: &mut UnboundedReceiver<Request>,
     watched: &mut Option<String>,
-    transcript: &mut Option<WatchQuery>,
-    panes: &mut Vec<WatchQuery>,
+    panes: &mut Vec<TranscriptParams>,
     feed: &mut Option<FeedParams>,
     usage: &mut Option<ReportParams>,
     summary: &mut bool,
@@ -529,7 +513,6 @@ async fn serve(
         || !send_keys(&mut client, tx).await
         || !send_approvals(&mut client, tx).await
         || !send_detail(&mut client, tx, watched.as_deref()).await
-        || !send_transcript(&mut client, tx, transcript.as_ref()).await
         || !send_panes(&mut client, tx, panes, None).await
         || !send_feed(&mut client, tx, feed.as_ref()).await
         || !send_usage(&mut client, tx, usage.as_ref()).await
@@ -575,17 +558,10 @@ async fn serve(
                     }
                     continue;
                 }
-                if let Request::Watch(query) = request {
-                    *transcript = query;
-                    if !send_transcript(&mut client, tx, transcript.as_ref()).await {
-                        return (true, "the window closed".into());
-                    }
-                    continue;
-                }
                 if let Request::PaneWatch(queries) = request {
                     // Only the ones that are new are asked now; the rest have their answer.
                     let had = std::mem::replace(panes, queries);
-                    let new: Vec<WatchQuery> =
+                    let new: Vec<TranscriptParams> =
                         panes.iter().filter(|q| !had.contains(q)).cloned().collect();
                     if !send_panes(&mut client, tx, &new, None).await {
                         return (true, "the window closed".into());
@@ -616,21 +592,18 @@ async fn serve(
         let mut dirty = Dirty::default();
         let mut stored = Vec::new();
         stored.extend(stored_in(&event));
-        dirty.add(event, transcript.as_ref());
+        dirty.add(event);
         let burst = tokio::time::Instant::now();
         while burst.elapsed() < BURST_MAX {
             // Cancel safe, as above.
             match tokio::time::timeout(BURST_GAP, client.next_event()).await {
                 Ok(Ok(e)) => {
                     stored.extend(stored_in(&e));
-                    dirty.add(e, transcript.as_ref());
+                    dirty.add(e);
                 }
                 Ok(Err(e)) => return (true, e.to_string()),
                 Err(_) => break,
             }
-        }
-        if dirty.transcript && !send_transcript(&mut client, tx, transcript.as_ref()).await {
-            return (true, "the window closed".into());
         }
         // Agents write all the time: their tool calls wait a little, to be read together.
         if dirty.activity {
@@ -704,21 +677,13 @@ struct Dirty {
     lists: [bool; 3],
     keys: bool,
     counts: bool,
-    /// Watch mode's session got entries while it follows.
-    transcript: bool,
 }
 
 impl Dirty {
-    fn add(&mut self, event: tako_proto::methods::EventParams, watching: Option<&WatchQuery>) {
-        // New transcript entries matter only to Watch mode's session, while it follows.
+    fn add(&mut self, event: tako_proto::methods::EventParams) {
+        // New transcript entries matter only to the pages that read their session, and those
+        // are asked for by session (`stored_in`).
         if event.topic == topics::TRANSCRIPT {
-            let stored = serde_json::from_value::<Stored>(event.data).ok();
-            self.transcript |= watching.is_some_and(|q| {
-                q.follow
-                    && stored
-                        .as_ref()
-                        .is_some_and(|s| q.params.session.as_deref() == Some(s.session.as_str()))
-            });
             return;
         }
         self.activity = true;
@@ -966,7 +931,6 @@ async fn answer(client: &mut Client, request: Request, tx: &UnboundedSender<Upda
         // own connection.
         Request::Term(_)
         | Request::OpenDetail(_)
-        | Request::Watch(_)
         | Request::PaneWatch(_)
         | Request::Feed(_)
         | Request::Usage(_)
@@ -1250,35 +1214,27 @@ fn stored_in(event: &tako_proto::methods::EventParams) -> Option<String> {
 async fn send_panes(
     client: &mut Client,
     tx: &UnboundedSender<Update>,
-    panes: &[WatchQuery],
+    panes: &[TranscriptParams],
     only: Option<&[String]>,
 ) -> bool {
     for query in panes {
-        let wanted = only.is_none_or(|sessions| {
-            query
-                .params
-                .session
-                .as_ref()
-                .is_some_and(|s| sessions.contains(s))
-        });
-        if wanted && !send_transcript(client, tx, Some(query)).await {
+        let wanted = only
+            .is_none_or(|sessions| query.session.as_ref().is_some_and(|s| sessions.contains(s)));
+        if wanted && !send_transcript(client, tx, query).await {
             return false;
         }
     }
     true
 }
 
-/// Runs Watch mode's query and sends the answer with the query it answers; false once the
+/// Runs a Watch page's query and sends the answer with the query it answers; false once the
 /// window has gone.
 async fn send_transcript(
     client: &mut Client,
     tx: &UnboundedSender<Update>,
-    query: Option<&WatchQuery>,
+    query: &TranscriptParams,
 ) -> bool {
-    let Some(query) = query else {
-        return true;
-    };
-    let result = match client.call::<TranscriptQuery>(&query.params).await {
+    let result = match client.call::<TranscriptQuery>(query).await {
         Ok(r) => Ok(r),
         Err(ClientError::Rpc(e)) => Err(e.message),
         Err(e) => {
@@ -1287,7 +1243,7 @@ async fn send_transcript(
         }
     };
     tx.unbounded_send(Update::Transcript {
-        params: query.params.clone(),
+        params: query.clone(),
         result,
     })
     .is_ok()
@@ -1907,35 +1863,21 @@ mod tests {
             topic: topic.into(),
             data,
         };
-        let watching = WatchQuery {
-            params: TranscriptParams {
-                session: Some("s1".into()),
-                ..TranscriptParams::default()
-            },
-            follow: true,
-        };
         let stored = |session: &str| {
             event(
                 topics::TRANSCRIPT,
                 json!({"session": session, "entries": 1, "last": "e1"}),
             )
         };
-        // Another session's transcript makes nothing stale.
+        // What an agent writes makes nothing stale: its page is asked for by session.
         let mut dirty = Dirty::default();
-        dirty.add(stored("s2"), Some(&watching));
+        dirty.add(stored("s2"));
         assert_eq!(dirty, Dirty::default());
         // Ten moved tasks and a changed setting: one of each read.
         for _ in 0..10 {
-            dirty.add(
-                event(topics::ACTIVITY, json!({"entity_type": "task"})),
-                Some(&watching),
-            );
+            dirty.add(event(topics::ACTIVITY, json!({"entity_type": "task"})));
         }
-        dirty.add(
-            event(topics::ACTIVITY, json!({"entity_type": "setting"})),
-            Some(&watching),
-        );
-        dirty.add(stored("s1"), Some(&watching));
+        dirty.add(event(topics::ACTIVITY, json!({"entity_type": "setting"})));
         assert_eq!(
             dirty,
             Dirty {
@@ -1945,17 +1887,8 @@ mod tests {
                 lists: [true, false, false],
                 keys: true,
                 counts: true,
-                transcript: true,
             }
         );
-        // Not followed, the watched session's entries wait for the next look.
-        let mut dirty = Dirty::default();
-        let paused = WatchQuery {
-            follow: false,
-            ..watching
-        };
-        dirty.add(stored("s1"), Some(&paused));
-        assert!(!dirty.transcript);
     }
 
     #[test]

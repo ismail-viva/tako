@@ -246,7 +246,8 @@ pub(crate) fn diff(t: &Arc<Theme>, lines: &[(char, String)]) -> Div {
         }))
 }
 
-fn table(t: &Arc<Theme>, head: &[Words], rows: &[Vec<Words>]) -> Div {
+/// A table in its frame.
+pub(crate) fn table(t: &Arc<Theme>, head: &[Words], rows: &[Vec<Words>]) -> Div {
     let columns = rows.iter().map(Vec::len).max().unwrap_or(0).max(head.len());
     // A column is as wide as its longest words, up to a point, and the rest is shared.
     let weight = |c: usize| {
@@ -334,8 +335,29 @@ fn look(t: &Theme, b: Badge) -> Look {
     }
 }
 
-/// Words that wrap, with their styles and their badges behind them.
+/// How bold words and code stand out from the words around them.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Ink {
+    /// Bold words: their colour, and drawn heavier. Without one they are only a little bolder.
+    pub(crate) bold: Option<Rgba>,
+    /// Code: its colour, and its (opaque) fill as a rounded pill. Without one it has the
+    /// words' own colour on a plain fill.
+    pub(crate) code: Option<(Rgba, Rgba)>,
+}
+
 fn words(t: &Arc<Theme>, w: &Words) -> Div {
+    words_in(
+        t,
+        w,
+        Ink {
+            bold: None,
+            code: None,
+        },
+    )
+}
+
+/// Words that wrap, with their styles and their badges behind them.
+pub(crate) fn words_in(t: &Arc<Theme>, w: &Words, ink: Ink) -> Div {
     let mono: SharedString = t.fonts.mono.family.clone();
     let badge_words = |b: Badge| {
         let l = look(t, b);
@@ -349,10 +371,21 @@ fn words(t: &Arc<Theme>, w: &Words) -> Div {
         (
             r.clone(),
             HighlightStyle {
-                font_weight: s.bold.then_some(FontWeight::SEMIBOLD),
+                font_weight: s.bold.then_some(match ink.bold {
+                    Some(_) => FontWeight::BOLD,
+                    None => FontWeight::SEMIBOLD,
+                }),
                 font_style: s.italic.then_some(FontStyle::Italic),
-                color: s.link.then(|| hsla(t.c.accent_fg)),
-                background_color: s.code.then(|| hsla(t.c.raised2)),
+                color: match (s.link, s.code, s.bold) {
+                    (true, _, _) => Some(t.c.accent_fg),
+                    (_, true, _) => ink.code.map(|(color, _)| color),
+                    (_, _, true) => ink.bold,
+                    _ => None,
+                }
+                .map(hsla),
+                background_color: s
+                    .code
+                    .then(|| hsla(ink.code.map_or(t.c.raised2, |(_, fill)| fill))),
                 underline: s.link.then(|| UnderlineStyle {
                     thickness: px(1.0),
                     color: Some(hsla(t.c.accent_ring)),
@@ -375,10 +408,22 @@ fn words(t: &Arc<Theme>, w: &Words) -> Div {
                 .filter(|(_, s)| s.code)
                 .map(|(r, _)| (r.clone(), mono.clone())),
         );
+    let codes = w.styles.iter().filter(|(_, s)| s.code);
+    let codes = codes.filter_map(|(r, _)| {
+        let (color, fill) = ink.code?;
+        let look = Look {
+            color,
+            fill: Some(hsla(fill)),
+            line: None,
+            round: false,
+        };
+        Some((r.clone(), look))
+    });
     let behind: Vec<(Range<usize>, Look)> = w
         .badges
         .iter()
         .map(|(r, b)| (r.clone(), look(t, *b)))
+        .chain(codes)
         .filter(|(_, l)| l.fill.is_some() || l.line.is_some())
         .collect();
     div()
