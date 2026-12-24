@@ -814,11 +814,11 @@ fn the_message_rule_in_its_order() {
     assert_eq!(ask(&g, &lead_be, &lead_fe, false), Ok(Allowed::Leads));
     assert_eq!(ask(&g, &lead_be, &dev_fe, false), Err(Refused::NoRoute));
     assert_eq!(ask(&g, &dev, &lead_fe, false), Err(Refused::NoRoute));
-    // Two leads in one workspace is not the lead rule.
-    assert_eq!(
-        ask(&g, &lead_be, &party("t1", "be", &["review"], true), false),
-        Err(Refused::NoRoute)
-    );
+    // 6. Anyone may ask their own workspace's lead; the lead needs an edge to ask them.
+    assert_eq!(ask(&g, &reviewer, &lead_be, false), Ok(Allowed::OwnLead));
+    assert_eq!(ask(&g, &dev_fe, &lead_fe, false), Ok(Allowed::OwnLead));
+    assert_eq!(ask(&g, &lead_be, &reviewer, false), Err(Refused::NoRoute));
+    assert_eq!(ask(&g, &dev_fe, &lead_be, false), Err(Refused::NoRoute));
     // 3. An Open stage may ask anyone on the task, in any workspace.
     g.stages[3].open = true;
     assert_eq!(ask(&g, &reviewer, &dev, false), Ok(Allowed::Open));

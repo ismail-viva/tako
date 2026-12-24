@@ -8,6 +8,7 @@
 //! 3. The sender's stage is Open.
 //! 4. A Collaborate edge joins the sender's stage or group to the receiver's, in one workspace.
 //! 5. Both lead their workspace, and the workspaces differ.
+//! 6. The receiver leads the sender's own workspace.
 //!
 //! The rule is pure: the daemon says who the two are ([`Party`]) and whether the message is a
 //! reply, and gets the answer and its reason.
@@ -43,6 +44,8 @@ pub enum Allowed {
     Collaborate,
     /// Both lead their workspace.
     Leads,
+    /// The receiver leads the sender's workspace.
+    OwnLead,
 }
 
 /// Why a message is refused.
@@ -124,6 +127,9 @@ pub fn may_message(
     }
     if from.lead && to.lead && !same_workspace {
         return Ok(Allowed::Leads);
+    }
+    if to.lead && same_workspace {
+        return Ok(Allowed::OwnLead);
     }
     Err(Refused::NoRoute)
 }
