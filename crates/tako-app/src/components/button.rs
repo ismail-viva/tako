@@ -36,6 +36,8 @@ pub(crate) struct Button {
     disabled: bool,
     shortcut: Option<SharedString>,
     icon: Option<super::icon::Glyph>,
+    height: Option<f32>,
+    grow: bool,
     on_click: Option<OnClick>,
 }
 
@@ -54,6 +56,8 @@ impl Button {
             disabled: false,
             shortcut: None,
             icon: None,
+            height: None,
+            grow: false,
             on_click: None,
         }
     }
@@ -83,6 +87,20 @@ impl Button {
     #[must_use]
     pub(crate) fn icon(mut self, glyph: super::icon::Glyph) -> Self {
         self.icon = Some(glyph);
+        self
+    }
+
+    /// Another height than the usual one, in pixels.
+    #[must_use]
+    pub(crate) fn height(mut self, height: Option<f32>) -> Self {
+        self.height = height;
+        self
+    }
+
+    /// Takes the room that is left in its row, its label in the middle.
+    #[must_use]
+    pub(crate) fn grow(mut self, grow: bool) -> Self {
+        self.grow = grow;
         self
     }
 
@@ -121,7 +139,7 @@ impl RenderOnce for Button {
             .items_center()
             .gap(px(6.0))
             .px(px(10.0))
-            .h(px(26.0))
+            .h(px(self.height.unwrap_or(26.0)))
             .rounded(px(t.radii.control - 1.0))
             .text_size(px(t.sizes.ui))
             .font_weight(if kind == ButtonKind::Plain {
@@ -132,6 +150,9 @@ impl RenderOnce for Button {
             .text_color(hsla(fg))
             .children(self.icon.map(|g| super::icon::Icon::new(g, fg).size(14.0)))
             .child(self.label);
+        if self.grow {
+            el = el.flex_auto().justify_center();
+        }
         if let Some(bg) = bg {
             el = el.bg(bg);
         }

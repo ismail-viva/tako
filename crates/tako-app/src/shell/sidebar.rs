@@ -27,9 +27,25 @@ pub(crate) const ICONS_WIDTH: f32 = 60.0;
 pub(crate) const TOP: f32 = 52.0;
 
 impl TakoApp {
+    /// How the sidebar shows now. It is what you chose, but Needs you takes room from it in a
+    /// narrow window: first its labels go, then it opens over the page from its button.
+    pub(crate) fn sidebar_mode(&self) -> PanelMode {
+        use crate::needs::page::{FULL_SIDEBAR, PHONE};
+        let chosen = self.shell.sidebar;
+        if !self.on_needs() {
+            return chosen;
+        }
+        match chosen {
+            _ if self.width < PHONE && self.needs.menu => PanelMode::Full,
+            _ if self.width < PHONE => PanelMode::Hidden,
+            PanelMode::Full if self.width < FULL_SIDEBAR => PanelMode::Icons,
+            other => other,
+        }
+    }
+
     /// How much of the window's width the sidebar takes.
     pub(crate) fn sidebar_width(&self) -> f32 {
-        match self.shell.sidebar {
+        match self.sidebar_mode() {
             PanelMode::Full => FULL_WIDTH,
             PanelMode::Icons => ICONS_WIDTH,
             PanelMode::Hidden => 0.0,
@@ -47,7 +63,7 @@ impl TakoApp {
 
     pub(crate) fn sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = &self.theme;
-        let icons = self.shell.sidebar == PanelMode::Icons;
+        let icons = self.sidebar_mode() == PanelMode::Icons;
         let mut nav = div()
             .flex()
             .flex_col()
@@ -502,11 +518,9 @@ impl TakoApp {
                 el.child(
                     div()
                         .absolute()
-                        .top(px(-3.0))
-                        .right(px(-3.0))
-                        .size(px(7.0))
-                        .rounded_full()
-                        .bg(hsla(t.c.red)),
+                        .top(px(-7.0))
+                        .left(px(9.0))
+                        .child(CountBadge::new(t, count)),
                 )
             });
         div()

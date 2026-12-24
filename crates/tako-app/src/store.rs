@@ -249,7 +249,9 @@ pub(crate) enum Update {
     /// The pending approvals, read after any event.
     Approvals(Vec<ApprovalRow>),
     /// The answer to a decision: what was decided, or why takod refused it.
-    Decided(Result<String, String>),
+    Decided(Result<ApprovalRow, String>),
+    /// Every approval, decided ones too, or why they can't be read.
+    DecidedList(Result<Vec<ApprovalRow>, String>),
     /// The keybinding rows (built-ins first, then yours) and the leader key.
     Keys {
         /// The rows that aren't disabled.
@@ -474,6 +476,7 @@ impl Store {
             | Update::WriterOpened(_)
             | Update::Shells { .. }
             | Update::Decided(_)
+            | Update::DecidedList(_)
             | Update::SetupDone(_)
             | Update::Preview { .. }
             | Update::Term(_)

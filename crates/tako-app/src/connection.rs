@@ -96,6 +96,8 @@ pub(crate) enum Request {
     OpenDetail(Option<String>),
     /// `approval.decide`; answered with [`Update::Decided`].
     Decide(DecideParams),
+    /// `approval.list` with the decided ones, once; answered with [`Update::DecidedList`].
+    DecidedList,
     /// A terminal pane's session call; answered with [`Update::Term`].
     Term(TermRequest),
     /// `shell.list` for a task; answered with [`Update::Shells`].
@@ -876,11 +878,14 @@ async fn answer(client: &mut Client, request: Request, tx: &UnboundedSender<Upda
         }
         Request::Decide(params) => {
             let out = client.call::<Decide>(&params).await;
-            Update::Decided(
-                out.map_err(|e| e.to_string())
-                    .map(|row| crate::needs::model::decided_text(&row)),
-            )
+            Update::Decided(out.map_err(|e| e.to_string()))
         }
+        Request::DecidedList => Update::DecidedList(
+            client
+                .call::<ApprovalList>(&ApprovalListParams { all: true })
+                .await
+                .map_err(|e| e.to_string()),
+        ),
         Request::Setup(SetupCall::TestAdapter(p)) => Update::AdapterTested {
             result: client
                 .call::<CliAdapterTest>(&p)

@@ -324,6 +324,9 @@ pub(crate) struct TakoApp {
     /// The connection was told no screen shows the dashboard's summary (see
     /// [`TakoApp::summary_sync`]).
     pub(crate) summary_off: bool,
+    /// The window's width and height in the frame being drawn.
+    pub(crate) width: f32,
+    pub(crate) height: f32,
     /// The root's focus, so the shell's keys work before anything else has focus.
     pub(crate) focus: gpui::FocusHandle,
     /// The sidebar rows' focus, in order, for Tab.
@@ -436,6 +439,10 @@ impl TakoApp {
                         app.decided(result, cx);
                         return;
                     }
+                    if let Update::DecidedList(result) = update {
+                        app.decided_listed(result, cx);
+                        return;
+                    }
                     if let Update::SetupDone(result) = update {
                         app.setup_done(result, cx);
                         return;
@@ -530,6 +537,7 @@ impl TakoApp {
                             app.apply_native(cx);
                         }
                         if approvals {
+                            app.needs_changed();
                             app.announce(window, cx);
                         }
                         if board {
@@ -637,6 +645,8 @@ impl TakoApp {
             toast_timer: None,
             toast_error: None,
             summary_off: false,
+            width: f32::from(window.viewport_size().width),
+            height: f32::from(window.viewport_size().height),
             focus,
             nav_focus,
             keymap,
@@ -815,8 +825,8 @@ impl TakoApp {
     ) {
         window.activate_window();
         cx.activate(true);
-        self.needs.selected = Some(approval);
         self.follow_link(DeepLink::NeedsYou, window, cx);
+        self.needs_show(Some(approval), cx);
     }
 
     /// Goes where `link` points and brings the window forward.
@@ -882,6 +892,8 @@ impl Render for TakoApp {
                 cx.quit();
             });
         }
+        let size = window.viewport_size();
+        (self.width, self.height) = (size.width.into(), size.height.into());
         let t = Arc::clone(&self.theme);
         let to = self.shell.destination;
         let main = match self.store.screen() {

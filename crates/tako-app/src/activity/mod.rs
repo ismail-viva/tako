@@ -173,9 +173,7 @@ impl TakoApp {
             Target::Task(key) => self.open_detail(key, cx),
             Target::Session { id, handle } => self.open_session(id, handle, cx),
             Target::Approval(id) => {
-                self.go(Destination::NeedsYou, cx);
-                self.needs.selected = Some(id);
-                cx.notify();
+                self.needs_show(Some(id), cx);
             }
             Target::Nothing("") => self.toast("Nothing to open for this entry".into(), cx),
             Target::Nothing(what) => {

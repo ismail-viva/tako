@@ -267,29 +267,46 @@ Markdown shows words like PASS and FAIL, task keys and priorities as pills, and 
 
 ![Needs you](screenshots/needs-you.png)
 
-Needs you (Ctrl+2) is one list of everything waiting on you in every project, oldest first
-(archived projects stay out until you bring them back): questions from
-agents, permission prompts, blockers, workflow stages that wait for you (Human Approval) and
-merges to approve. The
-sidebar badge and the Go menu show how many are waiting.
+Needs you (Ctrl+2) shows everything waiting on you in every project, in sections (archived
+projects stay out until you bring them back):
 
-Pick one with j and k and decide it right there:
+- **Blockers:** an agent can't go on without your help.
+- **Permissions:** an agent's CLI asks before it does something. The card shows what.
+- **Questions:** an agent wants an answer, often with suggestions to pick from.
+- **Approvals:** workflow stages that wait for you (Human Approval) and merges.
+- **Stuck tasks:** no agent asked, but the task can't go on. Open it to retry or resume.
+
+In a section, tasks of priority P0 come first with an **Urgent** tag, then what waited longest.
+Yellow is pending, red is blocked, and a wait of over an hour is orange. The chips on top show how
+many there are of each kind and filter the list; the project menu shows one project. The sidebar
+badge and the Go menu count the requests, without stuck tasks.
+
+Every card has its own buttons, so one click decides it. Select a card to see all of it: the full
+text, the terminal of a permission prompt, the task and how far it is, and what your decision
+does. With the keyboard, pick a card with j and k:
 
 | Key | Does |
 | --- | --- |
 | a | Approve, allow once, send your answer, or acknowledge |
-| c | Ask for changes (write feedback first) |
+| c | Ask for changes (write feedback first), or acknowledge a blocker |
 | x | Reject or deny |
 | 1, 2 | Use one of the agent's suggested answers |
 | n | Write feedback or an answer (Enter stops, Ctrl+Enter sends) |
 | Enter | Open the task |
 
-Your decision goes to the agent that asked, and it carries on.
+Your decision goes to the agent that asked, and it carries on. Rejecting a merge archives its
+task, so Tako asks first.
 
-![Approved](screenshots/needs-approved.png)
+What you decide stays in its place as one line until you leave the page:
 
-Here the review was approved with a: Tako merged both repos, ran the verify commands and
-marked SHOP-1 done.
+![Decided on the page](screenshots/needs-approved.png)
+
+**Decided** lists the requests decided before, newest first, with what you wrote. It is only for
+reading.
+
+In a narrow window the sidebar shrinks to icons, then the list and the details take turns: click a
+card for its details and press Esc to go back. In a very narrow one the button beside the title
+(or Ctrl+B) opens the sidebar.
 
 ## Sessions
 

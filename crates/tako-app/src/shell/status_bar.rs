@@ -139,21 +139,50 @@ pub(crate) fn hints(app: &TakoApp) -> &'static [(&'static str, &'static str)] {
         ],
         // What a, c and x do depends on what is asked, as the buttons say.
         Destination::NeedsYou => {
-            let asked = app.needs_selected().map(|(_, r)| r.approval_type.as_str());
+            let selected = app.needs_selected();
+            let asked = selected
+                .as_ref()
+                .map(|(_, i)| i.row.as_ref().map(|r| r.approval_type.as_str()));
+            let Some(asked) = asked else {
+                return &[("⌘P", "commands")];
+            };
             match asked {
-                Some("clarification") => &[("j k", "move"), ("1–3", "pick"), ("a", "send answer")],
+                // A stuck task has nothing to decide.
+                None => &[("j k", "move"), ("⏎", "open task")],
+                Some("clarification") => &[
+                    ("j k", "move"),
+                    ("1–2", "pick"),
+                    ("a", "send answer"),
+                    ("n", "write"),
+                    ("⏎", "open task"),
+                ],
                 Some("blocker") => &[
                     ("j k", "move"),
                     ("a", "send guidance"),
                     ("c", "acknowledge"),
+                    ("n", "write"),
+                    ("⏎", "open task"),
                 ],
-                Some("failure" | "delivered") => &[("j k", "move"), ("a", "acknowledge")],
-                Some("permission") => &[("j k", "move"), ("a", "allow once"), ("x", "deny")],
+                Some("failure" | "delivered") => &[
+                    ("j k", "move"),
+                    ("a", "acknowledge"),
+                    ("n", "write"),
+                    ("⏎", "open task"),
+                ],
+                Some("permission") => &[
+                    ("j k", "move"),
+                    ("a", "allow once"),
+                    ("x", "deny"),
+                    ("n", "write"),
+                    ("⏎", "open task"),
+                ],
                 _ => &[
                     ("j k", "move"),
                     ("a", "approve"),
                     ("c", "changes"),
                     ("x", "reject"),
+                    ("n", "write"),
+                    ("⏎", "open task"),
                 ],
             }
         }
