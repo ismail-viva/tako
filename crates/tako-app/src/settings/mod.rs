@@ -10,6 +10,7 @@
 //! as tabs on Projects.
 
 mod clis;
+pub(crate) mod data;
 pub(crate) mod flow;
 pub(crate) mod keymap;
 pub(crate) mod model;
@@ -86,6 +87,10 @@ pub(crate) struct SettingsState {
     pub(crate) key_context: Option<String>,
     /// The keybinding row waiting for its new keys.
     pub(crate) recording: Option<keymap::Recording>,
+    /// The find box over the tables on Data and daemon.
+    pub(crate) table_find: templates::Find,
+    /// The timer that asks takod again while Data and daemon shows.
+    pub(crate) data_tick: Option<gpui::Task<()>>,
     /// The find box over the themes.
     pub(crate) theme_find: templates::Find,
     /// Which themes show: all, dark or light.
@@ -600,10 +605,7 @@ impl TakoApp {
             }
             k if section == model::KEYS && self.keymap_key(k, cx) => {}
             k if section == model::THEMES && self.themes_key(k, cx) => {}
-            "b" if section == model::DATA => self.settings_backup(cx),
-            "enter" if section == model::DATA => self.settings_restore(cx),
-            "x" if section == model::DATA => self.settings_export(cx),
-            "R" if section == model::DATA => self.settings_restart(cx),
+            k if section == model::DATA && self.data_key(k, cx) => {}
             _ if !model::keys(section).is_empty() => {
                 let keys = model::keys(section);
                 let Some(k) = keys.get(self.settings_ui.row.min(keys.len().saturating_sub(1)))
@@ -693,6 +695,7 @@ impl TakoApp {
         self.settings_ui.key_lookup = None;
         self.settings_ui.key_find.on = false;
         self.settings_ui.theme_find.on = false;
+        self.settings_ui.table_find.on = false;
         self.settings_ui.theme_focus = None;
         self.settings_ui.theme_hover = None;
         self.settings_ui.moment_find.on = false;
@@ -740,7 +743,7 @@ impl TakoApp {
         self.settings_ui.room =
             f32::from(window.viewport_size().width) - self.sidebar_width() - NAV_WIDTH - 2.0 * PAD;
         if at == model::DATA {
-            self.settings_ask_daemon();
+            self.settings_ask_daemon(cx);
         }
         let body = match (self.store.setup.as_deref(), at) {
             (None, _) => StateView::loading(&t, "Reading settings…").into_any_element(),
@@ -789,7 +792,7 @@ impl TakoApp {
                         .max_w(px(match at {
                             model::WORKFLOWS => 1120.0,
                             model::TEMPLATES => 1280.0,
-                            model::KEYS | model::THEMES => 1120.0,
+                            model::KEYS | model::THEMES | model::DATA => 1120.0,
                             _ => 860.0,
                         }))
                         .px(px(PAD))

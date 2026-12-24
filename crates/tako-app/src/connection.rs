@@ -30,16 +30,16 @@ use tako_proto::session::{
 use tako_proto::setup::{
     ActivityFeed, AdapterCodeParams, AgentCreate, AgentReset, AgentUpdate, CliAdapterCreate,
     CliAdapterReset, CliAdapterTest, CliAdapterUpdate, ConfigExport, Counts, CreateParams,
-    DaemonStatus, DaemonStop, DashboardCounts, DashboardSummary, DataBackup, DataRestore,
-    DisableParams, FeedParams, IdParams, KeybindingDisable, KeybindingPreset, KeybindingRebind,
-    KeybindingReset, ListParams, PresetParams, ProjectCreate, ProjectUpdate, RebindParams,
-    RestoreParams, RoleDefaultRemove, RoleDefaultSet, SettingGet, SettingGetParams, SettingSet,
-    SettingSetParams, SetupList, TaskBoard, TaskConfigure, TaskConfigureParams, TaskCreate,
-    TaskCreateParams, TaskDetail, TaskIntake, TaskMove, TaskMoveParams, TaskPriorityParams,
-    TaskQueueMove, TaskQueueMoveParams, TaskRewrite, TaskRewriteParams, TaskSetPriority,
-    TemplateCreate, TemplateDuplicate, TemplateDuplicateParams, TemplatePreview,
-    TemplatePreviewParams, TemplateReset, TemplateResetParams, TemplateUpdate, UpdateParams,
-    WorkspaceAdd, WorkspaceAddParams,
+    DaemonStatus, DaemonStop, DashboardCounts, DashboardSummary, DataBackup, DataDeleteBackup,
+    DataRestore, DeleteBackupParams, DisableParams, FeedParams, IdParams, KeybindingDisable,
+    KeybindingPreset, KeybindingRebind, KeybindingReset, ListParams, PresetParams, ProjectCreate,
+    ProjectUpdate, RebindParams, RestoreParams, RoleDefaultRemove, RoleDefaultSet, SettingGet,
+    SettingGetParams, SettingSet, SettingSetParams, SetupList, TaskBoard, TaskConfigure,
+    TaskConfigureParams, TaskCreate, TaskCreateParams, TaskDetail, TaskIntake, TaskMove,
+    TaskMoveParams, TaskPriorityParams, TaskQueueMove, TaskQueueMoveParams, TaskRewrite,
+    TaskRewriteParams, TaskSetPriority, TemplateCreate, TemplateDuplicate, TemplateDuplicateParams,
+    TemplatePreview, TemplatePreviewParams, TemplateReset, TemplateResetParams, TemplateUpdate,
+    UpdateParams, WorkspaceAdd, WorkspaceAddParams,
 };
 use tako_proto::transcript::{QueryParams as TranscriptParams, Stored, TranscriptQuery};
 use tako_proto::usage::{ReportParams, UsageReport};
@@ -182,6 +182,8 @@ pub(crate) enum SetupCall {
     Backup,
     /// `data.restore`.
     Restore(RestoreParams),
+    /// `data.delete_backup`.
+    DeleteBackup(DeleteBackupParams),
     /// `config.export`, written to the path.
     Export(String),
     /// `daemon.stop`; with [`Control::restart`] the thread starts takod again.
@@ -1078,6 +1080,10 @@ async fn one_call(client: &mut Client, call: SetupCall) -> Result<String, String
             .call::<DataRestore>(&p)
             .await
             .map(|b| format!("Restored {}; restart takod to reload it", b.name)),
+        SetupCall::DeleteBackup(p) => client
+            .call::<DataDeleteBackup>(&p)
+            .await
+            .map(|b| format!("Deleted {}", b.name)),
         SetupCall::Export(path) => match client.call::<ConfigExport>(&()).await {
             Ok(toml) => {
                 return std::fs::write(&path, toml)

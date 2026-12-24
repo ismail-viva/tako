@@ -2,6 +2,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
@@ -278,6 +279,101 @@ fn a_backup_restores() {
     std::fs::copy(&path, &outside).unwrap();
     let refused = call(&s, "data.restore", json!({"path": outside}));
     assert!(refused.unwrap_err().contains("only a .db file"));
+}
+
+#[test]
+fn status_tells_this_run_from_one_that_crashed() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = shared(dir.path());
+    {
+        let conn = crate::command::lock(&s.db);
+        let add = |id: &str, started: i64, stopped: Option<i64>, clean: bool, beat: i64| {
+            conn.execute(
+                "INSERT INTO daemon_instance
+                     (id, hostname, pid, version, socket_path, started_at, last_heartbeat_at,
+                      stopped_at, clean_shutdown)
+                 VALUES (?1, 'box', 1, '0', 's', ?2, ?5, ?3, ?4)",
+                rusqlite::params![id, started, stopped, clean, beat],
+            )
+            .unwrap();
+        };
+        conn.execute("DELETE FROM daemon_instance", []).unwrap();
+        add("a", 100, Some(200), true, 200);
+        add("b", 300, None, false, 450);
+        add("c", 500, None, false, 500);
+    }
+    let status = call(&s, "daemon.status", json!(null)).unwrap();
+    let starts: Vec<(String, Option<i64>)> = status["starts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            (
+                r["state"].as_str().unwrap().to_owned(),
+                r["stopped_at"].as_i64(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        starts,
+        [
+            ("running".to_owned(), None),
+            ("crash".to_owned(), Some(450)),
+            ("clean".to_owned(), Some(200)),
+        ]
+    );
+}
+
+#[test]
+fn a_backup_is_deleted_only_from_the_backups_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = shared(dir.path());
+    let made = call(&s, "data.backup", json!(null)).unwrap();
+    let path = made["path"].as_str().unwrap().to_owned();
+    let backups = |s: &Shared| {
+        call(s, "daemon.status", json!(null)).unwrap()["backups"]
+            .as_array()
+            .unwrap()
+            .len()
+    };
+    assert_eq!(backups(&s), 1);
+
+    // A file outside the folder, the live database, and a path that climbs out are refused.
+    let outside = dir.path().join("other.db");
+    std::fs::copy(&path, &outside).unwrap();
+    let live = call(&s, "daemon.status", json!(null)).unwrap()["database"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let climbing = format!(
+        "{}/../other.db",
+        Path::new(&path).parent().unwrap().display()
+    );
+    for bad in [outside.display().to_string(), live.clone(), climbing] {
+        let refused = call(&s, "data.delete_backup", json!({"path": bad}));
+        assert!(refused.unwrap_err().contains("only a .db file"), "{bad}");
+    }
+    // A link in the folder that points outside it is refused too, and its target stays.
+    #[cfg(unix)]
+    {
+        let link = Path::new(&path).with_file_name("link.db");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        let refused = call(&s, "data.delete_backup", json!({"path": link}));
+        assert!(refused.unwrap_err().contains("only a .db file"));
+        std::fs::remove_file(&link).unwrap();
+    }
+    // Not a .db file, and a file that isn't there.
+    let note = Path::new(&path).with_file_name("note.txt");
+    std::fs::write(&note, "x").unwrap();
+    assert!(call(&s, "data.delete_backup", json!({"path": note})).is_err());
+    let missing = Path::new(&path).with_file_name("missing.db");
+    assert!(call(&s, "data.delete_backup", json!({"path": missing})).is_err());
+    assert!(outside.exists() && Path::new(&live).exists() && note.exists());
+
+    let gone = call(&s, "data.delete_backup", json!({"path": path})).unwrap();
+    assert_eq!(gone["name"], made["name"]);
+    assert!(!Path::new(&path).exists());
+    assert_eq!(backups(&s), 0);
 }
 
 /// One issue for [`Fixed`].

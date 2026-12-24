@@ -6,13 +6,13 @@ use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement as _, Keystroke,
-    ParentElement as _, Rgba, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    Rgba, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use serde_json::json;
 
 use super::model::{self, Scope};
-use super::templates::{FIND_MAX, FindLook, card, tag};
+use super::templates::{FindLook, card, tag};
 use crate::app::TakoApp;
 use crate::components::badge::Kbd;
 use crate::components::hsla;
@@ -295,34 +295,6 @@ impl TakoApp {
             }
             _ => return false,
         }
-        true
-    }
-
-    /// A key while the find box has them.
-    pub(crate) fn themes_find_key(&mut self, ks: &Keystroke, cx: &mut Context<Self>) -> bool {
-        let find = &mut self.settings_ui.theme_find;
-        let m = ks.modifiers;
-        if find.caret.key(&mut find.text, ks, false).is_some() {
-            // An editing key: the caret did it.
-        } else if crate::keys::clip_key(ks) == Some(crate::keys::Clip::Paste) {
-            if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
-                let text = crate::keys::paste_text(&text, false);
-                find.caret.insert(&mut find.text, &text, Some(FIND_MAX));
-            }
-        } else {
-            match ks.key.as_str() {
-                "escape" => find.clear(),
-                "enter" | "tab" | "down" => find.on = false,
-                "space" => find.caret.insert(&mut find.text, " ", Some(FIND_MAX)),
-                k => match crate::keys::typed(ks) {
-                    Some(c) => find.caret.insert(&mut find.text, c, Some(FIND_MAX)),
-                    // Quit and close-window go on to their bindings; other shortcuts wait.
-                    None if m.platform || m.control || m.alt => return matches!(k, "q" | "w"),
-                    None => {}
-                },
-            }
-        }
-        cx.notify();
         true
     }
 

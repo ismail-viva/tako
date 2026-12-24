@@ -109,6 +109,11 @@ fn run_method(
                 .and_then(|p| data::restore(shared, &p));
             return Some(answer(restored));
         }
+        m::DataDeleteBackup::NAME => {
+            let gone = parse::<m::DataDeleteBackup>(params.unwrap_or(Value::Null))
+                .and_then(|p| data::delete(shared, &p));
+            return Some(answer(gone));
+        }
         // Git runs off the lock.
         m::TaskCommitDiff::NAME => {
             let found = parse::<m::TaskCommitDiff>(params.unwrap_or(Value::Null))

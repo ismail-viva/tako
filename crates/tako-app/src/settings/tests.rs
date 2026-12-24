@@ -397,7 +397,7 @@ fn settings_part_two_round_trips(cx: &mut TestAppContext) {
     };
     assert_eq!((p.key.as_str(), p.value), ("ui.follow_system", json!(true)));
 
-    // Data and daemon: asks takod's status, backs up, restores on the second press, exports.
+    // Data and daemon: asks takod's status, backs up, restores on the second press.
     cx.simulate_keystrokes("9 ]");
     cx.run_until_parked();
     assert_eq!(calls(&mut asked).1, 1, "daemon.status asked once");
@@ -411,6 +411,13 @@ fn settings_part_two_round_trips(cx: &mut TestAppContext) {
                 bytes: 4096,
                 created_at: 0,
             }],
+            tables: ["task", "transcript_entry", "setting"]
+                .into_iter()
+                .map(|name| tako_proto::setup::TableCount {
+                    name: name.into(),
+                    rows: 3,
+                })
+                .collect(),
             ..Default::default()
         },
     ))))
@@ -427,6 +434,28 @@ fn settings_part_two_round_trips(cx: &mut TestAppContext) {
             path: "/data/tako/backups/tako-1.db".into()
         })
     );
+    // d deletes the focused backup, also after a second press.
+    cx.simulate_keystrokes("d");
+    assert!(calls(&mut asked).0.is_empty(), "the first press only asks");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        one(&mut asked),
+        SetupCall::DeleteBackup(tako_proto::setup::DeleteBackupParams {
+            path: "/data/tako/backups/tako-1.db".into()
+        })
+    );
+    // / finds a table by its name in words; r asks takod again.
+    cx.simulate_keystrokes("/ l i n e s enter");
+    view.update(cx, |app, _| {
+        let shown = app.data_tables();
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].1[0].name, "transcript_entry");
+        app.settings_ui.table_find.clear();
+        assert_eq!(app.data_tables().len(), 3);
+    });
+    cx.simulate_keystrokes("r");
+    cx.run_until_parked();
+    assert_eq!(calls(&mut asked).1, 1, "daemon.status asked again");
     cx.simulate_keystrokes("x");
     let SetupCall::Export(path) = one(&mut asked) else {
         panic!("not config.export");

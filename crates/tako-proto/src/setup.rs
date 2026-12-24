@@ -318,6 +318,9 @@ pub struct DaemonInfo {
     pub live_sessions: i64,
     /// The latest daemon runs, newest first.
     pub starts: Vec<DaemonStart>,
+    /// The newest activity seq, which the event readers work towards.
+    #[serde(default)]
+    pub latest_seq: i64,
     /// Event readers and how far behind the activity log each is.
     pub consumers: Vec<Consumer>,
     /// Every table and its row count.
@@ -331,7 +334,7 @@ pub struct DaemonInfo {
 pub struct DaemonStart {
     /// Unix ms.
     pub started_at: i64,
-    /// Unix ms; none while running.
+    /// Unix ms; none while running. For a crash, its last heartbeat.
     pub stopped_at: Option<i64>,
     /// `running`, `clean` or `crash`.
     pub state: String,
@@ -368,6 +371,14 @@ pub struct Backup {
     pub bytes: u64,
     /// Unix ms, from the file's modified time.
     pub created_at: i64,
+}
+
+/// [`DataDeleteBackup`]'s parameters: a backup from [`DaemonInfo::backups`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeleteBackupParams {
+    /// The backup's path; must be in the backups folder.
+    pub path: String,
 }
 
 /// [`DataRestore`]'s parameters: a backup from [`DaemonInfo::backups`].
@@ -1090,6 +1101,8 @@ methods! {
     /// Replaces the database with a backup (after backing up the current one); refused while
     /// a session is live. takod should be restarted afterwards.
     DataRestore = "data.restore" (RestoreParams) -> Backup;
+    /// Deletes a backup file from the backups folder; the answer is the file that went.
+    DataDeleteBackup = "data.delete_backup" (DeleteBackupParams) -> Backup;
     /// Stops the daemon; the answer may be lost as it shuts down.
     DaemonStop = "daemon.stop" (()) -> bool;
 }

@@ -10,7 +10,9 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use rusqlite::{Connection, MAIN_DB};
 use serde_json::json;
 use tako_core::status::{ActivityActor, EntityType};
-use tako_proto::setup::{Backup, Consumer, DaemonInfo, DaemonStart, RestoreParams, TableCount};
+use tako_proto::setup::{
+    Backup, Consumer, DaemonInfo, DaemonStart, DeleteBackupParams, RestoreParams, TableCount,
+};
 
 use crate::command::{self, Actor, Change, lock};
 use crate::lifecycle::now;
@@ -30,26 +32,37 @@ pub(super) fn status(shared: &Shared) -> Result<DaemonInfo> {
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .unwrap_or_default();
+    // A run with no recorded stop is this one when it's the newest, else one that crashed; a
+    // crashed run ended somewhere after its last heartbeat.
     let starts = conn
         .prepare(
-            "SELECT started_at, stopped_at, clean_shutdown FROM daemon_instance
-             ORDER BY started_at DESC LIMIT 5",
+            "SELECT started_at, stopped_at, clean_shutdown, last_heartbeat_at FROM daemon_instance
+             ORDER BY rowid DESC LIMIT 5",
         )?
         .query_map([], |r| {
-            let stopped: Option<i64> = r.get(1)?;
-            let clean: bool = r.get(2)?;
-            Ok(DaemonStart {
-                started_at: r.get(0)?,
-                stopped_at: stopped,
-                state: match (stopped, clean) {
-                    (None, _) => "running",
-                    (Some(_), true) => "clean",
-                    (Some(_), false) => "crash",
-                }
-                .into(),
-            })
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, Option<i64>>(1)?,
+                r.get::<_, bool>(2)?,
+                r.get::<_, Option<i64>>(3)?,
+            ))
         })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .into_iter()
+        .enumerate()
+        .map(|(i, (started_at, stopped, clean, beat))| {
+            let (state, stopped_at) = match (stopped, clean, i) {
+                (None, _, 0) => ("running", None),
+                (Some(at), true, _) => ("clean", Some(at)),
+                (at, _, _) => ("crash", at.or(beat).or(Some(started_at))),
+            };
+            DaemonStart {
+                started_at,
+                stopped_at,
+                state: state.into(),
+            }
+        })
+        .collect::<Vec<_>>();
     let top: i64 = conn.query_row("SELECT COALESCE(MAX(seq), 0) FROM activity_log", [], |r| {
         r.get(0)
     })?;
@@ -84,6 +97,7 @@ pub(super) fn status(shared: &Shared) -> Result<DaemonInfo> {
         started_at,
         live_sessions,
         starts,
+        latest_seq: top,
         consumers,
         tables,
     })
@@ -102,16 +116,7 @@ pub(super) fn backup(shared: &Shared) -> Result<Backup> {
 /// Replaces the database with the backup at `p.path`, keeping a copy of the current one.
 pub(super) fn restore(shared: &Shared, p: &RestoreParams) -> Result<Backup> {
     let mut conn = lock(&shared.db);
-    let dir = backups_dir(&db_path(&conn)?);
-    let source = Path::new(&p.path)
-        .canonicalize()
-        .with_context(|| format!("no backup at {}", p.path))?;
-    let inside = dir
-        .canonicalize()
-        .is_ok_and(|d| source.parent() == Some(d.as_path()));
-    if !inside || source.extension().is_none_or(|e| e != "db") {
-        bail!("only a .db file in {} can be restored", dir.display());
-    }
+    let source = backup_file(&conn, &p.path, "restored")?;
     let live: i64 = conn.query_row(
         &format!("SELECT count(*) FROM agent_session WHERE status IN ({LIVE})"),
         [],
@@ -133,6 +138,35 @@ pub(super) fn restore(shared: &Shared, p: &RestoreParams) -> Result<Backup> {
     drop(conn);
     log(shared, "data.restored", &restored)?;
     Ok(restored)
+}
+
+/// Deletes the backup at `p.path`.
+pub(super) fn delete(shared: &Shared, p: &DeleteBackupParams) -> Result<Backup> {
+    let gone = {
+        let conn = lock(&shared.db);
+        let file = backup_file(&conn, &p.path, "deleted")?;
+        let gone = describe(&file)?;
+        std::fs::remove_file(&file).with_context(|| format!("delete {}", file.display()))?;
+        gone
+    };
+    log(shared, "data.backup_deleted", &gone)?;
+    Ok(gone)
+}
+
+/// The real path of the backup a client named: a `.db` file directly in the backups folder,
+/// with links resolved first, so nothing outside it can be `done` to (restored, deleted).
+fn backup_file(conn: &Connection, named: &str, done: &str) -> Result<PathBuf> {
+    let dir = backups_dir(&db_path(conn)?);
+    let file = Path::new(named)
+        .canonicalize()
+        .with_context(|| format!("no backup at {named}"))?;
+    let inside = dir
+        .canonicalize()
+        .is_ok_and(|d| file.parent() == Some(d.as_path()));
+    if !inside || !file.is_file() || file.extension().is_none_or(|e| e != "db") {
+        bail!("only a .db file in {} can be {done}", dir.display());
+    }
+    Ok(file)
 }
 
 fn copy_out(conn: &Connection, suffix: &str) -> Result<Backup> {

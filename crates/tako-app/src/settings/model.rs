@@ -22,7 +22,7 @@ pub(crate) struct Section {
 pub(crate) const SECTIONS: [Section; 10] = [
     Section {
         name: "General",
-        desc: "Accent, glass, fonts and how Tako starts.",
+        desc: "Glass, fonts and how Tako starts.",
     },
     Section {
         name: "Automation",
@@ -62,7 +62,7 @@ pub(crate) const SECTIONS: [Section; 10] = [
     },
     Section {
         name: "Data and daemon",
-        desc: "The background daemon, its event readers, backups, and every table Tako keeps.",
+        desc: "The background daemon, your backups, and everything Tako stores.",
     },
 ];
 

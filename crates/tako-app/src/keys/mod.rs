@@ -268,7 +268,10 @@ impl TakoApp {
             return self.settings_form_key(ks, cx);
         }
         if self.settings_ui.theme_find.on && self.on_settings() {
-            return self.themes_find_key(ks, cx);
+            return self.settings_find_key(|app| &mut app.settings_ui.theme_find, ks, cx);
+        }
+        if self.settings_ui.table_find.on && self.on_settings() {
+            return self.settings_find_key(|app| &mut app.settings_ui.table_find, ks, cx);
         }
         if self.keymap_capturing() && self.on_settings() {
             return self.settings_record(ks, cx);

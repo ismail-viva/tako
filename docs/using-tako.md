@@ -652,12 +652,26 @@ next): Auto takes the system's accent, else the theme's own.
 
 ![Settings: Data and daemon](screenshots/settings-data.png)
 
-Data and daemon shows the daemon (version, PID, socket, database and its size, recent starts),
-its event readers and how far behind each is, and every table Tako stores with its row count.
-Back up now (b) writes a copy of the whole database to the backups folder next to it. Restore
-(Enter, pressed twice) puts the chosen backup back, keeping a copy of what it replaces; takod
-refuses while sessions are running. Export settings (x) writes `tako.toml` next to the database,
-the same file `tako config export` makes. Restart daemon (Shift+R) stops takod and starts it again.
+Data and daemon opens on five tiles: the daemon, live sessions, the event readers, the last
+backup and the database. A tile turns orange when something wants attention: a reader with
+events still to handle, or no backup in the last week. The page asks takod again every few
+seconds while it is open; r asks now.
+
+The Daemon card shows the version, how long takod has been running, its process, socket and
+database (Copy puts a path on the clipboard) and the last five starts, each with how long the
+run lasted and whether it stopped cleanly or crashed. Restart daemon (Shift+R) restarts takod;
+live sessions keep running and are picked up again. Event readers lists the background jobs
+that react to events, each Caught up or a number of events behind.
+
+Back up now (b) writes a copy of the whole database to the backups folder next to it. Each
+backup has its own Restore and Delete; j and k move between them, Enter restores the focused
+one and d deletes it, each after you confirm. Restoring keeps a copy of what it replaces, and
+takod refuses while sessions are running. Export settings (x) writes `tako.toml` next to the
+database, the same file `tako config export` makes.
+
+What Tako stores lists every table by area (Work, Agents and sessions, Messages, Projects,
+Settings, Daemon) with its row count; empty tables fold into one line. / finds a table by
+name.
 
 | Key | Does |
 | --- | --- |
@@ -676,7 +690,8 @@ the same file `tako config export` makes. Restart daemon (Shift+R) stops takod a
 | h l, /, ?, f, p | On Keybindings: change place, find, look up a key, filter, switch preset |
 | Enter, Esc, s, a | On Themes: use the theme, stop previewing, follow the system, next accent |
 | h j k l, /, f | On Themes: move between themes, find one, show all, dark or light |
-| b, Enter, x, Shift+R | On Data and daemon: back up, restore, export, restart takod |
+| b, Enter, d, x | On Data and daemon: back up, restore or delete the focused backup, export settings |
+| Shift+R, r, / | On Data and daemon: restart takod, ask it again, find a table |
 
 In a form, Tab moves between fields, ← and → pick an option, Shift+Enter starts a new line in a
 long field, Enter saves and Esc closes. Work item and check lists are comma separated; empty CLI
