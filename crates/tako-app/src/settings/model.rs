@@ -58,7 +58,7 @@ pub(crate) const SECTIONS: [Section; 10] = [
     },
     Section {
         name: "Themes",
-        desc: "Pick how Tako looks. Workspace colours sit on top of the theme.",
+        desc: "How Tako looks. Move over a theme to preview it, press Enter to use it.",
     },
     Section {
         name: "Data and daemon",
@@ -145,14 +145,7 @@ const fn key(
 }
 
 /// General: Appearance.
-pub(crate) const APPEARANCE: [Key; 6] = [
-    key(
-        "ui.accent",
-        "Accent colour",
-        "Auto follows the system's accent, else the theme's own",
-        Kind::Choice(&["auto", "indigo", "violet", "blue", "teal", "coral"]),
-        "\"auto\"",
-    ),
+pub(crate) const APPEARANCE: [Key; 5] = [
     key(
         "ui.glass",
         "Glass effect",

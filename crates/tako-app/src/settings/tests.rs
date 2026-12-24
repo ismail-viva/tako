@@ -75,17 +75,17 @@ fn settings_round_trip_from_the_keys(cx: &mut TestAppContext) {
     view.update(cx, |app, cx| app.go(Destination::Settings, cx));
     cx.run_until_parked();
 
-    // General: the first row is the accent; space moves it on globally.
+    // General: the first row is the glass effect; space moves it on globally.
     cx.simulate_keystrokes("space");
     let SetupCall::SetSetting(p) = next_call(&mut asked) else {
         panic!("not setting.set");
     };
     assert_eq!(
         (p.key.as_str(), p.scope.as_str(), p.value),
-        ("ui.accent", "global", json!("indigo"))
+        ("ui.glass", "global", json!("off"))
     );
-    // Open at login comes after the accent, the two glass rows and the three font rows.
-    cx.simulate_keystrokes("j j j j j j space");
+    // Open at login comes after the two glass rows and the three font rows.
+    cx.simulate_keystrokes("j j j j j space");
     let SetupCall::SetSetting(p) = next_call(&mut asked) else {
         panic!("not setting.set");
     };
@@ -347,6 +347,50 @@ fn settings_part_two_round_trips(cx: &mut TestAppContext) {
     };
     assert_eq!(p.key, "ui.theme");
     assert!(p.value.is_string());
+    let first = p.value;
+    // l moves to the next theme, which only previews it until ⏎; Esc goes back.
+    cx.simulate_keystrokes("l");
+    assert!(
+        calls(&mut asked).0.is_empty(),
+        "moving onto a theme changes nothing"
+    );
+    cx.simulate_keystrokes("enter");
+    let SetupCall::SetSetting(p) = one(&mut asked) else {
+        panic!("not setting.set");
+    };
+    assert_eq!(p.key, "ui.theme");
+    assert_ne!(p.value, first);
+    cx.simulate_keystrokes("escape");
+    view.update(cx, |app, _| assert!(app.settings_ui.theme_focus.is_none()));
+    // a moves the accent on; f shows only dark themes, then only light ones.
+    cx.simulate_keystrokes("a");
+    let SetupCall::SetSetting(p) = one(&mut asked) else {
+        panic!("not setting.set");
+    };
+    assert_eq!((p.key.as_str(), p.value), ("ui.accent", json!("indigo")));
+    cx.simulate_keystrokes("f");
+    view.update(cx, |app, _| {
+        let shown = app.themes_shown();
+        assert!(shown.iter().flat_map(|(_, l)| l).all(|t| t.is_dark()));
+    });
+    cx.simulate_keystrokes("f");
+    view.update(cx, |app, _| {
+        let shown = app.themes_shown();
+        assert!(shown.iter().flat_map(|(_, l)| l).all(|t| !t.is_dark()));
+    });
+    // / finds by name.
+    cx.simulate_keystrokes("f / t a k o enter");
+    view.update(cx, |app, _| {
+        let shown = app.themes_shown();
+        assert!(!shown.is_empty());
+        assert!(
+            shown
+                .iter()
+                .flat_map(|(_, l)| l)
+                .all(|t| t.family == "Tako")
+        );
+        app.settings_ui.theme_find.clear();
+    });
     cx.simulate_keystrokes("s");
     let SetupCall::SetSetting(p) = one(&mut asked) else {
         panic!("not setting.set");
@@ -542,7 +586,7 @@ fn template_moments_variants_and_variables(cx: &mut TestAppContext) {
 #[test]
 fn keys_match_takods_schema() {
     let all: Vec<_> = (0..model::SECTIONS.len()).flat_map(model::keys).collect();
-    assert!(all.len() > 15);
+    assert!(all.len() >= 15);
     for k in &all {
         let def = schema::find(k.key).unwrap_or_else(|| panic!("{} isn't a setting", k.key));
         assert_eq!(

@@ -9,22 +9,19 @@ use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement as _, Keystroke,
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
-use serde_json::json;
 use tako_proto::setup::{AdapterCodeParams, DaemonInfo};
 
-use super::model::{self, Adapter, Form, Scope};
-use crate::agents::{pill, setcard, srow};
+use super::model::{self, Adapter, Form};
+use crate::agents::{pill, setcard};
 use crate::app::TakoApp;
-use crate::components::badge::Kbd;
 use crate::components::button::{Button, ButtonKind};
 use crate::components::feedback::StateView;
-use crate::components::toggle::Toggle;
-use crate::components::{hsla, wash};
+use crate::components::hsla;
 use crate::connection::{Request, SetupCall};
 use crate::keys::plain_key;
 use crate::projects::section_title;
 use crate::selection::SelectText as _;
-use crate::theme::{Appearance, Theme};
+use crate::theme::Theme;
 
 /// The agent CLIs Tako ships (their rows can be reset).
 pub(crate) const BUILTIN_CLIS: [&str; 6] = ["claude", "codex", "gemini", "opencode", "omp", "pi"];
@@ -81,47 +78,6 @@ impl TakoApp {
         self.chosen_adapter()
             .filter(|a| BUILTIN_CLIS.contains(&a.code.as_str()))
             .map(|a| SetupCall::ResetAdapter(AdapterCodeParams { code: a.code }))
-    }
-
-    fn settings_themes(&self) -> Vec<Arc<Theme>> {
-        self.themes.all().to_vec()
-    }
-
-    /// Uses `name`: as the light or dark theme when following the system, else as the theme.
-    pub(super) fn settings_apply_theme(&mut self, name: &str, cx: &mut Context<Self>) {
-        let Some(theme) = self.themes.get(name).cloned() else {
-            return;
-        };
-        let follow = self.look_choice().follow_system;
-        let key = match (follow, theme.appearance) {
-            (true, Appearance::Light) => "ui.theme_light",
-            (true, Appearance::Dark) => "ui.theme_dark",
-            (false, _) => "ui.theme",
-        };
-        self.projects_send(model::set(key, &Scope::Global, json!(name)), cx);
-    }
-
-    pub(super) fn settings_apply_focused_theme(&mut self, cx: &mut Context<Self>) {
-        let all = self.settings_themes();
-        if let Some(t) = all.get(self.settings_ui.row.min(all.len().saturating_sub(1))) {
-            let name = t.name.clone();
-            self.settings_apply_theme(&name, cx);
-        }
-    }
-
-    pub(super) fn settings_follow_system(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.projects_send(
-            model::set("ui.follow_system", &Scope::Global, json!(on)),
-            cx,
-        );
-    }
-
-    pub(super) fn look_choice(&self) -> crate::theme::Choice {
-        self.store
-            .look
-            .as_ref()
-            .map(|l| l.choice.clone())
-            .unwrap_or_default()
     }
 
     /// Reads takod's status again the next time Data and daemon shows.
@@ -196,88 +152,6 @@ impl TakoApp {
             self.settings_ui.daemon_asked = false;
             self.toast("Restarting takod…".into(), cx);
         }
-    }
-
-    /// Themes: follow the system, and a card for each theme with a small preview.
-    pub(super) fn settings_themes_view(&self, t: &Arc<Theme>) -> AnyElement {
-        let c = &t.c;
-        let choice = self.look_choice();
-        let weak = self.settings_ui.weak.clone();
-        let follow =
-            Toggle::new(t, "settings-follow", choice.follow_system).on_toggle(move |on, _, cx| {
-                if let Some(this) = &weak {
-                    let _gone = this.update(cx, |app, cx| app.settings_follow_system(on, cx));
-                }
-            });
-        let name = |n: &str| {
-            self.themes
-                .get(n)
-                .map_or_else(|| n.to_owned(), |t| t.display_name.clone())
-        };
-        let current = if choice.follow_system {
-            format!(
-                "{} in light mode, {} in dark",
-                name(&choice.theme_light),
-                name(&choice.theme_dark)
-            )
-        } else {
-            name(&choice.theme)
-        };
-        let top = setcard(t)
-            .child(srow(
-                t,
-                "Follow system appearance",
-                "Pick a light and a dark theme below",
-                "",
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(Kbd::new(t, "s"))
-                    .child(follow)
-                    .into_any_element(),
-                false,
-            ))
-            .child(srow(
-                t,
-                "Current",
-                "Click a theme to use it",
-                "",
-                div()
-                    .text_color(hsla(c.fg))
-                    .child(current)
-                    .into_any_element(),
-                true,
-            ));
-        let mut grid = div().flex().flex_row().flex_wrap().gap(px(12.0));
-        let all = self.settings_themes();
-        let focus = self.settings_ui.row.min(all.len().saturating_sub(1));
-        for (i, th) in all.iter().enumerate() {
-            let used = if choice.follow_system {
-                th.name == choice.theme_light || th.name == choice.theme_dark
-            } else {
-                th.name == choice.theme
-            };
-            let n = th.name.clone();
-            let pick = self.settings_click(move |app, cx| {
-                app.settings_ui.row = i;
-                app.settings_apply_theme(&n, cx);
-            });
-            grid = grid.child(
-                div()
-                    .child(theme_card(t, th, i, used, i == focus, pick))
-                    .children(self.settings_ui.reveal.mark(i == focus)),
-            );
-        }
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(10.0))
-            .child(top)
-            .child(section_title(t, "Themes", "built-in and your own", ""))
-            .child(grid)
-            .into_any_element()
     }
 
     /// Data and daemon: takod, its event readers, backups and the tables.
@@ -631,117 +505,6 @@ fn card(t: &Arc<Theme>) -> gpui::Div {
         .bg(hsla(t.c.raised))
         .border_1()
         .border_color(hsla(t.c.line))
-}
-
-/// A theme's card: a small window in its colours, its name and whether it's light or dark.
-fn theme_card(
-    t: &Arc<Theme>,
-    th: &Theme,
-    i: usize,
-    used: bool,
-    focused: bool,
-    pick: crate::agents::OnClick,
-) -> AnyElement {
-    let c = &t.c;
-    let p = &th.c;
-    let bar = |w: f32, color| div().h(px(4.0)).w(px(w)).rounded(px(2.0)).bg(hsla(color));
-    let preview = div()
-        .flex()
-        .flex_row()
-        .h(px(96.0))
-        .w(px(168.0))
-        .rounded(px(8.0))
-        .overflow_hidden()
-        .border_1()
-        .border_color(hsla(p.line))
-        .child(
-            div()
-                .w(px(46.0))
-                .h_full()
-                .bg(hsla(p.side))
-                .flex()
-                .flex_col()
-                .gap(px(5.0))
-                .p(px(7.0))
-                .child(bar(26.0, p.accent))
-                .child(bar(30.0, p.fg3))
-                .child(bar(22.0, p.fg3)),
-        )
-        .child(
-            div()
-                .flex_1()
-                .h_full()
-                .bg(hsla(p.content))
-                .flex()
-                .flex_col()
-                .gap(px(6.0))
-                .p(px(8.0))
-                .child(bar(70.0, p.fg))
-                .child(bar(50.0, p.fg2))
-                .child(
-                    div()
-                        .mt(px(2.0))
-                        .h(px(30.0))
-                        .rounded(px(5.0))
-                        .bg(hsla(p.raised))
-                        .border_1()
-                        .border_color(hsla(p.line))
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(4.0))
-                        .px(px(6.0))
-                        .child(div().size(px(6.0)).rounded_full().bg(hsla(p.green)))
-                        .child(div().size(px(6.0)).rounded_full().bg(hsla(p.orange)))
-                        .child(div().size(px(6.0)).rounded_full().bg(hsla(p.blue))),
-                ),
-        );
-    let base = match th.appearance {
-        Appearance::Light => "Light",
-        Appearance::Dark => "Dark",
-    };
-    div()
-        .id(("settings-theme", i))
-        .flex()
-        .flex_col()
-        .gap(px(6.0))
-        .p(px(6.0))
-        .rounded(px(12.0))
-        .border_2()
-        .border_color(if used {
-            hsla(c.accent)
-        } else if focused {
-            wash(c.accent, 0.4)
-        } else {
-            wash(c.accent, 0.0)
-        })
-        .cursor_pointer()
-        .on_click(pick)
-        .child(preview)
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(6.0))
-                .px(px(2.0))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(hsla(c.fg))
-                        .child(th.display_name.clone()),
-                )
-                .child(
-                    div()
-                        .text_size(px(11.5))
-                        .text_color(hsla(c.fg3))
-                        .child(base),
-                ),
-        )
-        .into_any_element()
 }
 
 /// Unix ms as a short UTC date and time.
