@@ -517,6 +517,8 @@ async fn serve(
     let mut lists = Lists::default();
     // The app's summary is older than the last event (no screen showed it then).
     let mut summary_stale = false;
+    // When the feed is read again for the tool calls agents made since.
+    let mut feed_due: Option<tokio::time::Instant> = None;
     if !send_summary(&mut client, tx).await
         || !send_board(&mut client, tx).await
         || !send_look(&mut client, tx).await
@@ -549,6 +551,7 @@ async fn serve(
                 }
                 if let Request::Feed(params) = request {
                     *feed = params;
+                    feed_due = None;
                     if !send_feed(&mut client, tx, feed.as_ref()).await {
                         return (true, "the window closed".into());
                     }
@@ -592,6 +595,15 @@ async fn serve(
                 }
                 continue;
             }
+            () = tokio::time::sleep_until(feed_due.unwrap_or_else(tokio::time::Instant::now)),
+                if feed_due.is_some() =>
+            {
+                feed_due = None;
+                if !send_feed(&mut client, tx, feed.as_ref()).await {
+                    return (true, "the window closed".into());
+                }
+                continue;
+            }
             event = client.next_event() => match event {
                 Ok(e) => e,
                 Err(e) => return (true, e.to_string()),
@@ -617,6 +629,12 @@ async fn serve(
         }
         if dirty.transcript && !send_transcript(&mut client, tx, transcript.as_ref()).await {
             return (true, "the window closed".into());
+        }
+        // Agents write all the time: their tool calls wait a little, to be read together.
+        if dirty.activity {
+            feed_due = None;
+        } else if !stored.is_empty() && feed.as_ref().is_some_and(|p| p.tools) {
+            feed_due.get_or_insert_with(|| tokio::time::Instant::now() + TOOLS_GAP);
         }
         if !stored.is_empty() && !send_panes(&mut client, tx, panes, Some(&stored)).await {
             return (true, "the window closed".into());
@@ -669,6 +687,9 @@ async fn serve(
 /// the longest it puts those reads off while events keep coming.
 const BURST_GAP: Duration = Duration::from_millis(10);
 const BURST_MAX: Duration = Duration::from_millis(60);
+
+/// How often at most the Activity screen's tool calls are read again while agents work.
+const TOOLS_GAP: Duration = Duration::from_secs(2);
 
 /// What a burst of events made stale.
 #[derive(Debug, Default, PartialEq, Eq)]

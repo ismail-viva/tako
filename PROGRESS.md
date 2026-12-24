@@ -22,6 +22,10 @@ Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
 
+### Activity redesign - 2026-12-24 - see the step report for the commit - no tag
+Verified: fmt, clippy, nextest, the e2e scenarios, doc tests and cargo deny on Linux; the daemon's load test (the feed takes about 5 ms with 5,000 tasks); /security-review; used under Xvfb with sample data in Tako Dark, Tako Light and Nord, from 420 to 1440 px wide. New tests: activity story, model and view, and the feed's details and tool calls in takod.
+Notes: Ismail approved the design first ("Approved"). `activity.feed` answers more, with no schema change: `commands/activity_detail.rs` adds a message's text, a check's output, an approval's options and a stage's place in its workflow, and with `tools` what agents did lately from their transcripts. `activity/story.rs` turns the feed into sentences; `bar.rs` and `line.rs` draw them. The cards and the search cover the newest 1,000 events. Not tested: macOS and Windows windows, real agent CLIs.
+
 ### Installers, licence and the release candidate - 2026-12-24 - see the step report for the commit - no tag
 Verified: fmt, clippy, nextest and cargo deny on Linux; `install.sh` installed, updated and removed Tako in an empty home; the CI workflow with `installers` does the same on Ubuntu 22.04, macOS and Windows. New tests: launch (the shell's PATH), `tako daemon stop`, xtask dist.
 Notes: Ismail chose GPUI's licence, Apache 2.0. `xtask/src/dist.rs` and `packaging/` make the packages; nothing in CI publishes. takod is started with a hidden console on Windows (its children share it) and with the login shell's PATH on a Mac with no terminal. The icon is the octopus on a dark plate (`packaging/icons/make.py`), scaled up from 256 px. `tako daemon stop` is new. Not there: signing and notarizing (certificates), an update check, Linux on ARM, an AUR package.

@@ -535,7 +535,8 @@ fn answer(rows: &mut [Row], times: &[i64]) {
 }
 
 /// `0.3s`, `12.4s`, `2m 05s`.
-fn took(ms: i64) -> String {
+#[must_use]
+pub(crate) fn took(ms: i64) -> String {
     match ms {
         0 => String::new(),
         ms if ms < 60_000 => format!("{}.{}s", ms / 1000, ms % 1000 / 100),

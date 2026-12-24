@@ -283,10 +283,10 @@ pub(crate) fn prompt(
         .ok_or_else(|| anyhow::anyhow!("no session {session}"))?
         .data;
     c.execute(
-        "UPDATE delivery SET state = 'failed', error = 'replaced by a newer prompt'
+        "UPDATE delivery SET state = 'failed', error = ?2
          WHERE recipient_session_id = ?1 AND state = 'queued'
            AND message_id IN (SELECT id FROM message WHERE kind <> 'message')",
-        [session.to_string()],
+        [session.to_string().as_str(), tako_proto::feed::REPLACED],
     )?;
     let target = Target {
         kind: MessageTarget::Agent,

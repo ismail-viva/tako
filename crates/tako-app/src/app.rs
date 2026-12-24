@@ -914,7 +914,7 @@ impl Render for TakoApp {
             Screen::Counts(_) | Screen::Empty if to == Destination::Tasks => self.tasks_view(cx),
             Screen::Counts(_) | Screen::Empty if to == Destination::Inbox => self.inbox_view(cx),
             Screen::Counts(_) | Screen::Empty if to == Destination::Activity => {
-                self.activity_view(cx)
+                self.activity_view(window, cx)
             }
             Screen::Counts(_) | Screen::Empty if to == Destination::Usage => self.usage_view(cx),
             Screen::Counts(_) | Screen::Empty if to == Destination::Projects => {

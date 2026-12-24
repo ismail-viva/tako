@@ -282,6 +282,9 @@ impl TakoApp {
         if self.needs.typing && self.on_needs() {
             return self.needs_note_key(ks, cx);
         }
+        if self.activity_typing() && self.activity_type_key(ks, cx) {
+            return true;
+        }
         if self.watch_menu_key(ks, cx) {
             return true;
         }

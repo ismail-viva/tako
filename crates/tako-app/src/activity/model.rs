@@ -1,23 +1,126 @@
-//! The Activity screen's view model (pure): the filters as takod's `activity.feed` params, and
-//! the feed's entries as rows grouped by how long ago they happened.
+//! The Activity screen's view model (pure): the filters, as takod's `activity.feed` params and
+//! as what the app itself leaves out, and the rows by outcome and by when they happened. What
+//! each row says is [`super::story`]'s.
 
-use tako_proto::setup::{FeedEntry, FeedParams};
+use jiff::tz::TimeZone;
+use tako_proto::setup::FeedParams;
 
-use crate::dashboard::model::{age, describe};
+use super::story::Row;
+use crate::components::icon::{Glyph, path};
+use crate::dashboard::model::{age, day};
+use crate::shell::nav::Destination;
 
-/// The kind chips: the entity type each picks, and its label. The first picks every kind.
-pub(crate) const KINDS: &[(&str, &str)] = &[
-    ("", "All"),
-    ("task", "Tasks"),
-    ("session", "Sessions"),
-    ("work_item", "Work items"),
-    ("check_run", "Checks"),
-    ("approval", "Approvals"),
-    ("message", "Messages"),
-    ("setting", "Settings"),
-    ("agent", "Agents"),
-    ("project", "Projects"),
+/// A kind of activity: what takod calls it, its label and its icon.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Kind {
+    /// The `kind` of `activity.feed`; empty for every kind.
+    pub(crate) key: &'static str,
+    /// The tab's label.
+    pub(crate) label: &'static str,
+    /// Its icon, on the tab and on its rows.
+    pub(crate) icon: Glyph,
+}
+
+const fn kind(key: &'static str, label: &'static str, icon: Glyph) -> Kind {
+    Kind { key, label, icon }
+}
+
+/// The kinds, in the order of the tabs. The first is every kind.
+pub(crate) const KINDS: &[Kind] = &[
+    kind("", "All", path::LIST),
+    kind("task", "Tasks", path::TASKS),
+    kind("workflow", "Workflow", path::TREE),
+    kind("tool", "Tool calls", path::WRENCH),
+    kind("message", "Messages", path::MESSAGE),
+    kind("check_run", "Checks", path::TEST),
+    kind("approval", "Approvals", path::QUESTION),
+    kind("session", "Sessions", path::SESSIONS),
+    kind("work_item", "Work items", path::ITEMS),
+    kind("setting", "Settings", path::SETTINGS),
+    kind("agent", "Agents", path::AGENTS),
+    kind("project", "Projects", path::PROJECTS),
 ];
+
+/// The kinds Minimal leaves out, unless something went wrong.
+const QUIET: &[&str] = &[
+    "tool",
+    "session",
+    "work_item",
+    "setting",
+    "agent",
+    "project",
+];
+
+/// The icon of the kind `key`.
+#[must_use]
+pub(crate) fn kind_icon(key: &str) -> Glyph {
+    KINDS
+        .iter()
+        .find(|k| k.key == key)
+        .map_or(path::ACTIVITY, |k| k.icon)
+}
+
+/// How something came out: the five cards.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Outcome {
+    /// It waits for you.
+    Needs,
+    /// It failed, was blocked or ran out of time.
+    Failed,
+    /// It was cut off.
+    Interrupted,
+    /// It goes on now.
+    Running,
+    /// It went well.
+    Done,
+}
+
+impl Outcome {
+    /// Every outcome, in the order of the cards.
+    pub(crate) const ALL: [Self; 5] = [
+        Self::Needs,
+        Self::Failed,
+        Self::Interrupted,
+        Self::Running,
+        Self::Done,
+    ];
+
+    /// The card's title and the pill's text.
+    #[must_use]
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Needs => "Needs you",
+            Self::Failed => "Failed",
+            Self::Interrupted => "Interrupted",
+            Self::Running => "Running",
+            Self::Done => "Done",
+        }
+    }
+
+    /// The status whose colour it takes.
+    #[must_use]
+    pub(crate) fn status(self) -> &'static str {
+        match self {
+            Self::Needs => "needs",
+            Self::Failed => "failed",
+            Self::Interrupted => "interrupted",
+            Self::Running => "running",
+            Self::Done => "done",
+        }
+    }
+
+    /// The card's icon.
+    #[must_use]
+    pub(crate) fn icon(self) -> Glyph {
+        match self {
+            Self::Needs => path::INBOX,
+            Self::Failed => path::ALERT,
+            Self::Interrupted => path::PAUSE,
+            Self::Running => path::PLAY,
+            Self::Done => path::CHECK,
+        }
+    }
+}
 
 /// One choice of a filter: an id takod matches and the label the screen shows.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -38,7 +141,8 @@ impl Choice {
     }
 }
 
-/// The screen's filters. `None` means every project, task or agent.
+/// The screen's filters. `None` means every project, task or agent. takod applies those and the
+/// kind; the outcome, the search and Minimal are applied to what it answered.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Filters {
     /// One project (the current one when the screen opens).
@@ -47,37 +151,71 @@ pub(crate) struct Filters {
     pub(crate) task: Option<Choice>,
     /// What one agent did.
     pub(crate) agent: Option<Choice>,
-    /// The kind chip, an index into [`KINDS`].
+    /// The kind, an index into [`KINDS`].
     pub(crate) kind: usize,
+    /// Only what came out so.
+    pub(crate) outcome: Option<Outcome>,
+    /// Only what has this text.
+    pub(crate) search: String,
+    /// Without the everyday work of agents and Tako. Clearing the filters keeps it.
+    pub(crate) minimal: bool,
 }
 
 impl Filters {
     /// The `activity.feed` params these filters ask for.
     #[must_use]
     pub(crate) fn params(&self) -> FeedParams {
+        let kind = KINDS.get(self.kind).map_or("", |k| k.key);
         FeedParams {
             project_id: self.project.as_ref().map(|c| c.id.clone()),
             task_id: self.task.as_ref().map(|c| c.id.clone()),
             agent_id: self.agent.as_ref().map(|c| c.id.clone()),
-            kind: KINDS
-                .get(self.kind)
-                .map(|(k, _)| *k)
-                .filter(|k| !k.is_empty())
-                .map(str::to_owned),
+            kind: (!kind.is_empty()).then(|| kind.to_owned()),
             before: None,
             limit: None,
+            tools: matches!(kind, "" | "tool"),
         }
     }
 
-    /// The kind chip after this one, back to All after the last.
+    /// The kind after this one, back to All after the last.
     pub(crate) fn next_kind(&mut self) {
         self.kind = (self.kind + 1) % KINDS.len();
     }
 
-    /// Whether any filter is set.
+    /// The outcome after this one: each card, then all.
+    pub(crate) fn next_outcome(&mut self) {
+        self.outcome = match self.outcome {
+            None => Outcome::ALL.first().copied(),
+            Some(on) => {
+                let at = Outcome::ALL.iter().position(|o| *o == on).unwrap_or(0);
+                Outcome::ALL.get(at + 1).copied()
+            }
+        };
+    }
+
+    /// Whether any filter is set; Minimal is a way to look, not a filter.
     #[must_use]
     pub(crate) fn any(&self) -> bool {
-        self.project.is_some() || self.task.is_some() || self.agent.is_some() || self.kind > 0
+        self.project.is_some()
+            || self.task.is_some()
+            || self.agent.is_some()
+            || self.kind > 0
+            || self.outcome.is_some()
+            || !self.search.is_empty()
+    }
+
+    /// Shows everything again, in the same way.
+    pub(crate) fn clear(&mut self) {
+        *self = Self {
+            minimal: self.minimal,
+            ..Self::default()
+        };
+    }
+
+    /// Whether `r` passes Minimal and the search (`find`, in lower case).
+    fn takes(&self, r: &Row, find: &str) -> bool {
+        let bad = matches!(r.outcome, Some(Outcome::Failed | Outcome::Interrupted));
+        (!self.minimal || bad || !QUIET.contains(&r.kind)) && r.found.contains(find)
     }
 }
 
@@ -108,8 +246,10 @@ pub(crate) enum Target {
     },
     /// The approval on Needs you, by id.
     Approval(String),
-    /// A screen that isn't built yet, or nothing to open.
-    Nothing(&'static str),
+    /// The screen where such things are set up.
+    Screen(Destination),
+    /// Nothing to open.
+    Nothing,
 }
 
 /// Who made an entry, as the avatar shows it.
@@ -123,182 +263,175 @@ pub(crate) enum Actor {
     Tako,
 }
 
-/// One row of the feed.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Row {
-    /// Its seq.
-    pub(crate) seq: i64,
-    /// How long ago (`4m`).
-    pub(crate) age: String,
-    /// Who acted.
-    pub(crate) actor: Actor,
-    /// Their name (`You`, `Tako`, `Nova`).
-    pub(crate) who: String,
-    /// The action as stored (`task.status_changed`).
-    pub(crate) action: String,
-    /// What happened, in words.
-    pub(crate) text: String,
-    /// What it is about (`SHOP-1`, `nova@SHOP-1.be`, `setting`).
-    pub(crate) entity: String,
-    /// What Enter opens.
-    pub(crate) target: Target,
-}
-
-/// A run of rows from one stretch of time.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Group {
-    /// `Last 15 minutes`, `Earlier today`...
-    pub(crate) label: &'static str,
-    /// Its rows, newest first.
-    pub(crate) rows: Vec<Row>,
-}
-
 const MINUTE: i64 = 60_000;
 const HOUR: i64 = 60 * MINUTE;
-const DAY: i64 = 24 * HOUR;
 
-/// The stretch of time an entry `ago` ms old falls in.
+/// The stretch of time `at` falls in, `now` in `tz`.
 #[must_use]
-pub(crate) fn bucket(ago: i64) -> &'static str {
-    match ago {
-        _ if ago < 15 * MINUTE => "Last 15 minutes",
-        _ if ago < HOUR => "Last hour",
-        _ if ago < DAY => "Earlier today",
-        _ if ago < 2 * DAY => "Yesterday",
-        _ if ago < 7 * DAY => "This week",
+pub(crate) fn bucket(now: i64, at: i64, tz: &TimeZone) -> &'static str {
+    match now - at {
+        ago if ago < 15 * MINUTE => return "Last 15 minutes",
+        ago if ago < HOUR => return "Last hour",
+        _ => {}
+    }
+    match days_ago(now, at, tz) {
+        ..=0 => "Earlier today",
+        1 => "Yesterday",
+        2..=6 => "This week",
         _ => "Older",
     }
 }
 
-/// An entry as a row.
-#[must_use]
-pub(crate) fn row(e: &FeedEntry, now: i64) -> Row {
-    let (actor, who) = match e.actor_type.as_str() {
-        "agent" => (
-            Actor::Agent,
-            e.actor.clone().unwrap_or_else(|| "Agent".into()),
-        ),
-        "daemon" => (Actor::Tako, "Tako".into()),
-        _ => (Actor::You, "You".into()),
-    };
-    let mut text = describe(&e.action, None, e.data_json.as_deref());
-    if let Some(first) = text.get(..1) {
-        text = format!("{}{}", first.to_uppercase(), text.get(1..).unwrap_or(""));
+/// How many local days before today `at` was.
+fn days_ago(now: i64, at: i64, tz: &TimeZone) -> i32 {
+    match (day(now, tz), day(at, tz)) {
+        (Some(today), Some(then)) => (today - then).get_days(),
+        _ => i32::MAX,
     }
-    let entity = e
-        .session
-        .clone()
-        .or_else(|| e.task_key.clone())
-        .unwrap_or_else(|| e.entity_type.replace('_', " "));
-    let target = match e.entity_type.as_str() {
-        "session" => Target::Session {
-            id: e.entity_id.clone(),
-            handle: e.session.clone().unwrap_or_default(),
-        },
-        "approval" => Target::Approval(e.entity_id.clone()),
-        "agent" => Target::Nothing("Agents"),
-        "project" | "workspace" => Target::Nothing("Projects"),
-        "setting" => Target::Nothing("Settings"),
-        _ => e.task_key.clone().map_or(Target::Nothing(""), Target::Task),
-    };
+}
+
+/// `at` as text in `tz`, by a `strftime` format.
+fn written(at: i64, tz: &TimeZone, format: &str) -> String {
+    jiff::Timestamp::from_millisecond(at).map_or_else(
+        |_| String::new(),
+        |t| t.to_zoned(tz.clone()).strftime(format).to_string(),
+    )
+}
+
+/// The clock time of `at`.
+#[must_use]
+pub(crate) fn clock(at: i64, tz: &TimeZone) -> String {
+    written(at, tz, "%H:%M")
+}
+
+/// When `at` was, short enough for the time column: `14:27`, `Wed`, `3 Dec`.
+#[must_use]
+pub(crate) fn when(now: i64, at: i64, tz: &TimeZone) -> String {
+    match days_ago(now, at, tz) {
+        ..=1 => clock(at, tz),
+        2..=6 => written(at, tz, "%a"),
+        _ => written(at, tz, "%-d %b"),
+    }
+}
+
+/// One item of the list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Item {
+    /// The page's head, on a small window, where it scrolls away with the rest.
+    Head,
+    /// `Last 15 minutes`, `Earlier today`...
+    Heading(&'static str),
+    /// A row, by its place in the rows.
     Row {
-        seq: e.seq,
-        age: age(now, e.created_at),
-        actor,
-        who,
-        action: e.action.clone(),
-        text,
-        entity,
-        target,
-    }
+        /// Its place.
+        ix: usize,
+        /// It is the first under its heading.
+        first: bool,
+        /// It is the last before the next one.
+        last: bool,
+    },
 }
 
-/// The entries (newest first) as groups, in the same order.
+/// A card: how many came out so, and a line under it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Tally {
+    /// How many rows.
+    pub(crate) n: usize,
+    /// `Waiting 6m`, `Latest 14:27`, `None`.
+    pub(crate) note: String,
+}
+
+/// What shows of the rows under `f`: the list's items, newest first under headings, and the
+/// cards in [`Outcome::ALL`]'s order. The cards count what the other filters leave, so that each
+/// says how many rows a press on it shows.
 #[must_use]
-pub(crate) fn groups(entries: &[FeedEntry], now: i64) -> Vec<Group> {
-    let mut out: Vec<Group> = Vec::new();
-    for e in entries {
-        let label = bucket(now - e.created_at);
-        let r = row(e, now);
-        match out.last_mut() {
-            Some(g) if g.label == label => g.rows.push(r),
-            _ => out.push(Group {
-                label,
-                rows: vec![r],
-            }),
+pub(crate) fn arrange(
+    rows: &[Row],
+    f: &Filters,
+    now: i64,
+    tz: &TimeZone,
+) -> (Vec<Item>, [Tally; 5]) {
+    let find = f.search.trim().to_lowercase();
+    let mut items: Vec<Item> = Vec::with_capacity(rows.len() + 6);
+    // Of each outcome: how many, the newest and the oldest.
+    let mut seen = [(0usize, 0i64, 0i64); 5];
+    let mut under = "";
+    for (ix, r) in rows.iter().enumerate() {
+        if !f.takes(r, &find) {
+            continue;
         }
+        if let Some(o) = r.outcome {
+            let s = &mut seen[o as usize];
+            *s = (s.0 + 1, if s.0 == 0 { r.at } else { s.1 }, r.at);
+        }
+        if f.outcome.is_some() && f.outcome != r.outcome {
+            continue;
+        }
+        let label = bucket(now, r.at, tz);
+        let first = label != under;
+        if first {
+            under = label;
+            items.push(Item::Heading(label));
+        } else if let Some(Item::Row { last, .. }) = items.last_mut() {
+            *last = false;
+        }
+        items.push(Item::Row {
+            ix,
+            first,
+            last: true,
+        });
     }
-    out
-}
-/// An action as a short label for its chip: `task.status_changed` reads `Status changed`.
-#[must_use]
-pub(crate) fn action_label(action: &str) -> String {
-    let verb = action.rsplit_once('.').map_or(action, |(_, v)| v);
-    let words = verb.replace('_', " ");
-    let mut chars = words.chars();
-    chars.next().map_or_else(String::new, |c| {
-        c.to_uppercase().chain(chars).collect::<String>()
-    })
-}
-
-/// The colour an action's chip takes, by theme token name, after the design's `.kd-*` and
-/// `.s-*` colours: red for failures, green for what finished well, else by the entity kind.
-#[must_use]
-pub(crate) fn action_tone(action: &str) -> &'static str {
-    let (kind, verb) = action.rsplit_once('.').unwrap_or(("", action));
-    let has = |words: &[&str]| words.iter().any(|w| verb.contains(w));
-    if has(&[
-        "fail", "error", "reject", "crash", "conflict", "denied", "expired",
-    ]) {
-        return "red";
-    }
-    if has(&[
-        "pass",
-        "approved",
-        "merged",
-        "done",
-        "complete",
-        "delivered",
-        "answered",
-    ]) {
-        return "green";
-    }
-    match kind {
-        "task" => "accent",
-        "session" => "blue",
-        "work_item" | "check_run" => "violet",
-        "approval" | "question" => "orange",
-        "message" => "violet",
-        _ => "gray",
-    }
+    let tallies = Outcome::ALL.map(|o| {
+        let (n, newest, oldest) = seen[o as usize];
+        let note = match (n, o) {
+            (0, _) => "None".to_owned(),
+            (_, Outcome::Needs) => match age(now, oldest).as_str() {
+                "now" => "Just asked".to_owned(),
+                for_ => format!("Waiting {for_}"),
+            },
+            _ => format!("Latest {}", when(now, newest, tz)),
+        };
+        Tally { n, note }
+    });
+    (items, tallies)
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
+    use crate::activity::story::RowId;
 
-    pub(crate) fn entry(seq: i64, kind: &str, at: i64) -> FeedEntry {
-        FeedEntry {
-            seq,
-            project_id: Some("P1".into()),
-            actor_type: "daemon".into(),
-            action: format!("{kind}.created"),
-            entity_type: kind.into(),
-            entity_id: format!("E{seq}"),
-            created_at: at,
-            ..FeedEntry::default()
-        }
-    }
+    const DAY: i64 = 24 * HOUR;
+    /// A Friday, 08:00 UTC.
+    const NOW: i64 = 1_800_000_000_000;
 
     fn c(id: &str) -> Choice {
         Choice::new(id, id.to_uppercase())
     }
 
-    /// Each filter reaches its own param; All sends no kind.
+    fn row(seq: i64, kind: &'static str, outcome: Option<Outcome>, at: i64) -> Row {
+        Row {
+            id: RowId::Event(seq),
+            kind,
+            outcome,
+            at,
+            found: format!("row {seq}"),
+            ..Row::default()
+        }
+    }
+
+    /// Each filter reaches its own param; All sends no kind, and only All and Tool calls ask
+    /// for tool calls.
     #[test]
     fn filters_become_feed_params() {
         let mut f = Filters::default();
-        assert_eq!(f.params(), FeedParams::default());
+        assert_eq!(
+            f.params(),
+            FeedParams {
+                tools: true,
+                ..FeedParams::default()
+            }
+        );
         assert!(!f.any());
         f.project = Some(c("p1"));
         f.task = Some(c("t1"));
@@ -308,12 +441,16 @@ pub(crate) mod tests {
         assert_eq!(p.project_id.as_deref(), Some("p1"));
         assert_eq!(p.task_id.as_deref(), Some("t1"));
         assert_eq!(p.agent_id.as_deref(), Some("a1"));
-        assert_eq!(p.kind.as_deref(), Some("session"));
+        assert_eq!(p.kind.as_deref(), Some("workflow"));
+        assert!(!p.tools);
         assert!(f.any());
+        f.minimal = true;
+        f.clear();
+        assert!(!f.any() && f.minimal, "clearing keeps the way to look");
     }
 
-    /// The kind chip goes round every kind and back to All; a choice cycles through its list
-    /// and back to none, and starts again when its choice is gone.
+    /// The kind goes round every kind and back to All, the outcome through every card; a choice
+    /// cycles through its list and back to none, and starts again when its choice is gone.
     #[test]
     fn filters_cycle() {
         let mut f = Filters::default();
@@ -324,6 +461,12 @@ pub(crate) mod tests {
         }
         assert_eq!(seen.last(), Some(&None), "back to All");
         assert_eq!(seen.iter().filter(|k| k.is_some()).count(), KINDS.len() - 1);
+        for o in Outcome::ALL {
+            f.next_outcome();
+            assert_eq!(f.outcome, Some(o));
+        }
+        f.next_outcome();
+        assert_eq!(f.outcome, None);
 
         let all = [c("a"), c("b")];
         let one = cycle(None, &all);
@@ -335,99 +478,112 @@ pub(crate) mod tests {
         assert_eq!(cycle(None, &[]), None);
     }
 
-    /// Rows say who acted, what happened and what it is about, and open the right thing.
+    /// Rows fall under headings in order, by the local day once they are over an hour old.
     #[test]
-    fn rows_name_the_actor_entity_and_target() {
-        let now = 10 * DAY;
-        let mut task = entry(5, "task", now - 2 * MINUTE);
-        task.action = "task.status_changed".into();
-        task.data_json = Some(r#"{"from":"todo","to":"in_progress"}"#.into());
-        task.task_key = Some("SHOP-1".into());
-        task.actor_type = "agent".into();
-        task.actor = Some("Atlas".into());
-        let r = row(&task, now);
-        assert_eq!(r.who, "Atlas");
-        assert_eq!(r.actor, Actor::Agent);
-        assert_eq!(r.text, "Moved to In progress");
-        assert_eq!(r.entity, "SHOP-1");
-        assert_eq!(r.age, "2m");
-        assert_eq!(r.target, Target::Task("SHOP-1".into()));
-
-        let mut session = entry(4, "session", now);
-        session.session = Some("nova@SHOP-1.be".into());
-        session.task_key = Some("SHOP-1".into());
-        let r = row(&session, now);
-        assert_eq!((r.who.as_str(), r.actor), ("Tako", Actor::Tako));
-        assert_eq!(r.entity, "nova@SHOP-1.be");
-        assert_eq!(
-            r.target,
-            Target::Session {
-                id: "E4".into(),
-                handle: "nova@SHOP-1.be".into()
-            }
-        );
-
-        let mut check = entry(3, "check_run", now);
-        check.task_key = Some("SHOP-1".into());
-        assert_eq!(row(&check, now).target, Target::Task("SHOP-1".into()));
-        let mut setting = entry(2, "setting", now);
-        setting.actor_type = "user".into();
-        let r = row(&setting, now);
-        assert_eq!((r.who.as_str(), r.entity.as_str()), ("You", "setting"));
-        assert_eq!(r.target, Target::Nothing("Settings"));
-        assert_eq!(
-            row(&entry(1, "approval", now), now).target,
-            Target::Approval("E1".into())
-        );
-    }
-
-    /// Entries keep their order and fall into stretches of time.
-    #[test]
-    fn groups_by_time_in_order() {
-        let now = 10 * DAY;
+    fn rows_fall_under_headings() {
+        let utc = TimeZone::UTC;
         let ages = [
-            0,
-            14 * MINUTE,
-            20 * MINUTE,
-            3 * HOUR,
-            DAY + HOUR,
-            3 * DAY,
-            9 * DAY,
+            (-5, "Last 15 minutes", "08:00"),
+            (14 * MINUTE, "Last 15 minutes", "07:46"),
+            (20 * MINUTE, "Last hour", "07:40"),
+            (3 * HOUR, "Earlier today", "05:00"),
+            (9 * HOUR, "Yesterday", "23:00"),
+            (3 * DAY, "This week", "Tue"),
+            (9 * DAY, "Older", "6 Jan"),
         ];
-        let entries: Vec<_> = ages
-            .iter()
-            .enumerate()
-            .map(|(i, a)| entry(100 - i as i64, "task", now - a))
+        let rows: Vec<Row> = (0..)
+            .zip(ages)
+            .map(|(i, (ago, label, time))| {
+                assert_eq!(bucket(NOW, NOW - ago, &utc), label);
+                assert_eq!(when(NOW, NOW - ago, &utc), time);
+                row(i, "task", None, NOW - ago)
+            })
             .collect();
-        let g = groups(&entries, now);
-        let labels: Vec<_> = g.iter().map(|g| (g.label, g.rows.len())).collect();
+        let (items, _) = arrange(&rows, &Filters::default(), NOW, &utc);
         assert_eq!(
-            labels,
+            items[..5],
             [
-                ("Last 15 minutes", 2),
-                ("Last hour", 1),
-                ("Earlier today", 1),
-                ("Yesterday", 1),
-                ("This week", 1),
-                ("Older", 1)
+                Item::Heading("Last 15 minutes"),
+                Item::Row {
+                    ix: 0,
+                    first: true,
+                    last: false
+                },
+                Item::Row {
+                    ix: 1,
+                    first: false,
+                    last: true
+                },
+                Item::Heading("Last hour"),
+                Item::Row {
+                    ix: 2,
+                    first: true,
+                    last: true
+                },
             ]
         );
-        let seqs: Vec<_> = g
-            .iter()
-            .flat_map(|g| g.rows.iter().map(|r| r.seq))
-            .collect();
-        assert_eq!(seqs, [100, 99, 98, 97, 96, 95, 94]);
-        assert_eq!(bucket(-5), "Last 15 minutes", "a clock a little ahead");
+        assert_eq!(items.len(), 7 + 6);
+        // Eight in the evening in UTC is two at night in Dhaka, the next day.
+        let dhaka = TimeZone::fixed(jiff::tz::offset(6));
+        assert_eq!(bucket(NOW, NOW - 12 * HOUR, &dhaka), "Earlier today");
+        assert_eq!(bucket(NOW, NOW - 12 * HOUR, &utc), "Yesterday");
     }
 
+    /// The cards count what the other filters leave and say when; Minimal keeps failures.
     #[test]
-    fn actions_read_as_coloured_chips() {
-        assert_eq!(action_label("task.status_changed"), "Status changed");
-        assert_eq!(action_label("created"), "Created");
-        assert_eq!(action_tone("task.status_changed"), "accent");
-        assert_eq!(action_tone("session.failed"), "red");
-        assert_eq!(action_tone("work_item.merged"), "green");
-        assert_eq!(action_tone("approval.created"), "orange");
-        assert_eq!(action_tone("setting.changed"), "gray");
+    fn cards_count_what_a_press_shows() {
+        use Outcome::{Done, Failed, Interrupted, Needs, Running};
+        let at = |m: i64| NOW - m * MINUTE;
+        let rows = [
+            row(7, "tool", Some(Running), at(0)),
+            row(6, "approval", Some(Needs), at(2)),
+            row(5, "check_run", Some(Failed), at(3)),
+            row(4, "approval", Some(Needs), at(6)),
+            row(3, "session", Some(Interrupted), at(20)),
+            row(2, "session", None, at(21)),
+            row(1, "check_run", Some(Failed), at(30)),
+        ];
+        let utc = TimeZone::UTC;
+        let shown = |f: &Filters| {
+            let (items, cards) = arrange(&rows, f, NOW, &utc);
+            let ids: Vec<i64> = items
+                .iter()
+                .filter_map(|i| match i {
+                    Item::Row { ix, .. } => match rows[*ix].id {
+                        RowId::Event(seq) => Some(seq),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .collect();
+            (ids, cards.map(|c| (c.n, c.note)))
+        };
+        let mut f = Filters::default();
+        let (ids, cards) = shown(&f);
+        assert_eq!(ids, [7, 6, 5, 4, 3, 2, 1]);
+        let note = |n: usize, s: &str| (n, s.to_owned());
+        assert_eq!(
+            cards,
+            [
+                note(2, "Waiting 6m"),
+                note(2, "Latest 07:57"),
+                note(1, "Latest 07:40"),
+                note(1, "Latest 08:00"),
+                note(0, "None"),
+            ]
+        );
+        f.outcome = Some(Failed);
+        let (ids, same) = shown(&f);
+        assert_eq!(ids, [5, 1]);
+        assert_eq!(same, cards, "the cards don't count their own filter");
+        f.outcome = None;
+        f.minimal = true;
+        assert_eq!(shown(&f).0, [6, 5, 4, 3, 1]);
+        f.search = " Row 5 ".into();
+        let (ids, cards) = shown(&f);
+        assert_eq!(ids, [5]);
+        assert_eq!(cards.map(|c| c.0), [0, 1, 0, 0, 0]);
+        f.outcome = Some(Done);
+        assert!(shown(&f).0.is_empty());
     }
 }

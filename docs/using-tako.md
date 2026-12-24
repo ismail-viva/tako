@@ -452,23 +452,37 @@ Watch mode shows the newest 1,000 entries that match; search or filter to reach 
 
 ## Activity
 
-Activity is the log of everything that happened: what agents, Tako and you did, newest first
-and grouped by how long ago (last 15 minutes, last hour, earlier today, yesterday, this week,
-older). Each row shows its seq, its age, who acted, the action, what it means and what it's
-about. It opens on the current project and updates as things happen.
+Activity is the story of what agents, Tako and you did, newest first. Every entry is one plain
+sentence with an icon for its kind and a colour for how it went: green for done, red for failed,
+yellow for interrupted, blue for running, and your attention colour for what waits on you. The
+colours come from your theme. It opens on the current project and updates as things happen.
 
 ![Activity](screenshots/activity.png)
 
+- **Cards** count what needs you, failed, was interrupted, is running and is done. Click one to
+  show only those entries; click it again for all.
+- **Kinds** (tasks, workflow, tool calls, messages, checks and more) and the Project, Task and
+  Agent lists narrow the page. In a narrow window the kinds become a list too.
+- **Tool calls** show what an agent is doing now: how many files it read and edited and which
+  commands it ran, gathered into one entry.
+- **Details** open under an entry: the whole message, a check's output, the steps of a tool call
+  or the session and event behind it. Copy details copies them.
+- **Minimal** hides everyday entries, such as tool calls and settings, and keeps the rest.
+
+The cards and the search cover the newest 1,000 events that match your other filters.
+
 | Key | Does |
 | --- | --- |
-| j, k | Move through the events |
-| Enter | Open what the event is about: the task, the session's terminal or the approval |
-| f | Next kind: tasks, sessions, work items, checks, approvals, messages, settings, agents, projects, then all |
+| j, k | Move through the entries |
+| 0, $ | First or last entry |
+| Enter | Open what the entry is about: the task, the session or the request |
+| z a | Show or hide the entry's details |
+| f, s | Next kind, next status (each ends back at all) |
 | p, t, a | Next project, task, agent (each ends back at all) |
-| 0, Esc | Clear the filters |
-
-Clicking a kind or a filter does the same; a double click on a row opens it. The Messages tab
-comes in a later step.
+| m | Everything or Minimal |
+| / | Search (Enter keeps it, Esc clears it) |
+| y | Copy the entry's details |
+| Esc | Clear the filters |
 
 ## Usage
 

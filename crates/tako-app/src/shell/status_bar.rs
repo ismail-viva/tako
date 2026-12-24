@@ -241,7 +241,18 @@ pub(crate) fn hints(app: &TakoApp) -> &'static [(&'static str, &'static str)] {
             ("o", "only this"),
             ("/", "find"),
         ],
-        Destination::Activity => &[("j k", "event"), ("f", "kind"), ("⌘P", "commands")],
+        Destination::Activity => &[
+            ("j k", "event"),
+            ("⏎", "open"),
+            ("z a", "details"),
+            ("f", "kind"),
+            ("s", "status"),
+            ("p t a", "project, task, agent"),
+            ("m", "minimal"),
+            ("/", "search"),
+            ("y", "copy"),
+            ("⌘P", "commands"),
+        ],
         Destination::Usage => &[("⌘P", "commands")],
         Destination::Projects => match app.projects_ui.tab {
             crate::projects::Tab::Overview => &[
