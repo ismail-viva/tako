@@ -73,6 +73,12 @@ which level picks each task workspace's workflow (source, workspace, project, th
 the task type's global default) as mappings are added. Neither touches the network:
 tasks come from the project's manual source.
 
+`workflow_profiles.toml`, `workflow_groups.toml` and `workflow_messaging.toml` run workflows with
+a graph per profile, with the one agent script `agents/graph.toml`: a run keeps the profile it
+started on, walks that profile's graph and starts each session on its agent's model for it; the
+stages of a group run in one session with a Continue note between them; and the workflow's edges
+decide who an agent may message.
+
 Set `TAKO_E2E_KEEP=<dir>` to copy a failed run's folder (with `tako.db` and takod's
 log) there.
 

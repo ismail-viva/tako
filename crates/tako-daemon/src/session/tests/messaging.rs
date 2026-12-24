@@ -166,7 +166,8 @@ async fn messages_take_their_lanes_across_a_stop_and_a_reply() {
     }
     let nova_at = assign(&s, s.live.f.agent, "be", "developer", true);
     let kai_id = second_agent(&s, "kai");
-    let kai_at = assign(&s, kai_id, "fe", "reviewer", false);
+    // Both lead their workspace: that is what lets them talk across workspaces.
+    let kai_at = assign(&s, kai_id, "fe", "reviewer", true);
 
     // Kai's session exists but is stopped: messages to it wait.
     let kai = s.start_as(kai_id, "kai@SHOP-1.fe", kai_at, s.launch(KAI_FIRST, false));

@@ -489,6 +489,7 @@ fn session_data(w: &Work, seq: u32, handle: &str) -> AgentSession {
         completed_at: None,
         closed_at: None,
         closed_reason: None,
+        model: None,
     }
 }
 
@@ -562,8 +563,8 @@ fn activity_entry(seq: i64) -> ActivityLog {
 fn all_47_tables_exist_strict_with_their_triggers() {
     let db = db();
     let c = &db.conn;
-    assert_eq!(migrate::latest_version(), 30);
-    assert_eq!(migrate::current_version(c).unwrap(), 30);
+    assert_eq!(migrate::latest_version(), 31);
+    assert_eq!(migrate::current_version(c).unwrap(), 31);
     let mut stmt = c
         .prepare(
             "SELECT name FROM pragma_table_list \
@@ -1354,7 +1355,7 @@ fn migration_30_keeps_agents_assignments_and_runs() {
         (w, run)
     };
     let c = tako_db::open(&path).unwrap();
-    assert_eq!(migrate::current_version(&c).unwrap(), 30);
+    assert_eq!(migrate::current_version(&c).unwrap(), 31);
     let agent = repo::get::<Agent>(&c, w.f.agent).unwrap().unwrap().data;
     assert_eq!(agent.role.as_str(), "custom");
     assert_eq!(agent.model.as_deref(), Some("opus"));

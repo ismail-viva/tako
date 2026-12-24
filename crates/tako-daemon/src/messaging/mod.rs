@@ -7,6 +7,7 @@
 
 pub(crate) mod deliver;
 pub(crate) mod lanes;
+pub(crate) mod rule;
 pub(crate) mod send;
 
 use std::sync::Mutex;
@@ -72,8 +73,18 @@ pub(crate) fn call(
         Send::NAME => {
             let p: SendParams = parse(params)?;
             let sent = command::run(db, events, &actor, |c| {
-                let target = send::resolve(c, me, &p.to)?;
-                send::send(c, me, &target, &p.body, p.urgent, None)
+                let mut target = send::resolve(c, me, &p.to)?;
+                let mut body = std::borrow::Cow::Borrowed(p.body.as_str());
+                // You are always reachable with the permission; agents by the workflow's rule.
+                if !target.sessions.is_empty() {
+                    let from = me.session_id.parse()?;
+                    let (kept, open) = rule::allow(c, from, std::mem::take(&mut target.sessions))?;
+                    if open {
+                        body = rule::wrap(c, from, &kept, &p.body)?.into();
+                    }
+                    target.sessions = kept;
+                }
+                send::send(c, me, &target, &body, p.urgent, None)
             })
             .map_err(unwrap)?;
             serde_json::to_value(sent)

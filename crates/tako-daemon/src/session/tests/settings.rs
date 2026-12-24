@@ -66,6 +66,7 @@ fn template_and_setting_changes_reach_the_next_launch() {
         completed_at: None,
         closed_at: None,
         closed_reason: None,
+        model: None,
     };
     let text = || {
         let conn = l.db.lock().unwrap();

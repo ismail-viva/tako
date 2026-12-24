@@ -19,6 +19,7 @@ use tako_core::machine::{self, Guards, session::SessionEvent};
 use tako_core::status::{
     CloseReason, EntityType, SessionStatus, StatusChangeActor, StopReason, WorktreeMode,
 };
+use tako_core::workflow::Profile;
 use tako_db::repo::{
     self, Record,
     session::{AgentSession, SessionStatusChange, TerminalSnapshot},
@@ -92,6 +93,39 @@ impl Step {
 /// Inserts a session in `starting` with the next tab number for its assignment (or project) and
 /// the first `session_status_change` row. Run it inside [`crate::command::run`].
 ///
+/// The model a new session's CLI is started with: its agent's model for the profile of the
+/// task's newest run (of the task itself before it has run), else the agent's Balanced model,
+/// else none, which is the CLI's own default. A session without a task is on Balanced.
+fn model_for(conn: &Connection, new: &NewSession) -> Result<Option<String>> {
+    let agent = repo::get::<tako_db::repo::agent::Agent>(conn, new.agent_id)?
+        .ok_or_else(|| anyhow::anyhow!("no agent {}", new.agent_id))?
+        .data;
+    let profile = match new.task_id {
+        Some(task) => {
+            let run: Option<String> = conn
+                .query_row(
+                    "SELECT profile FROM execution_run WHERE task_id = ?1
+                     ORDER BY run_no DESC LIMIT 1",
+                    [task.to_string()],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            match run {
+                Some(name) => name.parse().unwrap_or_default(),
+                None => crate::orchestrator::queue::profile_of(conn, &task.to_string())?,
+            }
+        }
+        None => Profile::default(),
+    };
+    let own = match profile {
+        Profile::Economy => agent.model_economy,
+        Profile::Balanced => None,
+        Profile::Performance => agent.model_performance,
+    };
+    let filled = |m: Option<String>| m.filter(|m| !m.trim().is_empty());
+    Ok(filled(own).or_else(|| filled(agent.model)))
+}
+
 /// # Errors
 ///
 /// When the handle or assignment already has a live session, or the write fails.
@@ -110,6 +144,7 @@ pub(crate) fn create(
         |r| r.get(0),
     )?;
     let id = SessionId::from_parts(at, random_u128());
+    let model = model_for(conn, new)?;
     let row = repo::insert(
         conn,
         id,
@@ -141,6 +176,7 @@ pub(crate) fn create(
             completed_at: None,
             closed_at: None,
             closed_reason: None,
+            model,
         },
     )?;
     record_change(

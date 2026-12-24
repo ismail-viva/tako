@@ -350,6 +350,8 @@ fn launch_renders_argv_environment_and_instructions() {
         completed_at: None,
         closed_at: None,
         closed_reason: None,
+        // What creating the session picked from its agent.
+        model: Some("claude-sonnet-4-5".into()),
     };
     let p = super::super::launch::prepare(&conn, &session, false, 100).unwrap();
     assert_eq!(p.which, Which::Launch);

@@ -12,7 +12,6 @@
 
 use std::collections::HashMap;
 
-use crate::orchestrator::team::AssignmentRole;
 use anyhow::{Result, anyhow};
 use rusqlite::{Connection, OptionalExtension as _, params};
 use serde_json::{Value, json};
@@ -679,9 +678,7 @@ pub(crate) fn submit(
             d.record(Some(tw), "workflow", &json!(name), None, at)?;
         }
         for (role, code) in &w.agents {
-            let role: AssignmentRole = role
-                .parse()
-                .map_err(|_| bad(format!("no agent role {role:?}")))?;
+            let role = crate::orchestrator::team::role(c, role).map_err(|e| bad(e.to_string()))?;
             let agent: String = c
                 .query_row(
                     "SELECT id FROM agent WHERE code_name = ?1 AND status = 'active'",
@@ -695,7 +692,7 @@ pub(crate) fn submit(
                  SET unassigned_at = ?3, unassigned_reason = 'reassigned'
                  WHERE task_workspace_id = ?1 AND role = ?2 AND unassigned_at IS NULL
                    AND agent_id <> ?4",
-                params![tw.to_string(), role.as_str(), at.as_millis(), agent],
+                params![tw.to_string(), role, at.as_millis(), agent],
             )?;
             // One agent has one role on a workspace: the first it is named for.
             c.execute(
@@ -705,14 +702,14 @@ pub(crate) fn submit(
                     AssignmentId::from_parts(at, random_u128()).to_string(),
                     tw.to_string(),
                     agent,
-                    role.as_str(),
-                    role == AssignmentRole::Lead
+                    role,
+                    role == tako_core::role::LEAD
                 ],
             )?;
             d.record(
                 Some(tw),
                 "agent",
-                &json!({ "role": role.as_str(), "agent": code }),
+                &json!({ "role": role, "agent": code }),
                 None,
                 at,
             )?;

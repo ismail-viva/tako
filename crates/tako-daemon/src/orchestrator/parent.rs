@@ -23,7 +23,7 @@ use tako_core::ids::{
 use tako_core::machine::Guards;
 use tako_core::machine::lifecycle::{self, LifecycleEvent};
 use tako_core::status::{DeliveryRunStatus, EntityType, TrackStatus, TransitionActor};
-use tako_core::workflow::{Stage, StageType, WorkflowGraph};
+use tako_core::workflow::{Condition, END, Graph, Stage, StageType};
 use tako_db::repo::execution::DeliveryRun;
 use tako_db::repo::task_flow::TaskTransition;
 use tako_db::repo::{self, task_flow};
@@ -38,7 +38,7 @@ struct Track {
     status: TrackStatus,
     current: Option<String>,
     progress: u32,
-    graph: WorkflowGraph,
+    graph: Graph,
 }
 
 fn tracks(c: &Connection, run: &str) -> Result<Vec<Track>> {
@@ -63,22 +63,28 @@ fn tracks(c: &Connection, run: &str) -> Result<Vec<Track>> {
 }
 
 /// A track's weight: its graph's required stages (at least 1).
-fn weight(graph: &WorkflowGraph) -> u64 {
+fn weight(graph: &Graph) -> u64 {
     graph.stages.iter().filter(|s| !s.optional).count().max(1) as u64
+}
+
+/// Whether `node` is a last node of `graph`: when it passes, the workflow ends.
+fn last(graph: &Graph, node: &str) -> bool {
+    graph
+        .next(node, &Condition::Pass)
+        .is_some_and(|e| e.to == END)
 }
 
 /// Whether the track is on its graph's last node, or done.
 fn at_end(t: &Track) -> bool {
-    t.status == TrackStatus::Done
-        || (t.current.is_some() && t.current == t.graph.nodes().last().cloned())
+    t.status == TrackStatus::Done || t.current.as_deref().is_some_and(|n| last(&t.graph, n))
 }
 
 /// Whether `stage` of `graph` is a parent integration stage: a Validate stage that is the
 /// graph's last node.
-pub(crate) fn is_integration(graph: &WorkflowGraph, stage: &Stage) -> bool {
+pub(crate) fn is_integration(graph: &Graph, stage: &Stage) -> bool {
     stage.stage_type == StageType::Validate
         && graph.group_of(&stage.key).is_none()
-        && graph.nodes().last() == Some(&stage.key)
+        && last(graph, &stage.key)
 }
 
 /// Whether every track of the run `run` that `track` can wait for has reached its last node (or

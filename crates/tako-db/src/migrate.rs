@@ -174,6 +174,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "roles_profiles_stage_types",
         sql: include_str!("../migrations/0030_roles_profiles_stage_types.sql"),
     },
+    Migration {
+        version: 31,
+        name: "session_model",
+        sql: include_str!("../migrations/0031_session_model.sql"),
+    },
 ];
 
 /// The current time in unix ms, as SQL.

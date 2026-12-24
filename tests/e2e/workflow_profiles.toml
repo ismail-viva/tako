@@ -1,0 +1,170 @@
+# Workflow plan step 3: a workflow has a graph per profile. A task's run takes the profile the
+# task names, else its project's, and keeps it: the run walks that profile's graph, and each
+# session starts on its agent's model for the profile (the Balanced model where the agent has
+# none for it). Run it with `cargo xtask e2e workflow_profiles`.
+description = "Profiles: a run pins its profile, walks that profile's graph, and its sessions take the agent's model for it"
+kind = "daemon"
+time_limit_secs = 180
+
+[[repo]]
+name = "be"
+files = { "README.md" = "be\n" }
+
+[files]
+"config.toml" = """
+version = 1
+
+[settings]
+"automation.max_parallel_tasks" = 4
+
+[[cli_adapter]]
+code = "fake-graph"
+name = "Fake Graph"
+launch_cmd = "'$FAKE' --script '$AGENTS/graph.toml' --session-id {resume_token}"
+resume_cmd = "'$FAKE' --script '$AGENTS/graph.toml' --resume {resume_token}"
+resume_strategy = "flag"
+idle_pattern = '(?m)^>$'
+transcript_format = "claude_jsonl"
+transcript_locator = "$DIRF/transcripts/{resume_token}.jsonl"
+
+[[agent]]
+code_name = "dev"
+name = "Dev"
+role = "developer"
+status = "active"
+rank = 2
+cli_adapter = "fake-graph"
+default_worktree_mode = "shared"
+max_concurrent_sessions = 3
+permissions = {}
+model = "mid"
+model_economy = "small"
+model_performance = "big"
+
+[[agent]]
+code_name = "tess"
+name = "Tess"
+role = "tester"
+status = "active"
+rank = 2
+cli_adapter = "fake-graph"
+default_worktree_mode = "shared"
+max_concurrent_sessions = 3
+permissions = {}
+model = "mid"
+"""
+
+[[step]]
+tako = ["project", "create", "name=Shop", "key_prefix=SHOP"]
+
+[[step]]
+tako = ["workspace", "add", "--project", "SHOP", "--name", "Backend", "--short-code", "be", "--description", "The API", "$REPO_be"]
+
+[[step]]
+tako = ["config", "import", "$DIR/config.toml"]
+
+# Lean builds and tests on Balanced (and Performance, which has no graph of its own), and only
+# builds on Economy.
+[[step]]
+rpc = "workflow.duplicate"
+params = { id = "SELECT id FROM workflow_definition WHERE name = 'Quick Task'", name = "Lean", scope = "global" }
+
+[[step]]
+rpc = "workflow.save"
+params = { id = "SELECT id FROM workflow_definition WHERE name = 'Lean'", graph = { format = 2, balanced = { stages = [ { key = "build", name = "Build", type = "build", role = "developer" }, { key = "test", name = "Test", type = "test", role = "tester" } ], edges = [ { from = "@start", to = "build", template = "{{task.brief}}" }, { from = "build", to = "test", template = "{{task.key}}: check what {{prev.agent}} built.\\n\\n{{prev.summary}}" }, { from = "test", to = "end" } ] }, economy = { stages = [ { key = "build", name = "Build", type = "build", role = "developer" } ], edges = [ { from = "@start", to = "build", template = "{{task.brief}}" }, { from = "build", to = "end" } ] } } }
+
+[[step]]
+rpc = "workflow.publish"
+params = { id = "SELECT id FROM workflow_definition WHERE name = 'Lean'" }
+
+[[step]]
+rpc = "workflow_mapping.set"
+params = { level = "project", scope_id = "SELECT id FROM project WHERE key_prefix = 'SHOP'", task_type_id = "SELECT id FROM task_type WHERE code = 'feature'", workflow_definition_id = "SELECT id FROM workflow_definition WHERE name = 'Lean'" }
+
+# The task names Economy itself.
+[[step]]
+tako = ["task", "new", "--project", "SHOP", "--workspace", "be", "--profile", "economy", "Small change"]
+
+[[step]]
+wait = "SELECT lifecycle_state FROM task WHERE key = 'SHOP-1'"
+equals = "inbox"
+
+[[step]]
+rpc = "task.configure"
+params = { id = "SHOP-1", field = "type", value = "feature" }
+
+[[step]]
+rpc = "task.move"
+params = { id = "SHOP-1", action = "approve" }
+
+# The run is on Economy and its track ends after Build: that graph has no Test.
+[[step]]
+wait = """SELECT r.profile, x.status FROM execution_run r JOIN workspace_execution x ON x.run_id = r.id
+          JOIN task t ON t.id = r.task_id WHERE t.key = 'SHOP-1'"""
+equals = "economy done"
+timeout_secs = 120
+
+[[step]]
+wait = """SELECT group_concat(k, ' ') FROM (
+            SELECT s.stage_key || ':' || ifnull(a.code_name, 'you') || ':' || s.status AS k
+            FROM stage_execution s LEFT JOIN agent a ON a.id = s.agent_id
+            WHERE s.workspace_execution_id IN (
+              SELECT x.id FROM workspace_execution x JOIN task_workspace tw ON tw.id = x.task_workspace_id
+              JOIN task t ON t.id = tw.task_id WHERE t.key = 'SHOP-1')
+            ORDER BY s.rowid)"""
+equals = "build:dev:passed"
+
+[[step]]
+wait = """SELECT group_concat(a.code_name || ' ' || ifnull(s.model, '-'), ', ')
+          FROM (SELECT * FROM agent_session ORDER BY rowid) s JOIN agent a ON a.id = s.agent_id
+          JOIN task t ON t.id = s.task_id WHERE t.key = 'SHOP-1' AND s.task_workspace_id IS NOT NULL"""
+equals = "dev small"
+
+# A task that names no profile takes its project's.
+[[step]]
+tako = ["config", "set", "automation.profile", "performance", "--project", "SHOP"]
+
+[[step]]
+tako = ["task", "new", "--project", "SHOP", "--workspace", "be", "Bigger change"]
+
+[[step]]
+wait = "SELECT lifecycle_state FROM task WHERE key = 'SHOP-2'"
+equals = "inbox"
+
+[[step]]
+rpc = "task.configure"
+params = { id = "SHOP-2", field = "type", value = "feature" }
+
+[[step]]
+rpc = "task.move"
+params = { id = "SHOP-2", action = "approve" }
+
+# Performance has no graph of its own, so the run walks the Balanced one.
+[[step]]
+wait = """SELECT r.profile, x.status FROM execution_run r JOIN workspace_execution x ON x.run_id = r.id
+          JOIN task t ON t.id = r.task_id WHERE t.key = 'SHOP-2'"""
+equals = "performance done"
+timeout_secs = 120
+
+[[step]]
+wait = """SELECT group_concat(k, ' ') FROM (
+            SELECT s.stage_key || ':' || ifnull(a.code_name, 'you') || ':' || s.status AS k
+            FROM stage_execution s LEFT JOIN agent a ON a.id = s.agent_id
+            WHERE s.workspace_execution_id IN (
+              SELECT x.id FROM workspace_execution x JOIN task_workspace tw ON tw.id = x.task_workspace_id
+              JOIN task t ON t.id = tw.task_id WHERE t.key = 'SHOP-2')
+            ORDER BY s.rowid)"""
+equals = "build:dev:passed test:tess:passed"
+
+# Tess has no Performance model: she runs on her Balanced one.
+[[step]]
+wait = """SELECT group_concat(a.code_name || ' ' || ifnull(s.model, '-'), ', ')
+          FROM (SELECT * FROM agent_session ORDER BY rowid) s JOIN agent a ON a.id = s.agent_id
+          JOIN task t ON t.id = s.task_id WHERE t.key = 'SHOP-2' AND s.task_workspace_id IS NOT NULL"""
+equals = "dev big, tess mid"
+
+# The first run kept its profile.
+[[step]]
+wait = """SELECT r.profile FROM execution_run r JOIN task t ON t.id = r.task_id WHERE t.key = 'SHOP-1'"""
+equals = "economy"
+

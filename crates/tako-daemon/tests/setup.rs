@@ -210,6 +210,7 @@ fn home_with_sessions(token: &str) -> (tempfile::TempDir, SessionId, SessionId) 
         completed_at: None,
         closed_at: closed,
         closed_reason: closed.map(|_| tako_core::status::CloseReason::TaskFinished),
+        model: None,
     };
     let open = repo::insert(&conn, SessionId::from_parts(now, 1), &session(1, None))
         .unwrap()

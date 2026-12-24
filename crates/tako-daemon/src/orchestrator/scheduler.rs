@@ -21,7 +21,8 @@
 //!    raced another (or a restart) is refused and skipped, and one whose session doesn't open
 //!    blocks the task with the reason. The first stage moves the task Ready → In Progress.
 //!
-//! A track on a parallel group starts its members one at a time (one active stage per track).
+//! A track on a group starts its stages one at a time, in order, in the one session of the
+//! group's agent (one active stage per track).
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -38,10 +39,11 @@ use tako_core::ids::{
 };
 use tako_core::machine::Guards;
 use tako_core::machine::lifecycle::{self, LifecycleEvent};
+use tako_core::status::StageStatus;
 use tako_core::status::{
     EntityType, LifecycleState, RunStatus, TrackStatus, TransitionActor, WorktreeMode,
 };
-use tako_core::workflow::{ExecutionMode, Stage, WorkflowGraph};
+use tako_core::workflow::{ExecutionMode, Graph, Stage, WorkflowDoc};
 use tako_db::repo;
 use tako_db::repo::execution::{ExecutionRun, WorkspaceExecution};
 use tako_db::repo::task_flow::{self, TaskTransition};
@@ -178,6 +180,8 @@ pub(crate) fn open_run(
     )?;
     let run = ExecutionRunId::from_parts(at, random_u128());
     let reason = reason.unwrap_or(if run_no == 1 { "first run" } else { "re-run" });
+    // The profile is pinned here: the run keeps it, whatever the task or the settings say later.
+    let profile = super::queue::profile_of(c, &task.to_string())?;
     repo::insert(
         c,
         run,
@@ -190,6 +194,10 @@ pub(crate) fn open_run(
             finished_at: None,
         },
     )?;
+    c.execute(
+        "UPDATE execution_run SET profile = ?2 WHERE id = ?1",
+        params![run.to_string(), profile.as_str()],
+    )?;
     let tws: Vec<String> = {
         let mut stmt =
             c.prepare("SELECT id FROM task_workspace WHERE task_id = ?1 ORDER BY rowid")?;
@@ -201,8 +209,8 @@ pub(crate) fn open_run(
         let resolved = tako_db::resolve::resolve(c, tw)?
             .ok_or_else(|| anyhow!("no workflow resolves for task workspace {tw}"))?;
         if let Some(version) = repo::get::<WorkflowVersion>(c, resolved.version_id)? {
-            let graph = WorkflowGraph::from_json(&version.data.graph_json)?;
-            team::fill(c, tw, &graph, at)?;
+            let doc = WorkflowDoc::from_json(&version.data.graph_json)?;
+            team::fill(c, tw, doc.graph_for(profile), at)?;
         }
         repo::insert(
             c,
@@ -225,7 +233,12 @@ pub(crate) fn open_run(
         entity_type: EntityType::Task,
         entity_id: task.to_string(),
         action: "run.opened",
-        data: Some(json!({ "run": run.to_string(), "run_no": run_no, "reason": reason })),
+        data: Some(json!({
+            "run": run.to_string(),
+            "run_no": run_no,
+            "reason": reason,
+            "profile": profile.as_str(),
+        })),
     })
 }
 
@@ -318,38 +331,44 @@ fn waiting(c: &Connection) -> Result<Vec<Waiting>> {
         .collect()
 }
 
-/// The stage a track starts next: the first node for a new track, else the node it waits on;
-/// in a parallel group, the first member without a passed attempt. `None` when it has none.
-fn next_stage(c: &Connection, w: &Waiting) -> Result<Option<(WorkflowGraph, Stage)>> {
+/// The stage a track starts next: where the start edge points for a new track, else the node
+/// it waits on; in a group, the first stage not done since the track came into the group.
+/// `None` when it has none.
+fn next_stage(c: &Connection, w: &Waiting) -> Result<Option<(Graph, Stage)>> {
     let (_, graph) = executor::track_graph(c, w.track)?;
+    let history = executor::latest(c, w.track)?;
     let node = match &w.current {
         Some(n) => n.clone(),
-        None => match graph.nodes().into_iter().next() {
-            Some(n) => n,
+        None => match graph.start() {
+            Some(n) => n.to_owned(),
             None => return Ok(None),
         },
     };
-    let members: Vec<String> = match graph.parallel.iter().find(|g| g.key == node) {
-        Some(g) => g.stages.clone(),
-        None => vec![node],
+    let key = if let Some(group) = graph.group(&node) {
+        let done = executor::done_in_group(group, &history);
+        group
+            .stages
+            .iter()
+            .find(|m| !done.contains(&m.as_str()))
+            .cloned()
+    } else if graph.stage(&node).is_some() {
+        Some(node)
+    } else {
+        // The track waits on a node this graph doesn't have: a "run together" group of the
+        // old format whose stages had different roles, and now run one after the other.
+        graph
+            .stages
+            .iter()
+            .find(|s| {
+                !history.iter().any(|h| {
+                    h.data.stage_key == s.key
+                        && matches!(h.data.status, StageStatus::Passed | StageStatus::Skipped)
+                })
+            })
+            .map(|s| s.key.clone())
     };
-    for key in members {
-        let passed: bool = c.query_row(
-            "SELECT EXISTS (SELECT 1 FROM stage_execution WHERE workspace_execution_id = ?1
-                AND stage_key = ?2 AND status IN ('passed', 'skipped')
-                AND attempt = (SELECT max(attempt) FROM stage_execution
-                               WHERE workspace_execution_id = ?1 AND stage_key = ?2))",
-            params![w.track.to_string(), key],
-            |r| r.get(0),
-        )?;
-        // A group member that passed is done; a lone node is only waited on when it must run.
-        if passed && graph.group_of(&key).is_some() {
-            continue;
-        }
-        let stage = graph.stages.iter().find(|s| s.key == key).cloned();
-        return Ok(stage.map(|s| (graph, s)));
-    }
-    Ok(None)
+    let stage = key.and_then(|k| graph.stage(&k).cloned());
+    Ok(stage.map(|s| (graph, s)))
 }
 
 fn live_sql() -> String {
@@ -413,7 +432,7 @@ pub(crate) fn staff(c: &Connection, at: UnixMs) -> Result<(usize, Vec<Change>)> 
         let Some((graph, stage)) = next_stage(c, &w)? else {
             continue;
         };
-        let role = stage.role.as_deref();
+        let role = graph.role_of(&stage.key);
         if stage.mode == ExecutionMode::Manual || team::agent_for(c, w.tw, role)?.is_some() {
             continue;
         }
@@ -492,7 +511,7 @@ pub(crate) fn picks(c: &Connection) -> Result<Vec<Pick>> {
             assignment,
             agent,
             code: agent_code,
-        }) = team::agent_for(c, w.tw, stage.role.as_deref())?
+        }) = team::agent_for(c, w.tw, graph.role_of(&stage.key))?
         else {
             continue;
         };

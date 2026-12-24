@@ -10,7 +10,8 @@ use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension as _, params};
 use tako_core::UnixMs;
 use tako_core::ids::{AgentId, AssignmentId, TaskWorkspaceId};
-use tako_core::workflow::{ExecutionMode, WorkflowGraph};
+use tako_core::role::LEAD;
+use tako_core::workflow::{ExecutionMode, Graph};
 
 use crate::lifecycle::random_u128;
 
@@ -21,48 +22,31 @@ pub(crate) struct Assigned {
     pub(crate) code: String,
 }
 
-/// The roles the orchestrator assigns an agent for. A stage that names any other role goes to
-/// the workspace's lead (or to an agent whose own role it is, see [`agent_for`]). The role
-/// column takes every code in the `role` table; step 3 of the workflow plan assigns for each.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum AssignmentRole {
-    Developer,
-    Tester,
-    Reviewer,
-    Lead,
-}
-
-impl AssignmentRole {
-    pub(crate) const fn as_str(self) -> &'static str {
-        match self {
-            Self::Developer => tako_core::role::DEVELOPER,
-            Self::Tester => tako_core::role::TESTER,
-            Self::Reviewer => tako_core::role::REVIEWER,
-            Self::Lead => tako_core::role::LEAD,
-        }
+/// The role code `text` names, when it is one of the roles you can assign (built in or your
+/// own, not archived).
+///
+/// # Errors
+///
+/// A database error, or no such role.
+pub(crate) fn role(c: &Connection, text: &str) -> Result<String> {
+    if tako_db::repo::role::is_live(c, text)? {
+        Ok(text.to_owned())
+    } else {
+        Err(anyhow::anyhow!("no agent role {text:?}"))
     }
 }
 
-impl std::str::FromStr for AssignmentRole {
-    type Err = ();
-
-    fn from_str(s: &str) -> Result<Self, ()> {
-        [Self::Developer, Self::Tester, Self::Reviewer, Self::Lead]
-            .into_iter()
-            .find(|r| r.as_str() == s)
-            .ok_or(())
+/// The role an agent is assigned under to run stages for `role`: planning, and a stage that
+/// names no role, go to the lead.
+pub(crate) fn assignment_role(role: Option<&str>) -> &str {
+    match role {
+        None | Some(tako_core::role::PLANNER) => LEAD,
+        Some(other) => other,
     }
-}
-
-/// The assignment role that runs stages for the agent role `role`: planning and any role with
-/// no assignment of its own go to the lead.
-fn assignment_role(role: Option<&str>) -> AssignmentRole {
-    role.and_then(|r| r.parse().ok())
-        .unwrap_or(AssignmentRole::Lead)
 }
 
 /// The open assignment of `tw` that runs a stage for `role`: the one with that role, else an
-/// agent whose own role it is (designer, custom), else the lead, else the first.
+/// assigned agent whose own role it is, else the lead, else the first.
 ///
 /// # Errors
 ///
@@ -78,12 +62,12 @@ pub(crate) fn agent_for(
              JOIN agent a ON a.id = twa.agent_id
              WHERE twa.task_workspace_id = ?1 AND twa.unassigned_at IS NULL
                AND a.status = 'active'
-             ORDER BY (a.role = ?3 AND ?3 IN ('designer', 'custom')) DESC, (twa.role = ?2) DESC,
+             ORDER BY (twa.role = ?2) DESC, (a.role = ?3) DESC,
                       twa.is_lead DESC, (twa.role = 'lead') DESC, twa.rowid
              LIMIT 1",
             params![
                 tw.to_string(),
-                assignment_role(role).as_str(),
+                assignment_role(role),
                 role.unwrap_or_default()
             ],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
@@ -100,11 +84,12 @@ pub(crate) fn agent_for(
 }
 
 /// The agent `role` gets on `tw` when nobody picked one (see the module docs).
-fn default_agent(c: &Connection, tw: &str, role: AssignmentRole) -> Result<Option<String>> {
+fn default_agent(c: &Connection, tw: &str, role: &str) -> Result<Option<String>> {
     // The lead is the project's own, then its lead defaults, then an agent that plans.
-    let own = match role {
-        AssignmentRole::Lead => "planner",
-        other => other.as_str(),
+    let own = if role == LEAD {
+        tako_core::role::PLANNER
+    } else {
+        role
     };
     Ok(c.query_row(
         "SELECT a.id FROM agent a
@@ -114,14 +99,14 @@ fn default_agent(c: &Connection, tw: &str, role: AssignmentRole) -> Result<Optio
          LEFT JOIN project_role_default d ON d.agent_id = a.id AND d.project_id = w.project_id
            AND d.role = ?2 AND (d.workspace_id IS NULL OR d.workspace_id = w.id)
          WHERE a.status = 'active' AND (d.id IS NOT NULL OR a.role = ?3
-                OR (?2 = 'lead' AND a.id = p.lead_agent_id))
+                OR (?2 = 'lead' AND (a.id = p.lead_agent_id OR a.role = 'lead')))
            -- One agent has one role on a workspace.
            AND NOT EXISTS (SELECT 1 FROM task_workspace_agent x
                            WHERE x.task_workspace_id = tw.id AND x.agent_id = a.id
                              AND x.unassigned_at IS NULL)
          ORDER BY (?2 = 'lead' AND a.id IS p.lead_agent_id) DESC, d.id IS NULL, d.workspace_id IS NULL, d.sort, a.rank, a.rowid
          LIMIT 1",
-        params![tw, role.as_str(), own],
+        params![tw, role, own],
         |r| r.get(0),
     )
     .optional()?)
@@ -132,16 +117,12 @@ fn default_agent(c: &Connection, tw: &str, role: AssignmentRole) -> Result<Optio
 /// # Errors
 ///
 /// A database error.
-pub(crate) fn fill(
-    c: &Connection,
-    tw: TaskWorkspaceId,
-    graph: &WorkflowGraph,
-    at: UnixMs,
-) -> Result<()> {
+pub(crate) fn fill(c: &Connection, tw: TaskWorkspaceId, graph: &Graph, at: UnixMs) -> Result<()> {
     let id = tw.to_string();
-    let mut roles = vec![AssignmentRole::Lead];
+    let mut roles = vec![LEAD];
     for s in &graph.stages {
-        let role = assignment_role(s.role.as_deref());
+        // A group's role is its stages' role.
+        let role = assignment_role(graph.role_of(&s.key));
         if s.mode == ExecutionMode::Automatic && !roles.contains(&role) {
             roles.push(role);
         }
@@ -152,7 +133,7 @@ pub(crate) fn fill(
                             JOIN agent a ON a.id = twa.agent_id AND a.status = 'active'
                             WHERE twa.task_workspace_id = ?1 AND twa.unassigned_at IS NULL
                               AND (twa.role = ?2 OR (?2 = 'lead' AND twa.is_lead = 1)))",
-            params![id, role.as_str()],
+            params![id, role],
             |r| r.get(0),
         )?;
         if taken {
@@ -170,8 +151,8 @@ pub(crate) fn fill(
                 AssignmentId::from_parts(at, random_u128()).to_string(),
                 id,
                 agent,
-                role.as_str(),
-                role == AssignmentRole::Lead
+                role,
+                role == LEAD
             ],
         )?;
     }

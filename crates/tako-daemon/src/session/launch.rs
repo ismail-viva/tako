@@ -53,7 +53,8 @@ pub(crate) fn prepare(
     let agent = need::<Agent>(conn, session.agent_id, "agent")?.data;
     let adapter = adapter(conn, &agent)?;
     let args = AgentArgs {
-        model: agent.model.clone(),
+        // Picked when the session was created, so a resume keeps the conversation's model.
+        model: session.model.clone(),
         extra_args: agent.extra_args.clone(),
     };
     let command = adapter

@@ -939,15 +939,14 @@ fn roles_stage_types_and_three_graph_workflows() {
     let err = call(&s, "stage_type.archive", json!({"id": tid})).unwrap_err();
     assert!(err.contains("used by the workflow Our quick"), "{err}");
 
-    // With the Economy graph dropped the document has no problems. Running it comes with the
-    // orchestrator's step, so publishing still says so.
+    // With the Economy graph dropped the document has no problems and can be published.
     let mut doc = view["doc"].clone();
     doc.as_object_mut().unwrap().remove("economy");
     call(&s, "workflow.save", json!({"id": wid, "graph": doc})).unwrap();
     let dry = call(&s, "workflow.dry_run", json!({"id": wid})).unwrap();
     assert_eq!(dry["problems"], json!([]));
-    let err = call(&s, "workflow.publish", json!({"id": wid})).unwrap_err();
-    assert!(err.contains("can't run yet"), "{err}");
+    let published = call(&s, "workflow.publish", json!({"id": wid})).unwrap();
+    assert_eq!(published["status"], "published");
 
     // A format 1 graph is still saved, published and run as before.
     let view = call(&s, "workflow.get", json!({"id": quick["id"]})).unwrap();

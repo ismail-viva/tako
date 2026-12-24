@@ -22,11 +22,11 @@ use crate::lifecycle::{now, random_u128};
 use crate::orchestrator::executor::{self, Finish};
 use crate::orchestrator::files;
 
-struct Run {
-    f: super::SessionFx,
-    rex: AgentId,
-    tw: TaskWorkspaceId,
-    track: WorkspaceExecutionId,
+pub(super) struct Run {
+    pub(super) f: super::SessionFx,
+    pub(super) rex: AgentId,
+    pub(super) tw: TaskWorkspaceId,
+    pub(super) track: WorkspaceExecutionId,
 }
 
 /// A Build → Test workflow (Test takes Build's output).
@@ -44,6 +44,12 @@ fn setup() -> Run {
 
 /// A task (in progress) with one workspace, running `graph`.
 fn setup_with(graph: &WorkflowGraph) -> Run {
+    graph.validate().unwrap();
+    setup_json(&graph.to_json().unwrap())
+}
+
+/// A task (in progress) with one workspace, running the stored workflow `json`.
+pub(super) fn setup_json(json: &str) -> Run {
     let f = fx();
     let conn = f.db.lock().unwrap();
     let rex = AgentId::from_parts(now(), random_u128());
@@ -68,7 +74,6 @@ fn setup_with(graph: &WorkflowGraph) -> Run {
         params![tw.to_string(), f.task.to_string(), ws.to_string()],
     )
     .unwrap();
-    graph.validate().unwrap();
     conn.execute(
         "UPDATE task SET lifecycle_state = 'in_progress' WHERE id = ?1",
         [f.task.to_string()],
@@ -86,11 +91,7 @@ fn setup_with(graph: &WorkflowGraph) -> Run {
     conn.execute(
         "INSERT INTO workflow_version (id, definition_id, version, status, graph_json, \
          published_at) VALUES (?1, ?2, 1, 'published', ?3, 1)",
-        params![
-            version.to_string(),
-            def.to_string(),
-            graph.to_json().unwrap()
-        ],
+        params![version.to_string(), def.to_string(), json],
     )
     .unwrap();
     let run = ExecutionRunId::from_parts(now(), random_u128());
@@ -115,7 +116,7 @@ fn setup_with(graph: &WorkflowGraph) -> Run {
     Run { f, rex, tw, track }
 }
 
-fn session_for(r: &Run, agent: AgentId, handle: &str) -> NewSession {
+pub(super) fn session_for(r: &Run, agent: AgentId, handle: &str) -> NewSession {
     let mut new = new_session(&r.f);
     new.task_workspace_id = Some(r.tw);
     new.agent_id = agent;
@@ -123,7 +124,7 @@ fn session_for(r: &Run, agent: AgentId, handle: &str) -> NewSession {
     new
 }
 
-fn start(
+pub(super) fn start(
     conn: &mut Connection,
     r: &Run,
     stage: &str,
@@ -144,7 +145,7 @@ fn start(
     Ok(started)
 }
 
-fn finish(conn: &mut Connection, session: SessionId, passed: bool, text: &str) -> Value {
+pub(super) fn finish(conn: &mut Connection, session: SessionId, passed: bool, text: &str) -> Value {
     let tx = conn.transaction().unwrap();
     let f = Finish {
         passed,
@@ -164,7 +165,7 @@ fn track(conn: &Connection, r: &Run) -> WorkspaceExecution {
 }
 
 /// The prompt messages queued for a session, oldest first.
-fn pasted(conn: &Connection, session: SessionId) -> Vec<String> {
+pub(super) fn pasted(conn: &Connection, session: SessionId) -> Vec<String> {
     let mut stmt = conn
         .prepare(
             "SELECT m.body FROM delivery d JOIN message m ON m.id = d.message_id \
@@ -789,9 +790,9 @@ fn a_looping_run_shows_attempts_handoffs_and_takes_actions() {
         edges,
         [
             ("build", "test", "pass", None),
-            ("test", "end", "pass", None),
             ("fix", "test", "pass", Some(2)),
             ("test", "fix", "fail", None),
+            ("test", "end", "pass", None),
         ]
     );
     let tries: Vec<_> = t

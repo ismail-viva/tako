@@ -279,13 +279,11 @@ pub(crate) fn publish(c: &Connection, p: &IdParams) -> Result<(Value, Vec<Change
             };
             bail!("{name} can't be published: {first}{more}");
         }
-        // The orchestrator still walks format 1 graphs; step 3 of the workflow plan teaches
-        // it format 2 and takes this out.
-        bail!("{name} has a graph per profile, which this version of Tako can't run yet");
-    }
-    let graph = WorkflowGraph::from_json(&json)?;
-    if let Err(e) = graph.validate() {
-        bail!("{name} can't be published: {e}");
+    } else {
+        let graph = WorkflowGraph::from_json(&json)?;
+        if let Err(e) = graph.validate() {
+            bail!("{name} can't be published: {e}");
+        }
     }
     let at = i64::from(now());
     c.execute(

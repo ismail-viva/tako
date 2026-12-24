@@ -1,0 +1,169 @@
+# The agents of the graph scenarios (workflow_profiles, workflow_groups, workflow_messaging):
+# one script for every role, which acts on the stage its prompt names. Build writes and commits
+# feature.txt; Check fails its first attempt; Probe and Review ask other agents first.
+[agent]
+idle_prompt = "\n> "
+transcript = "$DIRF/transcripts/{session_id}.jsonl"
+
+[[step]]
+action = "session_id"
+
+[[step]]
+action = "label"
+name = "read"
+
+[[step]]
+action = "idle"
+
+[[step]]
+action = "wait_input"
+
+[[step]]
+action = "goto"
+to = "build2"
+if_input_contains = "Stage: Build (Build), attempt 2"
+
+[[step]]
+action = "goto"
+to = "build"
+if_input_contains = "Stage: Build (Build)"
+
+[[step]]
+action = "goto"
+to = "pass"
+if_input_contains = "Stage: Check (Test), attempt 2"
+
+[[step]]
+action = "goto"
+to = "fail"
+if_input_contains = "Stage: Check (Test)"
+
+[[step]]
+action = "goto"
+to = "probe"
+if_input_contains = "Stage: Probe (Test)"
+
+[[step]]
+action = "goto"
+to = "review"
+if_input_contains = "Stage: Review (Review)"
+
+[[step]]
+action = "goto"
+to = "pass"
+if_input_contains = "Stage: Analyze (Analyze)"
+
+[[step]]
+action = "goto"
+to = "pass"
+if_input_contains = "Stage: Plan (Plan)"
+
+[[step]]
+action = "goto"
+to = "pass"
+if_input_contains = "Stage: Test (Test)"
+
+[[step]]
+action = "goto"
+to = "read"
+
+[[step]]
+action = "label"
+name = "build"
+
+[[step]]
+action = "write_file"
+path = "feature.txt"
+text = "v1\n"
+
+[[step]]
+action = "goto"
+to = "commit"
+
+[[step]]
+action = "label"
+name = "build2"
+
+[[step]]
+action = "write_file"
+path = "feature.txt"
+text = "v2\n"
+
+[[step]]
+action = "label"
+name = "commit"
+
+[[step]]
+action = "run"
+argv = ["git", "add", "-A"]
+expect_code = 0
+
+[[step]]
+action = "run"
+argv = ["git", "commit", "-q", "-m", "feat: feature file"]
+expect_code = 0
+
+[[step]]
+action = "run"
+argv = ["$TAKO", "stage", "done", "Wrote feature.txt"]
+expect_code = 0
+
+[[step]]
+action = "goto"
+to = "read"
+
+[[step]]
+action = "label"
+name = "fail"
+
+[[step]]
+action = "run"
+argv = ["$TAKO", "stage", "fail", "feature.txt still says v1"]
+expect_code = 0
+
+[[step]]
+action = "goto"
+to = "read"
+
+# The tester has no edge to the developer: asking is refused, and its own lead can be asked.
+[[step]]
+action = "label"
+name = "probe"
+
+[[step]]
+action = "run"
+argv = ["$TAKO", "ask", "@dev", "Which port?"]
+expect_code = 1
+
+[[step]]
+action = "run"
+argv = ["$TAKO", "ask", "@lead", "Which port?"]
+expect_code = 0
+
+[[step]]
+action = "goto"
+to = "pass"
+
+# The reviewer's stage is Open: it may ask anyone on the task.
+[[step]]
+action = "label"
+name = "review"
+
+[[step]]
+action = "run"
+argv = ["$TAKO", "ask", "@dev", "Why two files?"]
+expect_code = 0
+
+[[step]]
+action = "label"
+name = "pass"
+
+[[step]]
+action = "run"
+argv = ["$TAKO", "stage", "done", "Done as asked"]
+expect_code = 0
+
+[[step]]
+action = "goto"
+to = "read"
+

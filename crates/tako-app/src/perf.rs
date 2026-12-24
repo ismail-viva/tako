@@ -347,6 +347,7 @@ fn seed_home(home: &std::path::Path) -> Vec<String> {
                 completed_at: None,
                 closed_at: Some(at(2)),
                 closed_reason: Some(CloseReason::TaskFinished),
+                model: None,
             },
         )
         .unwrap();

@@ -368,6 +368,7 @@ fn seed(home: &Path) -> Duration {
                 completed_at: None,
                 closed_at: (!interrupted).then(|| at(2)),
                 closed_reason: (!interrupted).then_some(CloseReason::TaskFinished),
+                model: None,
             },
         )
         .unwrap();

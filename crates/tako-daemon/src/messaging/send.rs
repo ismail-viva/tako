@@ -5,6 +5,9 @@
 //! in that workspace of it), `@lead` (the task's lead) and `@user` (your Inbox only, and only
 //! with `may_message_user`). The sender's own sessions never get a copy. Sessions that are
 //! stopped still get one; it waits for them to resume.
+//!
+//! Of the sessions a target names, only the ones the workflow lets the sender message get the
+//! message ([`super::rule`]); a reply is always allowed.
 
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension as _, params};

@@ -3,7 +3,6 @@
 //! delivery run, its lifecycle moves and setup decisions; and `stage.action`, which retries,
 //! skips, reassigns or resumes one stage of a running track.
 
-use crate::orchestrator::team::AssignmentRole;
 use anyhow::{Result, anyhow, bail};
 use rusqlite::{Connection, OptionalExtension as _, ToSql, params};
 use serde_json::{Value, json};
@@ -11,7 +10,8 @@ use tako_core::UnixMs;
 use tako_core::ids::{AssignmentId, StageExecutionId, TaskId, WorkspaceExecutionId};
 use tako_core::machine::lifecycle::{LifecycleEvent, LifecycleState, unblock_event};
 use tako_core::status::{EntityType, StageStatus, TransitionActor};
-use tako_core::workflow::{Condition, WorkflowGraph};
+use tako_core::workflow::handoff::START;
+use tako_core::workflow::{Graph, WorkflowDoc};
 use tako_db::repo::execution::StageExecution;
 use tako_db::repo::{self, task_flow};
 use tako_proto::detail::{
@@ -50,6 +50,7 @@ pub(crate) fn read(c: &Connection, id: &str) -> Result<Flow> {
         &[id],
     )?;
     for run in &mut runs {
+        let profile = executor::run_profile(c, &run.id)?;
         let run_id = &run.id as &dyn ToSql;
         let mut tracks: Vec<(DetailTrack, String)> = rows::<TrackRow>(
             c,
@@ -67,8 +68,8 @@ pub(crate) fn read(c: &Connection, id: &str) -> Result<Flow> {
         .map(|r| (r.track, r.graph_json))
         .collect();
         for (track, graph) in &mut tracks {
-            let graph = WorkflowGraph::from_json(graph)?;
-            shape(track, &graph);
+            let doc = WorkflowDoc::from_json(graph)?;
+            shape(track, doc.graph_for(profile));
             let tid = &track.id as &dyn ToSql;
             track.attempts = rows(
                 c,
@@ -171,7 +172,7 @@ pub(crate) struct FileRow {
 }
 
 /// Fills a track's stages and edges from its snapshotted graph.
-fn shape(track: &mut DetailTrack, graph: &WorkflowGraph) {
+fn shape(track: &mut DetailTrack, graph: &Graph) {
     track.stages = graph
         .stages
         .iter()
@@ -179,38 +180,24 @@ fn shape(track: &mut DetailTrack, graph: &WorkflowGraph) {
             key: s.key.clone(),
             name: s.name.clone(),
             kind: s.stage_type.as_str().to_owned(),
-            role: s.role.clone(),
+            role: graph.role_of(&s.key).map(str::to_owned),
             optional: s.optional,
             manual: s.mode == tako_core::workflow::ExecutionMode::Manual,
             group: graph.group_of(&s.key).map(|g| g.key.clone()),
             retries: s.max_retries,
         })
         .collect();
-    let nodes = graph.nodes();
-    // The pass edges stage order implies count too, so the app can draw the graph as it runs.
-    let passes = nodes.iter().filter_map(|n| {
-        Some(DetailEdge {
-            from: n.clone(),
-            to: graph.next(n, &Condition::Pass)?,
-            on: Condition::Pass.to_string(),
-            max_attempts: graph
-                .transitions
-                .iter()
-                .find(|e| e.from == *n && e.on == Condition::Pass)
-                .and_then(|e| e.max_attempts),
-        })
-    });
-    let others = graph
-        .transitions
-        .iter()
-        .filter(|e| e.on != Condition::Pass)
+    // The start edge and the steps inside a group are not drawn.
+    track.edges = graph
+        .flow()
+        .filter(|e| e.from != START)
         .map(|e| DetailEdge {
             from: e.from.clone(),
             to: e.to.clone(),
             on: e.on.to_string(),
-            max_attempts: e.max_attempts,
-        });
-    track.edges = passes.chain(others).collect();
+            max_attempts: e.max_tries,
+        })
+        .collect();
 }
 
 /// `stage.action`: retry, skip, reassign or resume a stage of a running track, or approve or
@@ -248,7 +235,7 @@ pub(crate) fn action(c: &Connection, p: &StageActionParams) -> Result<(Value, Ve
     } else {
         p.stage.clone()
     };
-    let is_group = graph.parallel.iter().any(|g| g.key == stage);
+    let is_group = graph.group(&stage).is_some();
     if !is_group && !graph.stages.iter().any(|s| s.key == stage) {
         bail!("the workflow has no stage {stage:?}");
     }
@@ -313,12 +300,10 @@ fn open_attempts(
     c: &Connection,
     track: WorkspaceExecutionId,
     stage: &str,
-    graph: &WorkflowGraph,
+    graph: &Graph,
 ) -> Result<Vec<repo::Record<StageExecution>>> {
     let members: Vec<String> = graph
-        .parallel
-        .iter()
-        .find(|g| g.key == stage)
+        .group(stage)
         .map_or_else(|| vec![stage.to_owned()], |g| g.stages.clone());
     Ok(
         repo::list_by::<StageExecution>(c, "workspace_execution_id", &track)?
@@ -338,7 +323,7 @@ fn open_attempts(
 /// that agent, any attempt still going is cancelled, and the scheduler starts the next one.
 fn reassign(
     c: &Connection,
-    graph: &WorkflowGraph,
+    graph: &Graph,
     track: WorkspaceExecutionId,
     stage: &str,
     code: &str,
@@ -358,17 +343,11 @@ fn reassign(
         [track.to_string()],
         |r| r.get(0),
     )?;
-    let role = graph
-        .stages
-        .iter()
-        .find(|s| s.key == stage)
-        .and_then(|s| s.role.as_deref())
-        .and_then(|r| r.parse::<AssignmentRole>().ok())
-        .unwrap_or(AssignmentRole::Lead);
+    let role = crate::orchestrator::team::assignment_role(graph.role_of(stage));
     c.execute(
         "UPDATE task_workspace_agent SET unassigned_at = ?3, unassigned_reason = 'reassigned'
          WHERE task_workspace_id = ?1 AND role = ?2 AND unassigned_at IS NULL AND agent_id <> ?4",
-        params![tw, role.as_str(), i64::from(at), agent],
+        params![tw, role, i64::from(at), agent],
     )?;
     c.execute(
         "INSERT INTO task_workspace_agent (id, task_workspace_id, agent_id, role, is_lead)
@@ -379,8 +358,8 @@ fn reassign(
             AssignmentId::from_parts(at, random_u128()).to_string(),
             tw,
             agent,
-            role.as_str(),
-            role == AssignmentRole::Lead
+            role,
+            role == tako_core::role::LEAD
         ],
     )?;
     let mut changes = Vec::new();

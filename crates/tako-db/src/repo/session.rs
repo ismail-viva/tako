@@ -67,6 +67,9 @@ table_row! {
         closed_at: Option<UnixMs>,
         /// Why it closed.
         closed_reason: Option<CloseReason>,
+        /// The model its CLI is started with, fixed when the session is created; `None` is the
+        /// CLI's own default.
+        model: Option<String>,
     }
 }
 

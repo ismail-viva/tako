@@ -1,0 +1,150 @@
+# Workflow plan step 3: the workflow decides who an agent may message. Build hands off to Probe
+# with no Collaborate edge, so the tester can't ask the developer (the refusal names who it may
+# ask) but may ask its workspace's lead. Review is an Open stage: it may ask anyone on the task,
+# and its question arrives wrapped in the stage's Open template.
+# Run it with `cargo xtask e2e workflow_messaging`.
+description = "Messaging: no edge, no message; the lead can always be asked; an Open stage asks anyone, wrapped in its template"
+kind = "daemon"
+time_limit_secs = 180
+
+[[repo]]
+name = "be"
+files = { "README.md" = "be\n" }
+
+[files]
+"config.toml" = """
+version = 1
+
+[settings]
+
+[[cli_adapter]]
+code = "fake-graph"
+name = "Fake Graph"
+launch_cmd = "'$FAKE' --script '$AGENTS/graph.toml' --session-id {resume_token}"
+resume_cmd = "'$FAKE' --script '$AGENTS/graph.toml' --resume {resume_token}"
+resume_strategy = "flag"
+idle_pattern = '(?m)^>$'
+transcript_format = "claude_jsonl"
+transcript_locator = "$DIRF/transcripts/{resume_token}.jsonl"
+
+[[agent]]
+code_name = "pat"
+name = "Pat"
+role = "planner"
+status = "active"
+rank = 2
+cli_adapter = "fake-graph"
+default_worktree_mode = "shared"
+max_concurrent_sessions = 3
+permissions = {}
+
+
+[[agent]]
+code_name = "dev"
+name = "Dev"
+role = "developer"
+status = "active"
+rank = 2
+cli_adapter = "fake-graph"
+default_worktree_mode = "shared"
+max_concurrent_sessions = 3
+permissions = {}
+
+
+[[agent]]
+code_name = "tess"
+name = "Tess"
+role = "tester"
+status = "active"
+rank = 2
+cli_adapter = "fake-graph"
+default_worktree_mode = "shared"
+max_concurrent_sessions = 3
+permissions = {}
+
+
+[[agent]]
+code_name = "rae"
+name = "Rae"
+role = "reviewer"
+status = "active"
+rank = 2
+cli_adapter = "fake-graph"
+default_worktree_mode = "shared"
+max_concurrent_sessions = 3
+permissions = {}
+
+"""
+
+[[step]]
+tako = ["project", "create", "name=Shop", "key_prefix=SHOP"]
+
+[[step]]
+tako = ["workspace", "add", "--project", "SHOP", "--name", "Backend", "--short-code", "be", "--description", "The API", "$REPO_be"]
+
+[[step]]
+tako = ["config", "import", "$DIR/config.toml"]
+
+[[step]]
+rpc = "workflow.duplicate"
+params = { id = "SELECT id FROM workflow_definition WHERE name = 'Quick Task'", name = "Talk", scope = "global" }
+
+[[step]]
+rpc = "workflow.save"
+params = { id = "SELECT id FROM workflow_definition WHERE name = 'Talk'", graph = { format = 2, balanced = { stages = [ { key = "analyze", name = "Analyze", type = "analyze", role = "planner" }, { key = "build", name = "Build", type = "build", role = "developer" }, { key = "probe", name = "Probe", type = "test", role = "tester" }, { key = "review", name = "Review", type = "review", role = "reviewer", open = true, open_template = "{{agent.name}} ({{agent.role}}) asks {{to.agent}} ({{to.handle}}): {{question}}" } ], edges = [ { from = "@start", to = "analyze", template = "{{task.brief}}" }, { from = "analyze", to = "build", template = "{{task.key}}: build it.\\n\\n{{prev.summary}}" }, { from = "build", to = "probe", template = "{{task.key}}: probe it.\\n\\n{{prev.summary}}" }, { from = "probe", to = "review", template = "{{task.key}}: review it.\\n\\n{{prev.summary}}\\n\\nTeam:\\n{{team.workspace}}" }, { from = "review", to = "end" } ] } } }
+
+[[step]]
+rpc = "workflow.publish"
+params = { id = "SELECT id FROM workflow_definition WHERE name = 'Talk'" }
+
+[[step]]
+rpc = "workflow_mapping.set"
+params = { level = "project", scope_id = "SELECT id FROM project WHERE key_prefix = 'SHOP'", task_type_id = "SELECT id FROM task_type WHERE code = 'feature'", workflow_definition_id = "SELECT id FROM workflow_definition WHERE name = 'Talk'" }
+
+[[step]]
+tako = ["task", "new", "--project", "SHOP", "--workspace", "be", "Add a feature file"]
+
+[[step]]
+wait = "SELECT lifecycle_state FROM task WHERE key = 'SHOP-1'"
+equals = "inbox"
+
+[[step]]
+rpc = "task.configure"
+params = { id = "SHOP-1", field = "type", value = "feature" }
+
+[[step]]
+rpc = "task.move"
+params = { id = "SHOP-1", action = "approve" }
+
+[[step]]
+wait = """SELECT r.profile, x.status FROM execution_run r JOIN workspace_execution x ON x.run_id = r.id
+          JOIN task t ON t.id = r.task_id WHERE t.key = 'SHOP-1'"""
+equals = "balanced done"
+timeout_secs = 150
+
+[[step]]
+wait = """SELECT group_concat(k, ' ') FROM (
+            SELECT s.stage_key || ':' || ifnull(a.code_name, 'you') || ':' || s.status AS k
+            FROM stage_execution s LEFT JOIN agent a ON a.id = s.agent_id
+            WHERE s.workspace_execution_id IN (
+              SELECT x.id FROM workspace_execution x JOIN task_workspace tw ON tw.id = x.task_workspace_id
+              JOIN task t ON t.id = tw.task_id WHERE t.key = 'SHOP-1')
+            ORDER BY s.rowid)"""
+equals = "analyze:pat:passed build:dev:passed probe:tess:passed review:rae:passed"
+
+# Two messages were sent, and the refused one was never written: Tess's to her lead as she wrote
+# it, Rae's to the developer in the Open template.
+[[step]]
+wait = """SELECT group_concat(f.code_name || ' > ' || r.handle || ': ' || m.body, ' | ')
+          FROM (SELECT * FROM message WHERE kind = 'message' ORDER BY rowid) m
+          JOIN agent_session fs ON fs.id = m.from_session_id JOIN agent f ON f.id = fs.agent_id
+          JOIN delivery d ON d.message_id = m.id JOIN agent_session r ON r.id = d.recipient_session_id"""
+equals = "tess > pat@SHOP-1.be: Which port? | rae > dev@SHOP-1.be: Rae (reviewer) asks Dev (@dev): Why two files?"
+
+# The edge into Review listed the workspace's team: role, handle and workspace.
+[[step]]
+wait = """SELECT sum(m.body LIKE '%- Pat (lead, @pat) in Backend%- Dev (developer, @dev) in Backend%- Tess (tester, @tess) in Backend%- Rae (reviewer, @rae) in Backend%')
+          FROM message m JOIN delivery d ON d.message_id = m.id JOIN agent_session s ON s.id = d.recipient_session_id
+          JOIN agent a ON a.id = s.agent_id WHERE m.kind = 'prompt' AND a.code_name = 'rae'"""
+equals = "1"
+

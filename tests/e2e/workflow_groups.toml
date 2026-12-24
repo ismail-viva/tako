@@ -1,0 +1,130 @@
+# Workflow plan step 3: a group is one role and one session. Plan and Build are grouped for the
+# developer, so Build goes on in the session that planned, with only a short Continue note and no
+# hand-off; leaving the group for Check is a hand-off. Check fails once, and its fail edge sends
+# the work back into the group, which starts over at its first stage.
+# Run it with `cargo xtask e2e workflow_groups`.
+description = "Groups: grouped stages run in one session with a Continue note, and a fail edge back starts the group over"
+kind = "daemon"
+time_limit_secs = 180
+
+[[repo]]
+name = "be"
+files = { "README.md" = "be\n" }
+
+[files]
+"config.toml" = """
+version = 1
+
+[settings]
+
+[[cli_adapter]]
+code = "fake-graph"
+name = "Fake Graph"
+launch_cmd = "'$FAKE' --script '$AGENTS/graph.toml' --session-id {resume_token}"
+resume_cmd = "'$FAKE' --script '$AGENTS/graph.toml' --resume {resume_token}"
+resume_strategy = "flag"
+idle_pattern = '(?m)^>$'
+transcript_format = "claude_jsonl"
+transcript_locator = "$DIRF/transcripts/{resume_token}.jsonl"
+
+[[agent]]
+code_name = "dev"
+name = "Dev"
+role = "developer"
+status = "active"
+rank = 2
+cli_adapter = "fake-graph"
+default_worktree_mode = "shared"
+max_concurrent_sessions = 3
+permissions = {}
+
+
+[[agent]]
+code_name = "tess"
+name = "Tess"
+role = "tester"
+status = "active"
+rank = 2
+cli_adapter = "fake-graph"
+default_worktree_mode = "shared"
+max_concurrent_sessions = 3
+permissions = {}
+
+"""
+
+[[step]]
+tako = ["project", "create", "name=Shop", "key_prefix=SHOP"]
+
+[[step]]
+tako = ["workspace", "add", "--project", "SHOP", "--name", "Backend", "--short-code", "be", "--description", "The API", "$REPO_be"]
+
+[[step]]
+tako = ["config", "import", "$DIR/config.toml"]
+
+[[step]]
+rpc = "workflow.duplicate"
+params = { id = "SELECT id FROM workflow_definition WHERE name = 'Quick Task'", name = "Pair", scope = "global" }
+
+[[step]]
+rpc = "workflow.save"
+params = { id = "SELECT id FROM workflow_definition WHERE name = 'Pair'", graph = { format = 2, balanced = { stages = [ { key = "plan", name = "Plan", type = "plan" }, { key = "build", name = "Build", type = "build" }, { key = "check", name = "Check", type = "test", role = "tester" } ], groups = [ { key = "make", name = "Make", role = "developer", stages = [ "plan", "build" ] } ], edges = [ { from = "@start", to = "make", template = "{{task.brief}}\\n\\nCheck said:\\n{{stages.check.failure}}" }, { from = "plan", to = "build", kind = "continue", template = "Carry on with {{stage.name}}." }, { from = "make", to = "check", kind = "collaborate", template = "{{task.key}}: check what {{prev.agent}} made.\\n\\n{{prev.summary}}" }, { from = "check", to = "make", on = "fail", max_tries = 2, template = "Back to you, {{agent.name}}.\\n\\nCheck said:\\n{{prev.failure}}" }, { from = "check", to = "end" } ] } } }
+
+[[step]]
+rpc = "workflow.publish"
+params = { id = "SELECT id FROM workflow_definition WHERE name = 'Pair'" }
+
+[[step]]
+rpc = "workflow_mapping.set"
+params = { level = "project", scope_id = "SELECT id FROM project WHERE key_prefix = 'SHOP'", task_type_id = "SELECT id FROM task_type WHERE code = 'feature'", workflow_definition_id = "SELECT id FROM workflow_definition WHERE name = 'Pair'" }
+
+[[step]]
+tako = ["task", "new", "--project", "SHOP", "--workspace", "be", "Add a feature file"]
+
+[[step]]
+wait = "SELECT lifecycle_state FROM task WHERE key = 'SHOP-1'"
+equals = "inbox"
+
+[[step]]
+rpc = "task.configure"
+params = { id = "SHOP-1", field = "type", value = "feature" }
+
+[[step]]
+rpc = "task.move"
+params = { id = "SHOP-1", action = "approve" }
+
+[[step]]
+wait = """SELECT r.profile, x.status FROM execution_run r JOIN workspace_execution x ON x.run_id = r.id
+          JOIN task t ON t.id = r.task_id WHERE t.key = 'SHOP-1'"""
+equals = "balanced done"
+timeout_secs = 150
+
+# Both tries, in order: the group ran twice, each time from its first stage.
+[[step]]
+wait = """SELECT group_concat(k, ' ') FROM (
+            SELECT s.stage_key || ':' || ifnull(a.code_name, 'you') || ':' || s.status AS k
+            FROM stage_execution s LEFT JOIN agent a ON a.id = s.agent_id
+            WHERE s.workspace_execution_id IN (
+              SELECT x.id FROM workspace_execution x JOIN task_workspace tw ON tw.id = x.task_workspace_id
+              JOIN task t ON t.id = tw.task_id WHERE t.key = 'SHOP-1')
+            ORDER BY s.rowid)"""
+equals = "plan:dev:passed build:dev:passed check:tess:failed plan:dev:passed build:dev:passed check:tess:passed"
+
+# One session did all four of the developer's stages. Work changed hands only between the group
+# and Check: there, back, and there again.
+[[step]]
+wait = """SELECT (SELECT count(*) FROM agent_session s JOIN agent a ON a.id = s.agent_id WHERE a.code_name = 'dev'),
+                 (SELECT count(*) FROM agent_handoff)"""
+equals = "1 3"
+
+# Plan got the whole brief each time; Build only its stage and the Continue note. The second Plan
+# read why the work came back.
+[[step]]
+wait = """SELECT sum(m.body LIKE 'You are Dev%'), sum(m.body LIKE '# Your stage%Stage: Build (Build)%# Next%Carry on with Build.%'),
+                 sum(m.body LIKE '%Back to you, Dev.%feature.txt still says v1%')
+          FROM message m JOIN delivery d ON d.message_id = m.id JOIN agent_session s ON s.id = d.recipient_session_id
+          JOIN agent a ON a.id = s.agent_id WHERE m.kind = 'prompt' AND a.code_name = 'dev'"""
+equals = "2 2 1"
+
+[[step]]
+git = { repo = "be", args = ["log", "--all", "--format=%s", "--", "feature.txt"] }
+expect_stdout = "feat: feature file"

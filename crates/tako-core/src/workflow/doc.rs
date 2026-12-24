@@ -580,6 +580,12 @@ impl Graph {
         self.edges.iter().filter(|e| e.kind != EdgeKind::Continue)
     }
 
+    /// Where `node` goes on `on`: a node's key or [`END`].
+    #[must_use]
+    pub fn goes(&self, node: &str, on: &Condition) -> Option<String> {
+        self.next(node, on).map(|e| e.to.clone())
+    }
+
     /// Every role the graph names, for the check that each exists.
     #[must_use]
     pub fn roles(&self) -> BTreeSet<&str> {
@@ -1047,6 +1053,8 @@ fn reword(template: &str) -> String {
 /// - A stage without a role gets [`LEAD`], who ran it before.
 /// - A "run together" group becomes a group when its stages share a role; otherwise its stages
 ///   stay separate and run in order, as they did.
+/// - An edge between two stages is a Collaborate edge: before, every agent on a task could ask
+///   any other, and the ones that hand work to each other still can.
 /// - A template no transition used is dropped.
 #[must_use]
 pub fn upgrade(old: &WorkflowGraph) -> Graph {
@@ -1141,6 +1149,8 @@ pub fn upgrade(old: &WorkflowGraph) -> Graph {
         }
         for on in &route.on {
             graph.edges.push(Edge {
+                // Agents on a task could always ask each other: neighbours still can.
+                kind: EdgeKind::Collaborate,
                 on: on.clone(),
                 max_tries: tries(&route.from, node, on),
                 template: template.clone(),

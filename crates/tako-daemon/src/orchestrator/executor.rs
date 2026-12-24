@@ -32,7 +32,7 @@ use tako_core::machine::Guards;
 use tako_core::machine::lifecycle::{self, LifecycleEvent};
 use tako_core::status::{EntityType, MessageKind, StageStatus, TrackStatus, TransitionActor};
 use tako_core::workflow::handoff;
-use tako_core::workflow::{Condition, END, FailureAction, Stage, WorkflowGraph};
+use tako_core::workflow::{Condition, END, FailureAction, Graph, Profile, Stage, WorkflowDoc};
 use tako_db::repo::execution::{AgentHandoff, StageExecution, WorkspaceExecution};
 use tako_db::repo::task_flow::{self, TaskTransition};
 use tako_db::repo::workflow::WorkflowVersion;
@@ -80,20 +80,38 @@ fn bad(message: impl Into<String>) -> anyhow::Error {
     ErrorObject::new(ErrorCode::InvalidParams, message).into()
 }
 
-/// The track's row and the graph of the version it snapshotted.
+/// The profile the run `run` started on.
+///
+/// # Errors
+///
+/// A database error, or no such run.
+pub(crate) fn run_profile(c: &Connection, run: &str) -> Result<Profile> {
+    let name: String = c.query_row(
+        "SELECT profile FROM execution_run WHERE id = ?1",
+        [run],
+        |r| r.get(0),
+    )?;
+    Ok(name.parse().unwrap_or_default())
+}
+
+/// The track's row and the graph it runs: the one its run's profile picks from the workflow
+/// version it snapshotted. A version stored in the old one-graph format is read as that graph
+/// for every profile.
 pub(crate) fn track_graph(
     c: &Connection,
     track: WorkspaceExecutionId,
-) -> Result<(Record<WorkspaceExecution>, WorkflowGraph)> {
+) -> Result<(Record<WorkspaceExecution>, Graph)> {
     let row = repo::get::<WorkspaceExecution>(c, track)?
         .ok_or_else(|| anyhow!("no workspace execution {track}"))?;
     let version = repo::get::<WorkflowVersion>(c, row.data.workflow_version_id)?
         .ok_or_else(|| anyhow!("no workflow version {}", row.data.workflow_version_id))?;
-    let graph = WorkflowGraph::from_json(&version.data.graph_json)?;
+    let profile = run_profile(c, &row.data.run_id.to_string())?;
+    let doc = WorkflowDoc::from_json(&version.data.graph_json)?;
+    let graph = doc.graph_for(profile).clone();
     Ok((row, graph))
 }
 
-pub(crate) fn stage_of<'g>(graph: &'g WorkflowGraph, key: &str) -> Result<&'g Stage> {
+pub(crate) fn stage_of<'g>(graph: &'g Graph, key: &str) -> Result<&'g Stage> {
     graph
         .stages
         .iter()
@@ -101,11 +119,41 @@ pub(crate) fn stage_of<'g>(graph: &'g WorkflowGraph, key: &str) -> Result<&'g St
         .ok_or_else(|| bad(format!("the workflow has no stage {key:?}")))
 }
 
-/// The newest attempt of every stage in the track, newest first.
-fn latest(c: &Connection, track: WorkspaceExecutionId) -> Result<Vec<Record<StageExecution>>> {
+/// Every attempt in the track, newest first (the order they were started in, reversed).
+pub(crate) fn latest(
+    c: &Connection,
+    track: WorkspaceExecutionId,
+) -> Result<Vec<Record<StageExecution>>> {
     let mut all = repo::list_by::<StageExecution>(c, "workspace_execution_id", &track)?;
-    all.sort_by_key(|s| std::cmp::Reverse(s.id));
+    all.reverse();
     Ok(all)
+}
+
+/// The members of `group` that are done (passed or skipped) since the track last came into the
+/// group. A way back into a group, such as a failed test returning to its developer, starts
+/// the group's stages over; `history` is newest first.
+pub(crate) fn done_in_group<'h>(
+    group: &tako_core::workflow::Group,
+    history: &'h [Record<StageExecution>],
+) -> Vec<&'h str> {
+    let (mut seen, mut done): (Vec<&str>, Vec<&str>) = (Vec::new(), Vec::new());
+    for h in history {
+        let key = h.data.stage_key.as_str();
+        if !group.stages.iter().any(|m| m == key) {
+            // Something outside the group ran to an end: the group was entered after it.
+            if h.data.finished_at.is_some() && h.data.status != StageStatus::Cancelled {
+                break;
+            }
+            continue;
+        }
+        if !seen.contains(&key) {
+            seen.push(key);
+            if matches!(h.data.status, StageStatus::Passed | StageStatus::Skipped) {
+                done.push(key);
+            }
+        }
+    }
+    done
 }
 
 /// The outputs of the stages `stage` takes input from (their newest passed attempt).
@@ -277,7 +325,7 @@ pub(crate) fn running_for(
 }
 
 /// Percent of the graph's required stages with a passed attempt.
-fn progress(graph: &WorkflowGraph, history: &[Record<StageExecution>]) -> u32 {
+fn progress(graph: &Graph, history: &[Record<StageExecution>]) -> u32 {
     let required: Vec<&Stage> = graph.stages.iter().filter(|s| !s.optional).collect();
     if required.is_empty() {
         return 100;
@@ -295,13 +343,8 @@ fn progress(graph: &WorkflowGraph, history: &[Record<StageExecution>]) -> u32 {
 
 /// How many times the outcome `on` of node `from` has been taken in this track: its finished
 /// attempts that ended that way (a group counts its members).
-fn taken(
-    graph: &WorkflowGraph,
-    history: &[Record<StageExecution>],
-    from: &str,
-    on: &Condition,
-) -> u32 {
-    let members: Vec<&str> = graph.parallel.iter().find(|g| g.key == from).map_or_else(
+fn taken(graph: &Graph, history: &[Record<StageExecution>], from: &str, on: &Condition) -> u32 {
+    let members: Vec<&str> = graph.group(from).map_or_else(
         || vec![from],
         |g| g.stages.iter().map(String::as_str).collect(),
     );
@@ -319,24 +362,20 @@ fn taken(
     u32::try_from(count).unwrap_or(u32::MAX)
 }
 
-/// The transition for `on` out of `node`, unless its loop limit is used up. Implicit pass
-/// edges (stage order) have no limit.
+/// Where the edge for `on` out of `node` goes, unless its maximum of tries is used up.
 fn follow(
-    graph: &WorkflowGraph,
+    graph: &Graph,
     history: &[Record<StageExecution>],
     node: &str,
     on: &Condition,
 ) -> Option<String> {
-    if let Some(edge) = graph
-        .transitions
-        .iter()
-        .find(|t| t.from == node && &t.on == on)
-        && let Some(max) = edge.max_attempts
+    let edge = graph.next(node, on)?;
+    if let Some(max) = edge.max_tries
         && taken(graph, history, node, on) > max
     {
         return None;
     }
-    graph.next(node, on)
+    Some(edge.to.clone())
 }
 
 /// How a stage ended: passed, failed, or ran out of time.
@@ -355,7 +394,7 @@ enum Ending {
 /// set to skip goes on as if it passed, and anything else blocks. A loop edge whose
 /// `max_attempts` is used up counts as missing.
 fn route(
-    graph: &WorkflowGraph,
+    graph: &Graph,
     stage: &Stage,
     attempt: &StageExecution,
     ending: Ending,
@@ -370,17 +409,10 @@ fn route(
         return Ok(to);
     }
     if ending == Ending::Passed {
-        // A parallel group moves on only once every member has passed (or was skipped).
+        // A group moves on only once every stage in it has passed (or was skipped).
         if let Some(group) = graph.group_of(&stage.key) {
-            let open = group.stages.iter().any(|m| {
-                !history
-                    .iter()
-                    .find(|h| h.data.stage_key == *m)
-                    .is_some_and(|h| {
-                        matches!(h.data.status, StageStatus::Passed | StageStatus::Skipped)
-                    })
-            });
-            if open {
+            let done = done_in_group(group, history);
+            if group.stages.iter().any(|m| !done.contains(&m.as_str())) {
                 return Ok(group.key.clone());
             }
         }
@@ -402,7 +434,7 @@ fn route(
     }
     if stage.optional && stage.on_failure == FailureAction::Skip {
         return graph
-            .next(&node, &Condition::Pass)
+            .goes(&node, &Condition::Pass)
             .ok_or_else(|| format!("{} has nowhere to go", stage.key));
     }
     Err(match ending {
@@ -452,7 +484,7 @@ pub(crate) fn finish(
 pub(crate) fn open_manual(
     c: &Connection,
     track: WorkspaceExecutionId,
-    graph: &WorkflowGraph,
+    graph: &Graph,
     stage: &Stage,
     at: UnixMs,
 ) -> Result<Record<StageExecution>> {
@@ -662,7 +694,7 @@ pub(crate) fn skip(
         .group_of(stage_key)
         .map_or(stage_key.to_owned(), |g| g.key.clone());
     let next = graph
-        .next(&node, &Condition::Pass)
+        .goes(&node, &Condition::Pass)
         .unwrap_or_else(|| END.to_owned());
     let history = latest(c, track)?;
     let answer = move_track(c, &graph, &row, &history, Ok(next), at)?;
@@ -744,7 +776,7 @@ fn close(
 /// Writes the track's new status, stage and progress after `stage`; answers what happened.
 fn move_track(
     c: &Connection,
-    graph: &WorkflowGraph,
+    graph: &Graph,
     stage: &Record<StageExecution>,
     history: &[Record<StageExecution>],
     routed: Result<String, String>,

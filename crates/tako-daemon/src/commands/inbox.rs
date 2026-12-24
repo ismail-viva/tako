@@ -299,9 +299,7 @@ pub(crate) fn configure(c: &Connection, p: &TaskConfigureParams) -> Result<(Valu
                 .get("agent")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            let role: crate::orchestrator::team::AssignmentRole = role
-                .parse()
-                .map_err(|_| anyhow!("no agent role {role:?}"))?;
+            let role = crate::orchestrator::team::role(c, role)?;
             let agent: String = c
                 .query_row(
                     "SELECT id FROM agent WHERE code_name = ?1 AND status = 'active'",
@@ -313,7 +311,7 @@ pub(crate) fn configure(c: &Connection, p: &TaskConfigureParams) -> Result<(Valu
             c.execute(
                 "UPDATE task_workspace_agent SET unassigned_at = ?3, unassigned_reason = 'reassigned'
                  WHERE task_workspace_id = ?1 AND role = ?2 AND unassigned_at IS NULL AND agent_id <> ?4",
-                params![tw, role.as_str(), i64::from(at), agent],
+                params![tw, role, i64::from(at), agent],
             )?;
             c.execute(
                 "INSERT INTO task_workspace_agent (id, task_workspace_id, agent_id, role, is_lead)
@@ -324,8 +322,8 @@ pub(crate) fn configure(c: &Connection, p: &TaskConfigureParams) -> Result<(Valu
                     AssignmentId::from_parts(at, random_u128()).to_string(),
                     tw,
                     agent,
-                    role.as_str(),
-                    role == crate::orchestrator::team::AssignmentRole::Lead
+                    role,
+                    role == tako_core::role::LEAD
                 ],
             )?;
         }

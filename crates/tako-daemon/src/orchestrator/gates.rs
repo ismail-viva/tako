@@ -18,7 +18,7 @@ use tako_core::UnixMs;
 use tako_core::ids::{ApprovalId, ProjectId, TaskId, WorkspaceExecutionId};
 use tako_core::machine::approval::{self as machine, ApprovalEvent};
 use tako_core::status::{ApprovalStatus, ApprovalType, EntityType, StageStatus};
-use tako_core::workflow::{Stage, StageType, WorkflowGraph};
+use tako_core::workflow::{Graph, Stage, StageType};
 use tako_db::repo::approval::Approval;
 use tako_db::repo::execution::StageExecution;
 use tako_db::repo::{self, Record};
@@ -43,7 +43,7 @@ pub(crate) struct At<'a> {
 pub(crate) fn open(
     c: &Connection,
     track: WorkspaceExecutionId,
-    graph: &WorkflowGraph,
+    graph: &Graph,
     stage: &Stage,
     at: &At<'_>,
     now: UnixMs,

@@ -59,12 +59,13 @@ use runner::{EXIT_USAGE, Options, Outcome, Runner};
 use script::Script;
 
 const USAGE: &str = "\
-usage: tako-fake-agent --script <file.toml> [--session-id <id> | --resume <id>] [--transcript <path>]
+usage: tako-fake-agent --script <file.toml> [--session-id <id> | --resume <id>] [--transcript <path>] [--model <name>]
 
   --script <file>      the TOML script to follow (or set TAKO_FAKE_AGENT_SCRIPT)
   --session-id <id>    use this session id (like `claude --session-id`)
   --resume <id>        resume this session id (like `claude --resume`)
   --transcript <path>  transcript path template; {session_id} is replaced
+  --model <name>       accepted as agent CLIs do, and not used
   --check              parse the script, report errors and exit
   --version            print the version";
 
@@ -98,6 +99,8 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                 parsed.options_session_id = Some(value(&arg)?);
             }
             "--transcript" => parsed.transcript = Some(value("--transcript")?),
+            // Tako passes a session its model as real CLIs take it; the script decides the rest.
+            "--model" => drop(value("--model")?),
             "--check" => parsed.check = true,
             "--version" | "-V" => parsed.version = true,
             "--help" | "-h" => parsed.help = true,
