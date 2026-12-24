@@ -20,6 +20,7 @@ pub(crate) struct Segmented {
     id: ElementId,
     options: Vec<SharedString>,
     selected: usize,
+    height: Option<f32>,
     on_select: Option<OnSelect>,
 }
 
@@ -36,8 +37,16 @@ impl Segmented {
             id: id.into(),
             options: options.into_iter().map(Into::into).collect(),
             selected,
+            height: None,
             on_select: None,
         }
+    }
+
+    /// Another height than the usual one, in pixels.
+    #[must_use]
+    pub(crate) fn height(mut self, height: Option<f32>) -> Self {
+        self.height = height;
+        self
     }
 
     /// Called with the option's index on click.
@@ -53,6 +62,8 @@ impl RenderOnce for Segmented {
         let t = &self.theme;
         let c = &t.c;
         let selector = self.id.to_string();
+        // The control's own edge and padding are 6 px.
+        let tall = self.height.map_or(22.0, |h| h - 6.0);
         let options = self.options.into_iter().enumerate().map(|(i, label)| {
             let on = i == self.selected;
             let selector = format!("{selector}-{i}");
@@ -61,7 +72,7 @@ impl RenderOnce for Segmented {
                 .debug_selector(move || selector)
                 .flex()
                 .items_center()
-                .h(px(22.0))
+                .h(px(tall))
                 .px(px(10.0))
                 .rounded(px(5.0))
                 .text_size(px(12.0))

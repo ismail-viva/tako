@@ -867,7 +867,9 @@ pub struct FeedParams {
     /// Only entries this agent made.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_id: Option<String>,
-    /// Only entries about this kind of entity (`task`, `agent_session`, `approval`...).
+    /// Only entries about this kind of entity (`task`, `session`, `approval`...). `workflow` is
+    /// what stages, runs and deliveries did, which `task` leaves out; `tool` is no entry at all,
+    /// only [`Feed::tools`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
     /// Only entries older than this seq (the next page).
@@ -876,6 +878,10 @@ pub struct FeedParams {
     /// How many entries at most (default and maximum [`FEED_MAX`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
+    /// Also answer what agents did lately with their tools, as far back as the entries go
+    /// (`before` doesn't move it).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tools: bool,
 }
 
 /// The most entries one [`ActivityFeed`] call returns.
@@ -911,6 +917,16 @@ pub struct FeedEntry {
     pub data_json: Option<String>,
     /// Unix ms.
     pub created_at: i64,
+    /// The task's title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// The agent it is about, who isn't always the one who acted (takod starts a stage, the
+    /// stage's agent runs it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    /// More about it, when there is more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<crate::feed::FeedDetail>,
 }
 
 /// [`ActivityFeed`]'s answer.
@@ -924,6 +940,9 @@ pub struct Feed {
     pub entries: Vec<FeedEntry>,
     /// Older matching entries are left: ask again with `before` the last entry's seq.
     pub more: bool,
+    /// What agents did with their tools, newest first (only when [`FeedParams::tools`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<crate::feed::FeedTools>,
 }
 
 /// A project's task slots.

@@ -4,9 +4,10 @@ use std::sync::Arc;
 
 use gpui::{App, FontWeight, IntoElement, RenderOnce, SharedString, Styled as _, Window, div, px};
 
+use super::icon::{Glyph, Icon, path};
 use super::{hsla, wash};
 use crate::selection::SelectText as _;
-use crate::theme::Theme;
+use crate::theme::{Theme, ink_on};
 
 /// A status's label as the design writes it (`in_progress` → "In progress", `todo` →
 /// "Queued").
@@ -31,6 +32,7 @@ pub(crate) struct StatusBadge {
     theme: Arc<Theme>,
     status: SharedString,
     label: Option<SharedString>,
+    mark: Option<(Glyph, gpui::Rgba)>,
 }
 
 impl StatusBadge {
@@ -40,6 +42,7 @@ impl StatusBadge {
             theme: Arc::clone(theme),
             status: status.into(),
             label: None,
+            mark: None,
         }
     }
 
@@ -49,12 +52,21 @@ impl StatusBadge {
         self.label = Some(label.into());
         self
     }
+
+    /// An icon in place of the dot, and the pill's colour.
+    #[must_use]
+    pub(crate) fn mark(mut self, glyph: Glyph, color: gpui::Rgba) -> Self {
+        self.mark = Some((glyph, color));
+        self
+    }
 }
 
 impl RenderOnce for StatusBadge {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let t = &self.theme;
-        let col = t.status_color(&self.status);
+        let col = self
+            .mark
+            .map_or_else(|| t.status_color(&self.status), |(_, col)| col);
         let label = self
             .label
             .unwrap_or_else(|| status_label(&self.status).into());
@@ -71,7 +83,14 @@ impl RenderOnce for StatusBadge {
             .text_color(hsla(col))
             .text_size(px(t.sizes.small))
             .font_weight(FontWeight::MEDIUM)
-            .child(div().size(px(6.0)).rounded_full().bg(hsla(col)))
+            .child(match self.mark {
+                Some((glyph, _)) => Icon::new(glyph, col).size(12.0).into_any_element(),
+                None => div()
+                    .size(px(6.0))
+                    .rounded_full()
+                    .bg(hsla(col))
+                    .into_any_element(),
+            })
             .child(label)
     }
 }
@@ -113,6 +132,44 @@ impl RenderOnce for PriorityBadge {
     }
 }
 
+/// A filled tag for what is urgent: a task of the highest priority.
+#[derive(IntoElement)]
+pub(crate) struct UrgentTag {
+    theme: Arc<Theme>,
+}
+
+impl UrgentTag {
+    /// The tag.
+    pub(crate) fn new(theme: &Arc<Theme>) -> Self {
+        Self {
+            theme: Arc::clone(theme),
+        }
+    }
+}
+
+impl RenderOnce for UrgentTag {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let t = &self.theme;
+        let ink = ink_on(t.c.red);
+        div()
+            .flex()
+            .flex_row()
+            .flex_none()
+            .items_center()
+            .gap(px(4.0))
+            .h(px(20.0))
+            .pl(px(5.0))
+            .pr(px(8.0))
+            .rounded(px(t.radii.chip))
+            .bg(hsla(t.c.red))
+            .text_color(hsla(ink))
+            .text_size(px(t.sizes.small))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(Icon::new(path::FLAG, ink).size(12.0))
+            .child("Urgent")
+    }
+}
+
 /// A count (the sidebar's Needs you badge): dark text on orange.
 #[derive(IntoElement)]
 pub(crate) struct CountBadge {
@@ -142,13 +199,8 @@ impl RenderOnce for CountBadge {
             .h(px(18.0))
             .px(px(6.0))
             .rounded(px(9.0))
-            .bg(hsla(t.c.orange))
-            .text_color(hsla(gpui::Rgba {
-                r: 0.102,
-                g: 0.067,
-                b: 0.0,
-                a: 1.0,
-            }))
+            .bg(hsla(t.c.yellow))
+            .text_color(hsla(ink_on(t.c.yellow)))
             .text_size(px(11.0))
             .font_weight(FontWeight::SEMIBOLD)
             .child(if self.count > 99 {

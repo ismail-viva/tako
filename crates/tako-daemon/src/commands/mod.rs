@@ -4,6 +4,7 @@
 //! command back.
 
 mod activity;
+mod activity_detail;
 mod adapter;
 mod agent;
 mod archive;

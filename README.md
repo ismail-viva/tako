@@ -159,9 +159,12 @@ So urgent tasks go first, less important ones wait their turn, and started work 
 
 ## Install
 
-Tako is new and still changing. Ready-made installers for Linux, macOS and Windows will be on the
-[Releases](https://github.com/ismail-viva/tako/releases) page once the first version is out; the
-[changelog](CHANGELOG.md) says which file is yours. Until then, you build it on your own computer.
+Tako is new and still changing. Installers for Linux, macOS and Windows are on the
+[Releases](https://github.com/ismail-viva/tako/releases) page, and the
+[changelog](CHANGELOG.md) says which file is yours. You also need [Git](https://git-scm.com) and at
+least one AI coding tool, such as Claude Code, installed and signed in.
+
+### Build it yourself
 
 **You need:**
 

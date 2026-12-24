@@ -218,7 +218,7 @@ workspace's checks and merge as a graph.
 | --- | --- |
 | `a` | Approve: delivery goes on |
 | `n`, then `c` | Write feedback, then request changes: a new run starts and SHOP-1 goes back to In Progress |
-| `x` | Reject: SHOP-1 is archived |
+| `x` | Reject: Tako asks first, then SHOP-1 is archived |
 
 Press `a`.
 

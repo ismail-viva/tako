@@ -47,7 +47,7 @@ pub(crate) fn buttons(kind: &str) -> Buttons {
             note_hint: "Your note on the stage (needed to ask for changes)",
         },
         "merge" => Buttons {
-            primary: "Approve",
+            primary: "Approve merge",
             secondary: Some("Ask for changes"),
             reject: Some("Reject"),
             note_hint: "Feedback for the agents (needed to ask for changes)",

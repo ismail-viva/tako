@@ -703,7 +703,10 @@ fn daemon_meets_the_budgets_under_load() {
             time.push(("dashboard counts", t.elapsed(), 0));
             let t = Instant::now();
             client
-                .call::<ActivityFeed>(&FeedParams::default())
+                .call::<ActivityFeed>(&FeedParams {
+                    tools: true,
+                    ..FeedParams::default()
+                })
                 .await
                 .unwrap();
             time.push(("activity feed", t.elapsed(), 0));

@@ -140,6 +140,7 @@ impl TakoApp {
         if self.shell.go(to) {
             self.save_shell();
         }
+        self.needs_left();
         self.activity_sync();
         self.usage_sync();
         self.summary_sync();
@@ -174,6 +175,7 @@ impl TakoApp {
             self.detail = None;
             self.parts.reset();
             self.save_shell();
+            self.needs_left();
             self.activity_sync();
             self.usage_sync();
             self.summary_sync();
@@ -183,6 +185,10 @@ impl TakoApp {
 
     /// ⌘B.
     pub(crate) fn cycle_sidebar(&mut self, cx: &mut Context<Self>) {
+        if self.on_needs() && self.width < crate::needs::page::PHONE {
+            self.needs_menu(!self.needs.menu, cx);
+            return;
+        }
         let mode = self.shell.cycle_sidebar();
         if mode == PanelMode::Hidden {
             self.switcher_open = false;
@@ -401,7 +407,9 @@ impl TakoApp {
             .on_action(cx.listener(|app, _: &ToggleArchived, _, cx| app.toggle_archived(cx)))
             .on_action(cx.listener(|app, _: &ArchiveSelected, _, cx| app.archive_selected(cx)))
             .on_action(cx.listener(|app, _: &SwitchProject, _, cx| {
-                if app.shell.sidebar == PanelMode::Hidden {
+                if app.on_needs() && app.width < crate::needs::page::PHONE {
+                    app.needs.menu = true;
+                } else if app.shell.sidebar == PanelMode::Hidden {
                     app.shell.sidebar = PanelMode::Full;
                     app.save_shell();
                 }
@@ -433,6 +441,7 @@ impl TakoApp {
                 } else if app.switcher_open {
                     app.switcher_open = false;
                     cx.notify();
+                } else if app.needs_back(cx) {
                 } else if app.on_watch() {
                     app.close_watch(cx);
                 } else if app.on_detail() {
@@ -543,15 +552,37 @@ impl TakoApp {
         }));
         root = self.session_actions(root, cx);
         root = self.watch_actions(root, cx);
+        let over = self.sidebar_over();
         let body = div()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_row()
-            .when(self.shell.sidebar != PanelMode::Hidden, |d| {
+            .when(!over && self.sidebar_mode() != PanelMode::Hidden, |d| {
                 d.child(self.sidebar(cx))
             })
-            .child(column);
+            .child(column)
+            .when(over, |d| {
+                d.relative().child(
+                    div()
+                        .id("sidebar-over")
+                        .absolute()
+                        .inset_0()
+                        .occlude()
+                        .bg(gpui::black().opacity(0.45))
+                        .on_click(cx.listener(|app, _, _, cx| app.needs_menu(false, cx)))
+                        .child(
+                            div()
+                                .id("sidebar-over-side")
+                                .h_full()
+                                .w(px(self.sidebar_width()))
+                                .occlude()
+                                .bg(hsla(t.c.content))
+                                .on_click(|_, _, cx| cx.stop_propagation())
+                                .child(self.sidebar(cx)),
+                        ),
+                )
+            });
         root = root
             .child(body)
             .child(self.status_bar(cx))
