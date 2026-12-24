@@ -54,10 +54,6 @@ exceptions = [
     { allow = ["MPL-2.0"], crate = "option-ext" },
 ]
 
-[licenses.private]
-# Our own crates are `publish = false` and carry no license yet.
-ignore = true
-
 [bans]
 multiple-versions = "warn"
 # No `*` version requirements, except path dependencies between our own crates.

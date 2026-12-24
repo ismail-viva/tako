@@ -225,6 +225,11 @@ start. Even with auto-approve on, a task waits for you if the Writer has a quest
 | **Merge** | Adding the finished work to your main code |
 | **Delivery** | What happens after the work is approved: merge, check, deploy |
 
+## License
+
+Tako is open source under the [Apache License 2.0](LICENSE), the same license as
+[GPUI](https://gpui.rs), which draws its windows.
+
 ## Learn more
 
 | Guide | What it helps you do |

@@ -2,6 +2,7 @@
 name = "tako-fuzz"
 version = "0.0.0"
 edition = "2024"
+license = "Apache-2.0"
 publish = false
 description = "cargo-fuzz targets (nightly only; kept out of the workspace)"
 
