@@ -806,7 +806,9 @@ async fn answer(client: &mut Client, request: Request, tx: &UnboundedSender<Upda
         ),
         Request::WorkflowDryRun(id) => Update::DryRun(
             client
-                .call::<tako_proto::setup::WorkflowDryRun>(&IdParams { id })
+                .call::<tako_proto::setup::WorkflowDryRun>(
+                    &tako_proto::setup::WorkflowDryRunParams { id, profile: None },
+                )
                 .await
                 .map_err(|e| e.to_string()),
         ),

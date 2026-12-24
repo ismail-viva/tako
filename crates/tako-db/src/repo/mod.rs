@@ -17,7 +17,7 @@ use std::str::FromStr;
 
 use rusqlite::types::{Type, Value};
 use rusqlite::{Connection, OptionalExtension, Row as SqlRow, params_from_iter};
-use tako_core::{CodeName, KeyPrefix, ShortCode, TaskKey, UnixMs, ids, status};
+use tako_core::{CodeName, KeyPrefix, RoleCode, ShortCode, TaskKey, UnixMs, ids, status};
 
 use crate::DbError;
 
@@ -32,6 +32,7 @@ pub mod message;
 pub mod project;
 pub mod project_role_default;
 pub mod prompt_template;
+pub mod role;
 pub mod session;
 pub mod setting;
 pub mod task;
@@ -299,6 +300,8 @@ text_columns!(
     ids::AgentId,
     ids::CliAdapterId,
     ids::ProjectRoleDefaultId,
+    ids::RoleId,
+    ids::StageTypeId,
     ids::PromptTemplateId,
     ids::SettingId,
     ids::KeybindingId,
@@ -356,19 +359,16 @@ text_columns!(
     status::WorkflowVersionStatus,
     status::WorkflowMappingLevel,
     status::WorkspaceStatus,
-    status::AgentRole,
     status::AgentStatus,
     status::WorktreeMode,
     status::ResumeStrategy,
     status::TranscriptFormat,
-    status::ProjectRole,
     status::PromptTemplateKind,
     status::SettingScope,
     status::KeyContext,
     status::ThemeBase,
     status::TaskNoteKind,
     status::TaskWorkspaceStatus,
-    status::AssignmentRole,
     status::UnassignedReason,
     status::WorkItemKind,
     status::WorkItemStatus,
@@ -389,6 +389,7 @@ text_columns!(
     status::EntityType,
     status::ActivityActor,
     CodeName,
+    RoleCode,
     ShortCode,
     KeyPrefix,
     TaskKey,

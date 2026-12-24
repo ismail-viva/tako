@@ -10,13 +10,14 @@ pub mod handle;
 pub mod ids;
 pub mod machine;
 pub mod placeholder;
+pub mod role;
 pub mod status;
 pub mod task_type;
 pub mod time;
 pub mod tokens;
 pub mod workflow;
 
-pub use handle::{CodeName, Handle, KeyPrefix, ParseHandleError, ShortCode, TaskKey};
+pub use handle::{CodeName, Handle, KeyPrefix, ParseHandleError, RoleCode, ShortCode, TaskKey};
 pub use ids::ParseIdError;
 pub use machine::{Guard, Guards, TransitionError};
 pub use status::{EnumInfo, ParseEnumError, StringEnum};

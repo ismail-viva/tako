@@ -16,6 +16,7 @@ mod flow;
 pub(crate) mod inbox;
 mod keybinding;
 mod project;
+mod roles;
 pub(crate) mod runs;
 mod setting;
 mod template;
@@ -231,6 +232,18 @@ fn run_method(
         m::KeybindingPreset::NAME => {
             run(|c, p| keybinding::preset(c, &parse::<m::KeybindingPreset>(p)?))
         }
+        m::RoleCreate::NAME => run(|c, p| roles::role_create(c, parse::<m::RoleCreate>(p)?)),
+        m::RoleUpdate::NAME => run(|c, p| roles::role_update(c, parse::<m::RoleUpdate>(p)?)),
+        m::RoleArchive::NAME => run(|c, p| roles::role_archive(c, &parse::<m::RoleArchive>(p)?)),
+        m::StageTypeCreate::NAME => {
+            run(|c, p| roles::type_create(c, parse::<m::StageTypeCreate>(p)?))
+        }
+        m::StageTypeUpdate::NAME => {
+            run(|c, p| roles::type_update(c, parse::<m::StageTypeUpdate>(p)?))
+        }
+        m::StageTypeArchive::NAME => {
+            run(|c, p| roles::type_archive(c, &parse::<m::StageTypeArchive>(p)?))
+        }
         m::TaskTypeCreate::NAME => run(|c, p| flow::type_create(c, parse::<m::TaskTypeCreate>(p)?)),
         m::TaskTypeUpdate::NAME => run(|c, p| flow::type_update(c, parse::<m::TaskTypeUpdate>(p)?)),
         m::TaskTypeArchive::NAME => {
@@ -332,6 +345,8 @@ fn list(conn: &Connection, table: &str) -> Result<Value> {
         "theme" => all::<Theme>(conn),
         "keybinding" => all::<Keybinding>(conn),
         "task_type" => all::<TaskType>(conn),
+        "role" => all::<repo::role::Role>(conn),
+        "stage_type" => all::<repo::role::StageType>(conn),
         "workflow_definition" => all::<WorkflowDefinition>(conn),
         "task_source" => all::<TaskSource>(conn),
         "workflow_mapping" => all::<WorkflowMapping>(conn),

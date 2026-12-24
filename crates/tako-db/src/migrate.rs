@@ -169,6 +169,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "token_split",
         sql: include_str!("../migrations/0029_token_split.sql"),
     },
+    Migration {
+        version: 30,
+        name: "roles_profiles_stage_types",
+        sql: include_str!("../migrations/0030_roles_profiles_stage_types.sql"),
+    },
 ];
 
 /// The current time in unix ms, as SQL.

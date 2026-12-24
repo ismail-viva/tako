@@ -432,6 +432,10 @@ pub struct TaskCreateParams {
     /// it first).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
+    /// The profile it runs on (`economy`, `balanced`, `performance`); the project's when left
+    /// out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
 }
 
 /// [`TaskRewrite`]'s parameters: hands a task that hasn't started to the Writer or the Analyst.
@@ -667,8 +671,13 @@ pub struct WorkflowView {
     pub current_version: Option<u32>,
     /// Every version, newest first.
     pub versions: Vec<WorkflowVersionView>,
-    /// The draft's graph if there is one, else the current version's (tako-core JSON).
+    /// The draft's graph if there is one, else the current version's (tako-core JSON), as
+    /// stored: format 1 (one graph) or format 2 (a graph per profile).
     pub graph: Value,
+    /// The same as a format 2 document, whatever was stored: a Balanced graph and, where they
+    /// differ from it, an Economy and a Performance one (tako-core `WorkflowDoc`).
+    #[serde(default)]
+    pub doc: Value,
     /// The graph shown is an unpublished draft.
     pub is_draft: bool,
     /// Tracks of running runs on any version of it.
@@ -694,8 +703,20 @@ pub struct WorkflowVersionView {
 pub struct WorkflowSaveParams {
     /// The definition's id.
     pub id: String,
-    /// The tako-core graph JSON.
+    /// The tako-core JSON: a format 2 document (a graph per profile) or a format 1 graph.
     pub graph: Value,
+}
+
+/// [`WorkflowDryRun`]'s parameters.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowDryRunParams {
+    /// The definition's id.
+    pub id: String,
+    /// The profile whose graph to walk (`economy`, `balanced`, `performance`); Balanced when
+    /// left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
 }
 
 /// [`WorkflowDuplicate`]'s parameters.
@@ -731,7 +752,8 @@ pub struct DryRun {
 pub struct TaskConfigureParams {
     /// The task's id or key.
     pub id: String,
-    /// `type` (a type code), `priority` (0 to 4), `labels` (a list), `workflow` (a workflow's
+    /// `type` (a type code), `priority` (0 to 4), `profile` (`economy`, `balanced` or
+    /// `performance`; null for the project's), `labels` (a list), `workflow` (a workflow's
     /// name, per workspace), `agent` (`{"role", "agent"}` per workspace) or `depends_on` (a
     /// workspace code, per workspace).
     pub field: String,
@@ -1082,7 +1104,20 @@ methods! {
     /// Copies a definition (a template, or any other) into a new global or project one.
     WorkflowDuplicate = "workflow.duplicate" (WorkflowDuplicateParams) -> Value;
     /// Walks the draft (or current) graph as a sample task would, passing and failing once.
-    WorkflowDryRun = "workflow.dry_run" (IdParams) -> DryRun;
+    WorkflowDryRun = "workflow.dry_run" (WorkflowDryRunParams) -> DryRun;
+    /// Adds a role of your own (`code`, `name`, `description`, `sort`). The code never changes.
+    RoleCreate = "role.create" (CreateParams) -> Value;
+    /// Changes one of your roles (`name`, `description`, `sort`); built-in roles are read only.
+    RoleUpdate = "role.update" (UpdateParams) -> Value;
+    /// Archives one of your roles; refused while an agent, an assignment, a project default
+    /// or a workflow names it.
+    RoleArchive = "role.archive" (IdParams) -> Value;
+    /// Adds a stage type of your own (`code`, `name`, `guidance`, `passes_json`).
+    StageTypeCreate = "stage_type.create" (CreateParams) -> Value;
+    /// Changes one of your stage types (`name`, `guidance`, `passes_json`).
+    StageTypeUpdate = "stage_type.update" (UpdateParams) -> Value;
+    /// Archives one of your stage types; refused while a workflow has a stage of it.
+    StageTypeArchive = "stage_type.archive" (IdParams) -> Value;
     /// Moves a workflow task between Inbox, Backlog, Ready and Archived as you decide
     /// (`approve`, `backlog`, `reject`), with a transition row.
     TaskMove = "task.move" (TaskMoveParams) -> Value;

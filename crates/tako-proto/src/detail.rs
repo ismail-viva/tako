@@ -83,6 +83,12 @@ pub struct DetailTask {
     pub blocked_reason: Option<String>,
     /// 0 (urgent) to 4.
     pub priority: u32,
+    /// The profile set on the task itself; none means the project's.
+    #[serde(default)]
+    pub profile: Option<String>,
+    /// The profile its next run starts on: its own, else the project's, else the global one.
+    #[serde(default)]
+    pub profile_effective: String,
     /// The lead agent's name.
     pub lead: Option<String>,
     /// The task branch.

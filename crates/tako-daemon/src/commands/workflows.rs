@@ -10,10 +10,10 @@ use rusqlite::{Connection, OptionalExtension as _, params};
 use serde_json::{Value, json};
 use tako_core::ids::{WorkflowDefinitionId, WorkflowVersionId};
 use tako_core::status::EntityType;
-use tako_core::workflow::{Condition, END, WorkflowGraph};
+use tako_core::workflow::{Condition, DOC_FORMAT, END, Graph, Profile, WorkflowDoc, WorkflowGraph};
 use tako_proto::setup::{
-    DryRun, IdParams, WorkflowDuplicateParams, WorkflowSaveParams, WorkflowVersionView,
-    WorkflowView,
+    DryRun, IdParams, WorkflowDryRunParams, WorkflowDuplicateParams, WorkflowSaveParams,
+    WorkflowVersionView, WorkflowView,
 };
 
 use crate::command::Change;
@@ -72,6 +72,80 @@ fn shown(c: &Connection, id: &str) -> Result<(String, bool)> {
     ))
 }
 
+/// Whether stored graph JSON is a format 2 document (a graph per profile).
+fn is_doc(json: &str) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Probe {
+        format: u32,
+    }
+    serde_json::from_str::<Probe>(json).is_ok_and(|p| p.format == DOC_FORMAT)
+}
+
+/// The names of the workflows whose draft or current version has a graph `pick` says yes to,
+/// in any profile. Archived workflows and versions no new run uses don't count.
+///
+/// # Errors
+///
+/// A database error. A graph that doesn't parse names nothing.
+pub(crate) fn naming(c: &Connection, pick: impl Fn(&Graph) -> bool) -> Result<Vec<String>> {
+    let mut stmt = c.prepare(
+        "SELECT DISTINCT d.name, v.graph_json FROM workflow_version v
+         JOIN workflow_definition d ON d.id = v.definition_id
+         WHERE d.archived_at IS NULL AND (v.status = 'draft' OR v.id = d.current_version_id)
+         ORDER BY d.name",
+    )?;
+    let rows = stmt
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut names: Vec<String> = Vec::new();
+    for (name, json) in rows {
+        let Ok(doc) = WorkflowDoc::from_json(&json) else {
+            continue;
+        };
+        let hit = Profile::ALL
+            .into_iter()
+            .filter_map(|p| doc.own(p))
+            .any(&pick);
+        if hit && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    Ok(names)
+}
+
+/// What stops `doc` being published: tako-core's rules for each of its graphs, then the ones
+/// that need the database: every role and every stage type of your own it names exists and
+/// isn't archived. Empty when it can be published.
+///
+/// # Errors
+///
+/// A database error.
+pub(crate) fn doc_problems(c: &Connection, doc: &WorkflowDoc) -> Result<Vec<String>> {
+    let mut out: Vec<String> = doc.problems().iter().map(ToString::to_string).collect();
+    for profile in Profile::ALL {
+        let Some(g) = doc.own(profile) else {
+            continue;
+        };
+        for role in g.roles() {
+            if tako_core::workflow::doc::is_role(role) && !tako_db::repo::role::is_live(c, role)? {
+                out.push(format!(
+                    "{} graph: there is no role {role:?}; add it in Roles or pick another",
+                    profile.title()
+                ));
+            }
+        }
+        for kind in g.kinds() {
+            if !tako_db::repo::role::stage_type_is_live(c, kind)? {
+                out.push(format!(
+                    "{} graph: there is no stage type {kind:?}; add it in Stage types or pick another",
+                    profile.title()
+                ));
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// `workflow.get`.
 ///
 /// # Errors
@@ -116,6 +190,7 @@ pub(crate) fn get(c: &Connection, p: &IdParams) -> Result<WorkflowView> {
         .collect::<rusqlite::Result<_>>()?;
     let (graph, is_draft) = shown(c, &p.id)?;
     view.graph = serde_json::from_str(&graph)?;
+    view.doc = serde_json::to_value(WorkflowDoc::from_json(&graph)?)?;
     view.is_draft = is_draft;
     view.running = c.query_row(
         "SELECT count(*) FROM workspace_execution we
@@ -138,9 +213,17 @@ pub(crate) fn save(c: &Connection, p: &WorkflowSaveParams) -> Result<(Value, Vec
     if builtin {
         bail!("{name} is a built-in template; use it to make your own copy");
     }
-    let graph: WorkflowGraph = serde_json::from_value(p.graph.clone())
-        .map_err(|e| anyhow!("that isn't a workflow: {e}"))?;
-    let json = graph.to_json()?;
+    // A format 2 document is stored as one; a format 1 graph stays as it is and is read as a
+    // document with one graph for every profile.
+    let json = if p.graph.get("format").and_then(Value::as_u64) == Some(u64::from(DOC_FORMAT)) {
+        let doc: WorkflowDoc = serde_json::from_value(p.graph.clone())
+            .map_err(|e| anyhow!("that isn't a workflow: {e}"))?;
+        doc.to_json()?
+    } else {
+        let graph: WorkflowGraph = serde_json::from_value(p.graph.clone())
+            .map_err(|e| anyhow!("that isn't a workflow: {e}"))?;
+        graph.to_json()?
+    };
     let version = match draft(c, &p.id)? {
         Some((vid, _)) => {
             c.execute(
@@ -187,6 +270,19 @@ pub(crate) fn save(c: &Connection, p: &WorkflowSaveParams) -> Result<(Value, Vec
 pub(crate) fn publish(c: &Connection, p: &IdParams) -> Result<(Value, Vec<Change>)> {
     let (name, _, current) = definition(c, &p.id)?;
     let (vid, json) = draft(c, &p.id)?.ok_or_else(|| anyhow!("{name} has no draft to publish"))?;
+    if is_doc(&json) {
+        let problems = doc_problems(c, &WorkflowDoc::from_json(&json)?)?;
+        if let Some(first) = problems.first() {
+            let more = match problems.len() - 1 {
+                0 => String::new(),
+                n => format!(" (and {n} more)"),
+            };
+            bail!("{name} can't be published: {first}{more}");
+        }
+        // The orchestrator still walks format 1 graphs; step 3 of the workflow plan teaches
+        // it format 2 and takes this out.
+        bail!("{name} has a graph per profile, which this version of Tako can't run yet");
+    }
     let graph = WorkflowGraph::from_json(&json)?;
     if let Err(e) = graph.validate() {
         bail!("{name} can't be published: {e}");
@@ -315,14 +411,77 @@ fn walk(g: &WorkflowGraph, start: Option<String>, out: &mut Vec<String>) {
     out.push("Done".to_owned());
 }
 
+/// Walks `g` from `start` with every node passing, at most 40 nodes.
+fn walk_doc(g: &Graph, start: Option<&str>, out: &mut Vec<String>) {
+    let mut node = start;
+    while let Some(n) = node.filter(|n| *n != END) {
+        if out.len() >= 40 {
+            out.push("… (stops after 40 stages)".to_owned());
+            return;
+        }
+        out.push(g.node_name(n));
+        node = g.next(n, &Condition::Pass).map(|e| e.to.as_str());
+    }
+    out.push("Done".to_owned());
+}
+
+/// The dry run of one profile's graph of a format 2 document.
+fn dry_run_doc(g: &Graph, problems: Vec<String>) -> DryRun {
+    let mut out = DryRun {
+        problems,
+        ..DryRun::default()
+    };
+    walk_doc(g, g.start(), &mut out.happy);
+    let nodes = g.nodes();
+    // The first node with a fail edge or retries fails once.
+    let failing = nodes.iter().find(|n| {
+        g.next(n, &Condition::Fail).is_some() || g.members(n).iter().any(|s| s.max_retries > 0)
+    });
+    match failing {
+        Some(f) => {
+            for n in &nodes {
+                if n == f {
+                    break;
+                }
+                out.with_failure.push(g.node_name(n));
+            }
+            out.with_failure.push(format!("{} fails", g.node_name(f)));
+            match g.next(f, &Condition::Fail).map(|e| e.to.as_str()) {
+                Some(END) => out.with_failure.push("Done".to_owned()),
+                Some(to) => walk_doc(g, Some(to), &mut out.with_failure),
+                None => walk_doc(g, Some(f), &mut out.with_failure),
+            }
+        }
+        None => {
+            if let Some(first) = nodes.first() {
+                out.with_failure
+                    .push(format!("{} fails", g.node_name(first)));
+            }
+            out.with_failure
+                .push("Blocked: no fail path or retries".to_owned());
+        }
+    }
+    out
+}
+
 /// `workflow.dry_run`: the stages a sample task goes through when every stage passes, and
 /// when the first stage that can fail does so once. Read only.
 ///
 /// # Errors
 ///
 /// No such definition, or a graph that doesn't parse.
-pub(crate) fn dry_run(c: &Connection, p: &IdParams) -> Result<DryRun> {
+pub(crate) fn dry_run(c: &Connection, p: &WorkflowDryRunParams) -> Result<DryRun> {
     let (json, _) = shown(c, &p.id)?;
+    let profile: Profile = match p.profile.as_deref() {
+        None | Some("") => Profile::Balanced,
+        Some(name) => name
+            .parse()
+            .map_err(|_| anyhow!("no profile {name:?}: use economy, balanced or performance"))?,
+    };
+    if is_doc(&json) {
+        let doc = WorkflowDoc::from_json(&json)?;
+        return Ok(dry_run_doc(doc.graph_for(profile), doc_problems(c, &doc)?));
+    }
     let g = WorkflowGraph::from_json(&json)?;
     let problems: Vec<String> = g.problems().iter().map(ToString::to_string).collect();
     let mut out = DryRun {

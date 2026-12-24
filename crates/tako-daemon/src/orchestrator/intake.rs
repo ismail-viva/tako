@@ -154,6 +154,12 @@ pub(crate) fn create(
     if p.priority.is_some_and(|n| n > 4) {
         bail!("priority runs from 0 (highest) to 4");
     }
+    let profile = match p.profile.as_deref() {
+        None | Some("") => None,
+        Some(name) => Some(name.parse::<tako_core::workflow::Profile>().map_err(|_| {
+            anyhow::anyhow!("no profile {name:?}: use economy, balanced or performance")
+        })?),
+    };
     let project = project(c, p.project.as_deref())?;
     let mut after: Vec<(TaskId, String)> = Vec::new();
     for key in &p.depends_on {
@@ -219,8 +225,8 @@ pub(crate) fn create(
         params![id.to_string(), project.to_string()],
     )?;
     c.execute(
-        "UPDATE task SET create_mode = ?2 WHERE id = ?1",
-        params![id.to_string(), mode.as_str()],
+        "UPDATE task SET create_mode = ?2, profile = ?3 WHERE id = ?1",
+        params![id.to_string(), mode.as_str(), profile.map(|p| p.as_str())],
     )?;
     if let Some(n) = p.priority {
         // Yours: the writer keeps it.

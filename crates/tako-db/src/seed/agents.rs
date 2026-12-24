@@ -5,7 +5,7 @@
 use rusqlite::{Connection, OptionalExtension as _, params};
 use serde::Deserialize;
 use tako_core::ids::AgentId;
-use tako_core::status::{AgentRole, AgentStatus, WorktreeMode};
+use tako_core::status::{AgentStatus, WorktreeMode};
 
 use super::{SEED_TIME, fixed_random};
 use crate::DbError;
@@ -96,7 +96,7 @@ pub(super) fn seed(conn: &Connection) -> Result<usize, DbError> {
                 code_name: code.parse().map_err(|_| bad(format!("bad code {code}")))?,
                 role: a
                     .role
-                    .parse::<AgentRole>()
+                    .parse::<tako_core::RoleCode>()
                     .map_err(|_| bad(format!("bad role {}", a.role)))?,
                 title: Some(a.title),
                 icon: None,
@@ -107,6 +107,8 @@ pub(super) fn seed(conn: &Connection) -> Result<usize, DbError> {
                 permissions_json: "{}".to_owned(),
                 cli_adapter_id: cli.parse().map_err(|_| bad("bad cli id".to_owned()))?,
                 model: None,
+                model_economy: None,
+                model_performance: None,
                 extra_args: None,
                 default_worktree_mode: WorktreeMode::Shared,
                 max_concurrent_sessions: 3,

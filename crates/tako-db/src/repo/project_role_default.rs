@@ -1,7 +1,7 @@
 //! `project_role_default`: which agents fill a role by default.
 
+use tako_core::RoleCode;
 use tako_core::ids::{AgentId, ProjectId, ProjectRoleDefaultId, WorkspaceId};
-use tako_core::status::ProjectRole;
 
 use super::table_row;
 
@@ -13,7 +13,7 @@ table_row! {
         /// Workspace, or none for every workspace (cascade).
         workspace_id: Option<WorkspaceId>,
         /// The role.
-        role: ProjectRole,
+        role: RoleCode,
         /// The agent (restrict).
         agent_id: AgentId,
         /// Order among agents for the same role.

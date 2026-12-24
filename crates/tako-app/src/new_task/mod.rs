@@ -830,6 +830,7 @@ mod tests {
                 priority: Some(1),
                 workspaces: vec!["be".into()],
                 depends_on: vec!["SHOP-42".into()],
+                profile: None,
             })
         );
         view.read_with(cx, |app, _| {

@@ -62,6 +62,7 @@ pub(crate) fn task_new(a: &crate::agent::plan::NewArgs, json: bool) -> Result<()
             priority: a.priority,
             workspaces: a.workspaces.clone(),
             depends_on: a.depends_on.clone(),
+            profile: a.profile.clone(),
         };
         let out = c.call::<tako_proto::setup::TaskCreate>(&params).await?;
         print("task", &out, json);

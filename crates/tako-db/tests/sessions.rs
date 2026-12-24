@@ -11,14 +11,15 @@ use std::sync::{Arc, Barrier};
 use rusqlite::Connection;
 use tako_core::ids::{
     ActivityLogId, AgentId, ApprovalId, AssignmentId, CheckRunId, CliAdapterId, DaemonInstanceId,
-    DeliveryId, EventConsumerId, MessageId, ProjectId, SessionId, SessionStatusChangeId, TaskId,
-    TaskNoteId, TaskWorkspaceId, TerminalSnapshotId, TranscriptEntryId, WorkspaceId,
+    DeliveryId, EventConsumerId, MessageId, ProjectId, RoleId, SessionId, SessionStatusChangeId,
+    StageTypeId, TaskId, TaskNoteId, TaskWorkspaceId, TerminalSnapshotId, TranscriptEntryId,
+    WorkspaceId,
 };
 use tako_core::status::{
-    ActivityActor, AgentRole, AgentStatus, ApprovalStatus, ApprovalType, AssignmentRole, CheckKind,
-    CheckStatus, CloseReason, DeliveryState, EntityType, MessagePriority, MessageTarget,
-    ResumeStrategy, SessionStatus, StatusChangeActor, TaskNoteKind, TaskWorkspaceStatus,
-    TranscriptFormat, TranscriptKind, WorkspaceStatus, WorktreeMode,
+    ActivityActor, AgentStatus, ApprovalStatus, ApprovalType, CheckKind, CheckStatus, CloseReason,
+    DeliveryState, EntityType, MessagePriority, MessageTarget, ResumeStrategy, SessionStatus,
+    StatusChangeActor, TaskNoteKind, TaskWorkspaceStatus, TranscriptFormat, TranscriptKind,
+    WorkspaceStatus, WorktreeMode,
 };
 use tako_core::{TaskKey, UnixMs, ids, status};
 use tako_db::repo;
@@ -29,6 +30,7 @@ use tako_db::repo::check_run::CheckRun;
 use tako_db::repo::cli_adapter::CliAdapter;
 use tako_db::repo::message::{Delivery, Message};
 use tako_db::repo::project::Project;
+use tako_db::repo::role::{Role, StageType};
 use tako_db::repo::session::{AgentSession, SessionStatusChange, TerminalSnapshot};
 use tako_db::repo::task::{self, Assignment, Task, TaskNote, TaskWorkspace};
 use tako_db::repo::transcript::{self, NewEntry};
@@ -125,14 +127,36 @@ fn fixture(conn: &Connection) -> Fixture {
     }
 }
 
+/// An agent on a schema from before migration 30, which has no per-profile models.
+fn old_agent(conn: &Connection, code_name: &str, cli: CliAdapterId) -> AgentId {
+    let id = new_id!(AgentId);
+    conn.execute(
+        "INSERT INTO agent (id, name, code_name, role, rank, cli_adapter_id, \
+         default_worktree_mode) VALUES (?1, 'Nova', ?2, 'developer', 1, ?3, 'own')",
+        [id.to_string(), code_name.to_owned(), cli.to_string()],
+    )
+    .unwrap();
+    id
+}
+
 fn agent(conn: &Connection, code_name: &str, cli: CliAdapterId) -> AgentId {
+    let current: bool = conn
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('agent') WHERE name = 'model_economy')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    if !current {
+        return old_agent(conn, code_name, cli);
+    }
     repo::insert(
         conn,
         new_id!(AgentId),
         &Agent {
             name: "Nova".to_owned(),
             code_name: code_name.parse().unwrap(),
-            role: AgentRole::Developer,
+            role: tako_core::role::DEVELOPER.parse().unwrap(),
             title: None,
             icon: None,
             color: None,
@@ -142,6 +166,8 @@ fn agent(conn: &Connection, code_name: &str, cli: CliAdapterId) -> AgentId {
             permissions_json: "{}".to_owned(),
             cli_adapter_id: cli,
             model: None,
+            model_economy: None,
+            model_performance: None,
             extra_args: None,
             default_worktree_mode: WorktreeMode::Own,
             max_concurrent_sessions: 3,
@@ -279,7 +305,7 @@ fn assignment_data(task_workspace_id: TaskWorkspaceId, agent_id: AgentId) -> Ass
     Assignment {
         task_workspace_id,
         agent_id,
-        role: AssignmentRole::Developer,
+        role: tako_core::role::DEVELOPER.parse().unwrap(),
         is_lead: false,
         worktree_mode: None,
         assigned_by_agent_id: None,
@@ -351,7 +377,9 @@ fn approval_data(project_id: ProjectId, task_id: Option<TaskId>) -> Approval {
     }
 }
 
-const TABLES: [&str; 45] = [
+const TABLES: [&str; 47] = [
+    "role",
+    "stage_type",
     "project",
     "workspace",
     "agent",
@@ -531,11 +559,11 @@ fn activity_entry(seq: i64) -> ActivityLog {
 // ---------- schema ----------
 
 #[test]
-fn all_45_tables_exist_strict_with_their_triggers() {
+fn all_47_tables_exist_strict_with_their_triggers() {
     let db = db();
     let c = &db.conn;
-    assert_eq!(migrate::latest_version(), 29);
-    assert_eq!(migrate::current_version(c).unwrap(), 29);
+    assert_eq!(migrate::latest_version(), 30);
+    assert_eq!(migrate::current_version(c).unwrap(), 30);
     let mut stmt = c
         .prepare(
             "SELECT name FROM pragma_table_list \
@@ -549,8 +577,8 @@ fn all_45_tables_exist_strict_with_their_triggers() {
         .unwrap();
     let expected: BTreeSet<String> = TABLES.iter().map(|t| (*t).to_owned()).collect();
     assert_eq!(found, expected);
-    assert_eq!(found.len(), 45);
-    // tako-core has one id type per table, for the same 45 (29 from the data model less
+    assert_eq!(found.len(), 47);
+    // tako-core has one id type per table, for the same 47 (role and stage_type from migration 30; 29 from the data model less
     // work_mode and file_claim, then 4, 4 and 6 from steps 9.3, 9.4 and 9.5, stage_file and the three
     // commit tables).
     let core: BTreeSet<String> = ids::TABLES.iter().map(|t| (*t).to_owned()).collect();
@@ -1296,6 +1324,139 @@ fn daemon_instances_and_event_consumers_round_trip() {
 }
 
 // ---------- upgrade ----------
+
+/// 0030: agents, assignments, role defaults and runs made before it are all still there, with
+/// their roles now rows of `role`, an empty model per extra profile and the Balanced profile.
+#[test]
+fn migration_30_keeps_agents_assignments_and_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tako.db");
+    let (w, run) = {
+        let mut conn = Connection::open(&path).unwrap();
+        tako_db::conn::configure(&conn).unwrap();
+        for m in &migrate::MIGRATIONS[..29] {
+            let tx = conn.transaction().unwrap();
+            tx.execute_batch(&migrate::expand(m).unwrap()).unwrap();
+            tx.pragma_update(None, "user_version", m.version).unwrap();
+            tx.commit().unwrap();
+        }
+        let w = work(&conn);
+        let run = new_id!(SessionId).to_string();
+        conn.execute_batch(&format!(
+            "UPDATE agent SET role = 'custom', model = 'opus', builtin = 'writer';
+             UPDATE task_workspace_agent SET role = 'lead', is_lead = 1;
+             INSERT INTO project_role_default (id, project_id, role, agent_id)
+                 VALUES ('{run}', '{}', 'reviewer', '{}');
+             INSERT INTO execution_run (id, task_id, run_no) VALUES ('{run}', '{}', 1);",
+            w.f.project, w.f.agent, w.task
+        ))
+        .unwrap();
+        (w, run)
+    };
+    let c = tako_db::open(&path).unwrap();
+    assert_eq!(migrate::current_version(&c).unwrap(), 30);
+    let agent = repo::get::<Agent>(&c, w.f.agent).unwrap().unwrap().data;
+    assert_eq!(agent.role.as_str(), "custom");
+    assert_eq!(agent.model.as_deref(), Some("opus"));
+    assert_eq!((agent.model_economy, agent.model_performance), (None, None));
+    let builtin: String = c
+        .query_row("SELECT builtin FROM agent", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(builtin, "writer");
+    let a = repo::get::<Assignment>(&c, w.assignment)
+        .unwrap()
+        .unwrap()
+        .data;
+    assert_eq!((a.role.as_str(), a.is_lead), ("lead", true));
+    let (default_role, profile, task_profile): (String, String, Option<String>) = c
+        .query_row(
+            "SELECT (SELECT role FROM project_role_default), (SELECT profile FROM execution_run \
+             WHERE id = ?1), (SELECT profile FROM task)",
+            [&run],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(default_role, "reviewer");
+    assert_eq!((profile.as_str(), task_profile), ("balanced", None));
+
+    // The built-in roles are tako-core's, in its order.
+    let roles = repo::list::<Role>(&c).unwrap();
+    let mut listed: Vec<_> = roles.iter().map(|r| &r.data).collect();
+    listed.sort_by_key(|r| r.sort);
+    assert_eq!(listed.len(), tako_core::role::BUILT_IN.len());
+    for (row, core) in listed.iter().zip(tako_core::role::BUILT_IN) {
+        assert_eq!(
+            (
+                row.code.as_str(),
+                row.name.as_str(),
+                row.description.as_str()
+            ),
+            (core.code, core.name, core.description)
+        );
+        assert!(row.is_builtin && row.archived_at.is_none());
+    }
+
+    // A role in use can't be deleted, a role of your own can be used, and renaming its code
+    // follows through.
+    let fk = |sql: &str| constraint(c.execute(sql, []).map_err(DbError::from));
+    assert_eq!(
+        fk("DELETE FROM role WHERE code = 'custom'"),
+        Constraint::ForeignKey
+    );
+    assert_eq!(fk("UPDATE agent SET role = 'boss'"), Constraint::ForeignKey);
+    assert_eq!(fk("UPDATE task SET profile = 'fast'"), Constraint::Check);
+    assert_eq!(
+        fk("UPDATE execution_run SET profile = 'fast'"),
+        Constraint::Check
+    );
+    let own = repo::insert(
+        &c,
+        new_id!(RoleId),
+        &Role {
+            code: "security".parse().unwrap(),
+            name: "Security".to_owned(),
+            description: String::new(),
+            is_builtin: false,
+            sort: 10,
+            archived_at: None,
+        },
+    )
+    .unwrap();
+    c.execute("UPDATE agent SET role = 'security'", []).unwrap();
+    assert_eq!(repo::role::uses(&c, "security").unwrap(), 1);
+    assert!(repo::role::is_live(&c, "security").unwrap());
+    c.execute(
+        "UPDATE role SET code = 'sec' WHERE id = ?1",
+        [own.id.to_string()],
+    )
+    .unwrap();
+    let agent = repo::get::<Agent>(&c, w.f.agent).unwrap().unwrap().data;
+    assert_eq!(agent.role.as_str(), "sec");
+    assert!(!repo::role::is_live(&c, "security").unwrap());
+
+    let kind = repo::insert(
+        &c,
+        new_id!(StageTypeId),
+        &StageType {
+            code: "spike".parse().unwrap(),
+            name: "Spike".to_owned(),
+            guidance: "Try it quickly.".to_owned(),
+            passes_json: "[]".to_owned(),
+            archived_at: None,
+        },
+    )
+    .unwrap();
+    assert!(repo::role::stage_type_is_live(&c, "spike").unwrap());
+    assert_eq!(
+        fk("UPDATE stage_type SET passes_json = '{}'"),
+        Constraint::Check
+    );
+    c.execute("UPDATE stage_type SET archived_at = 1", [])
+        .unwrap();
+    assert!(!repo::role::stage_type_is_live(&c, "spike").unwrap());
+    let after = repo::get::<StageType>(&c, kind.id).unwrap().unwrap();
+    assert!(after.updated_at > kind.updated_at, "the trigger is there");
+}
 
 #[test]
 fn a_version_2_database_upgrades() {

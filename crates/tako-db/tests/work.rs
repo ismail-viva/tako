@@ -14,9 +14,9 @@ use tako_core::ids::{
     TaskId, TaskNoteId, TaskWorkspaceId, WorkItemDependencyId, WorkItemId, WorkspaceId,
 };
 use tako_core::status::{
-    AgentRole, AgentStatus, ApprovalStatus, ApprovalType, AssignmentRole, CheckKind, CheckStatus,
-    ResumeStrategy, TaskNoteKind, TaskWorkspaceStatus, TranscriptFormat, UnassignedReason,
-    WorkItemKind, WorkItemStatus, WorkspaceStatus, WorktreeMode,
+    AgentStatus, ApprovalStatus, ApprovalType, CheckKind, CheckStatus, ResumeStrategy,
+    TaskNoteKind, TaskWorkspaceStatus, TranscriptFormat, UnassignedReason, WorkItemKind,
+    WorkItemStatus, WorkspaceStatus, WorktreeMode,
 };
 use tako_core::{TaskKey, UnixMs, status};
 use tako_db::repo::agent::Agent;
@@ -139,7 +139,7 @@ fn agent(conn: &Connection, code_name: &str, cli: CliAdapterId) -> AgentId {
         &Agent {
             name: "Nova".to_owned(),
             code_name: code_name.parse().unwrap(),
-            role: AgentRole::Developer,
+            role: tako_core::role::DEVELOPER.parse().unwrap(),
             title: None,
             icon: None,
             color: None,
@@ -149,6 +149,8 @@ fn agent(conn: &Connection, code_name: &str, cli: CliAdapterId) -> AgentId {
             permissions_json: "{}".to_owned(),
             cli_adapter_id: cli,
             model: None,
+            model_economy: None,
+            model_performance: None,
             extra_args: None,
             default_worktree_mode: WorktreeMode::Own,
             max_concurrent_sessions: 3,
@@ -277,7 +279,7 @@ fn assignment_data(task_workspace_id: TaskWorkspaceId, agent_id: AgentId) -> Ass
     Assignment {
         task_workspace_id,
         agent_id,
-        role: AssignmentRole::Developer,
+        role: tako_core::role::DEVELOPER.parse().unwrap(),
         is_lead: false,
         worktree_mode: None,
         assigned_by_agent_id: None,
@@ -504,10 +506,10 @@ fn enum_checks_come_from_tako_core() {
         }
     }
     // task_note.kind, task_workspace.status and worktree_mode,
-    // task_workspace_agent.role, worktree_mode and unassigned_reason, work_item.kind and status,
+    // task_workspace_agent.worktree_mode and unassigned_reason (its role refers to `role`), work_item.kind and status,
     // check_run.kind and status, approval.type and status; step 9.4 adds task.lifecycle_state,
     // task.blocked_from_state and task_workspace.recommended_by.
-    assert_eq!(checked, 16);
+    assert_eq!(checked, 15);
 }
 
 // ---------- round trips ----------
@@ -1353,7 +1355,6 @@ fn checks_reject_bad_values() {
     }
     let a = assignment(c, tw, f.agent).to_string();
     for bad in [
-        "role = 'planner'",
         "is_lead = 3",
         "worktree_mode = 'mine'",
         "unassigned_reason = 'bored', unassigned_at = 1",
@@ -1367,6 +1368,22 @@ fn checks_reject_bad_values() {
             "assignment: {bad}"
         );
     }
+    // A role is any row of `role`, built in or yours; anything else is refused.
+    c.execute(
+        "UPDATE task_workspace_agent SET role = 'planner' WHERE id = ?1",
+        [&a],
+    )
+    .unwrap();
+    assert_eq!(
+        constraint(
+            c.execute(
+                "UPDATE task_workspace_agent SET role = 'boss' WHERE id = ?1",
+                [&a]
+            )
+            .map_err(DbError::from)
+        ),
+        Constraint::ForeignKey
+    );
     let item = work_item(c, t.id, "W").to_string();
     for bad in ["kind = 'design'", "status = 'review'", "attempt = 0"] {
         assert_eq!(

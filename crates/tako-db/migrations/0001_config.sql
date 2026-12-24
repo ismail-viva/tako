@@ -31,7 +31,7 @@ CREATE TABLE agent (
     id TEXT PRIMARY KEY NOT NULL,
     name TEXT NOT NULL,
     code_name TEXT NOT NULL UNIQUE,
-    role TEXT NOT NULL CHECK ({{enum agent.role}}),
+    role TEXT NOT NULL CHECK (role IN ('developer', 'tester', 'reviewer', 'planner', 'designer', 'custom')),
     title TEXT,
     icon TEXT,
     color TEXT,

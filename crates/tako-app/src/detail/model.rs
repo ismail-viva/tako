@@ -1042,6 +1042,8 @@ pub(crate) mod tests {
                 status: "in_progress".into(),
                 blocked_reason: Some("Waiting on keys".into()),
                 priority: 1,
+                profile: None,
+                profile_effective: "balanced".into(),
                 lead: Some("Nova".into()),
                 branch_name: "tako/shop-42".into(),
                 iteration: 2,

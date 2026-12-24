@@ -161,7 +161,7 @@ fn stage_problems_are_named() {
     a.max_retries = 11;
     a.timeout_minutes = Some(0);
     a.on_failure = FailureAction::Skip;
-    a.role = Some("wizard".into());
+    a.role = Some("Wizard".into());
     a.inputs = vec!["ghost".into(), "b".into()];
     let mut gate = s("b", StageType::HumanApproval);
     gate.role = Some("reviewer".into());
@@ -173,7 +173,7 @@ fn stage_problems_are_named() {
             GraphError::TooManyRetries("a".into()),
             GraphError::BadRole {
                 stage: "a".into(),
-                role: "wizard".into()
+                role: "Wizard".into()
             },
             GraphError::ZeroTimeout("a".into()),
             GraphError::SkipNotOptional("a".into()),

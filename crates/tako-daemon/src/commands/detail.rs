@@ -65,7 +65,7 @@ pub(crate) fn detail(c: &Connection, p: &TaskRef) -> Result<Detail> {
         c,
         "SELECT t.id, t.project_id, pr.name AS project, t.key, t.title, t.description, t.goal,
            t.scope, t.acceptance_criteria, t.definition_of_done, t.risks, t.lifecycle_state AS status,
-           t.blocked_reason, t.priority,
+           t.blocked_reason, t.priority, t.profile,
            (SELECT name FROM agent WHERE id = t.lead_agent_id) AS lead, t.branch_name,
            t.iteration, (SELECT key FROM task WHERE id = t.parent_task_id) AS parent,
            (SELECT name FROM agent WHERE id = t.created_by_agent_id) AS created_by,
@@ -189,6 +189,10 @@ pub(crate) fn detail(c: &Connection, p: &TaskRef) -> Result<Detail> {
         &[id, &TIMELINE],
     )?;
     let flow = super::runs::read(c, &task.id)?;
+    let mut task = task;
+    task.profile_effective = crate::orchestrator::queue::profile_of(c, &task.id)?
+        .as_str()
+        .to_owned();
     Ok(Detail {
         seq: seq(c)?,
         now: now().into(),

@@ -116,7 +116,7 @@ CREATE TABLE task_workspace_agent (
     id TEXT PRIMARY KEY NOT NULL,
     task_workspace_id TEXT NOT NULL REFERENCES task_workspace (id) ON DELETE CASCADE,
     agent_id TEXT NOT NULL REFERENCES agent (id),
-    role TEXT NOT NULL CHECK ({{enum task_workspace_agent.role}}),
+    role TEXT NOT NULL CHECK (role IN ('developer', 'tester', 'reviewer', 'lead')),
     is_lead INTEGER NOT NULL DEFAULT 0 CHECK (is_lead IN (0, 1)),
     worktree_mode TEXT CHECK (worktree_mode IS NULL OR {{enum task_workspace_agent.worktree_mode}}),
     assigned_by_agent_id TEXT REFERENCES agent (id) ON DELETE SET NULL,

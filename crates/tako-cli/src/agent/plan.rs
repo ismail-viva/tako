@@ -36,6 +36,9 @@ pub(crate) struct NewArgs {
     /// A task this one waits for (repeat for more).
     #[arg(long = "after")]
     pub(crate) depends_on: Vec<String>,
+    /// The profile it runs on; the project's when left out.
+    #[arg(long, value_parser = ["economy", "balanced", "performance"])]
+    pub(crate) profile: Option<String>,
 }
 
 /// `tako task rewrite SHOP-12 ["what to change"] [--ask]`.

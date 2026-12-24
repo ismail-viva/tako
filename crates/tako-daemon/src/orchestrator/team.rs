@@ -10,7 +10,6 @@ use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension as _, params};
 use tako_core::UnixMs;
 use tako_core::ids::{AgentId, AssignmentId, TaskWorkspaceId};
-use tako_core::status::AssignmentRole;
 use tako_core::workflow::{ExecutionMode, WorkflowGraph};
 
 use crate::lifecycle::random_u128;
@@ -20,6 +19,39 @@ pub(crate) struct Assigned {
     pub(crate) assignment: AssignmentId,
     pub(crate) agent: AgentId,
     pub(crate) code: String,
+}
+
+/// The roles the orchestrator assigns an agent for. A stage that names any other role goes to
+/// the workspace's lead (or to an agent whose own role it is, see [`agent_for`]). The role
+/// column takes every code in the `role` table; step 3 of the workflow plan assigns for each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum AssignmentRole {
+    Developer,
+    Tester,
+    Reviewer,
+    Lead,
+}
+
+impl AssignmentRole {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Developer => tako_core::role::DEVELOPER,
+            Self::Tester => tako_core::role::TESTER,
+            Self::Reviewer => tako_core::role::REVIEWER,
+            Self::Lead => tako_core::role::LEAD,
+        }
+    }
+}
+
+impl std::str::FromStr for AssignmentRole {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, ()> {
+        [Self::Developer, Self::Tester, Self::Reviewer, Self::Lead]
+            .into_iter()
+            .find(|r| r.as_str() == s)
+            .ok_or(())
+    }
 }
 
 /// The assignment role that runs stages for the agent role `role`: planning and any role with

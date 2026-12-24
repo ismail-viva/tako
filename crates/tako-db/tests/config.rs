@@ -11,8 +11,8 @@ use tako_core::ids::{
     SettingId, ThemeId, WorkspaceId,
 };
 use tako_core::status::{
-    AgentRole, AgentStatus, KeyContext, ProjectRole, PromptTemplateKind, ResumeStrategy,
-    SettingScope, ThemeBase, TranscriptFormat, WorkspaceStatus, WorktreeMode,
+    AgentStatus, KeyContext, PromptTemplateKind, ResumeStrategy, SettingScope, ThemeBase,
+    TranscriptFormat, WorkspaceStatus, WorktreeMode,
 };
 use tako_core::{UnixMs, status};
 use tako_db::repo::agent::Agent;
@@ -88,7 +88,7 @@ fn agent_data(code_name: &str, cli: CliAdapterId) -> Agent {
     Agent {
         name: "Nova".to_owned(),
         code_name: code_name.parse().unwrap(),
-        role: AgentRole::Developer,
+        role: tako_core::role::DEVELOPER.parse().unwrap(),
         title: None,
         icon: None,
         color: None,
@@ -98,13 +98,37 @@ fn agent_data(code_name: &str, cli: CliAdapterId) -> Agent {
         permissions_json: "{}".to_owned(),
         cli_adapter_id: cli,
         model: None,
+        model_economy: None,
+        model_performance: None,
         extra_args: None,
         default_worktree_mode: WorktreeMode::Own,
         max_concurrent_sessions: 3,
     }
 }
 
+/// An agent on a schema from before migration 30, which has no per-profile models.
+fn old_agent(conn: &Connection, code_name: &str, cli: CliAdapterId) -> AgentId {
+    let id = new_id!(AgentId);
+    conn.execute(
+        "INSERT INTO agent (id, name, code_name, role, rank, cli_adapter_id, \
+         default_worktree_mode) VALUES (?1, 'Nova', ?2, 'developer', 1, ?3, 'own')",
+        [id.to_string(), code_name.to_owned(), cli.to_string()],
+    )
+    .unwrap();
+    id
+}
+
 fn agent(conn: &Connection, code_name: &str, cli: CliAdapterId) -> AgentId {
+    let current: bool = conn
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('agent') WHERE name = 'model_economy')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    if !current {
+        return old_agent(conn, code_name, cli);
+    }
     repo::insert(conn, new_id!(AgentId), &agent_data(code_name, cli))
         .unwrap()
         .id
@@ -163,7 +187,7 @@ fn role_default(
     ProjectRoleDefault {
         project_id,
         workspace_id,
-        role: ProjectRole::Developer,
+        role: tako_core::role::DEVELOPER.parse().unwrap(),
         agent_id,
         sort: 0,
     }
@@ -666,7 +690,6 @@ fn checks_reject_bad_values() {
     // Enum columns take only tako-core's values.
     let bad_enums = [
         ("workspace.status", "UPDATE workspace SET status = 'gone'"),
-        ("agent.role", "UPDATE agent SET role = 'boss'"),
         ("agent.status", "UPDATE agent SET status = 'asleep'"),
         (
             "agent.default_worktree_mode",
@@ -679,10 +702,6 @@ fn checks_reject_bad_values() {
         (
             "cli_adapter.transcript_format",
             "UPDATE cli_adapter SET transcript_format = 'xml'",
-        ),
-        (
-            "project_role_default.role",
-            "UPDATE project_role_default SET role = 'boss'",
         ),
         (
             "prompt_template.kind",
@@ -1160,7 +1179,10 @@ fn migration_18_drops_the_unused_fields_and_keeps_who_leads() {
     assert_eq!(leads, [Some(atlas), Some(nova)]);
     let roles = repo::list::<ProjectRoleDefault>(&c).unwrap();
     assert_eq!(roles.len(), 1);
-    assert_eq!(roles[0].data.role, ProjectRole::Developer);
+    assert_eq!(
+        roles[0].data.role,
+        tako_core::role::DEVELOPER.parse().unwrap()
+    );
     assert_eq!(repo::list::<Workspace>(&c).unwrap().len(), 1);
     let settings: Vec<_> = repo::list::<Setting>(&c)
         .unwrap()

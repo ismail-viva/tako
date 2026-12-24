@@ -19,8 +19,6 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::status::AgentRole;
-
 pub use handoff::{Handoff, Output};
 
 /// The graph JSON format this code writes and reads.
@@ -325,8 +323,8 @@ pub enum GraphError {
     /// A stage asks for more retries than allowed.
     #[error("stage {0:?} asks for more than {MAX_STAGE_RETRIES} retries")]
     TooManyRetries(String),
-    /// A stage names an agent role that does not exist.
-    #[error("stage {stage:?} names unknown agent role {role:?}")]
+    /// A stage names a role that cannot be a role code.
+    #[error("stage {stage:?} names {role:?}, which cannot be a role")]
     BadRole {
         /// The stage.
         stage: String,
@@ -570,7 +568,7 @@ impl WorkflowGraph {
                 errors.push(GraphError::TooManyRetries(stage.key.clone()));
             }
             if let Some(role) = &stage.role
-                && role.parse::<AgentRole>().is_err()
+                && role.parse::<crate::RoleCode>().is_err()
             {
                 errors.push(GraphError::BadRole {
                     stage: stage.key.clone(),

@@ -144,17 +144,6 @@ string_enums! {
         Archived => "archived",
     }
 
-    /// An agent's standing role. Per-task roles are [`AssignmentRole`] and [`ProjectRole`].
-    AgentRole ("agent role") ["agent.role"] {
-        Developer => "developer",
-        Tester => "tester",
-        Reviewer => "reviewer",
-        Planner => "planner",
-        Designer => "designer",
-        /// Any other role; the agent's title says what it is.
-        Custom => "custom",
-    }
-
     /// Whether an agent can be assigned. Runtime state is on the session.
     AgentStatus ("agent status") ["agent.status"] {
         Active => "active",
@@ -194,14 +183,6 @@ string_enums! {
         GeminiJson => "gemini_json",
         /// No transcript file; only the terminal output.
         PtyOnly => "pty_only",
-    }
-
-    /// The role a project default fills.
-    ProjectRole ("project role") ["project_role_default.role"] {
-        Lead => "lead",
-        Developer => "developer",
-        Tester => "tester",
-        Reviewer => "reviewer",
     }
 
     /// What a prompt template is for.
@@ -381,14 +362,6 @@ string_enums! {
         Ready => "ready",
         Merged => "merged",
         Abandoned => "abandoned",
-    }
-
-    /// An agent's role on one task in one workspace.
-    AssignmentRole ("assignment role") ["task_workspace_agent.role"] {
-        Developer => "developer",
-        Tester => "tester",
-        Reviewer => "reviewer",
-        Lead => "lead",
     }
 
     /// Why an agent was taken off an assignment.
@@ -647,10 +620,6 @@ mod tests {
     /// the doc. The tests check the enums match this exactly.
     const DOC: &[(&str, &str)] = &[
         ("workspace.status", "active, missing, archived"),
-        (
-            "agent.role",
-            "developer, tester, reviewer, planner, designer, custom",
-        ),
         ("agent.status", "active, inactive, retired"),
         ("agent.default_worktree_mode", "own, shared, shared_aware"),
         ("cli_adapter.resume_strategy", "flag, capture, none"),
@@ -658,20 +627,12 @@ mod tests {
             "cli_adapter.transcript_format",
             "claude_jsonl, codex_jsonl, gemini_json, pty_only",
         ),
-        (
-            "project_role_default.role",
-            "lead, developer, tester, reviewer",
-        ),
         ("prompt_template.kind", "launch, recap, collaboration"),
         ("task_note.kind", "note, decision, feedback"),
         ("task_workspace.worktree_mode", "own, shared, shared_aware"),
         (
             "task_workspace.status",
             "pending, active, ready, merged, abandoned",
-        ),
-        (
-            "task_workspace_agent.role",
-            "developer, tester, reviewer, lead",
         ),
         (
             "task_workspace_agent.worktree_mode",

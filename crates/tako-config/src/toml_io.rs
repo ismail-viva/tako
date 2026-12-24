@@ -15,12 +15,12 @@ use std::fmt::Write as _;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
-use tako_core::UnixMs;
 use tako_core::ids::{AgentId, CliAdapterId, KeybindingId, PromptTemplateId, SettingId, ThemeId};
 use tako_core::status::{
-    AgentRole, AgentStatus, KeyContext, PromptTemplateKind, ResumeStrategy, SettingScope,
-    StringEnum, ThemeBase, TranscriptFormat, WorktreeMode,
+    AgentStatus, KeyContext, PromptTemplateKind, ResumeStrategy, SettingScope, StringEnum,
+    ThemeBase, TranscriptFormat, WorktreeMode,
 };
+use tako_core::{RoleCode, UnixMs};
 use tako_db::DbError;
 use tako_db::repo::agent::Agent;
 use tako_db::repo::cli_adapter::CliAdapter;
@@ -219,6 +219,12 @@ pub struct AgentEntry {
     pub cli_adapter: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// The model on the Economy profile; empty means `model`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_economy: Option<String>,
+    /// The model on the Performance profile; empty means `model`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_performance: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extra_args: Option<String>,
     pub default_worktree_mode: String,
@@ -410,6 +416,8 @@ pub fn export_file(conn: &Connection) -> Result<ConfigFile, ConfigError> {
             color: a.color,
             rank: a.rank,
             model: a.model,
+            model_economy: a.model_economy,
+            model_performance: a.model_performance,
             extra_args: a.extra_args,
             default_worktree_mode: a.default_worktree_mode.to_string(),
             max_concurrent_sessions: a.max_concurrent_sessions,
@@ -630,7 +638,7 @@ pub fn plan_file(
                 .code_name
                 .parse()
                 .map_err(|err| invalid(&format!("{at}: code_name"), format!("{err}")))?,
-            role: parse_enum::<AgentRole>(&at, "role", &e.role)?,
+            role: role(conn, &at, &e.role)?,
             title: e.title.clone(),
             icon: e.icon.clone(),
             color: e.color.clone(),
@@ -643,6 +651,8 @@ pub fn plan_file(
             ),
             cli_adapter_id,
             model: e.model.clone(),
+            model_economy: e.model_economy.clone(),
+            model_performance: e.model_performance.clone(),
             extra_args: e.extra_args.clone(),
             default_worktree_mode: parse_enum::<WorktreeMode>(
                 &at,
@@ -743,6 +753,20 @@ fn nonempty(at: &str, field: &str, value: &str) -> Result<(), ConfigError> {
     } else {
         Ok(())
     }
+}
+
+/// A role an agent may have: one of the database's, not archived.
+fn role(conn: &Connection, at: &str, value: &str) -> Result<RoleCode, ConfigError> {
+    let known = value
+        .parse::<RoleCode>()
+        .ok()
+        .filter(|_| repo::role::is_live(conn, value).unwrap_or(false));
+    known.ok_or_else(|| {
+        invalid(
+            &format!("{at}: role"),
+            format!("names {value:?}, which is not a role in the database"),
+        )
+    })
 }
 
 fn parse_enum<E: StringEnum>(at: &str, field: &str, value: &str) -> Result<E, ConfigError> {

@@ -201,8 +201,7 @@ fn seed_home(home: &std::path::Path) -> Vec<String> {
     use tako_core::UnixMs;
     use tako_core::ids::{AgentId, ProjectId, SessionId, TaskId};
     use tako_core::status::{
-        AgentRole, AgentStatus, CloseReason, LifecycleState, SessionStatus, StopReason,
-        WorktreeMode,
+        AgentStatus, CloseReason, LifecycleState, SessionStatus, StopReason, WorktreeMode,
     };
     use tako_db::repo::{
         self, agent::Agent, cli_adapter::CliAdapter, project::Project, session::AgentSession,
@@ -227,7 +226,7 @@ fn seed_home(home: &std::path::Path) -> Vec<String> {
                 &Agent {
                     name: name.into(),
                     code_name: name.to_lowercase().parse().unwrap(),
-                    role: AgentRole::Developer,
+                    role: tako_core::role::DEVELOPER.parse().unwrap(),
                     title: None,
                     icon: None,
                     color: None,
@@ -237,6 +236,8 @@ fn seed_home(home: &std::path::Path) -> Vec<String> {
                     permissions_json: "{}".into(),
                     cli_adapter_id: adapter.id,
                     model: None,
+                    model_economy: None,
+                    model_performance: None,
                     extra_args: None,
                     default_worktree_mode: WorktreeMode::Shared,
                     max_concurrent_sessions: 50,

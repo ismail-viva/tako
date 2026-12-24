@@ -12,6 +12,7 @@
 
 use std::collections::HashMap;
 
+use crate::orchestrator::team::AssignmentRole;
 use anyhow::{Result, anyhow};
 use rusqlite::{Connection, OptionalExtension as _, params};
 use serde_json::{Value, json};
@@ -22,7 +23,7 @@ use tako_core::ids::{
 };
 use tako_core::machine::lifecycle::LifecycleEvent;
 use tako_core::status::{
-    AssignmentRole, DecisionMaker, EntityType, LifecycleState, TaskCreateMode, TaskWorkspaceStatus,
+    DecisionMaker, EntityType, LifecycleState, TaskCreateMode, TaskWorkspaceStatus,
     TransitionActor, WorktreeMode,
 };
 use tako_db::repo::agent::Agent;

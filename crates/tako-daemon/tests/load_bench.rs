@@ -28,7 +28,7 @@ use rusqlite::{Connection, OpenFlags};
 use tako_client::Client;
 use tako_core::ids::{AgentId, ProjectId, SessionId, TaskId, TranscriptEntryId};
 use tako_core::status::{
-    AgentRole, AgentStatus, CloseReason, LifecycleState, SessionStatus, StopReason, TranscriptKind,
+    AgentStatus, CloseReason, LifecycleState, SessionStatus, StopReason, TranscriptKind,
     WorktreeMode,
 };
 use tako_core::{TaskKey, UnixMs};
@@ -229,7 +229,7 @@ fn seed(home: &Path) -> Duration {
                 &Agent {
                     name: name.into(),
                     code_name: name.to_lowercase().parse().unwrap(),
-                    role: AgentRole::Developer,
+                    role: tako_core::role::DEVELOPER.parse().unwrap(),
                     title: None,
                     icon: None,
                     color: None,
@@ -239,6 +239,8 @@ fn seed(home: &Path) -> Duration {
                     permissions_json: "{}".into(),
                     cli_adapter_id: adapter.id,
                     model: None,
+                    model_economy: None,
+                    model_performance: None,
                     extra_args: None,
                     default_worktree_mode: WorktreeMode::Shared,
                     max_concurrent_sessions: 50,

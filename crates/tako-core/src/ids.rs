@@ -119,6 +119,10 @@ id_types! {
     AgentId => "agent";
     /// Id of a `cli_adapter` row.
     CliAdapterId => "cli_adapter";
+    /// Id of a `role` row.
+    RoleId => "role";
+    /// Id of a `stage_type` row (one of your own stage types).
+    StageTypeId => "stage_type";
     /// Id of a `project_role_default` row.
     ProjectRoleDefaultId => "project_role_default";
     /// Id of a `prompt_template` row.
@@ -214,7 +218,7 @@ mod tests {
         // The data model doc's heading says "Tables (29)"; work_mode and file_claim are gone, and steps 9.3, 9.4 and
         // 9.5 add 4, 4 and 6. Migration 26 adds stage_file and 27 adds the three
         // commit tables.
-        assert_eq!(TABLES.len(), 45);
+        assert_eq!(TABLES.len(), 47);
         let unique: HashSet<_> = TABLES.iter().collect();
         assert_eq!(unique.len(), TABLES.len());
     }

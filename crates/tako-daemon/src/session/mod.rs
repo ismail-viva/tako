@@ -37,8 +37,7 @@ pub(crate) mod tests {
     use tako_core::ids::{AgentId, SessionId};
     use tako_core::machine::session::SessionEvent;
     use tako_core::status::{
-        AgentRole, AgentStatus, MessageKind, SessionStatus, StatusChangeActor, StopReason,
-        WorktreeMode,
+        AgentStatus, MessageKind, SessionStatus, StatusChangeActor, StopReason, WorktreeMode,
     };
     use tako_db::repo::{
         self,
@@ -97,7 +96,7 @@ pub(crate) mod tests {
                 &Agent {
                     name: "Nova".into(),
                     code_name: "nova".parse().unwrap(),
-                    role: AgentRole::Developer,
+                    role: tako_core::role::DEVELOPER.parse().unwrap(),
                     title: None,
                     icon: None,
                     color: None,
@@ -107,6 +106,8 @@ pub(crate) mod tests {
                     permissions_json: "{}".into(),
                     cli_adapter_id: cli.parse().unwrap(),
                     model: None,
+                    model_economy: None,
+                    model_performance: None,
                     extra_args: None,
                     default_worktree_mode: WorktreeMode::Shared,
                     max_concurrent_sessions: 3,

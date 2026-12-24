@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use tako_client::{Client, ClientError};
 use tako_core::UnixMs;
 use tako_core::ids::{AgentId, ProjectId, SessionId};
-use tako_core::status::{AgentRole, AgentStatus, SessionStatus, WorktreeMode};
+use tako_core::status::{AgentStatus, SessionStatus, WorktreeMode};
 use tako_db::repo::{
     self, agent::Agent, cli_adapter::CliAdapter, project::Project, session::AgentSession,
 };
@@ -159,7 +159,7 @@ fn home_with_sessions(token: &str) -> (tempfile::TempDir, SessionId, SessionId) 
         &Agent {
             name: "Nova".into(),
             code_name: "nova".parse().unwrap(),
-            role: AgentRole::Developer,
+            role: tako_core::role::DEVELOPER.parse().unwrap(),
             title: None,
             icon: None,
             color: None,
@@ -169,6 +169,8 @@ fn home_with_sessions(token: &str) -> (tempfile::TempDir, SessionId, SessionId) 
             permissions_json: "{}".into(),
             cli_adapter_id: cli,
             model: None,
+            model_economy: None,
+            model_performance: None,
             extra_args: None,
             default_worktree_mode: WorktreeMode::Shared,
             max_concurrent_sessions: 3,

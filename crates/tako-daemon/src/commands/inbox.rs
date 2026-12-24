@@ -238,6 +238,20 @@ pub(crate) fn configure(c: &Connection, p: &TaskConfigureParams) -> Result<(Valu
                 params![id, n],
             )?;
         }
+        "profile" => {
+            // Null takes the project's again. A running run keeps the profile it started on.
+            let profile = match p.value.as_str() {
+                None if p.value.is_null() => None,
+                Some(name) => Some(name.parse::<tako_core::workflow::Profile>().map_err(|_| {
+                    anyhow!("no profile {name:?}: use economy, balanced or performance")
+                })?),
+                None => bail!("a profile by name: economy, balanced or performance"),
+            };
+            c.execute(
+                "UPDATE task SET profile = ?2 WHERE id = ?1",
+                params![id, profile.map(|p| p.as_str())],
+            )?;
+        }
         "labels" => {
             let labels: Vec<String> = serde_json::from_value(value.clone())
                 .map_err(|_| anyhow!("labels are a list of words"))?;
@@ -285,7 +299,7 @@ pub(crate) fn configure(c: &Connection, p: &TaskConfigureParams) -> Result<(Valu
                 .get("agent")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            let role: tako_core::status::AssignmentRole = role
+            let role: crate::orchestrator::team::AssignmentRole = role
                 .parse()
                 .map_err(|_| anyhow!("no agent role {role:?}"))?;
             let agent: String = c
@@ -311,7 +325,7 @@ pub(crate) fn configure(c: &Connection, p: &TaskConfigureParams) -> Result<(Valu
                     tw,
                     agent,
                     role.as_str(),
-                    role == tako_core::status::AssignmentRole::Lead
+                    role == crate::orchestrator::team::AssignmentRole::Lead
                 ],
             )?;
         }

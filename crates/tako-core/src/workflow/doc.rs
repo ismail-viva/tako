@@ -428,7 +428,7 @@ pub struct DocProblem {
 /// Whether `role` can be a role's code. Whether the role exists is the daemon's check.
 #[must_use]
 pub fn is_role(role: &str) -> bool {
-    is_key(role)
+    role.parse::<crate::RoleCode>().is_ok()
 }
 
 impl Graph {

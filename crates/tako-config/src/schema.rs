@@ -213,6 +213,7 @@ defs! {
     "automation.auto_merge", Bool, "false", Project, "Delivery merges without your approval once every workspace's workflow is done";
     "automation.max_parallel_tasks", Int { min: 1, max: 50 }, "2", Project, "Tasks running at once per project";
     "automation.max_active_stages", Int { min: 1, max: 100 }, "8", Global, "Workflow stages running at once across all projects";
+    "automation.profile", Choice(&["economy", "balanced", "performance"]), r#""balanced""#, Project, "Profile new tasks run on: it picks each workflow's graph and each agent's model";
     "automation.notify_on", List(NOTIFY), r#"["approval","blocker","clarification","failure"]"#, Project, "What reaches you";
     "verify.command", Text { multiline: false }, r#""make test""#, Workspace, "Final verification per workspace, e.g. cargo test";
     "delivery.health_command", Text { multiline: false }, r#""""#, Delivery, "Health check after a workflow task merges (empty: none)";

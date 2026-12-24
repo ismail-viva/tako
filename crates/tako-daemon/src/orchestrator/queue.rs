@@ -30,6 +30,28 @@ pub(crate) fn setting(conn: &Connection, project: ProjectId, key: &str) -> Resul
     Ok(lookup::get(conn, key, ctx)?.value)
 }
 
+/// The profile `task`'s next run starts on: its own, else its project's `automation.profile`
+/// (which falls back to the global one, then Balanced).
+///
+/// # Errors
+///
+/// A database error, or no such task.
+pub(crate) fn profile_of(conn: &Connection, task: &str) -> Result<tako_core::workflow::Profile> {
+    let (own, project): (Option<String>, String) = conn.query_row(
+        "SELECT profile, project_id FROM task WHERE id = ?1",
+        [task],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if let Some(p) = own.and_then(|p| p.parse().ok()) {
+        return Ok(p);
+    }
+    let value = setting(conn, project.parse()?, "automation.profile")?;
+    Ok(value
+        .as_str()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or_default())
+}
+
 /// The least time between two looks at what the running stages changed: something wakes the loop
 /// often, and git reads whole worktrees.
 const LOOK: Duration = Duration::from_secs(10);

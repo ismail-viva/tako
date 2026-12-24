@@ -714,3 +714,254 @@ fn gitlab_slack_and_planio_sources_are_checked_before_saving() {
     let err = create("planio", json!({"host": "example.com", "project": "shop"})).unwrap_err();
     assert!(err.contains("plan.io"), "{err}");
 }
+
+#[test]
+fn roles_stage_types_and_three_graph_workflows() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = shared(dir.path());
+    let find = |table: &str, code: &str| {
+        rows(&s, table)
+            .into_iter()
+            .find(|r| r["code"] == code)
+            .unwrap()
+    };
+
+    // Roles: the built-in ones are listed and read only; yours are made, edited and archived.
+    let built_in: Vec<String> = rows(&s, "role")
+        .iter()
+        .filter(|r| r["is_builtin"] == 1)
+        .map(|r| r["code"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(built_in.len(), tako_core::role::BUILT_IN.len());
+    let lead = find("role", "lead");
+    let err = call(
+        &s,
+        "role.update",
+        json!({"id": lead["id"], "fields": {"name": "Boss"}}),
+    );
+    assert!(err.unwrap_err().contains("built-in role"));
+    assert!(call(&s, "role.archive", json!({"id": lead["id"]})).is_err());
+    for bad in ["Sec Ops", "", "9lives"] {
+        let made = call(
+            &s,
+            "role.create",
+            json!({"fields": {"code": bad, "name": "X"}}),
+        );
+        assert!(made.unwrap_err().contains("code"), "{bad}");
+    }
+    let dup = call(
+        &s,
+        "role.create",
+        json!({"fields": {"code": "lead", "name": "X"}}),
+    );
+    assert!(dup.unwrap_err().contains("already a role"));
+    assert!(
+        call(
+            &s,
+            "role.create",
+            json!({"fields": {"code": "sec", "name": " "}})
+        )
+        .is_err()
+    );
+    let sec = call(
+        &s,
+        "role.create",
+        json!({"fields": {"code": "security", "name": "Security", "is_builtin": true}}),
+    )
+    .unwrap();
+    assert_eq!(sec["is_builtin"], 0, "nobody makes a built-in role");
+    let sid = sec["id"].as_str().unwrap();
+    let sec = call(
+        &s,
+        "role.update",
+        json!({"id": sid, "fields": {"description": "Looks for holes", "sort": 20}}),
+    )
+    .unwrap();
+    assert_eq!(sec["description"], "Looks for holes");
+    let recode = call(
+        &s,
+        "role.update",
+        json!({"id": sid, "fields": {"code": "other"}}),
+    );
+    assert!(recode.is_err(), "a code never changes");
+
+    // An agent takes any role in the list, three models, and nothing else.
+    let cli = adapter(&s, "claude");
+    let agent = |role: &str, code: &str| {
+        call(
+            &s,
+            "agent.create",
+            json!({"fields": {"code_name": code, "name": "Vega", "role": role, "rank": 1,
+                              "cli_adapter_id": cli["id"], "model": "sonnet",
+                              "model_economy": "haiku", "model_performance": "opus"}}),
+        )
+    };
+    assert!(agent("wizard", "merlin").is_err());
+    let bad_model = call(
+        &s,
+        "agent.create",
+        json!({"fields": {"code_name": "rigel", "name": "Rigel", "role": "developer", "rank": 1,
+                          "cli_adapter_id": cli["id"], "model_performance": "opus; rm -rf"}}),
+    );
+    assert!(bad_model.unwrap_err().contains("Performance model"));
+    let vega = agent("security", "vega").unwrap();
+    assert_eq!(
+        (
+            &vega["model"],
+            &vega["model_economy"],
+            &vega["model_performance"]
+        ),
+        (&json!("sonnet"), &json!("haiku"), &json!("opus"))
+    );
+    let err = call(&s, "role.archive", json!({"id": sid})).unwrap_err();
+    assert!(err.contains("in use by 1 agent"), "{err}");
+    call(
+        &s,
+        "agent.update",
+        json!({"id": vega["id"], "fields": {"role": "developer", "model_economy": null}}),
+    )
+    .unwrap();
+
+    // Stage types: the code can't be a built-in type's; the passed fields are checked.
+    let ty = |code: &str, passes: Value| {
+        call(
+            &s,
+            "stage_type.create",
+            json!({"fields": {"code": code, "name": "Spike", "guidance": "Try it quickly.",
+                              "passes_json": passes}}),
+        )
+    };
+    assert!(
+        ty("build", json!([]))
+            .unwrap_err()
+            .contains("built-in stage type")
+    );
+    assert!(ty("spike", json!([{"key": "Bad Key", "about": "x"}])).is_err());
+    assert!(ty("spike", json!([{"key": "summary", "about": "x"}])).is_err());
+    let twice = json!([{"key": "found", "about": "x"}, {"key": "found", "about": "y"}]);
+    assert!(ty("spike", twice).unwrap_err().contains("twice"));
+    assert!(ty("spike", json!({"key": "found"})).is_err());
+    let spike = ty(
+        "spike",
+        json!([{"key": "found", "about": "What you found", "required": true}]),
+    )
+    .unwrap();
+    let passes: Value = serde_json::from_str(spike["passes_json"].as_str().unwrap()).unwrap();
+    assert_eq!(passes[0]["key"], "found");
+    assert!(
+        ty("spike", json!([]))
+            .unwrap_err()
+            .contains("already a stage type")
+    );
+    let tid = spike["id"].as_str().unwrap();
+    let spike = call(
+        &s,
+        "stage_type.update",
+        json!({"id": tid, "fields": {"name": "Short spike", "passes_json": "[]"}}),
+    )
+    .unwrap();
+    assert_eq!(
+        (&spike["name"], &spike["passes_json"]),
+        (&json!("Short spike"), &json!("[]"))
+    );
+
+    // Workflows: any stored workflow reads as a three-graph document.
+    let quick = rows(&s, "workflow_definition")
+        .into_iter()
+        .find(|r| r["is_builtin"] == 1 && r["template_code"] == "quick")
+        .unwrap();
+    let copy = call(
+        &s,
+        "workflow.duplicate",
+        json!({"id": quick["id"], "name": "Our quick", "scope": "global"}),
+    )
+    .unwrap();
+    let wid = copy["id"].as_str().unwrap();
+    let view = call(&s, "workflow.get", json!({"id": wid})).unwrap();
+    assert_eq!(view["graph"]["format"], 1);
+    let mut doc = view["doc"].clone();
+    assert_eq!(doc["format"], 2);
+    assert!(doc["balanced"]["edges"][0]["template"].is_string());
+    assert!(doc.get("economy").is_none());
+
+    // A document names a role and a stage type of yours, and has its own Economy graph.
+    let stages = doc["balanced"]["stages"].as_array().unwrap().len();
+    // The last stage: nothing after it names what it passes on.
+    let last = stages - 1;
+    doc["balanced"]["stages"][last]["role"] = json!("security");
+    doc["balanced"]["stages"][last]["type"] = json!("custom");
+    doc["balanced"]["stages"][last]["kind"] = json!("spike");
+    let mut economy = doc["balanced"].clone();
+    economy["stages"][last]["role"] = json!("ghost");
+    economy["stages"][last]["kind"] = json!("nothing");
+    doc["economy"] = economy;
+    let saved = call(&s, "workflow.save", json!({"id": wid, "graph": doc})).unwrap();
+    assert_eq!(saved["status"], "draft");
+    let view = call(&s, "workflow.get", json!({"id": wid})).unwrap();
+    assert_eq!(view["graph"]["format"], 2);
+    assert_eq!(view["doc"], view["graph"]);
+    assert_eq!(view["doc"]["economy"]["stages"][last]["role"], "ghost");
+
+    // The dry run walks the profile asked for and says what stops a publish.
+    let dry = call(
+        &s,
+        "workflow.dry_run",
+        json!({"id": wid, "profile": "economy"}),
+    )
+    .unwrap();
+    assert_eq!(dry["happy"].as_array().unwrap().len(), stages + 1);
+    assert_eq!(dry["happy"].as_array().unwrap().last().unwrap(), "Done");
+    let problems: Vec<String> = serde_json::from_value(dry["problems"].clone()).unwrap();
+    assert_eq!(
+        problems,
+        [
+            "Economy graph: there is no role \"ghost\"; add it in Roles or pick another",
+            "Economy graph: there is no stage type \"nothing\"; add it in Stage types or pick another",
+        ]
+    );
+    assert!(
+        call(
+            &s,
+            "workflow.dry_run",
+            json!({"id": wid, "profile": "fast"})
+        )
+        .is_err()
+    );
+    let err = call(&s, "workflow.publish", json!({"id": wid})).unwrap_err();
+    assert!(
+        err.contains("no role \"ghost\"") && err.contains("and 1 more"),
+        "{err}"
+    );
+
+    // While the draft names them, neither the role nor the stage type can be archived.
+    let err = call(&s, "role.archive", json!({"id": sid})).unwrap_err();
+    assert!(err.contains("used by the workflow Our quick"), "{err}");
+    let err = call(&s, "stage_type.archive", json!({"id": tid})).unwrap_err();
+    assert!(err.contains("used by the workflow Our quick"), "{err}");
+
+    // With the Economy graph dropped the document has no problems. Running it comes with the
+    // orchestrator's step, so publishing still says so.
+    let mut doc = view["doc"].clone();
+    doc.as_object_mut().unwrap().remove("economy");
+    call(&s, "workflow.save", json!({"id": wid, "graph": doc})).unwrap();
+    let dry = call(&s, "workflow.dry_run", json!({"id": wid})).unwrap();
+    assert_eq!(dry["problems"], json!([]));
+    let err = call(&s, "workflow.publish", json!({"id": wid})).unwrap_err();
+    assert!(err.contains("can't run yet"), "{err}");
+
+    // A format 1 graph is still saved, published and run as before.
+    let view = call(&s, "workflow.get", json!({"id": quick["id"]})).unwrap();
+    call(
+        &s,
+        "workflow.save",
+        json!({"id": wid, "graph": view["graph"]}),
+    )
+    .unwrap();
+    let published = call(&s, "workflow.publish", json!({"id": wid})).unwrap();
+    assert_eq!(published["status"], "published");
+    assert!(call(&s, "role.archive", json!({"id": sid})).unwrap()["archived_at"].is_i64());
+    assert!(call(&s, "role.archive", json!({"id": sid})).is_err());
+    assert!(call(&s, "stage_type.archive", json!({"id": tid})).unwrap()["archived_at"].is_i64());
+    // An archived role is offered to nobody new.
+    assert!(agent("security", "nova").is_err());
+}

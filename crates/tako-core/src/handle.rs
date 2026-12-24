@@ -22,6 +22,11 @@ pub enum ParseHandleError {
         "invalid code name {0:?}: expected a lower-case letter then up to 31 lower-case letters, digits, '-' or '_'"
     )]
     CodeName(String),
+    /// Not a valid role code.
+    #[error(
+        "invalid role code {0:?}: expected a lower-case letter then up to 31 lower-case letters, digits, '-' or '_'"
+    )]
+    RoleCode(String),
     /// Not a valid workspace short code.
     #[error(
         "invalid workspace code {0:?}: expected a lower-case letter then up to 15 lower-case letters, digits, '-' or '_'"
@@ -104,6 +109,14 @@ checked_string!(
     CodeName,
     |s| is_lower_code(s, CODE_NAME_MAX),
     CodeName
+);
+
+checked_string!(
+    /// A role's code, e.g. `developer`: what an agent is, what a stage or group asks for and
+    /// what an assignment fills. The `role` table says which codes exist; see [`crate::role`].
+    RoleCode,
+    |s| is_lower_code(s, CODE_NAME_MAX),
+    RoleCode
 );
 
 checked_string!(

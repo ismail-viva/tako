@@ -6,13 +6,13 @@
 //! whose key isn't its project's next one, and a `CHECK` refuses a task depending on itself.
 
 use rusqlite::Connection;
+use tako_core::RoleCode;
 use tako_core::ids::{
     AgentId, AssignmentId, CommitFileId, ProjectId, SessionId, StageExecutionId, TaskCommitId,
     TaskDependencyId, TaskId, TaskNoteId, TaskWorkspaceId, UncommittedFileId, WorkspaceId,
 };
 use tako_core::status::{
-    AssignmentRole, FileChangeKind, TaskNoteKind, TaskWorkspaceStatus, UnassignedReason,
-    WorktreeMode,
+    FileChangeKind, TaskNoteKind, TaskWorkspaceStatus, UnassignedReason, WorktreeMode,
 };
 use tako_core::{KeyPrefix, TaskKey, UnixMs};
 
@@ -183,7 +183,7 @@ table_row! {
         /// The agent (restrict).
         agent_id: AgentId,
         /// The agent's role on this task.
-        role: AssignmentRole,
+        role: RoleCode,
         /// Lead for this workspace.
         is_lead: bool,
         /// `None` inherits the task workspace's mode, then the agent's default.

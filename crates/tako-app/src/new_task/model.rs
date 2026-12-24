@@ -334,6 +334,7 @@ impl NewTaskForm {
             priority: self.priority,
             workspaces: self.workspaces.clone(),
             depends_on,
+            profile: None,
         })
     }
 }

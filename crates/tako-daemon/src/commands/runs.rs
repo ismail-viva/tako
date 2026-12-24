@@ -3,13 +3,14 @@
 //! delivery run, its lifecycle moves and setup decisions; and `stage.action`, which retries,
 //! skips, reassigns or resumes one stage of a running track.
 
+use crate::orchestrator::team::AssignmentRole;
 use anyhow::{Result, anyhow, bail};
 use rusqlite::{Connection, OptionalExtension as _, ToSql, params};
 use serde_json::{Value, json};
 use tako_core::UnixMs;
 use tako_core::ids::{AssignmentId, StageExecutionId, TaskId, WorkspaceExecutionId};
 use tako_core::machine::lifecycle::{LifecycleEvent, LifecycleState, unblock_event};
-use tako_core::status::{AssignmentRole, EntityType, StageStatus, TransitionActor};
+use tako_core::status::{EntityType, StageStatus, TransitionActor};
 use tako_core::workflow::{Condition, WorkflowGraph};
 use tako_db::repo::execution::StageExecution;
 use tako_db::repo::{self, task_flow};

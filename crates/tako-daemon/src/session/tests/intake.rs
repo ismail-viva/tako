@@ -102,3 +102,82 @@ fn a_new_task_takes_its_workspaces_and_dependencies() {
         .unwrap();
     assert_eq!((ws_base.as_str(), deps), ("abc123", 1));
 }
+
+/// A task runs on its own profile when it has one, else its project's setting, else the global
+/// one (Balanced as Tako ships).
+#[test]
+fn a_task_takes_its_profile_from_itself_then_its_project() {
+    use crate::orchestrator::queue::profile_of;
+    use tako_core::workflow::Profile;
+    use tako_proto::setup::TaskConfigureParams;
+    let f = fx();
+    let conn = f.db.lock().unwrap();
+    let create = |profile: Option<&str>| {
+        intake::create(
+            &conn,
+            TaskCreateParams {
+                goal: "Fix the login".into(),
+                profile: profile.map(Into::into),
+                ..TaskCreateParams::default()
+            },
+            &[],
+        )
+    };
+    assert!(
+        create(Some("fast"))
+            .unwrap_err()
+            .to_string()
+            .contains("no profile")
+    );
+    let (plain, _) = create(None).unwrap();
+    let (fast, _) = create(Some("performance")).unwrap();
+    let (plain, fast) = (plain["id"].as_str().unwrap(), fast["id"].as_str().unwrap());
+    assert_eq!(profile_of(&conn, plain).unwrap(), Profile::Balanced);
+    assert_eq!(profile_of(&conn, fast).unwrap(), Profile::Performance);
+
+    // The project's setting moves the tasks that have none of their own.
+    conn.execute(
+        "INSERT INTO setting (id, scope, scope_id, key, value_json)
+         VALUES (?1, 'project', ?2, 'automation.profile', '\"economy\"')",
+        rusqlite::params![
+            tako_core::ids::SettingId::from_parts(now(), random_u128()).to_string(),
+            f.project.to_string()
+        ],
+    )
+    .unwrap();
+    assert_eq!(profile_of(&conn, plain).unwrap(), Profile::Economy);
+    assert_eq!(profile_of(&conn, fast).unwrap(), Profile::Performance);
+
+    // You set it on the task, and null hands it back to the project.
+    let set = |value: serde_json::Value| {
+        crate::commands::inbox::configure(
+            &conn,
+            &TaskConfigureParams {
+                id: plain.to_owned(),
+                field: "profile".into(),
+                workspace: None,
+                value,
+            },
+        )
+    };
+    assert!(set(serde_json::json!("fast")).is_err());
+    assert!(set(serde_json::json!(3)).is_err());
+    set(serde_json::json!("balanced")).unwrap();
+    assert_eq!(profile_of(&conn, plain).unwrap(), Profile::Balanced);
+    let view = crate::commands::detail::detail(
+        &conn,
+        &tako_proto::detail::TaskRef {
+            task: plain.to_owned(),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        (
+            view.task.profile.as_deref(),
+            view.task.profile_effective.as_str()
+        ),
+        (Some("balanced"), "balanced")
+    );
+    set(serde_json::Value::Null).unwrap();
+    assert_eq!(profile_of(&conn, plain).unwrap(), Profile::Economy);
+}

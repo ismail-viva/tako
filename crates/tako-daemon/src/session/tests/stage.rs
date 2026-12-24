@@ -920,7 +920,14 @@ fn a_published_edit_does_not_change_a_running_task() {
     .unwrap();
     let copy = copy["id"].as_str().unwrap().to_owned();
     assert!(workflows::get(&tx, &id(&copy)).unwrap().is_draft);
-    let dry = workflows::dry_run(&tx, &id(&copy)).unwrap();
+    let dry = workflows::dry_run(
+        &tx,
+        &tako_proto::setup::WorkflowDryRunParams {
+            id: copy.clone(),
+            profile: None,
+        },
+    )
+    .unwrap();
     assert!(dry.problems.is_empty(), "{:?}", dry.problems);
     assert_eq!(dry.happy.last().map(String::as_str), Some("Done"));
     assert!(dry.with_failure.iter().any(|s| s.ends_with(" fails")));
