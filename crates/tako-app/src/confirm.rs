@@ -56,6 +56,8 @@ pub(crate) enum ConfirmAction {
     CloseEditor,
     /// A setup call that archives or removes something (a task type, a source, a mapping).
     Setup(SetupCall),
+    /// Several setup calls that undo your changes together (a place's keys).
+    Setups(Vec<SetupCall>),
 }
 
 /// What to do to a session.
@@ -131,6 +133,11 @@ impl TakoApp {
             ConfirmAction::CloseEditor => self.field_edit_end(),
             ConfirmAction::Setup(call) => {
                 self.projects_send(call, cx);
+            }
+            ConfirmAction::Setups(calls) => {
+                for call in calls {
+                    self.projects_send(call, cx);
+                }
             }
         }
         cx.notify();

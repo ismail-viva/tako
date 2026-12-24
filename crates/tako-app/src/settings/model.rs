@@ -54,8 +54,7 @@ pub(crate) const SECTIONS: [Section; 10] = [
     },
     Section {
         name: "Keybindings",
-        desc: "Vim-style by default, and everything also works with the mouse. Every command \
-               can be rebound per context.",
+        desc: "Every action, the keys that run it, and where. Changes apply at once.",
     },
     Section {
         name: "Themes",
@@ -1376,10 +1375,10 @@ impl KeyRow {
     }
 }
 
-/// The keybinding rows a table shows: your own rows, then built-ins that no row of yours
-/// replaces (a rebound built-in is kept turned off), ordered by context then command.
-pub(crate) fn keybindings(setup: &Setup) -> Vec<KeyRow> {
-    let rows: Vec<KeyRow> = setup
+/// Every keybinding row, as stored: a rebound built-in is kept, turned off, beside the row
+/// that took its command.
+pub(crate) fn key_rows(setup: &Setup) -> Vec<KeyRow> {
+    setup
         .keybindings
         .iter()
         .map(|k| KeyRow {
@@ -1394,30 +1393,7 @@ pub(crate) fn keybindings(setup: &Setup) -> Vec<KeyRow> {
             builtin: flag(k, "is_builtin").unwrap_or(false),
             disabled: flag(k, "disabled").unwrap_or(false),
         })
-        .collect();
-    let replaced = |b: &KeyRow| {
-        b.builtin
-            && b.disabled
-            && rows.iter().any(|u| {
-                !u.builtin && u.context == b.context && u.command == b.command && u.args == b.args
-            })
-    };
-    let mut out: Vec<KeyRow> = rows.iter().filter(|r| !replaced(r)).cloned().collect();
-    out.sort_by(|a, b| {
-        context_rank(&a.context)
-            .cmp(&context_rank(&b.context))
-            .then_with(|| a.command.cmp(&b.command))
-            .then_with(|| a.keys.cmp(&b.keys))
-    });
-    out
-}
-
-fn context_rank(c: &str) -> (usize, String) {
-    let at = KEY_CONTEXTS
-        .iter()
-        .position(|x| *x == c)
-        .unwrap_or(KEY_CONTEXTS.len());
-    (at, c.to_owned())
+        .collect()
 }
 
 /// Contexts in the order the filter shows them; others follow by name.
@@ -1662,12 +1638,15 @@ mod tests {
             ],
             ..Setup::default()
         };
-        let ids: Vec<String> = keybindings(&s).into_iter().map(|k| k.id).collect();
+        let all = super::super::keymap::actions(key_rows(&s));
         assert_eq!(
-            ids,
-            ["u", "off"],
-            "a rebound built-in hides; a turned-off one shows"
+            all.len(),
+            2,
+            "a rebound built-in and its replacement are one action"
         );
+        assert_eq!(all[0].shown()[0].id, "u");
+        assert_eq!(all[0].was(), ["cmd-1"]);
+        assert!(all[1].off());
 
         let mut f = Form::new_adapter(None);
         for (field, text) in [

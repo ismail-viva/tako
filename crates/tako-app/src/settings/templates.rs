@@ -33,7 +33,7 @@ const STACK_BELOW: f32 = 700.0;
 /// The list of moments' width.
 const RAIL: f32 = 216.0;
 /// The longest text a find box takes.
-const FIND_MAX: usize = 60;
+pub(super) const FIND_MAX: usize = 60;
 
 /// A find box: its text, the caret in it, and whether keys go to it.
 #[derive(Debug, Default)]
@@ -48,12 +48,12 @@ pub(crate) struct Find {
 
 impl Find {
     /// What to look for: trimmed, in lower case.
-    fn query(&self) -> String {
+    pub(super) fn query(&self) -> String {
         self.text.trim().to_lowercase()
     }
 
     /// Empties it and gives the keys back.
-    fn clear(&mut self) {
+    pub(super) fn clear(&mut self) {
         self.text.clear();
         self.caret.reset();
         self.on = false;
@@ -62,15 +62,15 @@ impl Find {
 
 /// What tells one find box from the other.
 #[derive(Clone, Copy)]
-struct FindLook {
+pub(super) struct FindLook {
     /// Its element id.
-    id: &'static str,
+    pub(super) id: &'static str,
     /// What it says while empty.
-    hint: &'static str,
+    pub(super) hint: &'static str,
     /// The key that starts it.
-    keycap: &'static str,
+    pub(super) keycap: &'static str,
     /// Puts its caret where a click landed.
-    place: fn(&mut TakoApp, usize, bool),
+    pub(super) place: fn(&mut TakoApp, usize, bool),
 }
 
 /// How the template a moment uses differs from what Tako ships.
@@ -568,7 +568,7 @@ impl TakoApp {
     }
 
     /// A find box.
-    fn find_box(
+    pub(super) fn find_box(
         &self,
         t: &Arc<Theme>,
         find: &Find,
@@ -1566,7 +1566,7 @@ fn wider(mut column: gpui::Div) -> gpui::Div {
 }
 
 /// A card of the page.
-fn card(t: &Arc<Theme>) -> gpui::Div {
+pub(super) fn card(t: &Arc<Theme>) -> gpui::Div {
     div()
         .flex()
         .flex_col()
@@ -1674,7 +1674,7 @@ fn moment_head(t: &Arc<Theme>, m: &Moment) -> AnyElement {
 }
 
 /// A small status label, with a dot when the status is a state and not a kind.
-fn tag(t: &Arc<Theme>, text: &'static str, color: Rgba, dot: bool) -> gpui::Div {
+pub(super) fn tag(t: &Arc<Theme>, text: &'static str, color: Rgba, dot: bool) -> gpui::Div {
     div()
         .flex()
         .flex_row()

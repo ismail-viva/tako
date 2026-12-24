@@ -271,6 +271,12 @@ pub struct RebindParams {
     pub id: String,
     /// The new keys, e.g. `cmd-shift-k` or `g t`.
     pub keys: String,
+    /// Keep the row's own keys and give its command these as well.
+    #[serde(default)]
+    pub add: bool,
+    /// Turn off whatever else these keys run in the row's context, instead of refusing.
+    #[serde(default)]
+    pub take_over: bool,
 }
 
 /// [`KeybindingDisable`]'s parameters.

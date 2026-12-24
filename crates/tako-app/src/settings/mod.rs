@@ -11,6 +11,7 @@
 
 mod clis;
 pub(crate) mod flow;
+pub(crate) mod keymap;
 pub(crate) mod model;
 mod panes;
 mod templates;
@@ -83,7 +84,13 @@ pub(crate) struct SettingsState {
     /// The keybinding context the table shows; all when `None`.
     pub(crate) key_context: Option<String>,
     /// The keybinding row waiting for its new keys.
-    pub(crate) recording: Option<String>,
+    pub(crate) recording: Option<keymap::Recording>,
+    /// The find box over the actions on Keybindings.
+    pub(crate) key_find: templates::Find,
+    /// Which actions Keybindings shows.
+    pub(crate) key_show: keymap::Show,
+    /// The key Keybindings is looking up: empty until one is pressed.
+    pub(crate) key_lookup: Option<String>,
     /// takod's status was asked for on this visit.
     daemon_asked: bool,
     /// The open form.
@@ -331,9 +338,12 @@ impl TakoApp {
     }
 
     fn settings_reset(&mut self, cx: &mut Context<Self>) {
+        if self.pane() == model::KEYS {
+            self.keymap_reset(cx);
+            return;
+        }
         let call = match self.pane() {
             model::CLIS => self.reset_adapter(),
-            model::KEYS => self.reset_key(),
             model::TEMPLATES => self
                 .chosen_template()
                 .and_then(|t| model::reset_template(&t)),
@@ -342,9 +352,6 @@ impl TakoApp {
         match call {
             Some(call) => {
                 self.projects_send(call, cx);
-            }
-            None if self.pane() == model::KEYS => {
-                self.toast("Only a changed keybinding can be put back".into(), cx);
             }
             None => self.toast("Only built-ins can be reset".into(), cx),
         }
@@ -582,17 +589,7 @@ impl TakoApp {
             "o" if section == model::CLIS => {
                 self.settings_ui.cli_transcript_open = !self.settings_ui.cli_transcript_open;
             }
-            "enter" | "c" if section == model::KEYS => self.settings_change_key(),
-            "x" if section == model::KEYS => self.settings_toggle_key(cx),
-            "f" if section == model::KEYS => self.settings_cycle_context(),
-            "p" if section == model::KEYS => {
-                let next = if self.key_preset_is_mac() {
-                    "vim"
-                } else {
-                    "mac"
-                };
-                self.settings_set_preset(next, cx);
-            }
+            k if section == model::KEYS && self.keymap_key(k, cx) => {}
             "enter" | "space" | " " if section == model::THEMES => {
                 self.settings_apply_focused_theme(cx);
             }
@@ -653,7 +650,7 @@ impl TakoApp {
                 self.settings_ui.adapter = all.get(step(at, all.len())).map(|a| a.id.clone());
             }
             model::KEYS => {
-                let n = self.settings_key_rows().len();
+                let n = self.keymap_len();
                 self.settings_ui.row = step(self.settings_ui.row, n);
             }
             model::THEMES => {
@@ -693,20 +690,14 @@ impl TakoApp {
         self.settings_ui.row = 0;
         self.settings_ui.reveal.top();
         self.settings_ui.recording = None;
+        self.settings_ui.key_lookup = None;
+        self.settings_ui.key_find.on = false;
         self.settings_ui.moment_find.on = false;
         self.settings_ui.var_find.on = false;
         self.workflows.typing = None;
         if at == model::DATA {
             self.settings_ui.daemon_asked = false;
         }
-    }
-
-    fn key_preset_is_mac(&self) -> bool {
-        self.store
-            .setup
-            .as_deref()
-            .and_then(|s| model::global(s, "keys.preset"))
-            .is_some_and(|v| v.as_str() == Some("mac"))
     }
 
     fn settings_click(&self, f: impl Fn(&mut Self, &mut Context<Self>) + 'static) -> OnClick {
@@ -795,6 +786,7 @@ impl TakoApp {
                         .max_w(px(match at {
                             model::WORKFLOWS => 1120.0,
                             model::TEMPLATES => 1280.0,
+                            model::KEYS => 1120.0,
                             _ => 860.0,
                         }))
                         .px(px(PAD))
