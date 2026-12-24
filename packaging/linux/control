@@ -1,0 +1,12 @@
+Package: tako
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: Tako <https://github.com/ismail-viva/tako/issues>
+Homepage: https://github.com/ismail-viva/tako
+Section: devel
+Priority: optional
+Depends: libc6 (>= 2.35), libgcc-s1, libfontconfig1, libfreetype6, libxcb1, libxkbcommon0, libxkbcommon-x11-0, libvulkan1, libwayland-client0, git
+Recommends: mesa-vulkan-drivers, xdg-utils
+Description: your own team of AI coding agents, in one desktop app
+ Tako runs a team of coding agents (Claude Code, Codex, Gemini CLI and
+ others) on your tasks: they plan, build, test and review, and you approve.

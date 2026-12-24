@@ -145,7 +145,7 @@ mod tests {
     }
 
     /// Every `tako ...` command the app's source names exists (the app told people to run
-    /// `tako daemon stop` and `tako task create`, which were never commands).
+    /// commands that never were, such as `tako task create`).
     #[test]
     fn the_app_names_only_real_commands() {
         fn sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {

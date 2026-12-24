@@ -28,3 +28,31 @@ cargo xtask bench                                 # performance budgets (see per
 
 Set `TAKO_HOME` to keep development runs away from your real data. Commits follow Conventional
 Commits, and a change is done only when `cargo xtask ci` passes on Linux, Windows and macOS.
+
+## Installers
+
+`cargo xtask dist` builds this system's installers into `target/dist`:
+
+| System | Files | Needs |
+| --- | --- | --- |
+| Linux | `tako-<version>-linux-x86_64.tar.gz` with an `install.sh` for your own user, and a `.deb` | `dpkg-deb`. Build on an old system: the programs need its glibc or a newer one |
+| macOS | `Tako-<version>.dmg`, one app for Apple silicon and Intel | Xcode's tools and both Rust targets (`rustup target add x86_64-apple-darwin aarch64-apple-darwin`) |
+| Windows | `Tako-<version>-setup.exe`, for your own user, and a `.zip` | [Inno Setup 6](https://jrsoftware.org/isinfo.php) |
+
+`tako-app`, `takod` and `tako` always lie in one folder. The packages hold Tako's
+[license](../LICENSE) and those of everything built in (`THIRD-PARTY.txt`).
+
+On GitHub, run the **CI** workflow by hand with **installers** on. It builds all three, installs
+them, starts takod from there, updates over a running one and removes them. It publishes nothing;
+**keep** saves the files with the run for five days.
+
+**Signing.** Without certificates, macOS and Windows warn people before the first start. On a Mac,
+set `TAKO_SIGN_IDENTITY` to a "Developer ID Application" certificate in the keychain; the disk
+image must then still be notarized (`xcrun notarytool submit`, `xcrun stapler staple`). The Windows
+files aren't signed yet.
+
+**Updating.** takod keeps running when the window is closed, so a new version takes over only once
+the old takod has stopped. The Windows installer and `install.sh` stop it. After a new `.deb` or
+`.dmg`, run `tako daemon restart`. The database moves forward only: an older Tako can't open it.
+
+The app icon is made by `packaging/icons/make.py`.

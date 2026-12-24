@@ -8,6 +8,7 @@ Usage: tako daemon [OPTIONS] <COMMAND>
 
 Commands:
   status   Whether takod runs, its version, pid and socket
+  stop     Stops takod and the agents it runs; they resume when it starts again
   restart  Stops takod and starts it again
   logs     The end of takod's newest log file
   help     Print this message or the help of the given subcommand(s)

@@ -129,6 +129,7 @@ fn help_for_every_command() {
         &["config", "import"],
         &["daemon"],
         &["daemon", "status"],
+        &["daemon", "stop"],
         &["daemon", "restart"],
         &["daemon", "logs"],
         &["log"],
@@ -382,6 +383,10 @@ fn daemon_status_restart_and_logs() {
     assert!(logs.contains("takod"), "{logs}");
     assert!(logs.lines().count() <= 5);
     assert!(env.json(&["daemon", "logs"])["lines"].is_array());
+
+    assert_eq!(env.json(&["daemon", "stop"])["stopped"], true);
+    env.tako(&["daemon", "status"]).assert().failure().code(1);
+    assert!(env.ok(&["daemon", "stop"]).contains("wasn't running"));
 }
 
 #[test]

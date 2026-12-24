@@ -5684,6 +5684,7 @@ name = "tako-app"
 version = "0.0.0"
 dependencies = [
  "dirs 7.0.0",
+ "embed-resource",
  "futures",
  "gpui",
  "gpui_platform",
@@ -7455,6 +7456,9 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 [[package]]
 name = "xtask"
 version = "0.0.0"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "y4m"

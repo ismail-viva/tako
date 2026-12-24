@@ -89,9 +89,21 @@ pub(crate) fn native() -> &'static dyn Native {
     }
 }
 
+/// `program`, which on Windows opens no console window of its own.
+pub(crate) fn quiet_command(program: &str) -> Command {
+    #[cfg_attr(not(windows), allow(unused_mut, reason = "only Windows changes it"))]
+    let mut cmd = Command::new(program);
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::os::windows::process::CommandExt::creation_flags(&mut cmd, CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
 /// Runs `program` with `args` and returns its standard output when it succeeds.
 pub(crate) fn run_out(program: &str, args: &[&str]) -> Option<String> {
-    let out = Command::new(program)
+    let out = quiet_command(program)
         .args(args)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -104,7 +116,7 @@ pub(crate) fn run_out(program: &str, args: &[&str]) -> Option<String> {
 
 /// Starts `program` with `args` and reaps it on a thread; failures are only logged.
 pub(crate) fn fire(program: &str, args: &[&str]) {
-    let mut cmd = Command::new(program);
+    let mut cmd = quiet_command(program);
     cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())

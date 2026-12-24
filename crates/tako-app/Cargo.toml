@@ -36,6 +36,10 @@ objc2 = { workspace = true }
 objc2-app-kit = { workspace = true }
 objc2-foundation = { workspace = true }
 
+# Tako.exe's icon and version (build.rs).
+[build-dependencies]
+embed-resource = { workspace = true }
+
 [dev-dependencies]
 tako-config = { workspace = true }
 gpui = { workspace = true, features = ["test-support"] }

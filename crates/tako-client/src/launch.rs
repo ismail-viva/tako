@@ -1,6 +1,7 @@
 //! Finding and starting takod, shared by the `tako` CLI and the app.
 
-use std::path::PathBuf;
+use std::io::{BufRead as _, BufReader};
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
@@ -43,6 +44,11 @@ pub fn takod_path() -> PathBuf {
     let name = format!("takod{}", std::env::consts::EXE_SUFFIX);
     std::env::current_exe()
         .ok()
+        // On a Mac this is the link `tako` was started by, not the program in the app's bundle.
+        .map(|exe| match exe.canonicalize() {
+            Ok(real) if cfg!(target_os = "macos") => real,
+            _ => exe,
+        })
         .and_then(|exe| Some(exe.parent()?.join(&name)))
         .filter(|p| p.exists())
         .unwrap_or_else(|| name.into())
@@ -136,6 +142,14 @@ fn spawn_takod(
     if let Some(home) = home {
         cmd.env(crate::paths::HOME_ENV, home);
     }
+    // Started from the Dock, not a terminal: takod would look for the agent CLIs on a bare PATH.
+    if cfg!(target_os = "macos") && std::env::var_os("TERM").is_none() {
+        static PATH: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+        let path = PATH.get_or_init(|| shell_path(&login_shell(), SHELL_TIMEOUT));
+        if let Some(path) = path {
+            cmd.env("PATH", path);
+        }
+    }
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -144,17 +158,61 @@ fn spawn_takod(
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     #[cfg(windows)]
     {
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        // A console nobody sees, which the git and agent CLIs it runs share. With none at all,
+        // Windows would open a window for each of them.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
         std::os::windows::process::CommandExt::creation_flags(
             &mut cmd,
-            DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP,
+            CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP,
         );
     }
     cmd.spawn().map_err(|source| LaunchError::Spawn {
         path: exe.display().to_string(),
         source,
     })
+}
+
+/// How long the login shell gets to say its PATH.
+const SHELL_TIMEOUT: Duration = Duration::from_secs(4);
+
+/// What marks the PATH among whatever a shell's start-up files print.
+const MARK: &str = "__TAKO_PATH__";
+
+/// `$SHELL`, else the shell every Mac has.
+fn login_shell() -> PathBuf {
+    std::env::var_os("SHELL")
+        .map(PathBuf::from)
+        .filter(|s| s.is_absolute() && s.is_file())
+        .unwrap_or_else(|| "/bin/zsh".into())
+}
+
+/// The PATH your terminal has: what `shell` sets up as an interactive login shell. `None` when
+/// it says nothing within `limit`.
+fn shell_path(shell: &Path, limit: Duration) -> Option<String> {
+    // The one command run through a shell, and it is fixed: only the shell knows its PATH.
+    let mut child = Command::new(shell)
+        .args(["-l", "-i", "-c"])
+        .arg(format!("printf '\n{MARK}%s\n' \"$PATH\""))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let out = child.stdout.take()?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let path = BufReader::new(out)
+            .lines()
+            .map_while(Result::ok)
+            .find_map(|l| l.strip_prefix(MARK).map(str::to_owned));
+        let _gone = tx.send(path);
+    });
+    let path = rx.recv_timeout(limit).ok().flatten();
+    // It is done, or it hangs and never will be.
+    let _done = child.kill();
+    let _reaped = child.wait();
+    path.filter(|p| !p.is_empty())
 }
 
 /// The user's hello: their token from takod's data directory, when it's there.
@@ -189,5 +247,48 @@ fn keep_std_handles_to_self() {
         // SAFETY: only clears a flag on this process's own standard handle; on a null or
         // invalid handle the call fails and nothing changes.
         let _ok = unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) };
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use std::os::unix::fs::PermissionsExt as _;
+
+    use super::*;
+
+    fn shell(dir: &Path, script: &str) -> PathBuf {
+        let path = dir.join("shell");
+        std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    #[test]
+    fn the_shells_path_is_read_past_what_its_files_print() {
+        let dir = tempfile::tempdir().unwrap();
+        // Runs the command it is given (after -l -i -c), as a shell does.
+        let sh = shell(
+            dir.path(),
+            "echo welcome; PATH=/opt/agents:/usr/bin:/bin; export PATH; eval \"$4\"",
+        );
+        let path = shell_path(&sh, Duration::from_secs(20));
+        assert_eq!(path.as_deref(), Some("/opt/agents:/usr/bin:/bin"));
+    }
+
+    #[test]
+    fn a_shell_that_hangs_or_says_nothing_is_given_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let started = Instant::now();
+        let hangs = shell(dir.path(), "exec sleep 60");
+        assert_eq!(shell_path(&hangs, Duration::from_millis(200)), None);
+        assert!(started.elapsed() < Duration::from_secs(30));
+        let silent = shell(dir.path(), "exit 1");
+        assert_eq!(shell_path(&silent, Duration::from_secs(20)), None);
+        assert_eq!(
+            shell_path(Path::new("/no/shell"), Duration::from_secs(1)),
+            None
+        );
     }
 }

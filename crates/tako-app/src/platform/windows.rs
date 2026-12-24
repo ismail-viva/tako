@@ -57,7 +57,7 @@ impl Native for Windows {
 
 /// Runs `reg` with `args`; whether it succeeded.
 fn reg(args: &[String]) -> io::Result<bool> {
-    Ok(std::process::Command::new("reg")
+    Ok(super::quiet_command("reg")
         .args(args)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())

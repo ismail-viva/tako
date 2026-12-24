@@ -365,17 +365,11 @@ pub(crate) fn edit(editor: &Editor, draft: Draft) -> Outcome {
 
 /// The command with no terminal of its own to read or write.
 fn quiet(argv: &[String]) -> Command {
-    let mut c = Command::new(&argv[0]);
+    let mut c = crate::platform::quiet_command(&argv[0]);
     c.args(&argv[1..])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        // `code.cmd` would flash a console window.
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        std::os::windows::process::CommandExt::creation_flags(&mut c, CREATE_NO_WINDOW);
-    }
     c
 }
 

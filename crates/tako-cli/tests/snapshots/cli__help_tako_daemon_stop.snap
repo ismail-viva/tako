@@ -1,0 +1,11 @@
+---
+source: crates/tako-cli/tests/cli.rs
+expression: "String::from_utf8(out.stdout).unwrap()"
+---
+Stops takod and the agents it runs; they resume when it starts again
+
+Usage: tako daemon stop [OPTIONS]
+
+Options:
+      --json  Print results as JSON
+  -h, --help  Print help

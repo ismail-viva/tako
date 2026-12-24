@@ -5,6 +5,9 @@
 //! check); `--version` prints the version. A `tako://` link (or a jump list's `--dock-action N`)
 //! opens where it points, in the running app when there is one.
 
+// Started from the Start menu it gets no console window.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod activity;
 mod agents;
 mod app;

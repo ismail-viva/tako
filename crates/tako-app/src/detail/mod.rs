@@ -219,7 +219,7 @@ impl TakoApp {
                     .map_or_else(|| argv[0].clone(), |s| s.to_string_lossy().into_owned());
                 if self.native.is_some() {
                     let (program, args) = argv.split_at(1);
-                    if let Err(e) = std::process::Command::new(&program[0])
+                    if let Err(e) = crate::platform::quiet_command(&program[0])
                         .args(args)
                         .stdin(std::process::Stdio::null())
                         .stdout(std::process::Stdio::null())

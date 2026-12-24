@@ -71,7 +71,7 @@ override one repo (not the release tag).
 | `tako stage approve\|reject KEY [--workspace W] [--note TEXT]` | Decide a Human Approval stage that waits for you |
 | `tako config get`, `set`, `export`, `import` | Settings and the config file |
 | `tako log KEY` | What a task's agents said and did |
-| `tako daemon status`, `restart`, `logs` | The takod daemon |
+| `tako daemon status`, `stop`, `restart`, `logs` | The takod daemon |
 
 ## Commands agents use
 

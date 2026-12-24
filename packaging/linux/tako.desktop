@@ -1,0 +1,19 @@
+[Desktop Entry]
+Type=Application
+Name=Tako
+Comment=Run a team of coding agents on your tasks
+Exec=tako-app %u
+Icon=tako
+Terminal=false
+Categories=Development;
+MimeType=x-scheme-handler/tako;
+StartupWMClass=tako
+Actions=new-task;needs-you;
+
+[Desktop Action new-task]
+Name=New Task
+Exec=tako-app tako://new
+
+[Desktop Action needs-you]
+Name=Needs You
+Exec=tako-app tako://needs

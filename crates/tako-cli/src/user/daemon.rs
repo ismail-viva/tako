@@ -14,6 +14,8 @@ use super::{connect, paths, try_connect};
 pub(crate) enum Daemon {
     /// Whether takod runs, its version, pid and socket.
     Status,
+    /// Stops takod and the agents it runs; they resume when it starts again.
+    Stop,
     /// Stops takod and starts it again.
     Restart,
     /// The end of takod's newest log file.
@@ -33,6 +35,25 @@ fn tail_of(path: &std::path::Path) -> Result<String> {
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// Stops takod and waits until it no longer answers; whether it ran.
+async fn stop(paths: &tako_client::paths::Paths) -> Result<bool> {
+    let Ok((mut c, _)) = try_connect(paths).await else {
+        return Ok(false);
+    };
+    match c.call::<DaemonStop>(&()).await {
+        Ok(_) | Err(ClientError::Closed | ClientError::Io(_)) => {}
+        Err(e) => return Err(e.into()),
+    }
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while try_connect(paths).await.is_ok() {
+        if Instant::now() > deadline {
+            bail!("takod didn't stop");
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    Ok(true)
 }
 
 pub(crate) async fn daemon(command: Daemon, json: bool) -> Result<()> {
@@ -60,20 +81,18 @@ pub(crate) async fn daemon(command: Daemon, json: bool) -> Result<()> {
                 );
             }
         }
-        Daemon::Restart => {
-            if let Ok((mut c, _)) = try_connect(&paths).await {
-                match c.call::<DaemonStop>(&()).await {
-                    Ok(_) | Err(ClientError::Closed | ClientError::Io(_)) => {}
-                    Err(e) => return Err(e.into()),
-                }
-                let deadline = Instant::now() + Duration::from_secs(10);
-                while try_connect(&paths).await.is_ok() {
-                    if Instant::now() > deadline {
-                        bail!("takod didn't stop");
-                    }
-                    tokio::time::sleep(Duration::from_millis(50)).await;
-                }
+        Daemon::Stop => {
+            let ran = stop(&paths).await?;
+            if json {
+                println!("{:#}", json!({"stopped": ran}));
+            } else if ran {
+                println!("takod stopped");
+            } else {
+                println!("takod wasn't running");
             }
+        }
+        Daemon::Restart => {
+            stop(&paths).await?;
             drop(connect().await?);
             if json {
                 println!("{:#}", json!({"restarted": true}));

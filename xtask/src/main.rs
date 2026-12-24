@@ -3,8 +3,10 @@
 //! `ci` is the gate every step must pass: formatting, clippy with warnings
 //! denied, the test suite under nextest, doc tests and `cargo deny`.
 //! `e2e` runs end-to-end scenarios from `tests/e2e`. `bench` checks the performance budgets in
-//! release (`TAKO_BENCH_SLACK` loosens the time budgets on shared CI runners).
+//! release (`TAKO_BENCH_SLACK` loosens the time budgets on shared CI runners). `dist` builds this
+//! system's installers.
 
+mod dist;
 mod e2e;
 
 use std::env;
@@ -181,6 +183,7 @@ tasks:
   ci              run the full gate: fmt, clippy -D warnings, nextest, doc tests, cargo deny
   e2e <scenario>  run one end-to-end scenario from tests/e2e (or `all`, or `--list`)
   bench           check performance budgets in release (search, typing, cold start, daemon load)
+  dist            build this system's installers into target/dist
   help            show this message";
 
 fn main() -> ExitCode {
@@ -202,6 +205,7 @@ fn main() -> ExitCode {
             e2e::run(&root, &cargo, env::args().nth(2).as_deref(), nextest_ready)
         }
         Some("bench") => run_steps(BENCH_STEPS),
+        Some("dist") => dist::run(&workspace_root(), &cargo_path()),
         Some("help" | "-h" | "--help") => {
             println!("{USAGE}");
             ExitCode::SUCCESS

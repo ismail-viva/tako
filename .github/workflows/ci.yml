@@ -6,12 +6,21 @@ on:
     tags: ["step-*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      installers:
+        description: Build and try the installers instead of the usual checks
+        type: boolean
+        default: false
+      keep:
+        description: Keep the installers with the run (anyone signed in to GitHub can get them)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}-${{ inputs.installers && 'installers' || 'checks' }}
   cancel-in-progress: true
 
 env:
@@ -21,6 +30,7 @@ env:
 
 jobs:
   ci:
+    if: ${{ !inputs.installers }}
     name: cargo xtask ci (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
@@ -57,6 +67,7 @@ jobs:
   # noisy and render in software, so time and CPU budgets get TAKO_BENCH_SLACK; memory is never
   # loosened. Real-machine numbers (a Mac) are recorded in docs/perf.md.
   bench:
+    if: ${{ !inputs.installers }}
     name: cargo xtask bench (ubuntu-latest)
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -81,6 +92,7 @@ jobs:
         run: xvfb-run -a -s "-screen 0 1600x1000x24" cargo xtask bench
 
   fuzz:
+    if: ${{ !inputs.installers }}
     name: fuzz the frame decoder and transcript parsers (short runs)
     runs-on: ubuntu-latest
     steps:
@@ -107,3 +119,111 @@ jobs:
           for target in transcript_claude transcript_codex transcript_gemini transcript_pty; do
             cargo +nightly fuzz run --target x86_64-unknown-linux-gnu "$target" -- -max_total_time=15
           done
+
+  # Only by hand: builds each system's installers, installs them, starts takod from where they
+  # put it, updates over a running one and removes it all. It publishes nothing.
+  installers:
+    if: ${{ inputs.installers }}
+    name: installers (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # The older Ubuntu, so the programs run on older systems too (glibc 2.35).
+        os: [ubuntu-22.04, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install || rustup show
+
+      - name: Install the Intel Mac target
+        if: runner.os == 'macOS'
+        run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
+
+      - name: Install GPUI's Linux build libraries, Xvfb and a software Vulkan driver
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libfreetype-dev libfontconfig-dev \
+            xvfb mesa-vulkan-drivers
+
+      - name: Install Inno Setup when the runner has none
+        if: runner.os == 'Windows'
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --yes --no-progress
+          }
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: cargo xtask dist
+        run: cargo xtask dist
+
+      - name: Try the Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          set -eux
+          sudo apt-get install -y ./target/dist/*.deb
+          TAKO_HOME=$RUNNER_TEMP/deb tako project list
+          TAKO_HOME=$RUNNER_TEMP/deb xvfb-run -a -s "-screen 0 1600x1000x24" tako-app --first-frame
+          TAKO_HOME=$RUNNER_TEMP/deb tako daemon stop
+          sudo apt-get remove -y tako
+          tar xzf target/dist/*.tar.gz -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP"/tako-*-linux-*/install.sh
+          ~/.local/bin/tako project list
+          "$RUNNER_TEMP"/tako-*-linux-*/install.sh
+          ~/.local/bin/tako project list
+          "$RUNNER_TEMP"/tako-*-linux-*/install.sh --uninstall
+          test ! -e ~/.local/bin/tako
+
+      - name: Try the macOS disk image
+        if: runner.os == 'macOS'
+        run: |
+          set -eux
+          hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/tako" target/dist/*.dmg
+          cp -R "$RUNNER_TEMP/tako/Tako.app" /Applications/
+          hdiutil detach "$RUNNER_TEMP/tako"
+          codesign --verify --deep --strict --verbose=2 /Applications/Tako.app
+          plutil -lint /Applications/Tako.app/Contents/Info.plist
+          cd /Applications/Tako.app/Contents/MacOS
+          lipo -archs tako-app takod tako || for f in tako-app takod tako; do lipo -archs $f; done
+          ./tako-app --version
+          # Through a link, as people put it on their PATH, and with no terminal, as the Dock does.
+          ln -s "$PWD/tako" "$RUNNER_TEMP/tako-link"
+          env -u TERM "$RUNNER_TEMP/tako-link" project list
+          "$RUNNER_TEMP/tako-link" daemon status
+          "$RUNNER_TEMP/tako-link" daemon stop
+
+      - name: Try the Windows installer
+        if: runner.os == 'Windows'
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $setup = (Get-ChildItem target/dist/*-setup.exe).FullName
+          $app = "$env:LOCALAPPDATA\Programs\Tako"
+          function Run($file) {
+            $p = Start-Process $file -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "$file ended with $($p.ExitCode)" }
+          }
+          Run $setup
+          & "$app\tako.exe" project list
+          & "$app\tako.exe" daemon status
+          # Again, over the takod that runs now.
+          Run $setup
+          & "$app\tako.exe" project list
+          (Get-Item "$app\tako-app.exe").VersionInfo | Format-List
+          if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Tako.lnk")) { throw "no Start menu entry" }
+          Run "$app\unins000.exe"
+          Start-Sleep 3
+          if (Test-Path "$app\takod.exe") { throw "takod.exe is still there" }
+
+      - name: Keep the installers
+        if: ${{ inputs.keep }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tako-${{ runner.os }}
+          path: target/dist/*
+          if-no-files-found: error
+          retention-days: 5
