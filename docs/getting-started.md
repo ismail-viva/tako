@@ -27,7 +27,7 @@ tests and **Lyra** reviews.
 
 ### 1. Create the project
 
-Open **Projects** (Ctrl+7, Cmd+7 on a Mac) and press `a` (or click **Add project**).
+Open **Projects** (Ctrl+7, Cmd+7 on a Mac) and press `n` (or click **Add project**).
 
 | Field | Value |
 | --- | --- |
@@ -83,7 +83,7 @@ for each one; yours go first:
 | Vega | Tester | Claude Code | Tests on both repos |
 | Lyra | Reviewer | Claude Code | Reviews on both repos |
 
-An agent's tabs set its model and extra arguments (Model and CLI), the rules it gets at launch
+An agent's sections set its model and extra arguments (Model and CLI), the rules it gets at launch
 (Rules) and whether it may message you on its own (Permissions).
 
 ![Agents](screenshots/agents.png)
@@ -105,8 +105,8 @@ Development** runs, on the Balanced profile:
 
 Economy is shorter and Performance checks more; the tabs above the graph show each.
 
-To shape it for Shop, select it and press `U` for a copy in this project. Open the copy and, for
-example, select Review and set a timeout, or press `a` to add a stage after it. Press `t` for a dry
+To shape it for Shop, select it and press `D` for a copy in this project. Open the copy and, for
+example, select Review and set a timeout, or press `n` to add a stage after it. Press `t` for a dry
 run that shows the path a sample task would take, then Ctrl+Enter (Cmd+Enter on a Mac) to publish it.
 
 **Map the task type to it.** Open **Settings › Task types**, select **Feature**, and pick your copy
@@ -200,13 +200,13 @@ next agent gets the goal, the criteria and what the stage before passed on.
   second Build.
 - **Sessions** (Ctrl+4): every agent's live terminal, side by side. Press `i` for Insert mode, where
   every key goes to the agent (Ctrl+Space goes back), and `w` to read the same panes as pages, where
-  `f` picks what shows. `a` on the task opens its running agents here.
+  `f` picks what shows. `t` on the task opens its running agents here.
 - **Needs you** (Ctrl+2): questions and permission prompts from the agents as they come. Answer
   with `a`, `x`, `1` or `2`, or write a reply with `n`.
 
-**Steer it** from the Run tab: `r` retries a stage, `Shift+R` gives it to another agent, `x`
+**Steer it** from the Run tab: `r` retries a stage, `Shift+R` gives it to another agent, `>`
 skips an optional stage, `u` resumes a blocked track, and on a Human Approval stage `a` approves
-and `Shift+X` rejects (it also waits in Needs you). Tako asks first when that would stop work
+and `x` rejects (it also waits in Needs you). Tako asks first when that would stop work
 in progress.
 
 ![Sessions side by side](screenshots/sessions-split.png)

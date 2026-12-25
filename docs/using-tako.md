@@ -78,9 +78,15 @@ Ctrl+Alt+B opens it.
 ## The which-key panel
 
 With the Vim preset, Space opens a panel of the keys that work next. It follows the screen: the
-screen's own keys come first and do what the panel says, so in Projects Space a adds a project. An
+screen's own keys come first and do what the panel says, so in Projects Space n adds a project. An
 app-wide key that the screen also uses moves to its capital there (in Projects e edits and E opens
 Activity), and the Panes keys show only on Sessions.
+
+Some letters mean the same on every screen: `a` approves and nothing else, `x` rejects or removes
+(archives, deletes) and nothing else, `n` makes something new or writes a note, `t` attaches to a
+task's agents (on Projects it goes to the next tab) and `S` opens its terminals. Whatever stops or
+throws away work asks first. The keys the status bar, the buttons and the command palette show are
+the ones in Settings, Keybindings, so they follow when you move one.
 
 ## Moving around
 
@@ -238,12 +244,13 @@ says what waits for you, and n goes to it.
 | { and } | The stage's attempt before or after |
 | J and K | Scroll the details |
 | v | Turn the graph: down or across |
-| + and -, f | Zoom, and fit the graph to the window |
+| + and -, z | Zoom, and fit the graph to the window |
 | r | Retry the stage |
 | Shift+R | Give it to another agent |
-| x | Skip an optional stage |
+| > | Skip an optional stage (asks first) |
 | u | Resume a blocked track |
-| a and Shift+X | Approve a stage that waits for you, or send it back |
+| a and x | Approve a stage that waits for you, or send it back (asks first) |
+| i | Show the prompt the stage got |
 
 ![The Git tab](screenshots/task-git.png)
 
@@ -288,9 +295,9 @@ does. With the keyboard, pick a card with j and k:
 
 | Key | Does |
 | --- | --- |
-| a | Approve, allow once, send your answer, or acknowledge |
+| a | Approve, allow once, or send your answer or guidance |
 | c | Ask for changes (write feedback first), or acknowledge a blocker |
-| x | Reject or deny |
+| x | Reject (asks first) or deny |
 | 1, 2 | Use one of the agent's suggested answers |
 | n | Write feedback or an answer (Enter stops, Ctrl+Enter sends) |
 | Enter | Open the task |
@@ -335,8 +342,8 @@ An attached pane is a real terminal with two modes, shown at its bottom left:
 
 ### Attach to a task's agents
 
-Press a on a task (Tasks or Task detail), or click Attach in its detail. One running agent opens
-at once. With more, Tako asks which: all are selected, Space or a click changes one, a all or
+Press t on a task (Tasks or Task detail), or click Attach in its detail. One running agent opens
+at once. With more, Tako asks which: all are selected, Space or a click changes one, * all or
 none, and Enter opens them side by side. Panes of other tasks detach (their agents go on). w asks
 the same way for Watch mode.
 
@@ -361,8 +368,8 @@ read everything it did (Watch mode, below), without resuming it. w goes back.
 
 ### Terminals
 
-A terminal is your own shell in a workspace of the task: no agent uses it. Press s on a task (t on
-Sessions), or click Terminal. With one workspace it opens at once; with more, Tako lists them all
+A terminal is your own shell in a workspace of the task: no agent uses it. Press S on a task or on
+Sessions, or click Terminal. With one workspace it opens at once; with more, Tako lists them all
 selected, and the ones you keep open side by side, like sessions.
 
 ![Picking workspaces](screenshots/terminals-picker.png)
@@ -377,7 +384,7 @@ takod stops, and when a finished task's worktrees are removed. a goes back to th
 
 | Key | Does |
 | --- | --- |
-| a, t | The task's agents, or its terminals |
+| t, S | The task's agents, or its terminals |
 | h, l | Previous or next session card (Left and Right on the Mac preset) |
 | j, k | Jump between the session cards and the Attach, Watch and Terminal buttons, where h and l pick a button and Enter opens it for the selected session (Up and Down on the Mac preset) |
 | Enter | Open the selected session's pane, or close it (Cmd+O on the Mac preset) |
@@ -397,7 +404,7 @@ takod stops, and when a finished task's worktrees are removed. a goes back to th
 | w | Switch every agent on screen between Attach and Watch, in place; on a session that isn't running, read what it did |
 | W | The same for the focused pane alone (also a terminal of yours) |
 | / | Search the terminal, scrollback included (Enter next, Shift+Enter previous) |
-| x | Detach the focused pane |
+| q | Detach the focused pane |
 | Ctrl+C, Ctrl+V | Copy the selection, paste into the session (Cmd on a Mac; in Insert mode add Shift) |
 
 Click a pane to focus it. Drag to select and the text is copied when you let go; double-click
@@ -454,7 +461,7 @@ f opens a list of the kinds with how many of each there are:
 | --- | --- |
 | j, k | Move (0 and $, or g g and G, go to the ends) |
 | Space | Tick or untick the kind |
-| a, d | All or none, or back to the default three |
+| *, d | All or none, or back to the default three |
 | Enter | Show what is ticked; the page stays where you were reading |
 | Esc | Close the list and change nothing |
 
@@ -468,7 +475,7 @@ These act on the pane that has the keys. Everything takes a click too.
 | Ctrl+U, Ctrl+D, Page Up, Page Down | Scroll half a page or a page |
 | g g, 0 | The first entry (Home on the Mac preset) |
 | G, $ | The newest entry (End on the Mac preset) |
-| Enter, z a | Show or hide the entry's full text, or what a quiet line folds |
+| Enter, z | Show or hide the entry's full text, or what a quiet line folds |
 | f | Choose the kinds that show |
 | m | Switch between the default kinds and everything |
 | e, E | The next failure, or only the failures |
@@ -477,7 +484,7 @@ These act on the pane that has the keys. Everything takes a click too.
 | g t, g T | The agent's next or previous session (Ctrl+Tab on the Mac preset) |
 | g f | Open the entry's file |
 | y | Copy the entry |
-| a | Answer the question at the bottom of the page |
+| n | Write an answer to the question at the bottom of the page |
 | w | Back to the terminal |
 | Esc | Back to where you were |
 
@@ -509,9 +516,9 @@ The cards and the search cover the newest 1,000 events that match your other fil
 | j, k | Move through the entries |
 | 0, $ | First or last entry |
 | Enter | Open what the entry is about: the task, the session or the request |
-| z a | Show or hide the entry's details |
+| z | Show or hide the entry's details |
 | f, s | Next kind, next status (each ends back at all) |
-| p, t, a | Next project, task, agent (each ends back at all) |
+| p, t, g | Next project, task, agent (each ends back at all) |
 | m | Everything or Minimal |
 | / | Search (Enter keeps it, Esc clears it) |
 | y | Copy the entry's details |
@@ -542,12 +549,12 @@ agents work, and its colours follow your theme.
 | --- | --- |
 | 1, 2, 3, 4 | Tokens, Working time, Estimated cost, Stage runs |
 | r, R | Next or previous range: Today, 1h, 12h, 24h, 1w, 1m, Custom (two dates) |
-| p, w, a, m | Filter by project, workspace, agent or model |
+| p, w, g, m | Filter by project, workspace, agent or model |
 | v | Breakdown or History |
 | b | Next grouping: task, agent, model, project, workspace, CLI |
 | j, k | Move through the rows |
 | Enter | Breakdown: show only that row. History: open the run's task |
-| x, Esc | Clear the filters |
+| Esc | Clear the filters |
 | c | Model prices |
 | e | Export the list as CSV to Downloads (tako-usage.csv or tako-stage-runs.csv) |
 
@@ -580,13 +587,17 @@ task, and a banner says so until it has one.
 | --- | --- |
 | j, k | Pick a project (on Sources and Delivery: a row; there [ and ] pick the project) |
 | t | Next tab: Overview, Sources, Delivery |
-| a | Add a project (name, key prefix like SHOP, description) |
+| n | Add a project (name, key prefix like SHOP, description) |
 | w | Add a workspace (see below): the repo's path, its name and short code, the branch tasks start from, the verify command and what agents should know about it |
 | e | Edit the name and description (the key prefix never changes) |
 | +, - | More or fewer tasks at once |
 | [, ] then v | Pick a workspace card, then edit its verify command |
 | r then 1 to 9 | Pick the lead, a role or a writer row, then set the lead or add or remove that agent (agents are tried in the order shown) |
 | x | Archive the project (asks first: Enter confirms, Esc cancels), or un-archive it |
+
+The button at the top right of a workspace card archives that workspace: new tasks can't pick it, and
+its folder and branches stay on disk. Tako refuses while a task that isn't done or archived still
+uses it. With archived items shown (Space .), the same button brings it back.
 
 On Sources, n adds a source, e edits the chosen one, p previews what it would import and x archives
 it (asks first). On Delivery, Enter edits a row or flips a switch.
@@ -614,7 +625,7 @@ a new reviewer made here is the one Tako sends reviews to.
 
 Each built-in agent has its own character (the Analyst's is the one with the planner's notepad).
 Your own agents start in their role's outfit, placeholder art until the final characters land.
-Click an agent's avatar (or press a) to give it another: the built-in agents' six, twenty more
+Click an agent's avatar (or press p) to give it another: the built-in agents' six, twenty more
 (Fox, Panda, Wizard, Ghost and others), the ones that dress for the role, or a picture of your
 own. Upload image takes a PNG, JPEG or WebP, or drop one on the popup; Tako keeps the middle
 square in the `avatars` folder next to its database. Backups hold the database alone, so copy that
@@ -631,7 +642,7 @@ pick, and Enter saves it.
 | --- | --- |
 | j, k | Pick an agent |
 | 1 to 5 | Go to a section |
-| a | Choose or upload an avatar |
+| p | Choose or upload an avatar |
 | n | Add an agent |
 | e | Edit the name, title, model, extra arguments and rules, from the section you are in |
 | r, R | Next or previous role |
@@ -641,13 +652,14 @@ pick, and Enter saves it.
 | i | Next CLI |
 | [, ] | Fewer or more live sessions at once |
 | -, + | Lower or raise the rank (lower is more senior) |
-| d | Disable or enable: a disabled agent gets no new work |
+| d | Disable (asks first) or enable: a disabled agent gets no new work |
 | x | Archive the agent (asks first), or un-archive it |
 | b | Reset a built-in agent to how Tako ships it (asks first) |
 | space | On Permissions, let the agent message you or stop it |
 
-In a form, Tab moves between fields, Alt+1 to Alt+5 go to a section and Alt+A opens the avatars,
-← and → pick a role or CLI, Enter saves (Shift+Enter is a new line in the rules) and Esc cancels.
+In a form, Tab moves between fields, Alt+1 to Alt+5 go to a section and Alt+P opens the avatars,
+← and → pick a role or CLI, Enter saves (Shift+Enter is a new line in the rules) and Esc cancels,
+asking first when something you put in would be lost.
 While a form is open every change waits for Save, so Cancel undoes them all; with none open, a
 click or key saves at once. The
 code name comes from the name when left empty and never changes. Clicking a role, a swatch,
@@ -655,8 +667,9 @@ a chip, a switch or a button does the same as its key.
 
 ## Settings
 
-Settings (Ctrl+, or Cmd+, on a Mac) has ten sections on the left: General, Automation, Task
-types, Workflows, Prompt templates, Agent CLIs, Sessions, Keybindings, Themes, and Data and daemon. A project's sources and delivery are in Projects. Every change goes to `takod` straight
+Settings (Ctrl+, or Cmd+, on a Mac) has ten sections on the left, under two headings. Everyday:
+General, Automation, Sessions, Keybindings, Themes, and Data and daemon. Advanced: Task types,
+Workflows, Prompt templates and Agent CLIs. A project's sources and delivery are in Projects. Every change goes to `takod` straight
 away and applies at once: takod reads a setting each time it uses it, so there is nothing to save or restart.
 
 ![Settings: Automation](screenshots/settings.png)
@@ -690,7 +703,7 @@ arrows.
 
 A moment's templates are tabs over the body; `h` and `l` move between them. Each tab says whether
 the template is in use, built-in or yours, and edited. The actions sit right under the tabs: Use
-for this moment (`a`), Edit (`e`), Duplicate (`d`), Reset (`⇧R`, once a built-in was edited),
+for this moment (`u`), Edit (`e`), Duplicate (`d`), Reset (`r`, once a built-in was edited; asks first),
 Archive (`x`) and New (`n`). Using a template sets `template.<kind>`, and the next agent launch
 sends it.
 
@@ -719,18 +732,19 @@ the code font from General and keep 10,000 lines per session.
 ![Settings: Keybindings](screenshots/settings-keybindings.png)
 
 Keybindings lists every action with the keys that run it: its name, its command underneath, and
-all its key sets on one row. The places on the left (Everywhere, Dashboard, Task list, Task,
-Approval, Watch, Terminal) choose where; h and l step through them, and a dot marks a place with
+all its key sets on one row. The places on the left (Everywhere, Dashboard, Needs you, Task list,
+Task, Inbox, Sessions, Watch, Activity, Usage, Projects, Agents, Settings and Workflow editor) choose
+where; h and l step through them, and a dot marks a place with
 changed or conflicting keys. Inside a place the actions sit under what they are for. / finds an
 action by name, command or key; ? then any key shows everything that key runs and where; f steps
 through All, Changed, Off and Conflicts. p switches between the Vim and Mac standard presets.
 
 On the focused action, Enter records new keys: press them, and a second key within a second makes
-a sequence such as g t; Esc cancels. a adds a second set of keys instead of replacing the first.
+a sequence such as g t; Esc cancels. n adds a second set of keys instead of replacing the first.
 If the keys already run another action in the same place, Tako says which and offers to use them
-here and turn the other off (Enter), try other keys (Backspace) or cancel. x turns an action off
-or on, Shift+R puts it back to the keys Tako ships, and Reset these does that for every action
-listed, after asking.
+here and turn the other off (Enter), try other keys (Backspace) or cancel. Space turns an action
+off or on, r puts it back to the keys Tako ships, and Reset these (Shift+R) does that for every
+action listed; both ask first. Moving in a list, the digits, Enter and Esc are fixed.
 
 ![Settings: Themes, in Tako Light](screenshots/settings-themes.png)
 
@@ -755,14 +769,15 @@ seconds while it is open; r asks now.
 
 The Daemon card shows the version, how long takod has been running, its process, socket and
 database (Copy puts a path on the clipboard) and the last five starts, each with how long the
-run lasted and whether it stopped cleanly or crashed. Restart daemon (Shift+R) restarts takod;
-live sessions keep running and are picked up again. Event readers lists the background jobs
+run lasted and whether it stopped cleanly or crashed. Restart daemon (Shift+T) restarts takod
+after asking: running agents and terminals stop with it, and the agents' sessions resume once it is
+back. Event readers lists the background jobs
 that react to events, each Caught up or a number of events behind.
 
 Back up now (b) writes a copy of the whole database to the backups folder next to it. Each
 backup has its own Restore and Delete; j and k move between them, Enter restores the focused
-one and d deletes it, each after you confirm. Restoring keeps a copy of what it replaces, and
-takod refuses while sessions are running. Export settings (x) writes `tako.toml` next to the
+one and x deletes it, each after you confirm. Restoring keeps a copy of what it replaces, and
+takod refuses while sessions are running. Export settings (e) writes `tako.toml` next to the
 database, the same file `tako config export` makes.
 
 What Tako stores lists every table by area (Work, Agents and sessions, Messages, Projects,
@@ -771,23 +786,25 @@ name.
 
 | Key | Does |
 | --- | --- |
-| 1 to 9, 0 | Pick a section |
+| 1 to 9 | Pick one of the first nine sections |
+| [, ] | The section before or after |
 | j, k | Move between rows or templates |
 | space | Flip a switch, or move a theme on |
 | -, + | Lower or raise a number, inside its range |
 | g | On Automation, switch between Global and the current project |
-| n | New template |
-| e or Enter | Edit the chosen template |
-| d | Duplicate it |
-| Shift+R | Reset a built-in to what Tako ships |
-| a | Make the chosen template active for its kind |
-| t | On Agent CLIs, test launch the chosen CLI |
-| Enter, a, x, Shift+R | On Keybindings: change keys, add a set, turn an action off, reset it |
+| n | New item: a task type, role, stage type, template, CLI or set of keys |
+| e or Enter | Edit the chosen item |
+| d | Duplicate it (on Workflows, D copies it for the current project) |
+| r | Put it back to what Tako ships (asks first); on General, the focused setting |
+| x | Archive it (asks first), or un-archive it |
+| u | Make the chosen template active for its kind |
+| t, v, o, / | On Agent CLIs: test launch the chosen CLI, show its patterns or transcript settings, find one |
+| Enter, n, Space, r, Shift+R | On Keybindings: change keys, add a set, turn an action off or on, reset it, reset all listed |
 | h l, /, ?, f, p | On Keybindings: change place, find, look up a key, filter, switch preset |
-| Enter, Esc, s, a | On Themes: use the theme, stop previewing, follow the system, next accent |
+| Enter, Esc, s, c | On Themes: use the theme, stop previewing, follow the system, next accent |
 | h j k l, /, f | On Themes: move between themes, find one, show all, dark or light |
-| b, Enter, d, x | On Data and daemon: back up, restore or delete the focused backup, export settings |
-| Shift+R, r, / | On Data and daemon: restart takod, ask it again, find a table |
+| b, Enter, x, e | On Data and daemon: back up, restore or delete the focused backup, export settings |
+| Shift+T, i, / | On Data and daemon: restart takod (asks first), ask it again, find a table |
 
 In a form, Tab moves between fields, ← and → pick an option, Shift+Enter starts a new line in a
 long field, Enter saves and Esc closes. Check lists are comma separated; empty CLI
@@ -803,7 +820,7 @@ types a workflow may name. What it all means is in
 three profiles as tabs, the graph, and under it what you can add and the settings of what you
 selected.
 
-On the list, `n` makes a new role or stage type, `u` copies the selected row (`U` copies a workflow
+On the list, `n` makes a new role or stage type, `d` copies the selected row (`D` copies a workflow
 for the current project), Enter opens a workflow or edits a role or type of yours, and `x` archives
 it after asking.
 
@@ -811,17 +828,17 @@ it after asking.
 | --- | --- |
 | h j k l, arrows | Move through stages, groups and edges |
 | Enter, Tab | Go to the settings of what is selected; Esc goes back |
-| a | Add a stage after it |
+| n | Add a stage after it |
 | e | Start an edge; move to where it ends and press Enter |
 | Space, then g | Mark stages, then group them |
 | G | Split the group |
 | x | Delete it (Tako asks first) |
 | Alt+← Alt+→ | Move a stage or group earlier or later |
 | [ ] | The profile before or after |
-| = | Make this profile the same as Balanced, or give it its own graph |
+| = | Make this profile the same as Balanced (asks first when it has its own graph), or give it its own graph |
 | t | Dry run of the graph on show |
 | Ctrl+Enter | Publish (Cmd+Enter on a Mac) |
-| u, U | Duplicate the workflow, for everything or for this project |
+| d, D | Duplicate the workflow, for everything or for this project |
 | X | Drop the draft (Tako asks first) |
 
 In the settings, j and k or Tab pick a field, h and l change it, and Enter types into it: Enter
@@ -851,7 +868,7 @@ Tako fits in with the rest of your system:
   (`open` on macOS, `xdg-open` on Linux, `start` on Windows). If Tako is already running, the
   link goes to that window.
 - **Accent colour:** Auto follows your system's accent (macOS, Windows and GNOME), or pick one
-  of Tako's own in Settings, General.
+  of Tako's own in Settings, Themes.
 - **Glass effect:** lets the blurred desktop show through Tako. In Settings, General, pick
   sidebar, window (every screen, terminals and the status bar too) or off; auto uses the sidebar
   where the system is known to blur (macOS, Windows, and Hyprland or KDE on Wayland). Glass
@@ -867,5 +884,6 @@ and development runs) it leaves your system alone.
 
 ![Command palette](screenshots/palette.png)
 
-Ctrl+K (Cmd+K on a Mac) finds any screen, task, session or command by name and shows its
-shortcut. Keys follow the vim preset by default; a Mac preset is included too.
+Ctrl+P (Cmd+K or Cmd+P on a Mac) finds any screen, task, session, agent or command by name and shows
+its shortcut. Enter on a task opens its page and on an agent shows it in Agents; the commands are the
+ones that do something on the screen you are on. Keys follow the vim preset by default; a Mac preset is included too.

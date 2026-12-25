@@ -89,7 +89,7 @@ previous one's commits. Delivery merges the task branch; there are no per-agent 
 | Questions about a goal | Needs you: answer the Analyst | Manual, in Goal mode only | New task, or Rewrite |
 | Open questions | Inbox or Backlog: edit the setup, then approve | Manual | The Writer's confidence and questions |
 | Agent permission prompts | Needs you: allow or deny | Manual | The agent CLI's own permission settings |
-| Human Approval stage (or any stage set to manual) | Needs you: approve, request changes, reject; the Run tab: `a` approves, `Shift+X` rejects; `tako stage approve\|reject KEY` | Manual | The workflow |
+| Human Approval stage (or any stage set to manual) | Needs you: approve, request changes, reject; the Run tab: `a` approves, `x` rejects; `tako stage approve\|reject KEY` | Manual | The workflow |
 | Merge approval | Needs you: approve, request changes, reject | Manual by default; automated with **Merge without my approval** | Settings › Automation, or Projects › Delivery |
 | Verification | none | Automated, blocks on failure | The workspace's Verify field |
 | Health check, deploy, release tag | none | Automated when set, blocks on failure | Projects › Delivery, or the workspace card |
@@ -97,7 +97,7 @@ previous one's commits. Delivery merges the task branch; there are no per-agent 
 A Human Approval stage asks you in Needs you as soon as its track reaches it; no agent runs it.
 Approving passes the stage with your note as its summary and the track goes on. Requesting
 changes or rejecting fails it: the workflow retries it, follows its edge on fail (for example back
-to Build) or blocks the task. An optional one (as in PR Review) can also be skipped with `x`.
+to Build) or blocks the task. An optional one (as in PR Review) can also be skipped with `>`.
 
 Your yes to a merge is for the commits the question names. If an agent commits after it was asked,
 Tako merges nothing and asks you again about the newer commits.
@@ -176,12 +176,12 @@ it checks the change as a whole.
 ![A workflow in the editor](screenshots/settings-workflows.png)
 
 **Settings › Workflows** lists the workflows, then the roles and stage types they may name. Enter
-opens a workflow. Built-in ones are read only: `u` makes a global copy and `U` a copy for the current
+opens a workflow. Built-in ones are read only: `d` makes a global copy and `D` a copy for the current
 project.
 
 - **The tabs** are the three profiles. `=` makes a profile the same as Balanced, or gives it its own
   graph to change.
-- **The graph** is where you add stages (`a`) and edges (`e`), group stages (Space marks them, `g`
+- **The graph** is where you add stages (`n`) and edges (`e`), group stages (Space marks them, `g`
   groups, `G` ungroups) and delete (`x`). The palette under it does the same with the mouse.
 - **The panel beside the palette** holds what you selected: a stage, a group or an edge with its
   template.
@@ -291,7 +291,7 @@ answer. Write your own template of this kind and make it active to change how yo
 
 ### Roles and stage types of your own
 
-Below the workflows, `n` makes a new role or stage type, `u` a copy, Enter changes one of yours and
+Below the workflows, `n` makes a new role or stage type, `d` a copy, Enter changes one of yours and
 `x` archives it. The built-in ones are read only.
 
 - **A role** has a name and a description. Give it to an agent (**Agents**) and to the stages it

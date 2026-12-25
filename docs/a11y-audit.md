@@ -37,8 +37,8 @@ Main story, keys only (vim preset; the Mac preset differs only where docs/using-
 
 1. Ctrl+N (Cmd+N, or Space n) opens New task, type the goal, Tab through workspaces, mode,
    priority and approval, Ctrl+Enter creates it. Checked under Xvfb.
-2. Needs you (Ctrl+2): j/k picks the plan approval, Enter opens the task, a approves, c asks
-   for changes and x denies. Covered by GPUI tests in `needs/` and `dashboard/`.
+2. Needs you (Ctrl+2): j/k picks the merge approval or the stage that waits, Enter opens the task, a approves, c asks
+   for changes and x rejects. Covered by GPUI tests in `needs/` and `dashboard/`.
 3. Watch (w on a task or on Sessions): j/k scroll the page, g g and G go to its ends, f picks the kinds
    that show, / searches, Ctrl+C copies an entry.
    Covered by `watch/tests.rs`.
@@ -55,7 +55,7 @@ Fixed in this step:
 
 Focus order: forms move top to bottom with Tab and Shift+Tab; screens put the list first, the
 detail second and the inspector last, with the keys shown next to each control. The palette
-(Ctrl+K) reaches every command by name.
+(Ctrl+P, or Cmd+K on a Mac) reaches every command by name.
 
 ## Contrast
 

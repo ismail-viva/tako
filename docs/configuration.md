@@ -17,7 +17,7 @@ workspace cards in **Projects**.
 
 ## Projects and workspaces
 
-In **Projects** (Ctrl+7): `a` adds a project, `w` adds a workspace (a git repo: path, name, short
+In **Projects** (Ctrl+7): `n` adds a project, `w` adds a workspace (a git repo: path, name, short
 code, branch, verify command, and an About text the Writer reads), `+` and `-` set how many tasks
 run at once, and `r` then `1` to `9` choose who leads, the agents the project tries first for each
 role, and who writes its tasks. Click any field on a workspace card to change it. `t` moves between
@@ -99,6 +99,6 @@ to a label only maintainers can add: without one, anybody who opens an issue put
 
 ## The rest of Settings
 
-General (accent, glass, fonts, interface size, open at login), Prompt templates, Sessions, Keybindings (Vim or Mac preset, any key can be changed), Themes, and Data
+General (glass, fonts, interface size, open at login), Prompt templates, Sessions, Keybindings (Vim or Mac preset, any key can be changed), Themes (with the accent), and Data
 and daemon (backups, restore, export, restart). Each is described in
 [Using Tako › Settings](using-tako.md#settings).
