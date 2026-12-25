@@ -35,8 +35,8 @@ rotor over the sidebar, a task card and an approval; Narrator scan mode on Windo
 
 Main story, keys only (vim preset; the Mac preset differs only where docs/using-tako.md says):
 
-1. Ctrl+N (Cmd+N, or Space n) opens New task, type the goal, Tab through workspaces, mode,
-   priority and approval, Ctrl+Enter creates it. Checked under Xvfb.
+1. Ctrl+N (Cmd+N, or Space n) opens New task, type what should be done, Tab through the chips
+   (project, when Tako asks, Ask me first, More), Ctrl+Enter starts it. Checked under Xvfb.
 2. Needs you (Ctrl+2): j/k picks the merge approval or the stage that waits, Enter opens the task, a approves, c asks
    for changes and x rejects. Covered by GPUI tests in `needs/` and `dashboard/`.
 3. Watch (w on a task or on Sessions): j/k scroll the page, g g and G go to its ends, f picks the kinds
@@ -54,7 +54,7 @@ Fixed in this step:
   now take Ctrl+V, Ctrl+C and Ctrl+X (Cmd on a Mac) and Option/AltGr characters.
 
 Focus order: forms move top to bottom with Tab and Shift+Tab; screens put the list first, the
-detail second and the inspector last, with the keys shown next to each control. The palette
+detail second and, on Sessions, the side panel last, with the keys shown next to each control. The palette
 (Ctrl+P, or Cmd+K on a Mac) reaches every command by name.
 
 ## Contrast

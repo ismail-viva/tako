@@ -2,90 +2,119 @@
 
 Tako runs a team of coding agents (Claude Code, Codex, Gemini and others) on your tasks. You
 describe what you want, the Writer turns it into a complete task, the Lead plans it, developers
-build it in its own git worktrees, tester and reviewer agents check it, and you approve before
+build it in its own git worktrees, tester and reviewer agents check it, and Tako asks you before
 anything is merged.
 
 Three parts work together:
 
 - `takod`, the daemon. It owns every agent's terminal session and the SQLite database, and
   keeps running when the app is closed.
-- `tako`, the CLI. You use it to set up projects; agents use it to report back.
+- `tako`, the CLI. You can set up projects and tasks with it; agents use it to report back.
 - The Tako app, the desktop window this guide is about. It starts `takod` if it isn't running.
 
-The screenshots below are from a real run of the app against `takod`, with Tako's scripted test
-agents playing the team (that is why several tasks share one title). The Usage ones show made-up
-sample work.
+The pictures show the real app with made-up sample work: the shop, its tasks, agents' words, times
+and costs are invented. The ones of Sessions, Watch mode and Terminals are a little older: where they
+show the sidebar, it has two rows (Inbox and Usage) that are gone.
 
-## Get started
+New here? [Getting started](getting-started.md) goes from installing Tako to a first merged task.
 
-[Install Tako](../README.md#install), or build it from source (Rust stable, see
-rust-toolchain.toml) and start the app:
+## Open a project folder
 
-```sh
-cargo build --release
-./target/release/tako-app
-```
+![The first run](screenshots/first-run.png)
 
-Set up a project and its repos with the CLI (see [the CLI](cli.md) for the whole setup):
+A project starts with a folder: the top of a git repo. On the first run Tako asks for it. Later,
+press Space O, pick Open a project folder in the command palette (Ctrl+P), or press n on Projects.
 
-```sh
-tako project create name=Shop key_prefix=SHOP
-tako workspace add --project SHOP --name Backend --short-code be ~/code/shop-api
-tako config import team.toml      # your agent CLIs and agents
-tako task new --project SHOP "Add CSV export to the reports page"
-```
+| Key | Does |
+| --- | --- |
+| o | Choose the folder in the system's picker |
+| p | Type or paste its path instead (Enter opens it, Esc goes back) |
+
+There is no form. Tako reads the repo and picks the rest: the project's name and key, the branch,
+the command that checks a merge, the agent CLI on your PATH and the built-in team. The page also
+says which agent CLIs it found. Install a missing one and it shows up by itself.
+
+![The project is ready](screenshots/ready.png)
+
+Then "Shop API is ready" has a box for the first task and, under **Tako picked these**, one row for
+each choice with **Change** beside it. Nothing starts until you type a task. Ctrl+Enter starts it,
+and Esc goes to the Dashboard.
+
+If Tako finds no check command, it asks you for one before the first merge. The key prefix (`SHOP`
+in `SHOP-12`) can change until the project's first task.
 
 ## Dashboard
 
 ![Dashboard](screenshots/dashboard.png)
 
-The Dashboard (Ctrl+1) is the overview of the current project. Four tiles come first: what needs
-you and how long it has waited, the tasks running against the project's slots, the tasks done this
-week with how long one usually takes, and today's tokens against yesterday's until the same time.
+The Dashboard (Ctrl+1) is the overview of the current project.
 
-Under them, on the left:
-
-- **Needs you:** every decision, longest wait first. The selected one shows its answers and
-  buttons, so you can decide without leaving the page. A task that is blocked is listed too.
-- **In progress:** each running task with its agents, and every workspace's stage and progress.
+- **Agents** along the top: who works, on which task and what they do, who waits for you, and who
+  is idle.
+- **Now:** every running task, with a strip of stages for each workspace, how long the current stage
+  has run, and what its agent does. **Watch** (w) opens the agent's session as a page.
+- **Needs you**, beside it: what waits for your answer, longest wait first. The selected one has its
+  buttons, so you can decide right here.
 - **Up next:** the queue, with what starts next and what waits for another task.
+- **Four tiles:** what needs you and the longest wait, tasks running against the project's slots,
+  tasks done this week with how long one usually takes, and today's tokens against yesterday's until
+  the same time.
+- **Finished lately:** the last tasks done, with how long each took.
+- **Last 7 days:** agent time (running, waiting for you and idle) or tokens for each day. Point at a
+  day, or pick it with h and l, to read its numbers.
+- **Where tasks stand:** how many tasks need you, run, are queued, are in the backlog or were done
+  this week.
+- **Latest activity:** what agents, Tako and you did last.
 
-On the right:
-
-- **Last 7 days:** agent time (running, waiting for you and idle) or tokens for each day. Point at
-  a day, or pick it with h and l, to read its numbers. m switches between time and tokens.
-- **Where tasks stand:** how many tasks wait for you, run, are queued, are in the inbox or backlog,
-  or were done this week.
-- **Finished lately:** the last tasks done, with how long each took from created to done.
-
-| Key | What it does |
-|---|---|
-| j k, 0 $ | Move over the decisions and the tasks; first and last |
+| Key | Does |
+| --- | --- |
+| j k, 0 $ | Move over the tasks and what needs you; first and last |
 | Enter | Open the selected task |
-| a c x | Approve or answer, ask for changes, deny, as the buttons say |
+| a c x | Yes, changes or no, as the buttons say |
 | 1 to 9 | Pick an option of the selected question |
+| w | Watch the selected task's agents |
 | h l | The day before or after in the chart |
 | m | Agent time or tokens |
-| A | Only active tasks: hides Up next and Finished lately |
-| w | Watch the selected task's agents |
+| A | Only active tasks |
 
-A decision that needs words from you, like asking for changes, opens in Needs you.
+An answer that needs words from you, like asking for changes, opens in Needs you.
 
-The side panel lists the agents by what they are doing, ringed in that status's colour, and the
-latest activity. In a window narrower than 1440 px it folds to the agents' faces; its button or
-Ctrl+Alt+B opens it.
+## The sidebar and the status bar
+
+The sidebar has two groups: Dashboard, Needs you, Tasks, Sessions and Activity, then Projects, Agents
+and Settings. Usage is a tab of Activity. The orange number on Needs you counts what waits for you in
+every project. Below are the project's workspaces with their live sessions, and every agent with
+what it does now. Click the project's name on top to switch project or open another folder. Ctrl+B
+makes the sidebar smaller, then hides it.
+
+| Key | Opens |
+| --- | --- |
+| Ctrl+1 | Dashboard |
+| Ctrl+2 | Needs you |
+| Ctrl+3 | Tasks |
+| Ctrl+4 | Sessions |
+| Ctrl+5, Ctrl+6 | Activity, and its Usage tab |
+| Ctrl+7 | Projects |
+| Ctrl+8 | Agents |
+| Ctrl+, | Settings |
+
+On a Mac it is Cmd instead of Ctrl.
+
+The status bar shows the key mode and the keys that work where you are. On its right are the
+daemon's state, "6 need you" (click it to go there) and how many sessions are live.
 
 ## The which-key panel
 
 With the Vim preset, Space opens a panel of the keys that work next. It follows the screen: the
-screen's own keys come first and do what the panel says, so in Projects Space n adds a project. An
+screen's own keys come first and do what the panel says, so in Projects Space n opens a project folder. An
 app-wide key that the screen also uses moves to its capital there (in Projects e edits and E opens
 Activity), and the Panes keys show only on Sessions.
 
-Some letters mean the same on every screen: `a` approves and nothing else, `x` rejects or removes
-(archives, deletes) and nothing else, `n` makes something new or writes a note, `t` attaches to a
-task's agents (on Projects it goes to the next tab) and `S` opens its terminals. Whatever stops or
-throws away work asks first. The keys the status bar, the buttons and the command palette show are
+Some letters mean the same on every screen: `a` says yes or starts and nothing else, `x` says no or
+removes (archives, deletes) and nothing else, `n` makes something new or writes
+an answer, `t` attaches to a task's agents (on Projects, Activity and Usage it goes to the next tab) and
+`S` opens its terminals. Where something needs you, `c` asks for changes. Whatever stops or throws away
+work asks first. The keys the status bar, the buttons and the command palette show are
 the ones in Settings, Keybindings, so they follow when you move one.
 
 ## Moving around
@@ -102,8 +131,8 @@ and in Insert mode, they are typed as usual.
 ### Between the parts of a screen
 
 Ctrl+H, Ctrl+J, Ctrl+K and Ctrl+L move the keys left, down, up and right between the parts of the
-window: the sidebar, a screen's list and what it shows, the session cards, buttons and panes, and
-the side panel. Past the edge they go on from the other side. A ring shows the part you are in, and
+window: the sidebar, a screen's list and what it shows, and on Sessions the cards, buttons, panes and
+the side panel (Ctrl+Alt+B shows or hides it). Past the edge they go on from the other side. A ring shows the part you are in, and
 a click ends it.
 
 | In | Keys |
@@ -112,7 +141,7 @@ a click ends it.
 | A list | j, k pick an item |
 | What a list shows | j, k scroll it, or move in its own list |
 | A session's pane | j, k scroll it; Enter or i types to the agent |
-| The side panel | j, k pick a task or agent named there and Enter opens it; Esc goes back |
+| The side panel (Sessions) | j, k pick a task or agent named there and Enter opens it; Esc goes back |
 
 In Insert mode every key still goes to the agent: press Ctrl+Space first. Ctrl+P opens the command
 palette (on a Mac Cmd+K does too).
@@ -120,7 +149,7 @@ palette (on a Mac Cmd+K does too).
 ## Opening what you see
 
 Every task, agent and session named on a screen can be opened from there: a card, a row, an avatar,
-a dependency, a line of recent activity. The first click selects it and shows a ring around it; a
+a dependency, a line of activity. The first click selects it and shows a ring around it; a
 second click, or Enter, opens it. A task opens in its detail view and an agent opens its session. A
 session that has ended opens on Sessions in Watch mode.
 
@@ -129,7 +158,7 @@ session that has ended opens on Sessions in Watch mode.
 Drag the mouse over any text, on any screen, to select it; it is copied as soon as you let go
 ("Copied" shows). A selection can run across several fields, and a shortened text copies in full
 when you select to its end. A drag never counts as a click on what is under it. The labels of
-buttons, menus and the sidebar can't be selected, and dragging a card in Ready still moves it: open
+buttons, menus and the sidebar can't be selected, and dragging a card in Queued still moves it: open
 the task to copy its text.
 
 ## Writing in your own editor
@@ -154,28 +183,82 @@ desktop session does, not only in your shell's startup file.
 If the editor can't start, or closes with an error (`:cq` in Vim), the field keeps its text and Tako
 says why. In Sessions, Insert mode sends Ctrl+G to the agent like every other key.
 
+## New task
+
+![New task, in Tako Light](screenshots/new-task-light.png)
+
+Ctrl+N (Cmd+N on a Mac, or Space n) opens New task from anywhere. Say what should be done in your own
+words and press Ctrl+Enter (Cmd+Enter on a Mac). The Writer turns it into a full task and agents
+start by themselves when there is room.
+
+The chips under the text are optional:
+
+| Chip | What it sets |
+| --- | --- |
+| Project | Where the task goes |
+| Asks before merge | When Tako asks you, for this task: `1`, `2` or `3` |
+| Ask me first | The Analyst asks you about the goal in Needs you, then writes the task |
+| More | Workspaces, priority, profile and the tasks it waits for. The Writer picks what you leave |
+
+Tab goes from chip to chip. There the arrows or digits pick, Space toggles, Enter goes back to the
+text and Esc closes. The line at the bottom says what happens next.
+
+### When Tako asks you
+
+| Level | What waits for you |
+| --- | --- |
+| Only when stuck | Questions and problems. A task merges by itself once your checks pass |
+| Before merge (the default) | The same, and every merge |
+| At every step | The task, its plan and its merge |
+
+Set it for everything or for one project in Settings, Automation, for a new task on its chip, and for
+a task you have with `A` on its page.
+
+At any level a task still waits for you before it starts when it has a question for you, or when it
+came from outside (GitHub, GitLab, Planio or Slack) and its source isn't set to auto-approve.
+
 ## Tasks
 
 ![Tasks board](screenshots/tasks.png)
 
-Tasks (Ctrl+3) shows every task in one of seven columns: Inbox, Backlog, Ready, In Progress,
-Awaiting Approval, Blocked and Done. An eighth, Archived, shows when you turn archived items on
-(see below; it holds the last week's). Workflow stages
-never become columns: each card shows its type icon, one chip per workspace with that
-workspace's stage and a progress line, the overall progress bar, and flags for AI decisions (AI),
-a task it waits for (lock) and a question for you (?). The Filters menu narrows by type,
-workspace, priority, label, source and agent. Each column is tinted in its stage's colour. The current one has its name
-on a filled pill, a bar along its top and an outline; h and l go to the next column that has tasks, past the empty ones. Switch between Board and List with v, filter with
-/, and drag queued cards in Ready (or use the queue keys) to change what starts next. Ctrl+N (Cmd+N on a Mac,
-or Space n) opens the New task form in place of the current screen; Ctrl+Enter creates the task.
+Tasks (Ctrl+3) shows every task in five columns. Each card says why it is there:
+
+| Column | What is in it |
+| --- | --- |
+| Backlog | Not started: parked, or still being written |
+| Queued | Starts by itself when there is room, or once the task it waits for is done |
+| Running | Agents are at work. The strips show each workspace's stages, the line who does what |
+| Needs you | It can't go on without you: a merge, a plan, a review or a problem |
+| Done | Merged, or finished with nothing to merge |
+
+A task whose agent asks something while other work goes on stays in Running and says so.
+
+| Key | Does |
+| --- | --- |
+| h l | The column before or after that has tasks |
+| j k, 0 $ | The next and previous card; first and last |
+| Enter | Open the task |
+| a | Start it: from Backlog to Queued |
+| b | Put it back in the backlog |
+| n | New task |
+| J K, = - | Later or earlier in the queue; raise or lower the priority |
+| t w S | Attach to its agents, watch them, open its terminals |
+| v, o | Board or list; sort the list |
+| / | Filter by key, title or note |
+| A | Only active tasks |
+| x | Archive it (asks first) |
+
+You can also drag a card to Queued to start it, back to Backlog, or up and down the queue. Any other
+move says why not. The Filters menu narrows by type, workspace, priority, label, source and agent.
 
 ### Archived items
 
 Archived tasks, projects, agents, workflows, task types, agent CLIs and prompt templates are
-hidden. Space . or Ctrl+Shift+A (Shift+Cmd+A on a Mac) shows or hides them all; they are hidden again when Tako
-restarts. Press x on a selected item to archive it (asks first: Enter confirms, Esc cancels), or on
-an archived one to bring it back at once. On the Mac preset, tasks use Cmd+Backspace instead of x;
-on a task's own screen the Vim preset uses D.
+hidden. Space . or Ctrl+Shift+A (Shift+Cmd+A on a Mac) shows or hides them all; they are hidden again
+when Tako restarts. The board then has an Archived column with the last week's. Press x on a selected
+item to archive it (asks first: Enter confirms, Esc cancels), or on an archived one to bring it back at
+once. On the Mac preset, tasks use Cmd+Backspace instead of x; on a task's own page the Vim preset
+uses D.
 
 A task that was done comes back to Done, any other to Backlog. A task agents are working on can't
 be archived. Built-in task types and workflow templates, and the active prompt template of each
@@ -183,89 +266,69 @@ kind, can't be archived either.
 
 ![Tasks board, in Tako Light](screenshots/tasks-light.png)
 
-## Inbox
+## The task page
 
-![Inbox: reviewing a written task](screenshots/inbox.png)
+Enter opens a task. The top has its state, when Tako asks you, its profile and who works on it now. If
+it waits for you, a bar says for what, with the answers on it: a, c and x work right there, and n goes
+to it. A stuck task has Try again, Send back (with a note) and Cancel task.
 
-New workflow tasks (from a source or quick capture) wait in the Inbox, under Tasks in the
-sidebar, until you review them. The list shows each task's type, source and where it stands:
-Analysing while it is being written, Ready to review, or Needs info when it has a question only you
-can answer. The review card on the right shows what was written: description, type, priority, acceptance
-criteria, open questions and, per workspace, why it was picked, the workflow it resolves to and
-the stage agents. Each value carries a chip saying where it came from: AI (hover for the
-reason), Inherited (and from which level) or Override (your change). Press a to approve the task
-to Ready, b to send it to Backlog, x to reject it or d to archive it as a duplicate (both ask
-first: Enter confirms, Esc cancels), Shift+W to have it rewritten, and Enter to open it. Shift+W
-opens the Writer's terminal: the first time it starts writing the task, and later it is the same
-session with its conversation, where you press i and type what to change. The same key works on a
-task's own screen until it starts.
-
-The Writer picks the type, priority, workspaces and workflow from your words and the code. What you
-set yourself, in New task or with e, is kept.
-
-Press e (or Edit) to change the task's setup in a sheet: its type, priority and, per workspace,
-the workflow, the workspace it waits for and its agents by role. Move with j and k, change a
-value with ← and → (it saves at once and counts as your decision over the Writer's), and press
-Backspace on an Override to reset it: the type and priority go back to the Writer's and the workflow
-back to the one it inherits. Your pick of workflow is a task-level choice and never changes the
-shared workflow.
-
-![Task detail](screenshots/task-detail.png)
-
-Enter opens a task: its goal, scope, acceptance criteria, definition of done and dependencies,
-with who is doing what. a attaches to its running agents
-(see Sessions), s opens terminals
-in its workspaces, o shows that worktree in Finder (File Explorer, or your file manager), e opens it
-in your editor and Esc goes back. The editor is `$TAKO_EDITOR` if you set it (for example
-`code --wait`), else the first of zed, cursor, code, subl or idea on your PATH.
-
-A task has five tabs: Overview (1), Run (2), Delivery (3, or d), Git (4) and Activity (5). A bar above them
-says what waits for you, and n goes to it.
-
-- **Overview**: the goal, acceptance criteria (ticked from the newest checks), check results,
-  handoffs and notes, with each workspace's progress at the side. m shows the task's Markdown source.
-- **Run**: the graph of the run's profile, one lane per workspace, with a group's stages in one
-  frame and every path between stages, the ones that send work back included. Click a stage, or move
-  with h, j, k and l, to read it beside the graph: its agent, model, times, commits, the files it
-  changed, its checks, output, the handoff note it got and, with i, everything it received.
-- **Delivery**: the same graph for changes ready, merge approval, merge, deploy, release, cleanup
-  and complete.
-- **Git**: each workspace's branch, with the branch and commit it started from, how far that branch
-  has moved on since, and every commit of the task: who made it in which stage, its message, files
-  and changed lines. Work that isn't committed yet is on top, and a commit that was amended or
-  rebased away stays in the list, struck through.
-- **Activity**: who did what, newest first; f filters it to work, checks or decisions.
-
-| Key | On the graph |
+| Key | On every tab |
 | --- | --- |
-| h j k l | The nearest stage that way |
-| 0 and $ | The first and the last stage |
-| [ and ] | The run before or after |
-| { and } | The stage's attempt before or after |
-| J and K | Scroll the details |
-| v | Turn the graph: down or across |
-| + and -, z | Zoom, and fit the graph to the window |
+| 1, 2, 3 | Overview, Progress, Changes |
+| t, w, S | Attach to its agents, watch them, open its terminals |
+| A | When Tako asks you, for this task |
+| W | Have the Writer rewrite it, until it starts |
+| X | Cancel the task (asks first). It goes to Archived and no agent works on it |
+| o, e | Show its worktree in your file manager, open it in your editor |
+| Esc | Go back |
+
+e uses `$TAKO_EDITOR` if you set it (for example `code --wait`), else the first of zed, cursor, code,
+subl or idea on your PATH.
+
+**Overview** has the ask, the acceptance criteria (ticked from the newest checks), the results of tests
+and reviews, scope, definition of done and notes. The side has progress for each workspace,
+dependencies, when Tako asks you, the agents and properties. m shows the task's Markdown source.
+
+![Progress](screenshots/task-detail.png)
+
+**Progress** shows each workspace's stages in a line, then the delivery's steps. Select a step to read
+what happens in it now, newest first, and on the right its agent, model, times, changed files, checks
+and the note it got. v switches to the graph, which also shows the paths that send work back.
+
+| Key | On Progress |
+| --- | --- |
+| h l, 0 $ | The step before or after; first and last (j and k too on the graph) |
+| v | Line or graph |
+| V | Turn the graph: down or across |
+| + -, z | Zoom the graph, or fit it to the window |
+| [ ] | The run before or after |
+| { } | The step's attempt before or after |
+| J K | Scroll the details |
 | r | Retry the stage |
-| Shift+R | Give it to another agent |
+| R | Give it to another agent |
 | > | Skip an optional stage (asks first) |
 | u | Resume a blocked track |
-| a and x | Approve a stage that waits for you, or send it back (asks first) |
 | i | Show the prompt the stage got |
+| f | Show another kind of activity |
 
-![The Git tab](screenshots/task-git.png)
+Tako asks first when a retry, a new agent or a skip would stop an attempt that is still running.
 
-| Key | On the Git tab |
+![Changes](screenshots/task-git.png)
+
+**Changes** has each workspace's branch: the commit it started from, how far that branch has moved on
+since, and every commit of the task with the agent and stage that made it. Work that isn't committed
+yet is on top. A commit that was amended or rebased away stays in the list, struck through. The right
+side shows the selected commit's files and lines.
+
+| Key | On Changes |
 | --- | --- |
-| j and k | The next and the previous commit |
-| h and l | One workspace, or all of them |
-| J and K | The commit's next and previous file |
+| j k | The next and the previous commit |
+| h l | One workspace, or all of them |
+| J K | The commit's next and previous file |
 | Enter | Show or hide the file's changed lines |
-| y and Shift+Y | Copy the commit's hash, or the branch's name |
+| y, Y | Copy the commit's hash, or the branch's name |
 | g | Go to the stage that made the commit |
 | o | Show the worktree in your file manager |
-
-Tako asks first when a retry, a new agent or a skip would stop an attempt that is still running. The
-files of a running stage are read again while it works, so the list grows as the agent edits. The commits are read again then too.
 
 Colors come from your theme: green passed, red failed, orange waits for you, blue is running.
 Markdown shows words like PASS and FAIL, task keys and priorities as pills, and notes such as
@@ -273,48 +336,75 @@ Markdown shows words like PASS and FAIL, task keys and priorities as pills, and 
 
 ## Needs you
 
-![Needs you](screenshots/needs-you.png)
+![Needs you, with a merge selected](screenshots/needs-you.png)
 
-Needs you (Ctrl+2) shows everything waiting on you in every project, in sections (archived
-projects stay out until you bring them back):
+Needs you (Ctrl+2) is the one place for everything that waits for you, in every project, the longest
+wait first. What waits for you anywhere else in Tako is here too.
 
-- **Blockers:** an agent can't go on without your help.
-- **Permissions:** an agent's CLI asks before it does something. The card shows what.
-- **Questions:** an agent wants an answer, often with suggestions to pick from.
-- **Approvals:** workflow stages that wait for you (Human Approval) and merges.
-- **Stuck tasks:** no agent asked, but the task can't go on. Open it to retry or resume.
+| Kind | What it asks | a | c | x |
+| --- | --- | --- | --- | --- |
+| Problem | A task is stuck. The card says why | Try again | Send back with a note | Cancel the task |
+| Question | An agent needs an answer; `1` to `9` pick one, n writes your own | Send the answer | | |
+| Permission | An agent's CLI asks before it does something | Allow once | | Deny |
+| Plan | A plan, for tasks that ask at every step | Approve the plan | Ask for changes | |
+| Merge | Finished work, tried and checked | Merge | Ask for changes | Reject |
+| Task to review | A written task that hasn't started | Start | Ask for changes | Reject |
+| Stage approval | A Human Approval stage of your workflow | Approve | Ask for changes | Reject |
 
-In a section, tasks of priority P0 come first with an **Urgent** tag, then what waited longest.
-Yellow is pending, red is blocked, and a wait of over an hour is orange. The chips on top show how
-many there are of each kind and filter the list; the project menu shows one project. The sidebar
-badge and the Go menu count the requests, without stuck tasks.
-
-Every card has its own buttons, so one click decides it. Select a card to see all of it: the full
-text, the terminal of a permission prompt, the task and how far it is, and what your decision
-does. With the keyboard, pick a card with j and k:
+An agent that can't go on without your help shows as a problem too: a sends your guidance and c says
+you have seen it.
 
 | Key | Does |
 | --- | --- |
-| a | Approve, allow once, or send your answer or guidance |
-| c | Ask for changes (write feedback first), or acknowledge a blocker |
-| x | Reject (asks first) or deny |
-| 1, 2 | Use one of the agent's suggested answers |
-| n | Write feedback or an answer (Enter stops, Ctrl+Enter sends) |
+| j k, 0 $ | Pick a card |
 | Enter | Open the task |
+| a | Yes, as the card's first button says |
+| c | Changes: write a note, then Ctrl+Enter sends it |
+| x | No. Rejecting and cancelling ask first |
+| n | Write an answer or a note (Enter stops, Ctrl+Enter sends) |
+| 1 to 9 | Pick one of the question's options |
+| g | On a problem: give the work to another agent |
+| d | On a merge: open the changes |
+| s | Open the session that asks |
+| f | The next filter: All, Problems, Questions, Merges, Plans, Tasks to review |
+| v | What you decided before, newest first, or back to what waits |
 
-Your decision goes to the agent that asked, and it carries on. Rejecting a merge archives its
-task, so Tako asks first.
+A P0 task has an **Urgent** tag, and a wait of over an hour is orange. The menu at the top right shows
+one project. In a narrow window the list and the details take turns: click a card for its details and
+press Esc to go back.
 
-What you decide stays in its place as one line until you leave the page:
+### Merges
 
-![Decided on the page](screenshots/needs-approved.png)
+Tako tries a merge on a copy before it asks you, so your branch hasn't moved yet. The card shows what
+came of it:
 
-**Decided** lists the requests decided before, newest first, with what you wrote. It is only for
-reading.
+- that it merges cleanly, and the commit it tried
+- the check command's result and how long it took
+- how many acceptance criteria are met
+- commits, files and changed lines, with **Open diff** (d)
 
-In a narrow window the sidebar shrinks to icons, then the list and the details take turns: click a
-card for its details and press Esc to go back. In a very narrow one the button beside the title
-(or Ctrl+B) opens the sidebar.
+When the merge clashes or the check fails, the work goes back to the developer by itself, up to twice.
+Only then do you get a Problem. The number is in Settings, Automation.
+
+The check command runs the task's own code on your computer, before you approve the merge. If the
+branch gets new commits after Tako asked, it tries again and asks about those.
+
+### A task to review
+
+New tasks start by themselves, so this shows only for a task that has a question for you, came from
+outside, or belongs to a project that asks at every step. The right side has what the Writer wrote and
+picked. Each value has a chip: AI (hover for the reason), Inherited (and from which level) or
+Override (your change).
+
+| Key | Does |
+| --- | --- |
+| e | Change its type and priority and, for each workspace, the workflow, the workspace it waits for and its agents |
+| W | Have the Writer rewrite it |
+| b | Send it to the backlog |
+| D | Close it as a duplicate (asks first) |
+
+While you edit, j and k move and ← and → change a value, which saves at once. Backspace on an Override
+puts back what the Writer picked or what it inherits.
 
 ## Sessions
 
@@ -492,7 +582,9 @@ Watch mode shows the newest 1,000 entries that match; search or filter to reach 
 
 ## Activity
 
-Activity is the story of what agents, Tako and you did, newest first. Every entry is one plain
+Activity (Ctrl+5) has two tabs: Activity and [Usage](#usage). `t` switches between them.
+
+The first tab is the story of what agents, Tako and you did, newest first. Every entry is one plain
 sentence with an icon for its kind and a colour for how it went: green for done, red for failed,
 yellow for interrupted, blue for running, and your attention colour for what waits on you. The
 colours come from your theme. It opens on the current project and updates as things happen.
@@ -518,7 +610,8 @@ The cards and the search cover the newest 1,000 events that match your other fil
 | Enter | Open what the entry is about: the task, the session or the request |
 | z | Show or hide the entry's details |
 | f, s | Next kind, next status (each ends back at all) |
-| p, t, g | Next project, task, agent (each ends back at all) |
+| p, T, g | Next project, task, agent (each ends back at all) |
+| t | The Usage tab |
 | m | Everything or Minimal |
 | / | Search (Enter keeps it, Esc clears it) |
 | y | Copy the entry's details |
@@ -526,7 +619,7 @@ The cards and the search cover the newest 1,000 events that match your other fil
 
 ## Usage
 
-Usage shows what agents used and did over a date range: tokens, working time, estimated cost and
+Usage (Ctrl+6, or `t` on Activity) shows what agents used and did over a date range: tokens, working time, estimated cost and
 stage runs. The four cards sum the range and compare it with the same length of time before it;
 the card you choose is what the chart, the rankings and the breakdown measure. The page updates as
 agents work, and its colours follow your theme.
@@ -547,6 +640,7 @@ agents work, and its colours follow your theme.
 
 | Key | Does |
 | --- | --- |
+| t | Back to the Activity tab |
 | 1, 2, 3, 4 | Tokens, Working time, Estimated cost, Stage runs |
 | r, R | Next or previous range: Today, 1h, 12h, 24h, 1w, 1m, Custom (two dates) |
 | p, w, g, m | Filter by project, workspace, agent or model |
@@ -578,8 +672,9 @@ waits in the queue; the right side shows the chosen project: how many of its tas
 Status card (its tasks by state, how many are completed and how many agents are running), its workspaces
 (one git checkout each; More settings has the name, merge, deploy and workflow settings) and the
 agents it tries first for each role, with who leads and who writes its tasks. Its Sources tab holds
-where its tasks come from, and its Delivery tab what happens after a merge. A project needs at least one workspace before its first
-task, and a banner says so until it has one.
+where its tasks come from, and its Delivery tab what happens after a merge. [Opening a
+folder](#open-a-project-folder) makes the project and its first workspace; add the other repos of the
+same product with w.
 
 ![Projects](screenshots/projects.png)
 
@@ -587,11 +682,11 @@ task, and a banner says so until it has one.
 | --- | --- |
 | j, k | Pick a project (on Sources and Delivery: a row; there [ and ] pick the project) |
 | t | Next tab: Overview, Sources, Delivery |
-| n | Add a project (name, key prefix like SHOP, description) |
-| w | Add a workspace (see below): the repo's path, its name and short code, the branch tasks start from, the verify command and what agents should know about it |
-| e | Edit the name and description (the key prefix never changes) |
+| n | Open a project folder |
+| w | Add a workspace (see below): the repo's path, its name and short code, the branch tasks start from, the check command (Verify) and what agents should know about it |
+| e | Edit the name, the description and, until the first task, the key prefix |
 | +, - | More or fewer tasks at once |
-| [, ] then v | Pick a workspace card, then edit its verify command |
+| [, ] then v | Pick a workspace card, then edit its check command |
 | r then 1 to 9 | Pick the lead, a role or a writer row, then set the lead or add or remove that agent (agents are tried in the order shown) |
 | x | Archive the project (asks first: Enter confirms, Esc cancels), or un-archive it |
 
@@ -599,8 +694,13 @@ The button at the top right of a workspace card archives that workspace: new tas
 its folder and branches stay on disk. Tako refuses while a task that isn't done or archived still
 uses it. With archived items shown (Space .), the same button brings it back.
 
+**Verify** is the command that must pass before a merge. Tako finds cargo, npm, pytest, go and make
+tests by itself. It runs the task's own code on your computer, before you approve the merge.
+
 On Sources, n adds a source, e edits the chosen one, p previews what it would import and x archives
 it (asks first). On Delivery, Enter edits a row or flips a switch.
+
+![Adding a workspace](screenshots/add-workspace.png)
 
 In a form, Tab moves between fields, Enter saves and Esc closes. Ctrl+V pastes into a field,
 Ctrl+C copies it and Ctrl+X cuts it (Cmd on a Mac); this works in every form in Tako, and
@@ -670,9 +770,8 @@ a chip, a switch or a button does the same as its key.
 Settings (Ctrl+, or Cmd+, on a Mac) has ten sections on the left, under two headings. Everyday:
 General, Automation, Sessions, Keybindings, Themes, and Data and daemon. Advanced: Task types,
 Workflows, Prompt templates and Agent CLIs. A project's sources and delivery are in Projects. Every change goes to `takod` straight
-away and applies at once: takod reads a setting each time it uses it, so there is nothing to save or restart.
-
-![Settings: Automation](screenshots/settings.png)
+away and applies at once: takod reads a setting each time it uses it, so there is nothing to save or
+restart. `1` to `9` open the first nine sections, and `C` opens Agent CLIs.
 
 General sets the text, the window and how Tako starts, beside a sample that shows the fonts
 and size in use. Text has the interface font, the size (11 to 16 points) and the code font: Enter
@@ -684,13 +783,21 @@ and Shift+R puts them all back after you confirm.
 
 ![Settings: General](screenshots/settings-general.png)
 
-Themes picks the theme, or light and dark themes that follow
-the system, and the accent colour. Automation holds the merge switch (merge without your approval) and
-the limits, each with its range: tasks running at once per project and workflow stages running
-at once. Below them is the profile new tasks run on (Economy, Balanced or Performance), which picks
-each workflow's graph and each agent's model. Switch the scope between Global and the current project with g; each row says whether
-its value is set globally or for this project. Raising tasks running at once starts a waiting
-task straight away.
+![Settings: Automation](screenshots/settings-automation.png)
+
+Automation says how far Tako goes before it asks you. On top are the three levels of
+[When Tako asks you](#when-tako-asks-you) as cards that show what happens to a task, its plan and its
+merge. g switches between Global and the current project, and each row says where its value comes from.
+
+| Row | Default | What it does |
+| --- | --- | --- |
+| Review tasks from outside | on | Tasks from GitHub, GitLab, Planio and Slack wait for you, unless you trust the source |
+| Tell me when a task is done | on | A system notification, besides everything that needs you |
+| Fix a failed merge or check by itself | 2 times | How often it goes back to the developer before you hear of it |
+| Stage time limit | 2 hours | A stage that runs longer is stopped and tried again |
+| Tasks running at once | 2 | For each project. Raising it starts a waiting task straight away |
+| Workflow stages at once | 8 | Across all projects |
+| Profile for new tasks | balanced | Picks each workflow's graph and each agent's model |
 
 ![Settings: prompt templates by moment](screenshots/settings-templates.png)
 
@@ -733,7 +840,7 @@ the code font from General and keep 10,000 lines per session.
 
 Keybindings lists every action with the keys that run it: its name, its command underneath, and
 all its key sets on one row. The places on the left (Everywhere, Dashboard, Needs you, Task list,
-Task, Inbox, Sessions, Watch, Activity, Usage, Projects, Agents, Settings and Workflow editor) choose
+Task, Sessions, Watch, Activity, Usage, Opening a folder, Projects, Agents, Settings and Workflow editor) choose
 where; h and l step through them, and a dot marks a place with
 changed or conflicting keys. Inside a place the actions sit under what they are for. / finds an
 action by name, command or key; ? then any key shows everything that key runs and where; f steps
@@ -780,13 +887,16 @@ one and x deletes it, each after you confirm. Restoring keeps a copy of what it 
 takod refuses while sessions are running. Export settings (e) writes `tako.toml` next to the
 database, the same file `tako config export` makes.
 
+Keep old data for (90 days) is how long Tako keeps activity, the transcripts of finished tasks and
+automatic backups. Older ones are removed once a day. Tasks, token counts and your own backups stay.
+
 What Tako stores lists every table by area (Work, Agents and sessions, Messages, Projects,
 Settings, Daemon) with its row count; empty tables fold into one line. / finds a table by
 name.
 
 | Key | Does |
 | --- | --- |
-| 1 to 9 | Pick one of the first nine sections |
+| 1 to 9, C | Pick one of the first nine sections, or Agent CLIs |
 | [, ] | The section before or after |
 | j, k | Move between rows or templates |
 | space | Flip a switch, or move a theme on |
@@ -859,8 +969,10 @@ Tako fits in with the rest of your system:
   the launcher count on Linux docks that support it). Right-click the icon for Needs You and
   New Task…; on Windows they are in the taskbar jump list. Turn the count off with Show the
   Needs you count in Settings, General.
-- **Notifications:** when takod flags a new approval (the project's notify_on types) and Tako
-  isn't in front, you get a system notification. Click it to open the item in Needs you.
+- **Notifications:** when something new needs you, or a task is done, and Tako isn't in front, you get
+  a system notification. Click it to open what it is about. Which kinds notify you is
+  `automation.notify_on` (see [the CLI](cli.md#settings)); Settings, Automation has the switch for
+  done tasks.
 - **Open at login:** the setting in Settings, General adds Tako as a login item (a LaunchAgent
   on macOS, the Run key on Windows, an autostart entry on Linux).
 - **Links:** `tako://task/SHOP-12` opens that task, `tako://needs` opens Needs you and

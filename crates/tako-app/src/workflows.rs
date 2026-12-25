@@ -802,7 +802,12 @@ impl TakoApp {
                         .text_size(px(12.5))
                         .text_color(hsla(c.fg2))
                         .whitespace_normal()
-                        .child("Press Enter on a workflow to open it. Built-in workflows are read only: u makes a global copy, U one for the current project."),
+                        .child(format!(
+                            "Press Enter on a workflow to open it. Built-in workflows are read \
+                             only: {} makes a copy for every project, {} one for this project.",
+                            self.keys_of("settings.duplicate@settings"),
+                            self.keys_of("settings.duplicate_project@settings"),
+                        )),
                 )
                 .into_any_element(),
         };

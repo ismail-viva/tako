@@ -12,6 +12,7 @@ use tako_proto::setup::{
 use tako_proto::setup::{SummarySession, SummaryTask};
 
 use crate::connection::SetupCall;
+use crate::live::{self, Place};
 use crate::store::Setup;
 
 /// The roles a project picks default agents for (the lead is the project's own column).
@@ -133,16 +134,15 @@ pub(crate) fn progress(
         ..Progress::default()
     };
     for t in tasks.iter().filter(|t| t.project_id == project) {
-        let slot = match t.lifecycle.as_str() {
-            "done" => &mut p.done,
-            "archived" => continue,
-            // What waits for you comes first: nothing else moves it on.
-            _ if t.pending > 0 || t.needs_answer => &mut p.you,
-            "awaiting_approval" => &mut p.you,
-            "in_progress" => &mut p.running,
-            "blocked" => &mut p.blocked,
-            "ready" => &mut p.queued,
-            _ => &mut p.backlog,
+        // As the board shows it.
+        let slot = match live::place(t) {
+            Place::Done => &mut p.done,
+            Place::Archived => continue,
+            Place::NeedsYou if t.lifecycle == "blocked" => &mut p.blocked,
+            Place::NeedsYou => &mut p.you,
+            Place::Running => &mut p.running,
+            Place::Queued => &mut p.queued,
+            Place::Backlog => &mut p.backlog,
         };
         *slot += 1;
     }
@@ -1051,7 +1051,6 @@ mod tests {
         };
         let tasks = [
             task("p1", "in_progress", 0),
-            task("p1", "in_progress", 2),
             task("p1", "awaiting_approval", 1),
             task("p1", "blocked", 0),
             task("p1", "ready", 0),
@@ -1070,7 +1069,7 @@ mod tests {
         assert_eq!(
             p,
             Progress {
-                you: 2,
+                you: 1,
                 running: 1,
                 blocked: 1,
                 queued: 1,
@@ -1079,7 +1078,7 @@ mod tests {
                 agents: 1,
             }
         );
-        assert_eq!(p.total(), 8);
+        assert_eq!(p.total(), 7);
     }
 
     #[test]

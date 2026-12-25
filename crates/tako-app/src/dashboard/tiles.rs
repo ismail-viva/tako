@@ -85,7 +85,7 @@ fn needs(t: &Arc<Theme>, m: &Model) -> AnyElement {
             None => kinds.push((&r.approval_type, r.status, r.kind_label, 1)),
         }
     }
-    let chips = kinds.into_iter().take(5).map(|(kind, status, label, n)| {
+    let chips = kinds.into_iter().map(|(kind, status, label, n)| {
         let c = t.status_color(status);
         div()
             .id(SharedString::from(format!("dash-kind-{label}")))

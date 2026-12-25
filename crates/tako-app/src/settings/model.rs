@@ -1564,7 +1564,6 @@ pub(crate) const KEY_CONTEXTS: [&str; 14] = [
     "approval",
     "task_list",
     "task",
-    "inbox",
     "terminal",
     "watch",
     "activity",
@@ -1573,6 +1572,7 @@ pub(crate) const KEY_CONTEXTS: [&str; 14] = [
     "agents",
     "settings",
     "workflow",
+    "start",
 ];
 
 /// A global setting's value as stored, if set.

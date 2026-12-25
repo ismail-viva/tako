@@ -4,8 +4,8 @@ How a task moves through Tako, where it waits for you, and how to shape the work
 
 ## The task lifecycle
 
-Every task sits in one of eight columns on the Tasks board. Workflow stages show on the card (one
-chip per workspace) and never become columns of their own.
+Every task is in one of eight states. Workflow stages show on its card (one strip per workspace) and
+never become columns of their own.
 
 ```mermaid
 stateDiagram-v2
@@ -35,7 +35,7 @@ The board shows these in five columns, by who is at it:
 | Queued | Ready; it starts when there is room, or when the tasks it waits for are done |
 | Running | Agents are at work, or Tako is trying the merge, merging or deploying |
 | Needs you | It asks you something: a review, a question, a plan, a merge or a problem |
-| Done | Merged and delivered (the board keeps a week) |
+| Done | Merged and delivered |
 
 A card says in words why it is where it is. Archived tasks (cancelled, duplicates and old work) are
 hidden until you ask for them.
@@ -96,7 +96,7 @@ previous one's commits. Delivery merges the task branch; there are no per-agent 
 | Questions about a goal | Needs you: answer the Analyst | Manual, in Goal mode only | New task, or Rewrite |
 | Open questions | Needs you: edit the setup, then start it | Manual | The Writer's confidence and questions |
 | Agent permission prompts | Needs you: allow or deny | Manual | The agent CLI's own permission settings |
-| Human Approval stage (or any stage set to manual) | Needs you: approve, request changes, reject; the Run tab: `a` approves, `x` rejects; `tako stage approve\|reject KEY` | Manual | The workflow |
+| Human Approval stage (or any stage set to manual) | Needs you: approve, request changes, reject; the task's Progress tab: `a` approves, `x` rejects; `tako stage approve\|reject KEY` | Manual | The workflow |
 | Merge | Needs you: merge, or say what to change | Before merge (the default) and at every step | Settings › Automation, or the task |
 | Check | none | Automated, on a trial merge before you are asked. A clash or a failed check goes back to the developer, up to twice | The workspace's Check field, or found in the repo |
 | Health check, deploy, release tag | none | Automated when set, blocks on failure | Projects › Delivery, or the workspace card |
@@ -117,7 +117,7 @@ Your yes to a merge is for the commits the question names. If an agent commits a
 Tako merges nothing and asks you again about the newer commits.
 
 For a hands-off flow: a source set to auto approve, a workflow without Human Approval stages, and
-**Merge without my approval** on. For full supervision: manual tasks with that switch off.
+**Only when stuck** in Settings › Automation. For full supervision: **At every step**.
 
 ## Workflows in depth
 
@@ -267,7 +267,7 @@ A paragraph whose placeholders are all empty is left out with its heading, so on
 cover a stage that sometimes has nothing to say. After a group, `{{prev.summary}}` has a line for
 each of its stages.
 
-The Run tab shows what each stage **Received**, word for word.
+The Progress tab shows what each stage **Received**, word for word.
 
 The Launch prompt template no longer holds the task. If you made your own Launch template with
 `{{task.brief}}` in it, every stage still gets the whole task until you take that out.
@@ -320,7 +320,7 @@ One that an agent, an assignment or a workflow still names can't be archived.
 
 Each workspace of a task picks its workflow on its own; the first match wins:
 
-1. The task's own choice (the Inbox setup sheet)
+1. The task's own choice (Edit, on a task to review in Needs you)
 2. The task's source
 3. The project's choice for that workspace
 4. The workspace

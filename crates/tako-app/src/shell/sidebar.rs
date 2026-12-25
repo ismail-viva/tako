@@ -313,13 +313,16 @@ impl TakoApp {
             .px(px(10.0))
             .pb(px(8.0));
         for a in rows {
-            let live = a.live > 0
-                || self
-                    .store
-                    .finder
-                    .rows
+            let live = self.store.work.as_deref().is_some_and(|w| {
+                w.sessions
                     .iter()
-                    .any(|r| r.agent == a.name && r.status == "running");
+                    .any(|s| s["agent_id"] == a.id.as_str() && s["status"] == "running")
+            }) || self
+                .store
+                .finder
+                .rows
+                .iter()
+                .any(|r| r.agent == a.name && r.status == "running");
             let (dot, ink, state) = match self.doing(&a.name) {
                 Some(what) => (t.c.green, t.c.blue, what),
                 None if live => (t.c.green, t.c.blue, "working"),

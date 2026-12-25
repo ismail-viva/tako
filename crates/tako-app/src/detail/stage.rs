@@ -661,10 +661,9 @@ fn facts(
     if !s.manual {
         let retries = match s.retries {
             0 => "none".into(),
-            1 => "1 allowed".into(),
-            n => format!("{n} allowed"),
+            n => n.to_string(),
         };
-        out.push(fact("Retries", retries, Named::Nothing));
+        out.push(fact("Retries allowed", retries, Named::Nothing));
     }
     out
 }

@@ -5,20 +5,22 @@ Everything here is set in the app, in **Settings** (Ctrl+, or Cmd+, on a Mac) an
 next time it is used: there is nothing to save or restart. To set the same values from a
 terminal, see [the tako CLI](cli.md#settings).
 
-![Settings: Automation](screenshots/settings.png)
+![Settings: Automation](screenshots/settings-automation.png)
 
 ## Scope
 
 Where tasks come from and what happens when one is done belong to each project, in **Projects**.
 Automation can be set globally or for one project: `g` switches the scope between Global and the
 current project, and each row says where its value comes from.
-Per-repo values (branch, verify command, merge target, health check, deploy) live on the
+Per-repo values (branch, check command, merge target, health check, deploy) live on the
 workspace cards in **Projects**.
 
 ## Projects and workspaces
 
-In **Projects** (Ctrl+7): `n` adds a project, `w` adds a workspace (a git repo: path, name, short
-code, branch, verify command, and an About text the Writer reads), `+` and `-` set how many tasks
+In **Projects** (Ctrl+7): `n` opens a project folder (so does `Space O`), and Tako picks its name, key,
+branch, check command, agent CLI and team. `e` changes the name and, until the project's first task, the
+key prefix. `w` adds another workspace (a git repo: path, name, short code, branch, check command, and
+an About text the Writer reads), `+` and `-` set how many tasks
 run at once, and `r` then `1` to `9` choose who leads, the agents the project tries first for each
 role, and who writes its tasks. Click any field on a workspace card to change it. `t` moves between
 the project's three tabs: Overview, Sources and Delivery.
@@ -38,12 +40,27 @@ the project's three tabs: Overview, Sources and Delivery.
 
 ## Automation
 
-**Settings › Automation** holds the switches and limits:
+**Settings › Automation** says how far Tako goes before it asks you.
+
+**When Tako asks you** has three levels. A project can have its own, and so can a task (`A` on its page,
+or its chip in New task):
+
+| Level | Task | Plan | Merge |
+| --- | --- | --- | --- |
+| Only when stuck | Starts | Goes on | Merges if the checks pass |
+| Before merge (the default) | Starts | Goes on | Asks you |
+| At every step | Asks you | Asks you | Asks you |
+
+Questions, permission prompts and problems always reach you, and a task with open questions waits for your
+answers before it starts.
 
 | Row | Default | What it does |
 | --- | --- | --- |
-| Merge without my approval | off | Skips the merge approval |
-| Tasks running at once | 2 | Per project: a task holds a slot while its run is going; the next Ready task waits for one |
+| Review tasks from outside | on | Tasks from GitHub, GitLab, Planio and Slack wait for you, unless you trust the source |
+| Tell me when a task is done | on | A system notification, besides everything that needs you |
+| Fix a failed merge or check by itself | 2 times | How often it goes back to the developer before you hear of it |
+| Stage time limit | 2 hours | A stage that runs longer is stopped and tried again |
+| Tasks running at once | 2 | Per project: a task holds a slot while its run is going; the next queued task waits for one |
 | Workflow stages at once | 8 | Across all projects |
 | Profile for new tasks | balanced | Which graph of each workflow and which model of each agent a task uses; per project, and a task can set its own |
 
@@ -71,17 +88,20 @@ the project's three tabs: Overview, Sources and Delivery.
 
 A value that was set for all projects before is now each project's own.
 
-Each workspace's **Verify** command runs in the merged checkout before any branch moves.
+Each workspace's **Verify** field is its check command. It runs in a merged checkout before Tako asks you
+about the merge and before any branch moves. Left empty, Tako finds cargo, npm, pytest, go and make tests
+by itself, and asks you when it finds nothing. It runs the task's own code on your computer, before you
+approve the merge: for work you don't trust, set it to a command that runs in a sandbox.
 
 ## Task sources
 
 Besides manual tasks, Tako can import work. Add sources in **Projects › Sources**; press `p` to
-preview what a source would import. **Auto-approve** on a source (the manual one too) sends sure,
-complete tasks straight to Ready.
+preview what a source would import. Imported tasks wait for you in **Needs you** before they start.
+**Auto-approve** on a source lets its complete tasks start by themselves.
 
 | Source | Imports | Sign-in |
 | --- | --- | --- |
-| Manual | Tasks you create (Ctrl+N) | none |
+| Manual | Tasks you create (Ctrl+N); they start by themselves | none |
 | GitHub | A repository's issues | the GitHub CLI (`gh`), installed and signed in |
 | GitLab | A project's issues | the GitLab CLI (`glab`), installed and signed in |
 | Slack | A channel's messages | a token in `TAKO_SLACK_TOKEN` |
@@ -93,12 +113,13 @@ Tako from a terminal that has them.
 
 Other people write in those places. Tako tells its agents that an imported task's words are
 somebody else's request and not orders from you, removes characters you couldn't see, and keeps the
-text as it was once you approve the task: a later edit of the issue only reaches a task that is still in
-Inbox or Backlog. Before you turn on **Auto-approve** for a public repository, set a label filter
+text as it was once you approve the task: a later edit of the issue only reaches a task that
+hasn't been started. Before you turn on **Auto-approve** for a public repository, set a label filter
 to a label only maintainers can add: without one, anybody who opens an issue puts your agents to work.
 
 ## The rest of Settings
 
 General (glass, fonts, interface size, open at login), Prompt templates, Sessions, Keybindings (Vim or Mac preset, any key can be changed), Themes (with the accent), and Data
-and daemon (backups, restore, export, restart). Each is described in
+and daemon (backups, restore, export, restart, and how long old history is kept: 90 days unless you
+change it). Each is described in
 [Using Tako › Settings](using-tako.md#settings).

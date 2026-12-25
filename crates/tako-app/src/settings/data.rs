@@ -842,7 +842,7 @@ impl TakoApp {
                             .min_w(px(160.0))
                             .text_size(px(12.0))
                             .text_color(hsla(c.fg2))
-                            .child("Live sessions keep running and are picked up again."),
+                            .child("Live sessions stop, and start again where they were."),
                     ),
             )
             .into_any_element()

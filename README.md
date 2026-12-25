@@ -6,7 +6,7 @@
 ![Rust](https://img.shields.io/badge/rust-1.100-orange)
 ![macOS | Windows | Linux](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-blue)
 
-![The Tako dashboard: what needs you, what is running and what is done](docs/screenshots/dashboard.png)
+![The Tako dashboard: what runs, what needs you and what is done](docs/screenshots/dashboard.png)
 
 ## What is Tako?
 
@@ -31,7 +31,7 @@ Using one AI tool in one terminal is easy. Using it for real work, all day, gets
 | You keep many terminal windows open and lose track | One screen shows every task and every agent |
 | The AI that wrote the code also says the code is good | A separate tester and reviewer check it |
 | Two agents change the same files and break each other's work | Each task gets its own separate copy of the code |
-| You keep checking if the AI is waiting for you | Every question waits for you in one list, **Needs you** |
+| You keep checking if the AI is waiting for you | Every question waits for you in one list, **Needs you**, and Tako notifies you |
 | You copy issues from GitHub or Slack into the AI by hand | Tako brings them in as tasks |
 | Many tasks are started, but none gets finished | A limit on running tasks, and urgent tasks go first |
 | You are not sure what was changed, or when | Nothing is merged until you approve it |
@@ -42,13 +42,14 @@ Every task goes through three parts: **source → workflow → delivery**.
 
 ```mermaid
 flowchart TD
-    S["<b>1. Sources</b><br/>GitHub, GitLab, Slack, Planio<br/>or written by you"]
+    S["<b>1. Sources</b><br/>Written by you, or from<br/>GitHub, GitLab, Slack, Planio"]
     S --> AI["AI writes the task and picks its<br/>type, workflow and priority"]
-    AI --> A{"You approve<br/>the task"}
-    A --> W["<b>2. Workflow</b><br/>Agents plan, build,<br/>test and review"]
-    W --> B{"You approve<br/>the merge"}
+    AI --> W["<b>2. Workflow</b><br/>Agents plan, build,<br/>test and review"]
+    W --> T["Tako tries the merge on a copy<br/>and runs your check"]
+    T -->|It clashes or fails| W
+    T --> B{"You approve<br/>the merge"}
     B -->|Ask for changes| W
-    B --> D["<b>3. Delivery</b><br/>Merge, verify, health check,<br/>deploy, release tag"]
+    B --> D["<b>3. Delivery</b><br/>Merge, health check,<br/>deploy, release tag"]
     D --> E["Done"]
 ```
 
@@ -98,27 +99,32 @@ does each step, what the next one is told, and what happens when a step fails. S
 
 Each project has its own delivery pipeline:
 
-1. **Merge and verify:** merge the code and run your check, such as your tests
-2. **Health check:** make sure the merged version works
-3. **Deploy:** run your deploy command
-4. **Release tag:** mark the version in git
+1. **Try the merge:** Tako merges the work on a copy and runs your check command, such as your tests.
+   If that fails, the work goes back to the developer
+2. **Merge:** once you approve, your branch moves
+3. **Health check:** make sure the merged version works
+4. **Deploy:** run your deploy command
+5. **Release tag:** mark the version in git
 
-The merge always happens. The other steps are up to you: leave one empty and Tako skips it. If a
+The merge always happens. The last three are up to you: leave one empty and Tako skips it. If a
 step fails, Tako stops and tells you why.
 
 ## You are in control
 
-You choose how much Tako does by itself:
+You choose when Tako asks you, for everything, for one project or for one task:
 
-| Moment | Ask me | Automatic |
-| --- | --- | --- |
-| **Before work starts** | You approve each task (the default) | Turn on auto-approve for a source |
-| **During the workflow** | Add a Human Approval step anywhere, or set any step to wait for you | Steps follow each other by themselves (the default) |
-| **Before the merge** | You approve the merge (the default) | Turn on **Merge without my approval** |
+| Level | Before work starts | The plan | The merge |
+| --- | --- | --- | --- |
+| **Only when stuck** | Starts by itself | Goes on | Merges once your checks pass |
+| **Before merge** (the default) | Starts by itself | Goes on | Asks you |
+| **At every step** | Asks you | Asks you | Asks you |
 
-You can approve, ask for changes or reject. So one project can check with you at every step, while
-another goes from issue to deploy by itself and asks you only when an agent has a question or
-something fails.
+Three things always reach you: questions, permission prompts and problems. Tasks that come from outside,
+such as GitHub issues, wait for your OK before they start, unless you trust the source. You can also
+add a Human Approval step anywhere in a workflow.
+
+You say yes, ask for changes or say no. So one project can check with you at every step, while
+another goes from issue to deploy by itself and asks you only when an agent is stuck.
 
 ## Urgent work first
 
@@ -140,6 +146,7 @@ So urgent tasks go first, less important ones wait their turn, and started work 
 - **You can see everything.** Watch each agent work live, type to it, or read what it did later.
 - **One task, many repos.** A task can change your backend and your frontend together. Both are
   merged only when both are ready.
+- **No setup form.** Open a folder. Tako finds your branch, your tests and your AI tool.
 - **All settings in the app.** Sources, task types, workflows, agents, approvals, limits and delivery
   are all set up in Tako's own screens. Only the sign-ins for your sources live outside it.
 - **Work goes on in the background.** Close the Tako window and the agents keep working.
@@ -148,10 +155,12 @@ So urgent tasks go first, less important ones wait their turn, and started work 
 
 | | |
 |---|---|
-| ![Inbox](docs/screenshots/inbox.png) | ![Needs you](docs/screenshots/needs-you.png) |
-| **Inbox:** check a new task before work starts | **Needs you:** every question and approval in one list |
+| ![Needs you](docs/screenshots/needs-you.png) | ![A task's Progress](docs/screenshots/task-detail.png) |
+| **Needs you:** every question, problem and merge in one list | **A task's progress:** who does what, step by step |
 | ![Task board](docs/screenshots/tasks.png) | ![Agent sessions side by side](docs/screenshots/sessions-split.png) |
-| **Tasks:** see where every task is | **Sessions:** watch your agents work, side by side |
+| **Tasks:** see where every task is, and why | **Sessions:** watch your agents work, side by side |
+
+The pictures show made-up sample work.
 
 ## Who is it for?
 
@@ -189,14 +198,16 @@ On Windows, the last line is `.\target\release\tako-app.exe`.
 
 ## Your first task
 
-1. Open **Projects** and add your project. Then add its code folder (Tako calls this a
-   *workspace*). It must be a git repo.
-2. Open **Settings › Agent CLIs** and check that Tako can find your AI tool.
-3. Open **Agents** and check that your team uses that tool.
-4. Press **Ctrl+N** (**Cmd+N** on a Mac) and write what you want.
-5. Open **Inbox**, read the task and approve it.
-6. Watch the agents work in **Sessions**.
-7. When Tako asks in **Needs you**, approve the merge. Your task is done.
+1. Start Tako and press **o** to open your project folder. It must be a git repo. Tako finds the
+   branch, your tests and your AI tool by itself.
+
+   ![The first run: open a project folder](docs/screenshots/first-run.png)
+
+2. Look over what Tako picked, and change it if you like.
+3. Type what you want in the box and press **Ctrl+Enter** (**Cmd+Enter** on a Mac). Later, **Ctrl+N**
+   opens the same box from anywhere.
+4. The agents start by themselves. Watch them on the **Dashboard**, or close the window.
+5. When Tako asks in **Needs you**, read the changes and approve the merge. Your task is done.
 
 The [getting started guide](docs/getting-started.md) shows every step with pictures.
 
@@ -212,12 +223,13 @@ need to their own companies, the same as when you use them without Tako.
 
 **Can an agent break my project?**
 Agents work on a separate copy of your code, on its own branch. Your main branch changes only after
-the work is approved, merged and passes the test command you set. Agents are still programs running
-on your computer, so choose their permissions with care.
+the work passed your check command on a trial merge and you approved it. Agents are still programs
+running on your computer, so choose their permissions with care. The check command also runs the
+task's own code on your computer, before you approve the merge.
 
 **Can Tako work without asking me?**
-Yes, if you want. See [You are in control](#you-are-in-control). Automatic merging is off when you
-start. Even with auto-approve on, a task waits for you if the Writer has a question or is not sure.
+Yes, if you want. See [You are in control](#you-are-in-control). Merging by itself is off when you
+start. Even at **Only when stuck**, a task waits for you if the Writer has a question.
 
 ## Words you will see
 
@@ -230,7 +242,7 @@ start. Even with auto-approve on, a task waits for you if the Writer has a quest
 | **Source** | A place tasks come from, such as GitHub or Slack |
 | **Workflow** | The steps a task goes through, such as Plan → Build → Test → Review |
 | **Merge** | Adding the finished work to your main code |
-| **Delivery** | What happens after the work is approved: merge, check, deploy |
+| **Delivery** | What happens when the work is finished: try the merge, ask you, merge, deploy |
 
 ## License
 
