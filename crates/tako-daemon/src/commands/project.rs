@@ -14,7 +14,7 @@ use crate::command::Change;
 use crate::lifecycle::now;
 
 const CREATE: &[&str] = &["name", "key_prefix", "description", "lead_agent_id"];
-const UPDATE: &[&str] = &["name", "description", "lead_agent_id"];
+const UPDATE: &[&str] = &["name", "key_prefix", "description", "lead_agent_id"];
 /// Tasks at once, kept as the project's `automation.max_parallel_tasks` setting.
 const TASKS_AT_ONCE: &str = "max_parallel_tasks";
 
@@ -33,6 +33,9 @@ pub(super) fn create(c: &Connection, mut p: CreateParams) -> Result<(Value, Vec<
 
 pub(super) fn update(c: &Connection, mut p: UpdateParams) -> Result<(Value, Vec<Change>)> {
     let at_once = p.fields.remove(TASKS_AT_ONCE);
+    if let Some(key) = p.fields.get("key_prefix") {
+        key_is_free(c, &p.id, key)?;
+    }
     let r = update_row::<Project>(c, &p.id, &p.fields, UPDATE)?;
     if r.data.archived_at.is_some() {
         bail!("project {} is archived", r.id);
@@ -45,6 +48,24 @@ pub(super) fn update(c: &Connection, mut p: UpdateParams) -> Result<(Value, Vec<
     )];
     changes.extend(tasks_at_once(c, r.id, at_once)?);
     Ok((super::row_json(&r), changes))
+}
+
+/// Refuses a new key prefix once a task has a key made of the old one: branches, commits and
+/// sessions are named after it.
+fn key_is_free(c: &Connection, id: &str, key: &Value) -> Result<()> {
+    let (now, tasks): (String, bool) = c
+        .query_row(
+            "SELECT key_prefix, EXISTS (SELECT 1 FROM task WHERE project_id = project.id)
+             FROM project WHERE id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?
+        .ok_or_else(|| anyhow!("no project {id}"))?;
+    if tasks && key.as_str() != Some(now.as_str()) {
+        bail!("tasks have keys like {now}-1 already, so the prefix stays {now}");
+    }
+    Ok(())
 }
 
 fn tasks_at_once(

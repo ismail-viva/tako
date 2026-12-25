@@ -598,6 +598,8 @@ string_enums! {
         Projects => "projects",
         Agents => "agents",
         Settings => "settings",
+        /// Opening a project folder (the first run).
+        Start => "start",
     }
 
     /// Whether a theme is dark or light.
@@ -762,7 +764,7 @@ mod tests {
         (
             "keybinding.context",
             "global, dashboard, task_list, task, terminal, watch, approval, workflow, activity, usage, \
-             projects, agents, settings",
+             projects, agents, settings, start",
         ),
         ("theme.base", "dark, light"),
     ];

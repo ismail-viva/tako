@@ -355,7 +355,10 @@ fn the_sidebar_opens_the_clicked_agent(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(move |window, cx| TakoApp::new(rx, None, window, cx));
     tx.unbounded_send(Update::Connected {
         daemon_version: "0.1.0".into(),
-        counts: tako_proto::setup::Counts::default(),
+        counts: tako_proto::setup::Counts {
+            projects: 1,
+            ..Default::default()
+        },
     })
     .unwrap();
     let mut two = setup();

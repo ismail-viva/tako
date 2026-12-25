@@ -257,6 +257,14 @@ impl TakoApp {
                 return true;
             }
         }
+        if self.on_ready() {
+            return self.ready_key(ks, cx);
+        }
+        if self.on_start() {
+            return self.start_key(ks, cx)
+                || self.page_stroke(ks, cx)
+                || self.leader_stroke(ks, cx);
+        }
         if self.projects_ui.form.is_some() && self.on_projects() {
             return self.projects_form_key(ks, cx);
         }
@@ -354,14 +362,17 @@ impl TakoApp {
         if !typing && self.page_stroke(ks, cx) {
             return true;
         }
-        if !typing
-            && plain_key(ks).is_some_and(|k| k == self.keymap.leader)
-            && self.keymap.leader_bindings(LEADER_CONTEXT).next().is_some()
-        {
+        !typing && self.leader_stroke(ks, cx)
+    }
+
+    /// Opens the which-key panel when `ks` is the leader; true when it was.
+    fn leader_stroke(&mut self, ks: &Keystroke, cx: &mut Context<Self>) -> bool {
+        let leader = plain_key(ks).is_some_and(|k| k == self.keymap.leader)
+            && self.keymap.leader_bindings(LEADER_CONTEXT).next().is_some();
+        if leader {
             self.open_leader(cx);
-            return true;
         }
-        false
+        leader
     }
 
     /// Opens the which-key panel at its first level.
@@ -557,6 +568,13 @@ impl TakoApp {
     /// The keybinding contexts of the screen on show, for its own keys: a pane's page reads
     /// the Watch keys before the Sessions screen's.
     pub(crate) fn page_contexts(&self) -> Vec<&'static str> {
+        if self.on_start() {
+            return vec!["start"];
+        }
+        // Its box has the keys.
+        if self.on_ready() {
+            return Vec::new();
+        }
         if self.on_detail() {
             return vec!["task"];
         }
@@ -570,7 +588,9 @@ impl TakoApp {
 
     /// The name of the screen on show, as the panel heads its keys.
     fn page_name(&self) -> &'static str {
-        if self.on_detail() {
+        if self.on_start() {
+            "Open a project folder"
+        } else if self.on_detail() {
             "Task"
         } else if self.pane_reading() {
             "Watch"
@@ -581,7 +601,9 @@ impl TakoApp {
 
     /// The icon of the screen on show.
     fn page_icon(&self) -> Glyph {
-        if self.on_detail() {
+        if self.on_start() {
+            path::FOLDER_OPEN
+        } else if self.on_detail() {
             path::TASKS
         } else if self.pane_reading() {
             path::WATCH
@@ -1264,7 +1286,8 @@ mod tests {
         cx.simulate_keystrokes("space n");
         cx.run_until_parked();
         view.update(cx, |app, _| {
-            assert!(app.projects_ui.form.take().is_some(), "adds a project");
+            assert!(app.on_start(), "opens a folder");
+            app.start.left();
             assert!(!app.show_archived);
         });
         cx.simulate_keystrokes("space .");

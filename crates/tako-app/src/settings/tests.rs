@@ -128,7 +128,7 @@ fn settings_round_trip_from_the_keys(cx: &mut TestAppContext) {
     view.read_with(cx, |app, _| assert_eq!(app.settings_ui.font_picker, None));
 
     // Automation: + on Tasks running at once sends 3 globally, then 3 for Shop after g.
-    cx.simulate_keystrokes("2 j +");
+    cx.simulate_keystrokes("2 j j j j j +");
     let SetupCall::SetSetting(p) = next_call(&mut asked) else {
         panic!("not setting.set");
     };
@@ -647,10 +647,87 @@ fn template_moments_variants_and_variables(cx: &mut TestAppContext) {
     );
 }
 
+/// Automation's first row is when Tako asks you: a card, or l, sets it at the scope on show.
+/// The switch under it takes one kind out of the list and leaves the rest. On Data and daemon
+/// − and + go through how long old data stays. Each section has a key, the tenth too.
+#[gpui::test]
+fn automation_and_data_are_set_from_the_keys(cx: &mut TestAppContext) {
+    let (tx, rx) = unbounded();
+    let (control, mut asked) = Control::for_test();
+    let (view, cx) = cx.add_window_view(move |window, cx| {
+        let mut app = TakoApp::new(rx, None, window, cx);
+        app.control = Some(control);
+        app
+    });
+    tx.unbounded_send(Update::Connected {
+        daemon_version: "0.1.0".into(),
+        counts: tako_proto::setup::Counts::default(),
+    })
+    .unwrap();
+    tx.unbounded_send(Update::Projects(vec![ProjectInfo {
+        id: "p1".into(),
+        name: "Shop".into(),
+        ..ProjectInfo::default()
+    }]))
+    .unwrap();
+    tx.unbounded_send(Update::Setup(Box::new(setup()))).unwrap();
+    cx.run_until_parked();
+    view.update(cx, |app, cx| app.go(Destination::Settings, cx));
+    let mut set = |cx: &mut gpui::VisualTestContext, keys: &str| {
+        cx.simulate_keystrokes(keys);
+        loop {
+            // The page of the daemon asks for its status too.
+            if let Request::Setup(SetupCall::SetSetting(p)) = asked.try_recv().unwrap() {
+                break (p.key, p.scope_id, p.value);
+            }
+        }
+    };
+    let key = |k: &str| format!("automation.{k}");
+    assert_eq!(set(cx, "2 l"), (key("autonomy"), None, json!("every_step")));
+    view.update(cx, |app, cx| {
+        app.settings_ui.for_project = true;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let card = cx
+        .debug_bounds("settings-level-when_stuck")
+        .expect("a card")
+        .center();
+    cx.simulate_click(card, gpui::Modifiers::none());
+    let shop = Some("p1".to_owned());
+    assert_eq!(
+        set(cx, ""),
+        (key("autonomy"), shop.clone(), json!("when_stuck"))
+    );
+    assert_eq!(
+        set(cx, "j j space"),
+        (
+            key("notify_on"),
+            shop.clone(),
+            json!(["approval", "blocker", "clarification"])
+        )
+    );
+    assert_eq!(set(cx, "j l"), (key("send_backs"), shop, json!(3)));
+    let keep = |days: i64| ("data.keep_days".to_owned(), None, json!(days));
+    assert_eq!(set(cx, "6 +"), keep(180));
+    assert_eq!(set(cx, "-"), keep(60));
+    for (keys, section) in [
+        ("C", model::CLIS),
+        ("]", model::GENERAL),
+        ("9", model::TEMPLATES),
+    ] {
+        cx.simulate_keystrokes(keys);
+        view.read_with(cx, |app, _| {
+            assert_eq!(app.settings_ui.section, section, "{keys}");
+        });
+    }
+}
+
 /// The defaults and limits the screen shows are takod's.
 #[test]
 fn keys_match_takods_schema() {
-    let all: Vec<_> = (0..model::SECTIONS.len()).flat_map(model::keys).collect();
+    let mut all: Vec<_> = (0..model::SECTIONS.len()).flat_map(model::keys).collect();
+    all.push(model::KEEP);
     assert!(all.len() >= 15);
     for k in &all {
         let def = schema::find(k.key).unwrap_or_else(|| panic!("{} isn't a setting", k.key));
@@ -666,6 +743,12 @@ fn keys_match_takods_schema() {
             }
             (Kind::Choice(mine), SettingType::Choice(theirs)) => {
                 assert_eq!(mine, *theirs, "{}", k.key);
+            }
+            (Kind::Steps(steps, _), SettingType::Int { min, max }) => {
+                assert!(steps.iter().all(|n| (*min..=*max).contains(n)), "{}", k.key);
+            }
+            (Kind::Has(item), SettingType::List(items)) => {
+                assert!(items.contains(&item), "{}", k.key);
             }
             (Kind::Bool, SettingType::Bool)
             | (Kind::Font, SettingType::Choice(_))

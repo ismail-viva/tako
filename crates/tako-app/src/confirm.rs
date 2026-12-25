@@ -112,7 +112,7 @@ impl TakoApp {
     pub(crate) fn drop_form(&mut self, form: OpenForm, cx: &mut Context<Self>) {
         // Whether it waits for takod's answer, and whether it holds something to lose.
         let at = match form {
-            OpenForm::NewTask => self.new_task.as_ref().map(|f| (f.submitting, f.typed())),
+            OpenForm::NewTask => self.task_form().map(|f| (f.submitting, f.typed())),
             OpenForm::Project => {
                 let form = self.projects_ui.form.as_ref();
                 form.map(|f| (f.submitting, f.changed()))

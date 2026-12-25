@@ -251,6 +251,8 @@ pub(crate) enum Update {
     Work(Box<WorkRows>),
     /// The answer to a New task request: the new task's key, or why takod refused it.
     TaskCreated(Result<String, String>),
+    /// The project a folder is, or why takod can't open it.
+    ProjectOpened(Result<Box<tako_proto::setup::ProjectOpened>, String>),
     /// The answer to a priority or queue change: what changed, or why takod refused it.
     TaskChanged(Result<String, String>),
     /// The watched task's detail, read when opened and after any event, or why takod refused
@@ -527,6 +529,7 @@ impl Store {
             }
             // The window handles them; nothing here reads them.
             Update::TaskCreated(_)
+            | Update::ProjectOpened(_)
             | Update::TaskChanged(_)
             | Update::WriterOpened(_)
             | Update::Shells { .. }

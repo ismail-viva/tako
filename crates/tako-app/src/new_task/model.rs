@@ -3,52 +3,55 @@
 
 use tako_proto::setup::TaskCreateParams;
 
+use crate::autonomy::{LEVELS, Level};
 use crate::store::{Pick, ProjectInfo};
 
 /// The longest goal accepted, in characters.
 pub(crate) const GOAL_MAX: usize = 10_000;
 
-/// How a task gets written: `task.create`'s mode and its label.
-pub(crate) const MODES: [(&str, &str); 2] = [("rewrite", "Rewrite"), ("goal", "Goal")];
-
-/// What a mode does, in a line.
-pub(crate) const fn mode_note(goal: bool) -> &'static str {
-    if goal {
-        "The Analyst asks you about the goal in Needs you, then writes the task."
-    } else {
-        "The Writer turns your words into a complete task and picks its type, priority, workspaces and workflow."
-    }
-}
+/// `task.create`'s modes: the Writer completes your words, or the Analyst asks about them first.
+const MODES: [&str; 2] = ["rewrite", "goal"];
 
 /// A field of the form, in Tab order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Field {
-    /// The goal text.
+    /// The task, in your words.
     Goal,
-    /// Rewrite it, or ask about it first.
-    Mode,
     /// Which project (only with more than one).
     Project,
+    /// When Tako asks you about it.
+    Autonomy,
+    /// The Analyst asks about it before it is written.
+    Ask,
     /// Which workspaces, or let the Writer choose.
     Workspaces,
     /// P0 to P4.
     Priority,
-    /// The profile it runs on, or the project's.
-    Profile,
     /// Task keys it waits for.
     DependsOn,
+    /// The profile it runs on, or the project's.
+    Profile,
 }
 
 impl Field {
     /// Every field in Tab order.
-    pub(crate) const ALL: [Self; 7] = [
+    pub(crate) const ALL: [Self; 8] = [
         Self::Goal,
-        Self::Mode,
         Self::Project,
+        Self::Autonomy,
+        Self::Ask,
         Self::Workspaces,
         Self::Priority,
-        Self::Profile,
         Self::DependsOn,
+        Self::Profile,
+    ];
+
+    /// The fields under More, which are fine left alone.
+    pub(crate) const MORE: [Self; 4] = [
+        Self::Workspaces,
+        Self::Priority,
+        Self::DependsOn,
+        Self::Profile,
     ];
 
     /// Its label.
@@ -56,12 +59,13 @@ impl Field {
     pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::Goal => "Task",
-            Self::Mode => "How to write it",
             Self::Project => "Project",
+            Self::Autonomy => "When Tako asks you",
+            Self::Ask => "Ask me first",
             Self::Workspaces => "Workspaces",
             Self::Priority => "Priority",
+            Self::DependsOn => "Waits for",
             Self::Profile => "Profile",
-            Self::DependsOn => "Depends on",
         }
     }
 
@@ -69,6 +73,12 @@ impl Field {
     #[must_use]
     pub(crate) const fn takes_text(self) -> bool {
         matches!(self, Self::Goal | Self::DependsOn)
+    }
+
+    /// Whether it is under More.
+    #[must_use]
+    pub(crate) fn is_more(self) -> bool {
+        Self::MORE.contains(&self)
     }
 }
 
@@ -97,6 +107,8 @@ pub(crate) struct NewTaskForm {
     pub(crate) project: usize,
     /// The goal, as typed.
     pub(crate) goal: String,
+    /// When Tako asks about it (a level's code); none is the project's.
+    pub(crate) autonomy: Option<&'static str>,
     /// The Analyst asks about it before it is written.
     pub(crate) ask: bool,
     /// Chosen workspace codes; empty lets the Writer choose.
@@ -130,6 +142,7 @@ impl NewTaskForm {
             projects,
             project,
             goal: String::new(),
+            autonomy: None,
             ask: false,
             workspaces: Vec::new(),
             ws_cursor: 0,
@@ -225,7 +238,7 @@ impl NewTaskForm {
             usize::try_from((at + step).rem_euclid(n)).unwrap_or(0)
         };
         match self.focus {
-            Field::Mode => self.ask = !self.ask,
+            Field::Ask => self.ask = !self.ask,
             Field::Project => self.pick_project(shift(self.project, self.projects.len())),
             Field::Workspaces => {
                 let n = self.project().map_or(0, |p| p.workspace_picks.len()) + 1;
@@ -245,8 +258,59 @@ impl NewTaskForm {
                     .and_then(|i| PROFILES.get(i))
                     .map(|(code, _)| *code);
             }
-            Field::Goal | Field::DependsOn => {}
+            // The level needs the project's: [`Self::step_level`].
+            Field::Goal | Field::DependsOn | Field::Autonomy => {}
         }
+    }
+
+    /// The level it runs at in a project that has `own`.
+    #[must_use]
+    pub(crate) fn level(&self, own: &'static Level) -> &'static Level {
+        self.autonomy.map_or(own, crate::autonomy::level)
+    }
+
+    /// Picks the level at `index`; the project's own (`own`) is the same as picking none.
+    pub(crate) fn pick_level(&mut self, index: usize, own: &Level) {
+        if let Some(l) = LEVELS.get(index) {
+            self.autonomy = (l.code != own.code).then_some(l.code);
+        }
+    }
+
+    /// Moves the level by `step`, wrapping.
+    pub(crate) fn step_level(&mut self, step: isize, own: &'static Level) {
+        let now = self.level(own);
+        let at = LEVELS.iter().position(|l| l == now).unwrap_or(0);
+        self.pick_level(crate::keys::wrap(at, step, LEVELS.len()), own);
+    }
+
+    /// Gives the keys to `field`, or back to the text when it has them already.
+    pub(crate) fn open(&mut self, field: Field) {
+        let shut = self.focus == field || (field.is_more() && self.focus.is_more());
+        self.focus = if shut { Field::Goal } else { field };
+        self.caret.reset();
+    }
+
+    /// What was set under More, in a few words; empty when nothing was.
+    #[must_use]
+    pub(crate) fn more_set(&self) -> String {
+        let mut set: Vec<String> = Vec::new();
+        if !self.workspaces.is_empty() {
+            set.push(self.workspaces.join(", "));
+        }
+        set.extend(self.priority.map(|p| format!("P{p}")));
+        let waits = self
+            .depends_on
+            .split([',', ' '])
+            .filter(|k| !k.is_empty())
+            .count();
+        if waits > 0 {
+            set.push(format!("waits for {waits}"));
+        }
+        set.extend(self.profile.and_then(|p| {
+            let (_, name) = PROFILES.iter().find(|(code, _)| *code == p)?;
+            Some((*name).to_owned())
+        }));
+        set.join(" · ")
     }
 
     /// Space on the Workspaces field: toggles the highlighted chip.
@@ -310,17 +374,14 @@ impl NewTaskForm {
         };
         let goal = self.goal.trim();
         if goal.is_empty() {
-            return Err(bad(Field::Goal, "Describe the task first."));
+            return Err(bad(Field::Goal, "Type what you want done first."));
         }
         if goal.chars().count() > GOAL_MAX {
             return Err(bad(Field::Goal, "The text is too long."));
         }
-        let project = self.project().ok_or_else(|| {
-            bad(
-                Field::Project,
-                "Add a project on the Projects screen first.",
-            )
-        })?;
+        let project = self
+            .project()
+            .ok_or_else(|| bad(Field::Project, "Open a project folder first."))?;
         for w in &self.workspaces {
             if project.workspace_picks.iter().all(|p| p.code != *w) {
                 return Err(Invalid {
@@ -357,10 +418,10 @@ impl NewTaskForm {
             }
         }
         Ok(TaskCreateParams {
-            autonomy: None,
+            autonomy: self.autonomy.map(str::to_owned),
             project: Some(project.key.clone()),
             goal: goal.to_owned(),
-            mode: Some(MODES[usize::from(self.ask)].0.to_owned()),
+            mode: Some(MODES[usize::from(self.ask)].to_owned()),
             priority: self.priority,
             workspaces: self.workspaces.clone(),
             depends_on,
@@ -471,10 +532,13 @@ mod tests {
         let mut f = NewTaskForm::new(projects(), Some("p1"));
         f.type_text("Export orders");
         f.tab(false);
-        assert_eq!(f.focus, Field::Mode);
-        f.step(1);
-        f.tab(false);
         assert_eq!(f.focus, Field::Project);
+        f.tab(false);
+        assert_eq!(f.focus, Field::Autonomy);
+        f.step_level(1, &LEVELS[1]);
+        f.tab(false);
+        assert_eq!(f.focus, Field::Ask);
+        f.step(1);
         f.tab(false);
         assert_eq!(f.focus, Field::Workspaces);
         f.step(1);
@@ -486,23 +550,60 @@ mod tests {
         f.tab(false);
         f.step(1);
         f.tab(false);
-        assert_eq!(f.focus, Field::Profile);
-        f.step(-1);
-        f.tab(false);
         f.type_text("shop-1, @SHOP-7 shop-1");
         assert_eq!(f.focus, Field::DependsOn);
+        f.tab(false);
+        assert_eq!(f.focus, Field::Profile);
+        f.step(-1);
         let p = f.validate(&known()).unwrap();
         assert_eq!(p.workspaces, ["be", "fe"]);
         assert_eq!(p.priority, Some(0));
         // Left of "the project's" wraps to Performance.
         assert_eq!(p.profile.as_deref(), Some("performance"));
         assert_eq!(p.mode.as_deref(), Some("goal"));
+        assert_eq!(p.autonomy.as_deref(), Some("every_step"));
         assert_eq!(p.depends_on, ["SHOP-1", "SHOP-7"]);
         // Tab wraps; shift-Tab goes back.
         f.tab(false);
         assert_eq!(f.focus, Field::Goal);
         f.tab(true);
-        assert_eq!(f.focus, Field::DependsOn);
+        assert_eq!(f.focus, Field::Profile);
+    }
+
+    #[test]
+    fn a_level_is_sent_only_when_it_is_not_the_projects() {
+        let own = &LEVELS[1];
+        let mut f = NewTaskForm::new(projects(), Some("p1"));
+        assert_eq!(f.level(own), own);
+        f.pick_level(0, own);
+        assert_eq!((f.autonomy, f.level(own)), (Some("when_stuck"), &LEVELS[0]));
+        f.pick_level(1, own);
+        assert_eq!(f.autonomy, None);
+        f.step_level(-1, own);
+        f.step_level(-1, own);
+        assert_eq!(f.autonomy, Some("every_step"));
+    }
+
+    #[test]
+    fn a_chip_opens_its_choices_and_shuts_them_again() {
+        let mut f = NewTaskForm::new(projects(), Some("p1"));
+        f.type_text("Fix it");
+        f.open(Field::Autonomy);
+        assert_eq!(f.focus, Field::Autonomy);
+        f.open(Field::Autonomy);
+        assert_eq!(f.focus, Field::Goal);
+        f.type_text(" now");
+        assert_eq!(f.goal, "Fix it now", "the caret is back at the end");
+        f.focus = Field::Priority;
+        f.open(Field::Workspaces);
+        assert_eq!(f.focus, Field::Goal);
+        // The More chip says what is set under it.
+        assert_eq!(f.more_set(), "");
+        f.workspaces = vec!["be".into()];
+        f.priority = Some(1);
+        f.depends_on = "SHOP-1, SHOP-7".into();
+        f.profile = Some("economy");
+        assert_eq!(f.more_set(), "be · P1 · waits for 2 · Economy");
     }
 
     #[test]

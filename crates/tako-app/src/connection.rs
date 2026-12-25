@@ -32,11 +32,11 @@ use tako_proto::setup::{
     CliAdapterReset, CliAdapterTest, CliAdapterUpdate, ConfigExport, Counts, CreateParams,
     DaemonStatus, DaemonStop, DashboardCounts, DashboardSummary, DataBackup, DataDeleteBackup,
     DataRestore, DeleteBackupParams, DisableParams, FeedParams, IdParams, KeybindingDisable,
-    KeybindingPreset, KeybindingRebind, KeybindingReset, ListParams, PresetParams, ProjectCreate,
-    ProjectUpdate, RebindParams, RestoreParams, RoleDefaultRemove, RoleDefaultSet, SettingGet,
-    SettingGetParams, SettingSet, SettingSetParams, SetupList, TaskBoard, TaskCancel,
-    TaskConfigure, TaskConfigureParams, TaskCreate, TaskCreateParams, TaskDetail, TaskIntake,
-    TaskMove, TaskMoveParams, TaskPriorityParams, TaskQueueMove, TaskQueueMoveParams, TaskRetry,
+    KeybindingPreset, KeybindingRebind, KeybindingReset, ListParams, PresetParams, ProjectUpdate,
+    RebindParams, RestoreParams, RoleDefaultRemove, RoleDefaultSet, SettingGet, SettingGetParams,
+    SettingSet, SettingSetParams, SetupList, TaskBoard, TaskCancel, TaskConfigure,
+    TaskConfigureParams, TaskCreate, TaskCreateParams, TaskDetail, TaskIntake, TaskMove,
+    TaskMoveParams, TaskPriorityParams, TaskQueueMove, TaskQueueMoveParams, TaskRetry,
     TaskRetryParams, TaskRewrite, TaskRewriteParams, TaskSendBack, TaskSendBackParams,
     TaskSetPriority, TemplateCreate, TemplateDuplicate, TemplateDuplicateParams, TemplatePreview,
     TemplatePreviewParams, TemplateReset, TemplateResetParams, TemplateUpdate, UpdateParams,
@@ -72,6 +72,11 @@ const STOPPED_POLL: Duration = Duration::from_millis(300);
 pub(crate) enum Request {
     /// `task.create`, as `tako task new` sends it; answered with [`Update::TaskCreated`].
     CreateTask(TaskCreateParams),
+    /// `project.open` of a folder; answered with [`Update::ProjectOpened`].
+    OpenProject(String),
+    /// The projects and the setup rows again: an agent CLI may be installed by now. Answered
+    /// with [`Update::Projects`] and [`Update::Setup`].
+    ReadSetup,
     /// `task.set_priority`; answered with [`Update::TaskChanged`].
     SetPriority(TaskPriorityParams),
     /// `task.queue_move`; answered with [`Update::TaskChanged`].
@@ -145,8 +150,6 @@ pub(crate) enum Request {
 /// A Projects screen change, as takod's setup methods take it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SetupCall {
-    /// `project.create`.
-    CreateProject(CreateParams),
     /// `project.update`.
     UpdateProject(UpdateParams),
     /// `archive.set`.
@@ -757,6 +760,18 @@ async fn answer(client: &mut Client, request: Request, tx: &UnboundedSender<Upda
                     .to_owned()
             }))
         }
+        Request::OpenProject(path) => {
+            let out = client
+                .call::<tako_proto::setup::ProjectOpen>(&tako_proto::setup::ProjectOpenParams {
+                    path,
+                })
+                .await;
+            Update::ProjectOpened(out.map(Box::new).map_err(|e| match e {
+                ClientError::Rpc(e) => e.message,
+                e => e.to_string(),
+            }))
+        }
+        Request::ReadSetup => return send_projects(client, tx).await,
         Request::SetPriority(params) => {
             let out = client.call::<TaskSetPriority>(&params).await;
             Update::TaskChanged(out.map_err(|e| e.to_string()).map(|row| {
@@ -1032,10 +1047,6 @@ async fn one_call(client: &mut Client, call: SetupCall) -> Result<String, String
             .to_owned()
     };
     let out = match call {
-        SetupCall::CreateProject(p) => client
-            .call::<ProjectCreate>(&p)
-            .await
-            .map(|r| format!("{} created · add a workspace next", text(&r, "name"))),
         SetupCall::UpdateProject(p) => client
             .call::<ProjectUpdate>(&p)
             .await
@@ -1055,10 +1066,12 @@ async fn one_call(client: &mut Client, call: SetupCall) -> Result<String, String
                 text(&r, "default_branch")
             )
         }),
-        SetupCall::SetSetting(p) => client
-            .call::<SettingSet>(&p)
-            .await
-            .map(|_| format!("{} saved", p.key)),
+        SetupCall::SetSetting(p) => client.call::<SettingSet>(&p).await.map(|_| {
+            match crate::settings::model::title_of(&p.key) {
+                Some(title) => format!("Saved: {title}"),
+                None => format!("{} saved", p.key),
+            }
+        }),
         SetupCall::SetRole(p) => client
             .call::<RoleDefaultSet>(&p)
             .await

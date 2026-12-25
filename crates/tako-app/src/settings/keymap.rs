@@ -72,7 +72,8 @@ impl Purpose {
     pub(crate) fn of(command: &str) -> Self {
         let (area, verb) = command.split_once('.').unwrap_or((command, ""));
         match (area, verb) {
-            ("nav" | "project", _)
+            ("nav" | "project" | "start", _)
+            | ("settings", "open")
             | ("list", "next" | "prev" | "first" | "last")
             | ("pane", "focus")
             | ("board", "column_next" | "column_prev")
@@ -364,6 +365,7 @@ pub(crate) fn place_label(ctx: &str) -> String {
         // As the screens are named.
         "approval" => "Needs you".into(),
         "terminal" => "Sessions".into(),
+        "start" => "Opening a folder".into(),
         "task_list" => "Task list".into(),
         "workflow" => "Workflow editor".into(),
         other => {

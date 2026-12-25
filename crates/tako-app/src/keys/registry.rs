@@ -181,6 +181,26 @@ macro_rules! page {
     };
 }
 
+/// A section of Settings, from anywhere.
+macro_rules! section {
+    ($section:literal, $title:literal) => {
+        Command {
+            command: "settings.open",
+            arg: Some(("section", $section)),
+            title: $title,
+            group: "Settings",
+            context: "global",
+            destination: None,
+            action: || {
+                Box::new(PageKey {
+                    command: "settings.open",
+                    arg: $section,
+                })
+            },
+        }
+    };
+}
+
 /// Every command, in palette order.
 pub(crate) const COMMANDS: &[Command] = &[
     go("dashboard", "Dashboard", Destination::Dashboard, || {
@@ -207,6 +227,12 @@ pub(crate) const COMMANDS: &[Command] = &[
         Box::new(GoSettings)
     }),
     cmd("task.new", "New task", "Tasks", || Box::new(NewTask)),
+    cmd("project.open", "Open a project folder", "Commands", || {
+        Box::new(PageKey {
+            command: "project.open",
+            arg: "",
+        })
+    }),
     cmd("nav.back", "Go back", "Go to", || Box::new(GoBack)),
     cmd("nav.forward", "Go forward", "Go to", || Box::new(GoForward)),
     cmd("theme.pick", "Pick a theme", "View", || Box::new(PickTheme)),
@@ -249,6 +275,16 @@ pub(crate) const COMMANDS: &[Command] = &[
     cmd("daemon.start", "Start takod", "Commands", || {
         Box::new(StartDaemon)
     }),
+    section!("general", "Settings: General"),
+    section!("automation", "Settings: Automation"),
+    section!("sessions", "Settings: Sessions"),
+    section!("keybindings", "Settings: Keybindings"),
+    section!("themes", "Settings: Themes"),
+    section!("data", "Settings: Data and daemon"),
+    section!("task_types", "Settings: Task types"),
+    section!("workflows", "Settings: Workflows"),
+    section!("templates", "Settings: Prompt templates"),
+    section!("clis", "Settings: Agent CLIs"),
     cmd("app.about", "About Tako", "App", || Box::new(About)),
     cmd("window.minimize", "Minimize the window", "Window", || {
         Box::new(Minimize)
@@ -914,11 +950,13 @@ pub(crate) const COMMANDS: &[Command] = &[
     page!("usage", "usage.clear", "Clear the filters"),
     page!("usage", "usage.prices", "Edit the model prices"),
     page!("usage", "usage.export", "Export as CSV"),
+    page!("start", "start.pick", "Pick the project folder"),
+    page!("start", "start.path", "Type the folder's path"),
     page!("projects", "projects.next_tab", "Next tab"),
     page!(
         "projects",
         "projects.new",
-        "New project, or a source on Sources"
+        "Open a project folder, or a new source on Sources"
     ),
     page!("projects", "projects.workspace", "Add a workspace"),
     page!("projects", "projects.edit", "Edit the project or source"),

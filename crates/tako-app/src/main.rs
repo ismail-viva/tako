@@ -12,6 +12,7 @@ mod activity;
 mod agents;
 mod app;
 mod archive;
+mod autonomy;
 #[allow(
     dead_code,
     reason = "the kit's API is for the screens from step 6.3 on"
@@ -41,6 +42,7 @@ mod selection;
 mod session_tabs;
 mod settings;
 mod shell;
+mod start;
 mod store;
 mod tasks;
 mod terminal;

@@ -55,6 +55,8 @@ pub(crate) struct ShellState {
     pub(crate) side_panel: PanelMode,
     /// The picked project's id; the first project when unset or gone.
     pub(crate) project: Option<String>,
+    /// The project the last task was made in, until you switch projects: New task starts there.
+    pub(crate) task_project: Option<String>,
     /// Screens to go back to (the title bar's ‹), newest last.
     #[serde(skip)]
     pub(crate) back: Vec<Destination>,

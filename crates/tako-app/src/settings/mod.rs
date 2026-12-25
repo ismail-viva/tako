@@ -274,7 +274,10 @@ impl TakoApp {
         let (now, _) = self.settings_value(key);
         let to = match key.kind {
             Kind::Bool => Some(json!(!now.as_bool().unwrap_or(false))),
-            Kind::Int { .. } => model::step(&now, key.kind, if back { -1 } else { 1 }),
+            Kind::Has(item) => Some(model::with_item(&now, item, !model::has_item(&now, item))),
+            Kind::Int { .. } | Kind::Steps(..) => {
+                model::step(&now, key.kind, if back { -1 } else { 1 })
+            }
             Kind::Choice(list) => Some(json!(model::cycle(
                 list,
                 now.as_str().unwrap_or_default(),
@@ -603,16 +606,15 @@ impl TakoApp {
             return true;
         }
         match key.as_str() {
-            n if n.len() == 1 && ("1"..="9").contains(&n) => {
-                self.settings_go(n.parse::<usize>().unwrap_or(1) - 1);
-            }
-            "]" => self.settings_go(section + 1),
-            "[" => self.settings_go(section.saturating_sub(1)),
+            "]" => self.settings_section(1),
+            "[" => self.settings_section(-1),
             "l" | "right" if section == model::TEMPLATES => self.templates_move_variant(1),
             "h" | "left" if section == model::TEMPLATES => self.templates_move_variant(-1),
             k if section == model::KEYS && self.keymap_key(k, cx) => {}
             k if section == model::THEMES && self.themes_key(k, cx) => {}
             "enter" if section == model::DATA => self.settings_restore(cx),
+            "-" if section == model::DATA => self.settings_poke(&model::KEEP, true, cx),
+            "+" | "=" if section == model::DATA => self.settings_poke(&model::KEEP, false, cx),
             k if section == model::GENERAL && self.general_key(k) => {}
             _ if !model::keys(section).is_empty() => {
                 let keys = model::keys(section);
@@ -741,6 +743,17 @@ impl TakoApp {
     pub(crate) fn open_themes(&mut self, cx: &mut Context<Self>) {
         self.settings_go(model::THEMES);
         self.go(crate::shell::nav::Destination::Settings, cx);
+    }
+
+    /// Settings, on the section `settings.open` names `code`; false for one there isn't.
+    pub(crate) fn open_section(&mut self, code: &str, cx: &mut Context<Self>) -> bool {
+        let Some(at) = SECTIONS.iter().position(|s| s.code == code) else {
+            return false;
+        };
+        self.settings_go(at);
+        self.settings_ask_preview();
+        self.go_main(Destination::Settings, cx);
+        true
     }
 
     /// Shows the section `by` rows down the list.
@@ -923,42 +936,38 @@ impl TakoApp {
             let pick = self.settings_click(move |app, _| app.settings_go(i));
             list = list.child(
                 div()
-                        .id(("settings-section", i))
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(8.0))
-                        .h(px(30.0))
-                        .px(px(10.0))
-                        .rounded(px(t.radii.control))
-                        .when(on, |d| d.bg(hsla(c.accent_soft)))
-                        .when(!on, |d| d.hover(|s| s.bg(hsla(c.hover))))
-                        .cursor_pointer()
-                        .on_click(pick)
-                        .child(
-                            Icon::new(section_icon(i), if on { c.accent_fg } else { c.fg2 })
-                                .size(16.0),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .font_weight(if on {
-                                    FontWeight::MEDIUM
-                                } else {
-                                    FontWeight::NORMAL
-                                })
-                                .text_color(hsla(if on { c.accent_fg } else { c.fg }))
-                                .child(s.name),
-                        )
-                        // 0 goes to the first item, so the tenth has no key of its own.
-                        .when(i < 9, |d| {
-                            d.child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .text_color(hsla(c.fg3))
-                                    .child((i + 1).to_string()),
-                            )
-                        }),
+                    .id(("settings-section", i))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .h(px(30.0))
+                    .px(px(10.0))
+                    .rounded(px(t.radii.control))
+                    .when(on, |d| d.bg(hsla(c.accent_soft)))
+                    .when(!on, |d| d.hover(|s| s.bg(hsla(c.hover))))
+                    .cursor_pointer()
+                    .on_click(pick)
+                    .child(
+                        Icon::new(section_icon(i), if on { c.accent_fg } else { c.fg2 }).size(16.0),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .font_weight(if on {
+                                FontWeight::MEDIUM
+                            } else {
+                                FontWeight::NORMAL
+                            })
+                            .text_color(hsla(if on { c.accent_fg } else { c.fg }))
+                            .child(s.name),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(hsla(c.fg3))
+                            .child(self.keys_of(&format!("settings.open:{}", s.code))),
+                    ),
             );
         }
         div()
@@ -1056,6 +1065,13 @@ impl TakoApp {
         let mut out = div().flex().flex_col().gap(px(10.0));
         let mut index = 0;
         for (title, note, keys) in groups {
+            if keys == model::AUTONOMY {
+                out = out
+                    .child(section_title(t, title, self.settings_value(&keys[0]).1, ""))
+                    .child(self.autonomy_cards(t, self.settings_ui.row == index));
+                index += 1;
+                continue;
+            }
             let mut card = setcard(t);
             for (i, k) in keys.iter().enumerate() {
                 let focused = index == self.settings_ui.row;
@@ -1067,7 +1083,118 @@ impl TakoApp {
         out.into_any_element()
     }
 
-    fn settings_row(
+    /// The three levels of asking, each with what it asks for; the one in use is ringed.
+    fn autonomy_cards(&self, t: &Arc<Theme>, focused: bool) -> AnyElement {
+        let c = &t.c;
+        let key = model::AUTONOMY[0];
+        let (value, _) = self.settings_value(&key);
+        let now = crate::autonomy::level(value.as_str().unwrap_or_default());
+        let mut row = div().flex().flex_row().flex_wrap().gap(px(12.0));
+        for (i, level) in crate::autonomy::LEVELS.iter().enumerate() {
+            let on = level == now;
+            let pick = self.settings_click(move |app, cx| {
+                app.settings_ui.row = 0;
+                app.settings_write(&key, json!(level.code), cx);
+            });
+            let mut does = div().flex().flex_col().mt(px(12.0)).text_size(px(12.5));
+            for (what, then, asks) in level.does {
+                let tone = t.readable(if asks { c.orange } else { c.green });
+                does = does.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .py(px(7.0))
+                        .border_t_1()
+                        .border_color(hsla(c.line))
+                        .child(div().flex_1().text_color(hsla(c.fg2)).child(what))
+                        .child(
+                            div()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(hsla(tone))
+                                .child(then),
+                        ),
+                );
+            }
+            row = row.child(
+                div()
+                    .id(("settings-level", i))
+                    .debug_selector(|| format!("settings-level-{}", level.code))
+                    .role(gpui::Role::RadioButton)
+                    .aria_label(format!("{}. {}", level.name, level.about))
+                    .aria_selected(on)
+                    .flex_1()
+                    .flex_basis(px(150.0))
+                    .min_w(px(150.0))
+                    .p(px(if self.settings_ui.room < 640.0 {
+                        12.0
+                    } else {
+                        16.0
+                    }))
+                    .rounded(px(t.radii.window))
+                    .bg(hsla(c.raised))
+                    .border_1()
+                    .border_color(hsla(if on { c.accent } else { c.line2 }))
+                    .when(on, |d| {
+                        d.shadow(vec![gpui::BoxShadow {
+                            color: hsla(c.accent_soft),
+                            offset: gpui::point(px(0.0), px(0.0)),
+                            blur_radius: px(0.0),
+                            spread_radius: px(3.0),
+                            inset: false,
+                        }])
+                    })
+                    .when(!on, |d| d.hover(|s| s.border_color(hsla(c.fg3))))
+                    .cursor_pointer()
+                    .on_click(pick)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .h(px(20.0))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_size(px(14.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(hsla(c.fg))
+                                    .child(level.name),
+                            )
+                            .when(on, |d| {
+                                d.child(Icon::new(path::CHECK, c.accent_fg).size(16.0))
+                            }),
+                    )
+                    .child(
+                        div()
+                            .mt(px(3.0))
+                            .min_h(px(36.0))
+                            .text_size(px(12.5))
+                            .text_color(hsla(c.fg2))
+                            .child(level.about),
+                    )
+                    .child(does),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .when(focused, |d| {
+                d.border_l_2()
+                    .border_color(hsla(c.accent))
+                    .pl(px(10.0))
+                    .ml(px(-12.0))
+            })
+            .child(row)
+            .child(div().text_size(px(12.5)).text_color(hsla(c.fg2)).child(
+                "Questions, permissions and problems always reach you. A task with open \
+                         questions waits for your answers before it starts.",
+            ))
+            .children(self.settings_ui.reveal.mark(focused))
+            .into_any_element()
+    }
+
+    pub(super) fn settings_row(
         &self,
         t: &Arc<Theme>,
         k: &Key,
@@ -1095,7 +1222,26 @@ impl TakoApp {
                 })
                 .into_any_element()
             }
-            Kind::Int { .. } => {
+            Kind::Has(item) => {
+                let weak = self.settings_ui.weak.clone();
+                let on = model::has_item(&value, item);
+                Toggle::new(t, ("settings-toggle", index), on)
+                    .on_toggle(move |on, _, cx| {
+                        if let Some(this) = &weak {
+                            let _gone = this.update(cx, |app, cx| {
+                                let to = model::with_item(&value, item, on);
+                                app.settings_write(&key_copy, to, cx);
+                            });
+                        }
+                    })
+                    .into_any_element()
+            }
+            Kind::Int { .. } | Kind::Steps(..) => {
+                let shown = value.as_i64().unwrap_or_default();
+                let (shown, words) = match k.kind {
+                    Kind::Steps(_, unit) => (model::said(shown, unit), true),
+                    _ => (shown.to_string(), false),
+                };
                 let minus =
                     self.settings_click(move |app, cx| app.settings_poke(&key_copy, true, cx));
                 let plus =
@@ -1108,7 +1254,7 @@ impl TakoApp {
                     .child(stepper(t, "−", ("settings-minus", index), minus))
                     .child(
                         div()
-                            .min_w(px(44.0))
+                            .min_w(px(if words { 88.0 } else { 44.0 }))
                             .flex()
                             .justify_center()
                             .px(px(8.0))
@@ -1117,9 +1263,9 @@ impl TakoApp {
                             .bg(hsla(c.content))
                             .border_1()
                             .border_color(hsla(c.line))
-                            .font(t.fonts.mono.clone())
+                            .when(!words, |d| d.font(t.fonts.mono.clone()))
                             .text_color(hsla(c.fg))
-                            .child(value.as_i64().unwrap_or_default().to_string()),
+                            .child(shown),
                     )
                     .child(stepper(t, "+", ("settings-plus", index), plus))
                     .into_any_element()
@@ -1133,7 +1279,7 @@ impl TakoApp {
                 choice_pill(
                     t,
                     ("settings-choice", index),
-                    value.as_str().unwrap_or_default(),
+                    &capitalized(value.as_str().unwrap_or_default()),
                     next,
                 )
             }
@@ -1499,6 +1645,14 @@ impl TakoApp {
             )
             .into_any_element()
     }
+}
+
+/// `balanced` as `Balanced`.
+fn capitalized(s: &str) -> String {
+    let mut letters = s.chars();
+    letters.next().map_or_else(String::new, |f| {
+        f.to_uppercase().collect::<String>() + letters.as_str()
+    })
 }
 
 /// A setting row: the title with where its value comes from, the help line, the control.

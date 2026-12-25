@@ -1,5 +1,5 @@
--- The Inbox, Activity, Usage, Projects, Agents and Settings have keybindings of their own, so
--- the table takes their contexts. SQLite can't change a CHECK: the table is made again.
+-- Activity, Usage, Projects, Agents, Settings and opening a folder have keybindings of their own,
+-- so the table takes their contexts. SQLite can't change a CHECK: the table is made again.
 ALTER TABLE keybinding RENAME TO keybinding_old;
 
 CREATE TABLE keybinding (
@@ -23,7 +23,8 @@ FROM keybinding_old;
 -- Its trigger goes with it, and is made again below.
 DROP TABLE keybinding_old;
 
--- `a` only approves and `x` only rejects or removes now, so some built-in keys moved. The old
+-- `a` only approves and `x` only rejects or removes now, a task's page has three tabs, and Shift+V
+-- turns its graph, so some built-in keys moved. The old
 -- rows go, and the next start seeds the new ones; keys you chose yourself stay.
 DELETE FROM keybinding
 WHERE is_builtin = 1 AND (context, keys, command) IN (VALUES
@@ -37,6 +38,13 @@ WHERE is_builtin = 1 AND (context, keys, command) IN (VALUES
     ('task', 'a', 'session.attach'),
     ('task', 's', 'session.shell'),
     ('task', 'r', 'approval.open'),
+    ('task', '2', 'task.tab'),
+    ('task', '3', 'task.tab'),
+    ('task', '4', 'task.tab'),
+    ('task', '5', 'task.tab'),
+    ('task', 'v', 'task.turn'),
+    ('approval', 'cmd-1', 'approval.pick_option'),
+    ('approval', 'cmd-2', 'approval.pick_option'),
     ('terminal', 'a', 'session.attach'),
     ('terminal', 't', 'session.shell'),
     ('terminal', 'x', 'pane.detach'));

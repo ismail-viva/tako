@@ -46,7 +46,10 @@ fn projects_are_set_up_from_the_keys(cx: &mut TestAppContext) {
     });
     tx.unbounded_send(Update::Connected {
         daemon_version: "0.1.0".into(),
-        counts: tako_proto::setup::Counts::default(),
+        counts: tako_proto::setup::Counts {
+            projects: 1,
+            ..Default::default()
+        },
     })
     .unwrap();
     tx.unbounded_send(Update::Setup(Box::new(setup(dir.path()))))
@@ -118,28 +121,11 @@ fn projects_are_set_up_from_the_keys(cx: &mut TestAppContext) {
         assert_eq!(app.toast.as_deref(), Some("web added on main"));
     });
 
-    // n opens the new project form; the key prefix is upper case as typed.
+    // n asks for a project folder; Esc goes back to the projects.
     cx.simulate_keystrokes("n");
-    // A click on a field focuses it; the form is drawn in the details, so p1 stays chosen.
-    view.update(cx, |app, cx| {
-        let form = app.projects_ui.form.as_mut().unwrap();
-        assert_eq!(form.kind, FormKind::NewProject);
-        form.focus_on(Field::Description);
-        app.projects_edit(Field::Name, cx);
-        assert_eq!(
-            app.projects_ui.form.as_ref().unwrap().focused(),
-            Field::Name
-        );
-        assert_eq!(app.projects_detail().map(|d| d.id).as_deref(), Some("p1"));
-    });
-    cx.simulate_keystrokes("D o c s tab d o c s enter");
-    let Request::Setup(SetupCall::CreateProject(p)) = asked.try_recv().unwrap() else {
-        panic!("not a create");
-    };
-    assert_eq!(p.fields["key_prefix"], "DOCS");
-    tx.unbounded_send(Update::SetupDone(Ok("Docs created".into())))
-        .unwrap();
-    cx.run_until_parked();
+    view.read_with(cx, |app, _| assert!(app.on_start()));
+    cx.simulate_keystrokes("escape escape");
+    view.read_with(cx, |app, _| assert!(app.on_projects() && !app.on_start()));
 
     // x opens the confirmation popup; Esc keeps the project, Enter archives it.
     cx.simulate_keystrokes("x");
@@ -172,7 +158,10 @@ fn a_workspace_is_archived_and_comes_back(cx: &mut TestAppContext) {
     });
     tx.unbounded_send(Update::Connected {
         daemon_version: "0.1.0".into(),
-        counts: tako_proto::setup::Counts::default(),
+        counts: tako_proto::setup::Counts {
+            projects: 1,
+            ..Default::default()
+        },
     })
     .unwrap();
     let mut rows = setup(dir.path());
@@ -223,7 +212,10 @@ fn fields_are_edited_in_place(cx: &mut TestAppContext) {
     });
     tx.unbounded_send(Update::Connected {
         daemon_version: "0.1.0".into(),
-        counts: tako_proto::setup::Counts::default(),
+        counts: tako_proto::setup::Counts {
+            projects: 1,
+            ..Default::default()
+        },
     })
     .unwrap();
     tx.unbounded_send(Update::Setup(Box::new(setup(dir.path()))))
@@ -233,12 +225,13 @@ fn fields_are_edited_in_place(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     // e edits the name in place; tab moves to the description.
-    cx.simulate_keystrokes("e space 2 tab N e w enter");
+    cx.simulate_keystrokes("e space 2 tab tab N e w enter");
     let Request::Setup(SetupCall::UpdateProject(p)) = asked.try_recv().unwrap() else {
         panic!("not an update");
     };
     assert_eq!(p.fields["name"], "Shop 2");
     assert_eq!(p.fields["description"], "New");
+    assert_eq!(p.fields["key_prefix"], "SHOP", "no task has a key yet");
     tx.unbounded_send(Update::SetupDone(Ok("Shop 2 saved".into())))
         .unwrap();
     cx.run_until_parked();
@@ -277,7 +270,10 @@ fn archived_projects_show_on_demand_and_come_back(cx: &mut TestAppContext) {
     });
     tx.unbounded_send(Update::Connected {
         daemon_version: "0.1.0".into(),
-        counts: tako_proto::setup::Counts::default(),
+        counts: tako_proto::setup::Counts {
+            projects: 1,
+            ..Default::default()
+        },
     })
     .unwrap();
     let mut rows = setup(dir.path());

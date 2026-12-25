@@ -1,10 +1,10 @@
-//! The New task overlay (⌘N or Space n, from anywhere): the goal, then project, workspaces,
-//! priority and dependencies. ⌘⏎ sends it to takod's
-//! `task.create`, the call `tako task new` makes, so the task goes through intake the same way.
+//! New task (⌘N or Space n, from anywhere): one text box, and chips for what else can be said
+//! about it. The same box is on the page a project shows once its folder is opened
+//! ([`crate::start`]). ⌘⏎ sends it to takod's `task.create`, the call `tako task new` makes.
 //!
-//! Keys stay in the overlay while it's open: typing fills the goal or the dependency field,
-//! Tab and Shift-Tab move between fields, ← and → (or h and l) change a choice, Space toggles a
-//! workspace, 0 to 4 set the priority and - leaves it to the writer, Esc closes.
+//! Keys stay in the form while it's open: typing fills the text, Tab and Shift-Tab go through the
+//! chips, each showing its choices while it has the keys. There ↑ ↓ (or j k) and the digits pick,
+//! Space toggles, Enter goes back to the text and Esc closes.
 
 pub(crate) mod model;
 
@@ -12,26 +12,44 @@ use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, Div, FontWeight, InteractiveElement as _, IntoElement, Keystroke, Rgba,
+    AnyElement, Context, Div, FontWeight, InteractiveElement as _, IntoElement, Keystroke,
     SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 
 use self::model::{Field, NewTaskForm};
-pub(crate) use self::model::{MODES, mode_note};
 use crate::app::TakoApp;
-use crate::components::badge::{StatusBadge, status_label};
+use crate::autonomy::{LEVELS, Level, of_project, what_next};
+use crate::components::badge::Kbd;
 use crate::components::button::{Button, ButtonKind};
-use crate::components::icon::{Icon, path};
+use crate::components::icon::{Glyph, Icon, path};
 use crate::components::segmented::Segmented;
-use crate::components::{hsla, wash};
+use crate::components::{hsla, pop_shadow};
 use crate::connection::Request;
 use crate::selection::SelectText as _;
 use crate::shell::actions::key;
 use crate::store::Link;
 use crate::theme::Theme;
 
+/// How wide the panel is, and how far from the window's top.
+const WIDTH: f32 = 640.0;
+const TOP: f32 = 92.0;
+
 impl TakoApp {
-    /// Opens the overlay on the project on show (does nothing while it's open).
+    /// The form with the keys: the panel's, else the one on a new project's page.
+    pub(crate) fn task_form(&self) -> Option<&NewTaskForm> {
+        self.new_task.as_ref().or_else(|| self.ready_form())
+    }
+
+    /// [`Self::task_form`], to change.
+    pub(crate) fn task_form_mut(&mut self) -> Option<&mut NewTaskForm> {
+        if self.new_task.is_some() {
+            return self.new_task.as_mut();
+        }
+        self.ready_form_mut()
+    }
+
+    /// Opens the panel on the project last used (does nothing while it's open). Without a
+    /// project there is nothing to make a task in: a folder is opened first.
     pub(crate) fn open_new_task(&mut self, cx: &mut Context<Self>) {
         if self.new_task.is_some() {
             return;
@@ -39,18 +57,33 @@ impl TakoApp {
         self.palette = None;
         self.leader = None;
         self.switcher_open = false;
-        let current = self.current_project().map(|p| p.id.clone());
+        if self.no_projects() {
+            self.open_start(cx);
+            return;
+        }
+        // The page of a project just opened has the box already.
+        if self.ready_form().is_some() {
+            return;
+        }
+        let last = self
+            .shell
+            .task_project
+            .clone()
+            .filter(|id| self.store.projects.iter().any(|p| p.id == *id))
+            .or_else(|| self.current_project().map(|p| p.id.clone()));
         self.new_task = Some(NewTaskForm::new(
             self.store.projects.clone(),
-            current.as_deref(),
+            last.as_deref(),
         ));
         cx.notify();
     }
 
-    /// Closes the overlay unless it's waiting for takod.
+    /// Closes the form unless it's waiting for takod.
     pub(crate) fn close_new_task(&mut self, cx: &mut Context<Self>) {
-        if self.new_task.as_ref().is_some_and(|f| !f.submitting) {
-            self.new_task = None;
+        if self.task_form().is_some_and(|f| !f.submitting) {
+            if self.new_task.take().is_none() {
+                self.start = crate::start::StartState::default();
+            }
             cx.notify();
         }
     }
@@ -66,36 +99,52 @@ impl TakoApp {
             .collect()
     }
 
+    /// The level tasks of the form's project run at unless they say otherwise.
+    fn form_level(&self) -> &'static Level {
+        let id = self
+            .task_form()
+            .and_then(|f| f.project())
+            .map_or("", |p| p.id.as_str());
+        of_project(self.store.setup.as_deref(), id)
+    }
+
     /// Validates the form and sends it to takod.
     pub(crate) fn submit_new_task(&mut self, cx: &mut Context<Self>) {
         let known = self.known_task_keys();
         let live = matches!(self.store.link, Link::Live { .. });
-        let Some(form) = self.new_task.as_mut() else {
+        let Some(form) = self.task_form() else {
             return;
         };
         if form.submitting {
             return;
         }
-        match form.validate(&known) {
+        let params = form.validate(&known);
+        let sent = match &params {
+            Ok(p) => {
+                live && self
+                    .control
+                    .as_ref()
+                    .is_some_and(|c| c.send(Request::CreateTask(p.clone())))
+            }
+            Err(_) => false,
+        };
+        let Some(form) = self.task_form_mut() else {
+            return;
+        };
+        match params {
             Err(e) => {
                 form.focus = e.field;
                 form.error = Some(e);
             }
-            Ok(params) => {
-                let sent = live
-                    && self
-                        .control
-                        .as_ref()
-                        .is_some_and(|c| c.send(Request::CreateTask(params)));
-                if sent {
-                    form.submitting = true;
-                    form.error = None;
-                } else {
-                    form.error = Some(model::Invalid {
-                        field: form.focus,
-                        message: "takod isn't connected; try again once it is.".into(),
-                    });
-                }
+            Ok(_) if sent => {
+                form.submitting = true;
+                form.error = None;
+            }
+            Ok(_) => {
+                form.error = Some(model::Invalid {
+                    field: form.focus,
+                    message: "takod isn't connected; try again once it is.".into(),
+                });
             }
         }
         cx.notify();
@@ -103,17 +152,22 @@ impl TakoApp {
 
     /// takod's answer to the form: closes it with a toast, or shows why it was refused.
     pub(crate) fn task_created(&mut self, result: Result<String, String>, cx: &mut Context<Self>) {
-        let Some(form) = self.new_task.as_mut() else {
+        let Some(form) = self.task_form_mut() else {
             return;
         };
         form.submitting = false;
         match result {
             Ok(key) => {
-                self.new_task = None;
-                self.toast(
-                    format!("{key} created · it waits in your Inbox once it is written"),
-                    cx,
-                );
+                let next = if form.ask {
+                    "the Analyst asks you about it in Needs you"
+                } else {
+                    "the Writer is on it"
+                };
+                let project = form.project().map(|p| p.id.clone());
+                self.close_new_task(cx);
+                self.shell.task_project = project;
+                self.save_shell();
+                self.toast(format!("{key} started: {next}"), cx);
             }
             Err(message) => {
                 form.error = Some(model::Invalid {
@@ -125,7 +179,7 @@ impl TakoApp {
         cx.notify();
     }
 
-    /// A keystroke while the overlay is open; true when it was used (nearly all are, so the
+    /// A keystroke while the form is open; true when it was used (nearly all are, so the
     /// screen behind doesn't react).
     pub(crate) fn new_task_key(&mut self, ks: &Keystroke, cx: &mut Context<Self>) -> bool {
         let m = ks.modifiers;
@@ -135,11 +189,17 @@ impl TakoApp {
             self.submit_new_task(cx);
             return true;
         }
+        let own = self.form_level();
+        let page = self.new_task.is_none();
         if k == "escape" {
-            self.drop_form(crate::confirm::OpenForm::NewTask, cx);
+            match self.task_form_mut().filter(|f| f.focus != Field::Goal) {
+                Some(form) => form.open(form.focus),
+                None => self.drop_form(crate::confirm::OpenForm::NewTask, cx),
+            }
+            cx.notify();
             return true;
         }
-        let Some(form) = self.new_task.as_mut() else {
+        let Some(form) = self.task_form_mut() else {
             return false;
         };
         if !form.submitting && crate::keys::form_clipboard(form, ks, cx) {
@@ -152,17 +212,30 @@ impl TakoApp {
             return true;
         }
         if crate::keys::typed(ks).is_none() && (command || m.alt) {
-            // Quit and close-window go on to their bindings; other shortcuts wait.
-            return matches!(k, "q" | "w");
+            // Quit and close-window go on to their bindings; other shortcuts wait, but for a
+            // project's page, which is a screen like any other.
+            return !page && !matches!(k, "q" | "w");
         }
         if form.submitting {
             return true;
         }
         let typed = crate::keys::typed(ks);
+        let digit = typed
+            .and_then(|c| c.parse::<usize>().ok())
+            .and_then(|n| n.checked_sub(1));
         match (k, form.focus) {
             ("tab", _) => form.tab(m.shift),
             ("enter", Field::Goal) => form.type_text("\n"),
-            ("space" | "enter", Field::Workspaces) => form.toggle_workspace(),
+            ("space" | "enter", Field::Ask) => form.step(1),
+            ("space", Field::Workspaces) => form.toggle_workspace(),
+            // The choice is made as you move: Enter only goes back to the text.
+            ("enter", f) => form.open(f),
+            (_, Field::Project) if digit.is_some() => form.pick_project(digit.unwrap_or(0)),
+            (_, Field::Autonomy) if digit.is_some() => form.pick_level(digit.unwrap_or(0), own),
+            ("up" | "k" | "left" | "h", Field::Autonomy) => form.step_level(-1, own),
+            ("down" | "j" | "right" | "l", Field::Autonomy) => form.step_level(1, own),
+            ("up" | "k", Field::Project) => form.step(-1),
+            ("down" | "j", Field::Project) => form.step(1),
             ("left" | "h", f) if !f.takes_text() => form.step(-1),
             ("right" | "l", f) if !f.takes_text() => form.step(1),
             (_, Field::Priority) if typed.is_some_and(|c| ("0"..="4").contains(&c)) => {
@@ -187,112 +260,314 @@ impl TakoApp {
             form.caret,
             Some(cx.entity().downgrade()),
             |app, at, extend| {
-                if let Some(f) = app.new_task.as_mut() {
+                if let Some(f) = app.task_form_mut() {
                     f.place(at, extend);
                 }
             },
         )
     }
 
-    /// The overlay, while open.
-    pub(crate) fn new_task_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let form = self.new_task.as_ref()?;
-        let t = &self.theme;
-        let this = cx.entity().downgrade();
-        let edit = move |f: Box<dyn Fn(&mut NewTaskForm)>| {
-            let this = this.clone();
-            move |_: &gpui::ClickEvent, _: &mut gpui::Window, cx: &mut gpui::App| {
-                let _gone = this.update(cx, |app, cx| {
-                    if let Some(form) = app.new_task.as_mut()
-                        && !form.submitting
-                    {
-                        f(form);
-                        cx.notify();
-                    }
-                });
+    /// A click handler that runs `f` on the form, unless it is waiting for takod.
+    fn form_click(&self, f: impl Fn(&mut NewTaskForm) + 'static, cx: &mut Context<Self>) -> OnPick {
+        Box::new(cx.listener(move |app, _: &gpui::ClickEvent, _, cx| {
+            if let Some(form) = app.task_form_mut()
+                && !form.submitting
+            {
+                f(form);
+                cx.notify();
             }
+        }))
+    }
+
+    /// The box: the text and its chips, then the choices of the chip with the keys. `small`
+    /// gives the text less room.
+    pub(crate) fn task_box(&self, form: &NewTaskForm, small: bool, cx: &mut Context<Self>) -> Div {
+        let t = &self.theme;
+        let c = &t.c;
+        let own = self.form_level();
+        let on = |f: Field| form.focus == f;
+        let (size, line, room) = if small {
+            (15.0, 23.0, 48.0)
+        } else {
+            (16.0, 25.0, 100.0)
         };
-        let mut controls: Vec<(Field, AnyElement)> = Vec::new();
-        for field in form.fields() {
-            let control: AnyElement = match field {
-                Field::Goal => continue,
-                Field::Project => chips(
-                    t,
-                    form.projects.iter().enumerate().map(|(i, p)| {
-                        let pick = edit(Box::new(move |f: &mut NewTaskForm| f.pick_project(i)));
-                        (p.name.clone().into(), i == form.project, false, pick)
-                    }),
-                ),
-                Field::Workspaces => {
-                    let auto = std::iter::once({
-                        let pick = edit(Box::new(|f: &mut NewTaskForm| {
-                            f.ws_cursor = 0;
-                            f.toggle_workspace();
-                        }));
-                        (
-                            SharedString::from("Let the Writer choose"),
-                            form.workspaces.is_empty(),
-                            form.focus == field && form.ws_cursor == 0,
-                            pick,
-                        )
-                    });
-                    let picks = form.workspace_picks().iter().enumerate().map(|(i, w)| {
-                        let pick = edit(Box::new(move |f: &mut NewTaskForm| {
-                            f.ws_cursor = i + 1;
-                            f.toggle_workspace();
-                        }));
-                        (
-                            format!("{} · {}", w.code, w.name).into(),
-                            form.workspaces.contains(&w.code),
-                            form.focus == field && form.ws_cursor == i + 1,
-                            pick,
-                        )
-                    });
-                    chips(t, auto.chain(picks))
-                }
-                Field::Mode => {
-                    let this = cx.entity().downgrade();
+        let text = if form.goal.is_empty() {
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .when(on(Field::Goal), |d| {
+                    d.child(div().w(px(1.5)).h(px(18.0)).bg(hsla(c.accent_fg)))
+                })
+                .child(
                     div()
-                        .flex()
-                        .flex_row()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(px(10.0))
-                        .child(
-                            Segmented::new(
-                                t,
-                                "new-task-mode",
-                                MODES.map(|(_, label)| label),
-                                usize::from(form.ask),
+                        .text_color(hsla(c.fg3))
+                        .child("What should be done? Say it in your own words"),
+                )
+                .into_any_element()
+        } else if on(Field::Goal) {
+            edited_text(t, &form.goal, self.new_task_editing(form, cx))
+        } else {
+            gpui::ParentElement::child(div(), form.goal.clone()).into_any_element()
+        };
+        let goal = div()
+            .id("new-task-goal")
+            .debug_selector(|| "new-task-goal".to_owned())
+            .role(gpui::Role::MultilineTextInput)
+            .aria_label("What should be done")
+            .min_h(px(room))
+            .max_h(px((self.height - 420.0).max(room)))
+            .overflow_y_scroll()
+            .text_size(px(size))
+            .line_height(px(line))
+            .text_color(hsla(c.fg))
+            .cursor_text()
+            .on_click(self.form_click(
+                |f| {
+                    if f.focus != Field::Goal {
+                        f.open(f.focus);
+                    }
+                },
+                cx,
+            ))
+            .child(text);
+        let chip = |field: Field, glyph: Glyph, label: String, set: bool, lit: bool| {
+            pill(t, glyph, label, set, lit).debug_selector(move || format!("chip-{field:?}"))
+        };
+        let more = form.more_set();
+        let mut chips = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.0));
+        if form.projects.len() > 1 {
+            let name = form
+                .project()
+                .map_or("Project".to_owned(), |p| p.name.clone());
+            chips = chips.child(
+                chip(
+                    Field::Project,
+                    path::PROJECTS,
+                    name,
+                    false,
+                    on(Field::Project),
+                )
+                .on_click(self.form_click(|f| f.open(Field::Project), cx)),
+            );
+        }
+        let level = form.level(own);
+        chips = chips
+            .child(
+                chip(
+                    Field::Autonomy,
+                    path::SHIELD,
+                    level.chip.to_owned(),
+                    form.autonomy.is_some(),
+                    on(Field::Autonomy),
+                )
+                .on_click(self.form_click(|f| f.open(Field::Autonomy), cx)),
+            )
+            .child(
+                chip(
+                    Field::Ask,
+                    if form.ask {
+                        path::CHECK
+                    } else {
+                        path::QUESTION
+                    },
+                    "Ask me first".to_owned(),
+                    form.ask,
+                    on(Field::Ask),
+                )
+                .aria_selected(form.ask)
+                .on_click(self.form_click(|f| f.ask = !f.ask, cx)),
+            )
+            .child(
+                chip(
+                    Field::Workspaces,
+                    path::MORE,
+                    if more.is_empty() {
+                        "More".to_owned()
+                    } else {
+                        format!("More: {more}")
+                    },
+                    !more.is_empty(),
+                    form.focus.is_more(),
+                )
+                .on_click(self.form_click(|f| f.open(Field::Workspaces), cx)),
+            );
+        let choices = match form.focus {
+            Field::Goal | Field::Ask => None,
+            Field::Project => Some(self.project_choices(form, cx)),
+            Field::Autonomy => Some(self.level_choices(level, own, cx)),
+            _ => Some(self.more_fields(form, cx)),
+        };
+        let pad = if small { 16.0 } else { 20.0 };
+        div()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .px(px(pad))
+                    .pt(px(if small { 14.0 } else { 0.0 }))
+                    .child(goal),
+            )
+            .child(div().px(px(pad)).pt(px(10.0)).pb(px(14.0)).child(chips))
+            .children(choices.map(|body| {
+                div()
+                    .border_t_1()
+                    .border_color(hsla(c.line))
+                    .p(px(8.0))
+                    .child(body)
+            }))
+    }
+
+    /// The line on what happens next, or on what is wrong.
+    pub(crate) fn task_note(&self, form: &NewTaskForm) -> Div {
+        let t = &self.theme;
+        let (text, tone) = match &form.error {
+            Some(e) if e.field == Field::Goal => (e.message.clone(), t.c.red),
+            Some(e) => (format!("{}: {}", e.field.label(), e.message), t.c.red),
+            None => (what_next(form.ask, form.level(self.form_level())), t.c.fg2),
+        };
+        div()
+            .text_size(px(12.0))
+            .line_height(px(17.0))
+            .text_color(hsla(tone))
+            .child(text)
+    }
+
+    /// The button that starts the task.
+    pub(crate) fn start_task_button(&self, form: &NewTaskForm, cx: &mut Context<Self>) -> Button {
+        Button::new(
+            &self.theme,
+            "new-task-start",
+            if form.submitting {
+                "Starting…"
+            } else {
+                "Start"
+            },
+        )
+        .kind(ButtonKind::Primary)
+        .disabled(form.submitting)
+        .shortcut(key("⌘⏎", "⌃⏎"))
+        .on_click(cx.listener(|app, _, _, cx| app.submit_new_task(cx)))
+    }
+
+    /// The projects, one a row.
+    fn project_choices(&self, form: &NewTaskForm, cx: &mut Context<Self>) -> AnyElement {
+        let rows = form.projects.iter().enumerate().map(|(i, p)| {
+            let keys = (i < 9).then(|| (i + 1).to_string());
+            choice(&self.theme, i, &p.name, &p.key, i == form.project, keys).on_click(
+                self.form_click(
+                    move |f| {
+                        f.pick_project(i);
+                        f.open(Field::Project);
+                    },
+                    cx,
+                ),
+            )
+        });
+        let rows: Vec<_> = rows.collect();
+        div()
+            .id("new-task-projects")
+            .flex()
+            .flex_col()
+            .max_h(px(260.0))
+            .overflow_y_scroll()
+            .children(rows)
+            .into_any_element()
+    }
+
+    /// The three levels, one a row.
+    fn level_choices(
+        &self,
+        now: &Level,
+        own: &'static Level,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = &self.theme;
+        let mut list = div().flex().flex_col().child(
+            div()
+                .px(px(12.0))
+                .pt(px(4.0))
+                .pb(px(6.0))
+                .text_size(px(11.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(hsla(t.c.fg2))
+                .child("When Tako asks you, for this task"),
+        );
+        for (i, l) in LEVELS.iter().enumerate() {
+            let keys = Some((i + 1).to_string());
+            list = list.child(choice(t, i, l.name, l.line, l == now, keys).on_click(
+                self.form_click(
+                    move |f| {
+                        f.pick_level(i, own);
+                        f.open(Field::Autonomy);
+                    },
+                    cx,
+                ),
+            ));
+        }
+        list.into_any_element()
+    }
+
+    /// The fields that are fine left alone.
+    fn more_fields(&self, form: &NewTaskForm, cx: &mut Context<Self>) -> AnyElement {
+        let t = &self.theme;
+        let mut list = div().flex().flex_col().gap(px(10.0)).p(px(8.0));
+        for field in Field::MORE {
+            let focused = form.focus == field;
+            let control: AnyElement = match field {
+                Field::Workspaces => {
+                    let auto = std::iter::once((
+                        SharedString::from("The Writer picks"),
+                        form.workspaces.is_empty(),
+                        focused && form.ws_cursor == 0,
+                        self.form_click(
+                            |f| {
+                                f.focus = Field::Workspaces;
+                                f.ws_cursor = 0;
+                                f.toggle_workspace();
+                            },
+                            cx,
+                        ),
+                    ));
+                    let picks: Vec<_> = form
+                        .workspace_picks()
+                        .iter()
+                        .enumerate()
+                        .map(|(i, w)| {
+                            (
+                                SharedString::from(format!("{} · {}", w.code, w.name)),
+                                form.workspaces.contains(&w.code),
+                                focused && form.ws_cursor == i + 1,
+                                self.form_click(
+                                    move |f| {
+                                        f.focus = Field::Workspaces;
+                                        f.ws_cursor = i + 1;
+                                        f.toggle_workspace();
+                                    },
+                                    cx,
+                                ),
                             )
-                            .on_select(move |i, _, cx| {
-                                let _gone = this.update(cx, |app, cx| {
-                                    if let Some(f) = app.new_task.as_mut() {
-                                        f.ask = i == 1;
-                                        cx.notify();
-                                    }
-                                });
-                            }),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(12.0))
-                                .text_color(hsla(t.c.fg2))
-                                .child(mode_note(form.ask)),
-                        )
-                        .into_any_element()
+                        })
+                        .collect();
+                    chips(t, auto.chain(picks))
                 }
                 Field::Priority => {
                     let this = cx.entity().downgrade();
                     Segmented::new(
                         t,
                         "new-task-priority",
-                        ["Auto", "P0", "P1", "P2", "P3", "P4"],
+                        ["The Writer picks", "P0", "P1", "P2", "P3", "P4"],
                         form.priority.map_or(0, |p| usize::from(p) + 1),
                     )
                     .on_select(move |i, _, cx| {
                         let _gone = this.update(cx, |app, cx| {
-                            if let Some(f) = app.new_task.as_mut() {
+                            if let Some(f) = app.task_form_mut() {
+                                f.focus = Field::Priority;
                                 f.priority = i.checked_sub(1).and_then(|p| p.try_into().ok());
                                 cx.notify();
                             }
@@ -300,274 +575,234 @@ impl TakoApp {
                     })
                     .into_any_element()
                 }
-                // Chips, not a segmented control: the four names don't fit the panel in one row.
-                Field::Profile => chips(
-                    t,
-                    std::iter::once((None, "Project's"))
-                        .chain(model::PROFILES.map(|(code, name)| (Some(code), name)))
-                        .map(|(code, name)| {
-                            let pick = edit(Box::new(move |f: &mut NewTaskForm| f.profile = code));
-                            (name.into(), form.profile == code, false, pick)
-                        }),
-                ),
-                Field::DependsOn => text_box_at(
-                    t,
-                    &form.depends_on,
-                    "None · type task keys, like SHOP-12",
-                    form.focus == field,
-                    false,
-                    Some(self.new_task_editing(form, cx)),
-                ),
+                Field::Profile => {
+                    let this = cx.entity().downgrade();
+                    let at = form
+                        .profile
+                        .and_then(|p| model::PROFILES.iter().position(|(code, _)| *code == p))
+                        .map_or(0, |i| i + 1);
+                    let [economy, balanced, performance] = model::PROFILES.map(|(_, name)| name);
+                    Segmented::new(
+                        t,
+                        "new-task-profile",
+                        ["The project’s", economy, balanced, performance],
+                        at,
+                    )
+                    .on_select(move |i, _, cx| {
+                        let _gone = this.update(cx, |app, cx| {
+                            if let Some(f) = app.task_form_mut() {
+                                f.focus = Field::Profile;
+                                f.profile = i
+                                    .checked_sub(1)
+                                    .and_then(|i| model::PROFILES.get(i))
+                                    .map(|(code, _)| *code);
+                                cx.notify();
+                            }
+                        });
+                    })
+                    .into_any_element()
+                }
+                _ => div()
+                    .id("new-task-waits")
+                    .w_full()
+                    .cursor_text()
+                    .on_click(self.form_click(|f| f.focus = Field::DependsOn, cx))
+                    .child(text_box_at(
+                        t,
+                        &form.depends_on,
+                        "No other task. Type keys, like SHOP-12",
+                        focused,
+                        false,
+                        Some(self.new_task_editing(form, cx)),
+                    ))
+                    .into_any_element(),
             };
-            controls.push((field, control));
-        }
-        let error = form.error.as_ref().map(|e| {
-            div()
-                .text_size(px(12.0))
-                .text_color(hsla(t.c.red))
-                .child(format!("{}: {}", e.field.label(), e.message))
-        });
-        let this = cx.entity().downgrade();
-        let cancel = {
-            let this = this.clone();
-            move |_: &gpui::ClickEvent, _: &mut gpui::Window, cx: &mut gpui::App| {
-                let _gone = this.update(cx, |app, cx| {
-                    app.drop_form(crate::confirm::OpenForm::NewTask, cx)
-                });
-            }
-        };
-        let create = move |_: &gpui::ClickEvent, _: &mut gpui::Window, cx: &mut gpui::App| {
-            let _gone = this.update(cx, |app, cx| app.submit_new_task(cx));
-        };
-        let mut take = |f: Field| {
-            controls
-                .iter()
-                .position(|(g, _)| *g == f)
-                .map(|i| controls.remove(i).1)
-                .unwrap_or_else(|| div().into_any_element())
-        };
-        let on = |f: Field| form.focus == f;
-        let pkey = form.project().map_or("NEW".to_owned(), |p| p.key.clone());
-        let buttons = div()
-            .flex()
-            .flex_row()
-            .flex_none()
-            .gap(px(8.0))
-            .child(
-                Button::new(t, "new-task-cancel", "Cancel")
-                    .kind(ButtonKind::Secondary)
-                    .shortcut("esc")
-                    .on_click(cancel),
-            )
-            .child(
-                Button::new(
-                    t,
-                    "new-task-create",
-                    if form.submitting {
-                        "Creating…"
-                    } else {
-                        "Create task"
-                    },
-                )
-                .kind(ButtonKind::Primary)
-                .icon(path::PLUS)
-                .disabled(form.submitting)
-                .shortcut(key("⌘⏎", "⌃⏎"))
-                .on_click(create),
-            );
-        let pill = |text: SharedString, col: Rgba| {
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .h(px(20.0))
-                .px(px(8.0))
-                .rounded(px(10.0))
-                .bg(wash(col, 0.15))
-                .text_color(hsla(col))
-                .text_size(px(t.sizes.small))
-                .font_weight(FontWeight::MEDIUM)
-                .child(text)
-        };
-        let pills = div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_center()
-            .gap(px(8.0))
-            .child(
+            list = list.child(
                 div()
-                    .font(t.fonts.mono.clone())
-                    .text_size(px(12.0))
-                    .text_color(hsla(t.c.fg2))
-                    .child(format!("{pkey}-new")),
-            )
-            .child(StatusBadge::new(t, "inbox"))
-            .child(pill(
-                form.priority
-                    .map_or("Auto priority".into(), |p| format!("P{p}").into()),
-                t.c.gray,
-            ))
-            .children(
-                form.profile
-                    .map(|p| pill(status_label(p).into(), t.c.accent)),
-            );
-        let header = div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_start()
-            .gap(px(16.0))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(380.0))
                     .flex()
-                    .flex_col()
-                    .gap(px(6.0))
-                    .child(pills)
+                    .flex_row()
+                    .items_center()
+                    .gap(px(12.0))
                     .child(
                         div()
-                            .mt(px(2.0))
-                            .text_size(px(22.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(hsla(t.c.fg3))
-                            .child("New task"),
+                            .w(px(84.0))
+                            .flex_none()
+                            .text_size(px(12.5))
+                            .text_color(hsla(if focused { t.c.accent_fg } else { t.c.fg2 }))
+                            .child(field.label()),
                     )
-                    .child(div().mt(px(4.0)).child(take(Field::Project))),
-            )
-            .child(buttons);
-        let goal = card(t)
-            .child(sect(t, path::GOAL, "Task", on(Field::Goal)))
-            .child(text_box_at(
-                t,
-                &form.goal,
-                "Say it in your own words. For example: Add CSV export to the reports page",
-                on(Field::Goal),
-                true,
-                Some(self.new_task_editing(form, cx)),
-            ))
-            .child(sect(t, path::SPARKLES, "How to write it", on(Field::Mode)))
-            .child(take(Field::Mode));
-        let main = div()
+                    .child(div().flex_1().min_w_0().flex().flex_row().child(control)),
+            );
+        }
+        list.into_any_element()
+    }
+
+    /// The panel over the window, while open.
+    pub(crate) fn new_task_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let form = self.new_task.as_ref()?;
+        let t = &self.theme;
+        let c = &t.c;
+        // Over the page, not the sidebar, as long as it fits there.
+        let left = if self.width - self.sidebar_width() >= WIDTH + 32.0 {
+            self.sidebar_width()
+        } else {
+            0.0
+        };
+        let panel = div()
+            .id("new-task")
+            .debug_selector(|| "new-task".to_owned())
+            .role(gpui::Role::Dialog)
+            .aria_label("New task")
+            .w(px(WIDTH.min(self.width - 32.0)))
+            .max_h(px((self.height - 80.0).max(320.0)))
             .flex()
             .flex_col()
-            .gap(px(16.0))
-            .pt(px(22.0))
-            .px(px(26.0))
-            .pb(px(30.0))
-            .child(header)
-            .children(error)
-            .child(goal)
+            .rounded(px(14.0))
+            .bg(hsla(c.win))
+            .border_1()
+            .border_color(hsla(c.line2))
+            .shadow(pop_shadow(t.is_dark()))
+            .occlude()
+            .on_click(|_, _, cx| cx.stop_propagation())
             .child(
                 div()
-                    .text_size(px(12.0))
-                    .text_color(hsla(t.c.fg2))
-                    .child("Next: you approve it in the Inbox, its workflow runs, then delivery"),
-            );
-        let field = |f: Field, glyph, title: &'static str, body: AnyElement| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(8.0))
-                .child(sect(t, glyph, title, on(f)))
-                .child(body)
-        };
-        let side = div()
-            .id("new-task-side")
-            .w(px(320.0))
-            .flex_none()
-            .h_full()
-            .overflow_y_scroll()
-            .border_l_1()
-            .border_color(hsla(t.c.line))
-            .bg(t.glass.pane(t.c.win))
+                    .px(px(20.0))
+                    .pt(px(18.0))
+                    .pb(px(10.0))
+                    .text_size(px(14.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(hsla(c.fg))
+                    .child("New task"),
+            )
+            .child(
+                div()
+                    .id("new-task-body")
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(self.task_box(form, false, cx)),
+            )
             .child(
                 div()
                     .flex()
-                    .flex_col()
-                    .gap(px(20.0))
-                    .px(px(18.0))
-                    .py(px(20.0))
+                    .flex_row()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(12.0))
+                    .border_t_1()
+                    .border_color(hsla(c.line))
+                    .pl(px(20.0))
+                    .pr(px(16.0))
+                    .py(px(12.0))
+                    .child(div().flex_1().min_w_0().child(self.task_note(form)))
                     .child(
-                        div()
-                            .text_size(px(11.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(hsla(t.c.fg3))
-                            .child("Task details"),
+                        Button::new(t, "new-task-cancel", "Cancel")
+                            .kind(ButtonKind::Secondary)
+                            .shortcut("esc")
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.drop_form(crate::confirm::OpenForm::NewTask, cx);
+                            })),
                     )
-                    .child(field(
-                        Field::Workspaces,
-                        path::FOLDER_OPEN,
-                        "Workspaces",
-                        take(Field::Workspaces),
-                    ))
-                    .child(field(
-                        Field::Priority,
-                        path::GOAL,
-                        "Priority",
-                        take(Field::Priority),
-                    ))
-                    .child(field(
-                        Field::Profile,
-                        path::RULES,
-                        "Profile",
-                        take(Field::Profile),
-                    ))
-                    .child(field(
-                        Field::DependsOn,
-                        path::DOC,
-                        "Depends on",
-                        take(Field::DependsOn),
-                    ))
-                    .child(
-                        div()
-                            .text_size(px(12.0))
-                            .text_color(hsla(t.c.fg3))
-                            .child("Agents and notes appear after it's created."),
-                    ),
+                    .child(self.start_task_button(form, cx)),
             );
+        // A short window has no room to spare above it.
+        let top = TOP.min((self.height - 480.0).max(24.0) / 2.0).max(12.0);
         Some(
             div()
+                .id("new-task-scrim")
+                .absolute()
+                .top_0()
+                .left_0()
                 .size_full()
+                .pl(px(left))
+                .pt(px(top))
                 .flex()
                 .flex_row()
-                .child(
-                    div()
-                        .id("new-task")
-                        .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .overflow_y_scroll()
-                        .child(main),
-                )
-                .child(side)
+                .justify_center()
+                .items_start()
+                .bg(hsla(c.scrim))
+                .occlude()
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.drop_form(crate::confirm::OpenForm::NewTask, cx);
+                }))
+                .child(panel)
                 .into_any_element(),
         )
     }
 }
 
-fn card(t: &Arc<Theme>) -> crate::components::card::Card {
-    crate::components::card::Card::new(t).grow()
-}
-
-/// A detail-style heading; the focused field's is in the accent colour.
-fn sect(
-    t: &Theme,
-    glyph: crate::components::icon::Glyph,
-    title: &'static str,
-    focused: bool,
-) -> Div {
+/// A chip of the box: `set` when it isn't at its default, `lit` while its choices show.
+fn pill(t: &Theme, glyph: Glyph, label: String, set: bool, lit: bool) -> gpui::Stateful<Div> {
+    let c = &t.c;
+    let ink = if set || lit { c.accent_fg } else { c.fg };
     div()
+        .id(SharedString::from(label.clone()))
+        .role(gpui::Role::Button)
+        .aria_label(label.clone())
         .flex()
         .flex_row()
+        .flex_none()
+        .items_center()
+        .gap(px(6.0))
+        .h(px(26.0))
+        .px(px(10.0))
+        .rounded(px(13.0))
+        .border_1()
+        .border_color(hsla(if lit { c.accent_ring } else { c.line2 }))
+        .when(set || lit, |d| d.bg(hsla(c.accent_soft)))
+        .hover(|s| s.border_color(hsla(if lit { c.accent_ring } else { c.fg3 })))
+        .text_size(px(12.0))
+        .text_color(hsla(ink))
+        .cursor_pointer()
+        .child(Icon::new(glyph, if set || lit { c.accent_fg } else { c.fg2 }).size(13.0))
+        .child(label)
+}
+
+/// One choice of a chip: a check when it is the one, its name, a line on it and its key.
+fn choice(
+    t: &Arc<Theme>,
+    id: usize,
+    name: &str,
+    line: &str,
+    on: bool,
+    keys: Option<String>,
+) -> gpui::Stateful<Div> {
+    let c = &t.c;
+    div()
+        .id(id)
+        .role(gpui::Role::RadioButton)
+        .aria_label(format!("{name}: {line}"))
+        .aria_selected(on)
+        .flex()
+        .flex_row()
+        .flex_none()
         .items_center()
         .gap(px(8.0))
-        .text_size(px(11.5))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(hsla(if focused { t.c.accent_fg } else { t.c.fg2 }))
-        .child(Icon::new(glyph, if focused { t.c.accent_fg } else { t.c.fg3 }).size(14.0))
-        .child(title)
+        .min_h(px(38.0))
+        .px(px(12.0))
+        .rounded(px(8.0))
+        .when(on, |d| d.bg(hsla(c.accent_soft)))
+        .when(!on, |d| d.hover(|s| s.bg(hsla(c.hover))))
+        .cursor_pointer()
+        .child(div().w(px(14.0)).flex_none().when(on, |d| {
+            d.child(Icon::new(path::CHECK, c.accent_fg).size(14.0))
+        }))
+        .child(
+            div()
+                .flex_none()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(hsla(c.fg))
+                .child(name.to_owned()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(px(12.5))
+                .text_color(hsla(c.fg2))
+                .child(line.to_owned()),
+        )
+        .children(keys.map(|k| Kbd::new(t, k)))
 }
 
 type OnPick = Box<dyn Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static>;
@@ -840,13 +1075,15 @@ mod tests {
         });
         cx.simulate_keystrokes("shift-left shift-left shift-left X Y Z left left left");
         cx.simulate_keystrokes("shift-end C S V");
-        cx.simulate_keystrokes("tab right tab right space tab 1 tab tab s h o p - 4 2");
+        // Tab goes through the chips: when to ask (3, at every step), Ask me first, then what
+        // is under More.
+        cx.simulate_keystrokes("tab 3 tab space tab right space tab 1 tab s h o p - 4 2");
         cx.simulate_keystrokes(&platform_keys("cmd-enter"));
         let sent = asked.try_recv().unwrap();
         assert_eq!(
             sent,
             Request::CreateTask(TaskCreateParams {
-                autonomy: None,
+                autonomy: Some("every_step".into()),
                 project: Some("SHOP".into()),
                 goal: "Export CSV".into(),
                 mode: Some("goal".into()),
@@ -882,7 +1119,7 @@ mod tests {
             assert!(
                 app.toast
                     .as_deref()
-                    .is_some_and(|t| t.starts_with("SHOP-43 created"))
+                    .is_some_and(|t| t.starts_with("SHOP-43 started"))
             );
         });
         // Esc closes an open form without sending.

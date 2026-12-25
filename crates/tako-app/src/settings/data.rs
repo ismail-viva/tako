@@ -14,7 +14,7 @@ use gpui::{
 };
 use tako_proto::setup::{DaemonInfo, DeleteBackupParams, TableCount};
 
-use super::model;
+use super::model::{self, KEEP};
 use super::templates::{FIND_MAX, Find, FindLook, card, tag};
 use crate::app::TakoApp;
 use crate::components::badge::Kbd;
@@ -27,6 +27,8 @@ use crate::theme::Theme;
 
 /// How often the page asks takod again while it shows.
 const REFRESH: Duration = Duration::from_secs(5);
+/// The number of the row on how long old data stays: it is in no list the keys go through.
+const KEEP_ROW: usize = 900;
 /// Below this width the daemon and its readers stack, and the key hints go.
 const NARROW: f32 = 700.0;
 /// A newest backup older than this is flagged.
@@ -514,6 +516,9 @@ impl TakoApp {
             .child(self.data_tiles(t, d, &health, now))
             .child(pair)
             .child(self.data_backups(t, d, &health, now))
+            .child(
+                crate::agents::setcard(t).child(self.settings_row(t, &KEEP, KEEP_ROW, false, true)),
+            )
             .child(self.data_store(t, d))
             .into_any_element()
     }

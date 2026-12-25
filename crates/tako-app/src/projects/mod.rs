@@ -6,7 +6,7 @@
 //! keys.
 //!
 //! Keys (the `projects` rows of Settings, Keybindings, but for moving and digits): t shows the next tab, and [ and ] pick a project on Sources and
-//! Delivery, where j/k move through their rows. On Overview j/k or ↓/↑ pick a project, n adds a project, w adds a
+//! Delivery, where j/k move through their rows. On Overview j/k or ↓/↑ pick a project, n opens a project folder, w adds a
 //! workspace, e edits the name and description, + and - change tasks at
 //! once, [ and ] pick a workspace card and v edits its verify command, r picks the lead or a role
 //! row and 1 to 9 toggle that row's agents, x archives (after a confirmation popup).
@@ -29,7 +29,6 @@ use serde_json::{Value, json};
 
 use self::model::{Detail, Field, Form, FormKind, ListRow};
 use crate::app::TakoApp;
-use crate::components::button::{Button, ButtonKind};
 use crate::components::feedback::StateView;
 use crate::components::hsla;
 use crate::connection::{Request, SetupCall};
@@ -38,6 +37,17 @@ use crate::parts::Part;
 use crate::shell::nav::Destination;
 use crate::store::Link;
 use crate::theme::Theme;
+
+/// How asking for a file or folder went.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Picked {
+    /// This one.
+    Path(String),
+    /// You closed the picker.
+    Nothing,
+    /// There is no picker here (some Linux desktops).
+    NoPicker,
+}
 
 /// A chosen project's tabs.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -72,8 +82,6 @@ pub(crate) struct ProjectsState {
     pub(crate) selected: Option<String>,
     /// Keeps that project's row in view.
     reveal: Reveal,
-    /// A new project's key: chosen once takod's list has it.
-    pub(crate) select_key: Option<String>,
     /// The tab on show.
     pub(crate) tab: Tab,
     /// The chosen workspace card.
@@ -114,15 +122,9 @@ impl TakoApp {
         )
     }
 
-    /// The chosen project: the one picked here, a new one once it shows, else the one on show.
+    /// The chosen project: the one picked here, else the one on show.
     pub(crate) fn projects_detail(&mut self) -> Option<Detail> {
         let rows = self.project_rows();
-        if let Some(key) = self.projects_ui.select_key.clone()
-            && let Some(row) = rows.iter().find(|r| r.key == key)
-        {
-            self.projects_ui.selected = Some(row.id.clone());
-            self.projects_ui.select_key = None;
-        }
         let picked = self
             .projects_ui
             .selected
@@ -205,12 +207,6 @@ impl TakoApp {
         cx.notify();
     }
 
-    /// Goes to Projects with the form for a new one open.
-    pub(crate) fn add_project(&mut self, cx: &mut Context<Self>) {
-        self.go_main(Destination::Projects, cx);
-        self.projects_open(Form::new_project(), cx);
-    }
-
     /// Validates the open form and sends it.
     pub(crate) fn projects_submit(&mut self, cx: &mut Context<Self>) {
         let Some(form) = self.projects_ui.form.as_ref() else {
@@ -227,22 +223,11 @@ impl TakoApp {
                 }
             }
             Ok(call) => {
-                let new_key = match (&form.kind, &call) {
-                    (FormKind::NewProject, SetupCall::CreateProject(p)) => p
-                        .fields
-                        .get("key_prefix")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned),
-                    _ => None,
-                };
-                if self.projects_send(call, cx) {
-                    if new_key.is_some() {
-                        self.projects_ui.select_key = new_key;
-                    }
-                    if let Some(form) = self.projects_ui.form.as_mut() {
-                        form.submitting = true;
-                        form.error = None;
-                    }
+                if self.projects_send(call, cx)
+                    && let Some(form) = self.projects_ui.form.as_mut()
+                {
+                    form.submitting = true;
+                    form.error = None;
                 }
             }
         }
@@ -292,6 +277,28 @@ impl TakoApp {
         if self.native.is_none() {
             return;
         }
+        self.pick_path(files, prompt, cx, |app, picked, cx| match picked {
+            Picked::Path(path) => fill(app, path, cx),
+            Picked::Nothing => {}
+            Picked::NoPicker => app.toast(
+                "The file picker isn't available here. Type or paste the path.".into(),
+                cx,
+            ),
+        });
+    }
+
+    /// Opens the system's picker and tells `then` how it went.
+    pub(crate) fn pick_path(
+        &mut self,
+        files: bool,
+        prompt: &str,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, Picked, &mut Context<Self>) + 'static,
+    ) {
+        if self.native.is_none() {
+            then(self, Picked::NoPicker, cx);
+            return;
+        }
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files,
             directories: !files,
@@ -299,24 +306,15 @@ impl TakoApp {
             prompt: Some(prompt.to_owned().into()),
         });
         cx.spawn(async move |this, cx| {
-            let paths = match picked.await {
-                Ok(Ok(Some(paths))) => paths,
-                Ok(Ok(None)) => return,
-                _ => {
-                    let _gone = this.update(cx, |app, cx| {
-                        app.toast(
-                            "The file picker isn't available here. Type or paste the path.".into(),
-                            cx,
-                        );
-                    });
-                    return;
-                }
-            };
-            let Some(path) = paths.into_iter().next() else {
-                return;
+            let picked = match picked.await {
+                Ok(Ok(Some(paths))) => paths.into_iter().next().map_or(Picked::Nothing, |p| {
+                    Picked::Path(p.to_string_lossy().into_owned())
+                }),
+                Ok(Ok(None)) => Picked::Nothing,
+                _ => Picked::NoPicker,
             };
             let _gone = this.update(cx, |app, cx| {
-                fill(app, path.to_string_lossy().into_owned(), cx);
+                then(app, picked, cx);
                 cx.notify();
             });
         })
@@ -419,11 +417,7 @@ impl TakoApp {
             return true;
         }
         match key.as_str() {
-            // The digits pick a section in Settings; here only 0 does something.
-            n if !overview => {
-                let section = n != "0" && n.chars().all(|c| c.is_ascii_digit());
-                return !section && self.settings_key(ks, cx);
-            }
+            _ if !overview => return self.settings_key(ks, cx),
             "[" | "]" => {
                 let n = detail.as_ref().map_or(0, |d| d.workspaces.len());
                 let at = self.projects_ui.workspace.min(n.saturating_sub(1));
@@ -459,7 +453,7 @@ impl TakoApp {
             }
             (_, Tab::Sources) => return self.sources_run(verb, cx),
             (_, Tab::Delivery) => return false,
-            ("new", _) => self.projects_open(Form::new_project(), cx),
+            ("new", _) => self.open_start(cx),
             ("workspace", _) => {
                 if let Some(d) = &detail {
                     self.projects_open(Form::add_workspace(d), cx);
@@ -467,7 +461,8 @@ impl TakoApp {
             }
             ("edit", _) => {
                 if let Some(d) = &detail {
-                    self.projects_open(Form::edit_project(d), cx);
+                    let form = self.project_form(d);
+                    self.projects_open(form, cx);
                 }
             }
             ("more" | "fewer", _) => {
@@ -540,35 +535,20 @@ impl TakoApp {
         let t = Arc::clone(&self.theme);
         let rows = self.project_rows();
         let detail = self.projects_detail();
-        // A new project is filled in where a project's details show, like an edit.
-        let new_project = self
-            .projects_ui
-            .form
-            .as_ref()
-            .filter(|f| f.kind == FormKind::NewProject);
-        let picked = detail.as_ref().filter(|_| new_project.is_none());
         let width = f32::from(window.viewport_size().width);
         let small = width < view::NAV_ROOM;
         let room = width - self.sidebar_width() - view::nav_width(small);
-        let nav = self.projects_nav(&t, &rows, picked, small);
-        let main = match (&self.store.setup, &detail, new_project) {
-            (None, _, _) => StateView::loading(&t, "Reading projects…").into_any_element(),
-            (Some(_), _, Some(_)) => self.projects_main(&t, &Detail::blank(), room),
-            (Some(_), None, None) => StateView::empty(
+        let nav = self.projects_nav(&t, &rows, detail.as_ref(), small);
+        let main = match (&self.store.setup, &detail) {
+            (None, _) => StateView::loading(&t, "Reading projects…").into_any_element(),
+            (Some(_), None) => StateView::empty(
                 &t,
                 "No projects yet",
-                "A project holds tasks and the git repos they change.",
+                "A project is a git repository’s folder, with the tasks that change it.",
             )
-            .action(
-                Button::new(&t, "projects-empty-add", "Add project")
-                    .kind(ButtonKind::Primary)
-                    .shortcut(self.keys_of("projects.new@projects"))
-                    .on_click(self.projects_click(|app, cx| {
-                        app.projects_open(Form::new_project(), cx);
-                    })),
-            )
+            .action(self.open_folder_button("projects-empty-add", cx))
             .into_any_element(),
-            (Some(_), Some(d), None) => match self.projects_ui.tab {
+            (Some(_), Some(d)) => match self.projects_ui.tab {
                 Tab::Overview => self.projects_main(&t, d, room),
                 Tab::Sources => self.projects_pane(&t, self.sources_view(&t)),
                 Tab::Delivery => {
@@ -619,17 +599,32 @@ impl TakoApp {
         }
     }
 
+    /// The form for `d`'s own fields; its key too as long as no task has one.
+    fn project_form(&self, d: &Detail) -> Form {
+        Form::edit_project(d, self.project_progress(&d.id).total() == 0)
+    }
+
+    /// Goes to Projects and opens `field` of the project `id` there, of its first workspace when
+    /// the field is a workspace's.
+    pub(crate) fn projects_change(&mut self, id: &str, field: Field, cx: &mut Context<Self>) {
+        self.go_main(Destination::Projects, cx);
+        self.projects_pick(id);
+        self.projects_tab(Tab::Overview, cx);
+        match field {
+            Field::Branch | Field::Verify => {
+                let card = self
+                    .projects_detail()
+                    .and_then(|d| d.workspaces.into_iter().next());
+                if let Some(card) = card {
+                    self.projects_open(Form::workspace(&card, field), cx);
+                }
+            }
+            _ => self.projects_edit(field, cx),
+        }
+    }
+
     /// A click on the project's name or description: edits them in place there.
     fn projects_edit(&mut self, field: Field, cx: &mut Context<Self>) {
-        if let Some(form) = self
-            .projects_ui
-            .form
-            .as_mut()
-            .filter(|f| f.kind == FormKind::NewProject)
-        {
-            form.focus_on(field);
-            return;
-        }
         let Some(d) = self.projects_detail() else {
             return;
         };
@@ -642,7 +637,8 @@ impl TakoApp {
             if self.projects_ui.form.as_ref().is_some_and(|f| f.submitting) {
                 return;
             }
-            self.projects_open(Form::edit_project(&d), cx);
+            let form = self.project_form(&d);
+            self.projects_open(form, cx);
         }
         if let Some(form) = self.projects_ui.form.as_mut() {
             form.focus_on(field);
