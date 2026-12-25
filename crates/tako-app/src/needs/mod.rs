@@ -4,8 +4,8 @@
 //! `approval.decide`, so the agent that asked carries on as it does from the CLI. Tasks that are
 //! stuck though no agent asked come last. What you decided is under Decided.
 //!
-//! Keys (the `approval` context): j/k move, a approves (allows, answers, acknowledges), c asks
-//! for changes (acknowledges a blocker), x rejects or denies, 1 and 2 pick a question's option,
+//! Keys (the `approval` context): j/k move, a approves (allows, answers), c asks
+//! for changes (acknowledges a blocker), x rejects (asks first) or denies, 1 and 2 pick a question's option,
 //! n writes the note (Enter keeps it, ⌘Enter sends it, Escape stops), Enter opens the task.
 //! In a window too narrow for both, Escape goes from the details back to the list.
 //! The Dashboard's a, c and x decide the selected task's oldest approval.
@@ -202,7 +202,7 @@ impl TakoApp {
         self.needs.reveal.follow(1);
     }
 
-    /// Opens Needs you on `task`'s oldest approval (r on a task).
+    /// Opens Needs you on `task`'s oldest approval (p on a task).
     pub(crate) fn needs_open_for(&mut self, task: &str, cx: &mut Context<Self>) {
         let id = self
             .needs_rows()
@@ -218,7 +218,7 @@ impl TakoApp {
         self.needs_show(id, cx);
     }
 
-    /// r on the task detail: its approval in Needs you.
+    /// p on the task detail: its approval in Needs you.
     pub(crate) fn needs_open_from_detail(&mut self, cx: &mut Context<Self>) {
         let Some(task) = self
             .detail
@@ -255,14 +255,31 @@ impl TakoApp {
         }
     }
 
-    /// Sends the decision `params` on `row`; the one that archives its task asks first.
+    /// Sends the decision `params` on `row`; a reject that throws work away asks
+    /// first.
     fn needs_submit(&mut self, row: &ApprovalRow, params: DecideParams, cx: &mut Context<Self>) {
-        if row.approval_type == "merge" && params.decision == "reject" {
-            let task = row.task.as_deref().unwrap_or("this task");
+        let task = row.task.as_deref().unwrap_or("this task");
+        let asks = match row.approval_type.as_str() {
+            _ if params.decision != "reject" => None,
+            "merge" => Some((
+                format!("Reject the merge of {task}?"),
+                "Nothing is merged and the task is archived.",
+                "Reject and archive",
+            )),
+            // Denying a permission only says no to one call.
+            "permission" => None,
+            _ => Some((
+                format!("Reject this work on {task}?"),
+                "The stage fails: the workflow runs it again, goes its fail path or blocks the \
+                 task. Ask for changes instead to keep the agent going.",
+                "Reject",
+            )),
+        };
+        if let Some((title, body, label)) = asks {
             let confirm = Confirm {
-                title: format!("Reject the merge of {task}?").into(),
-                body: "Nothing is merged and the task is archived.".into(),
-                label: "Reject and archive".into(),
+                title: title.into(),
+                body: body.into(),
+                label: label.into(),
                 danger: true,
                 action: ConfirmAction::Decide(params),
             };

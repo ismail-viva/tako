@@ -62,6 +62,7 @@ impl TakoApp {
                                 path::FORWARD,
                                 "Collapse to icons",
                                 PanelMode::Icons,
+                                self.key_hint("inspector.cycle"),
                             ))
                             .child(panel_button(
                                 &t,
@@ -69,6 +70,7 @@ impl TakoApp {
                                 path::SIDE_RIGHT,
                                 "Hide the side panel",
                                 PanelMode::Hidden,
+                                self.key_hint("inspector.cycle"),
                             )),
                     )
                     .children(groups)
@@ -259,7 +261,7 @@ impl TakoApp {
 
     /// The collapsed panel: a button that opens it, then the agents' faces.
     fn dash_rail(&self, t: &Arc<Theme>, m: &Model) -> AnyElement {
-        let side_key = crate::shell::actions::key("⌥⌘B", "Alt+⌃B");
+        let side_key = self.keys_of("inspector.cycle");
         let faces = Doing::ALL
             .into_iter()
             .flat_map(|what| m.doing(what))
@@ -348,8 +350,8 @@ fn panel_button(
     glyph: Glyph,
     tip: &'static str,
     mode: PanelMode,
+    side_key: Option<String>,
 ) -> impl IntoElement {
-    let side_key = crate::shell::actions::key("⌥⌘B", "Alt+⌃B");
     div()
         .id(id)
         .debug_selector(move || id.into())
@@ -357,7 +359,7 @@ fn panel_button(
         .rounded(px(5.0))
         .cursor_pointer()
         .hover(|d| d.bg(hsla(t.c.hover)))
-        .tooltip(Tooltip::with_shortcut(t, tip, Some(side_key)))
+        .tooltip(Tooltip::with_shortcut(t, tip, side_key))
         .on_click(with_app(move |app: &mut TakoApp, _: &ClickEvent, cx| {
             app.dash.panel_open = false;
             // In a window that folds the panel by itself, folding it again is enough.

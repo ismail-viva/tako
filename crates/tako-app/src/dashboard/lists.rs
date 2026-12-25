@@ -292,7 +292,11 @@ impl TakoApp {
                 let id = id.clone();
                 Button::new(t, SharedString::from(format!("dash-act-{key}")), label)
                     .kind(kind)
-                    .shortcut(key)
+                    .shortcut(self.keys_of(match act {
+                        Act::Approve => "approval.approve",
+                        Act::Changes => "approval.request_changes",
+                        Act::Reject => "approval.deny",
+                    }))
                     .on_click(with_app(move |app: &mut Self, _: &ClickEvent, cx| {
                         cx.stop_propagation();
                         app.dashboard_need_decide(&id, act, cx);

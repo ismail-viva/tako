@@ -319,7 +319,7 @@ impl TakoApp {
     /// Restores the focused backup, once you confirm.
     pub(super) fn settings_restore(&mut self, cx: &mut Context<Self>) {
         let Some(b) = self.focused_backup() else {
-            self.toast("No backup to restore yet: press b to make one".into(), cx);
+            self.toast("No backup to restore yet: back up first".into(), cx);
             return;
         };
         self.ask(
@@ -372,7 +372,23 @@ impl TakoApp {
         self.projects_send(SetupCall::Export(path), cx);
     }
 
-    pub(super) fn settings_restart(&mut self, cx: &mut Context<Self>) {
+    /// Asks before takod restarts: every agent stops with it, and goes on after.
+    pub(super) fn settings_ask_restart(&mut self, cx: &mut Context<Self>) {
+        self.ask(
+            crate::confirm::Confirm {
+                title: "Restart takod?".into(),
+                body: "Every running agent and terminal stops now. Agents that were working resume once it \
+                       is back, unless you turned that off in Sessions."
+                    .into(),
+                label: "Restart takod".into(),
+                danger: true,
+                action: crate::confirm::ConfirmAction::RestartDaemon,
+            },
+            cx,
+        );
+    }
+
+    pub(crate) fn settings_restart(&mut self, cx: &mut Context<Self>) {
         let sent = self
             .control
             .as_ref()
@@ -388,28 +404,10 @@ impl TakoApp {
         self.toast(format!("Copied {what}"), cx);
     }
 
-    fn data_find(&mut self) {
+    pub(super) fn data_find(&mut self) {
         let find = &mut self.settings_ui.table_find;
         find.on = true;
         find.caret.place(&find.text, find.text.len(), false);
-    }
-
-    /// A key on the page while its find box is closed; true when it was used.
-    pub(super) fn data_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
-        match key {
-            "b" => self.settings_backup(cx),
-            "enter" => self.settings_restore(cx),
-            "d" => self.settings_delete_backup(cx),
-            "x" => self.settings_export(cx),
-            "R" => self.settings_restart(cx),
-            "r" => {
-                self.settings_refresh_daemon();
-                self.toast("Asked takod again".into(), cx);
-            }
-            "/" => self.data_find(),
-            _ => return false,
-        }
-        true
     }
 
     /// A key while a find box on a settings page has them. `pick` names the box.
@@ -587,7 +585,7 @@ impl TakoApp {
             ),
         };
         let backup = match h.last_backup {
-            None => ("Never".to_owned(), "press b to make one".to_owned()),
+            None => ("Never".to_owned(), "back up now to make one".to_owned()),
             Some(at) => (
                 ago(now, at),
                 d.backups
@@ -730,7 +728,7 @@ impl TakoApp {
                     ),
             );
         }
-        let restart = self.settings_click(|app, cx| app.settings_restart(cx));
+        let restart = self.settings_click(|app, cx| app.settings_ask_restart(cx));
         let rule = || div().h(px(1.0)).my(px(4.0)).bg(hsla(c.line));
         card(t)
             .flex_1()
@@ -830,7 +828,7 @@ impl TakoApp {
                         Button::new(t, "settings-restart", "Restart daemon")
                             .kind(ButtonKind::Secondary)
                             .icon(path::REFRESH)
-                            .shortcut("⇧R")
+                            .shortcut(self.keys_of("settings.restart@settings"))
                             .on_click(move |e, w, cx| restart(e, w, cx)),
                     )
                     .child(
@@ -974,7 +972,7 @@ impl TakoApp {
             Button::new(t, id, "Back up now")
                 .kind(ButtonKind::Primary)
                 .icon(path::ARCHIVE)
-                .shortcut("b")
+                .shortcut(self.keys_of("settings.backup@settings"))
                 .on_click(move |e, w, cx| backup(e, w, cx))
         };
         let head = div()
@@ -1026,7 +1024,7 @@ impl TakoApp {
                 Button::new(t, "settings-export", "Export settings")
                     .kind(ButtonKind::Secondary)
                     .icon(path::DOC)
-                    .shortcut("x")
+                    .shortcut(self.keys_of("settings.edit@settings"))
                     .on_click(move |e, w, cx| export(e, w, cx)),
             )
             .when(!d.backups.is_empty(), |e| {
@@ -1048,7 +1046,7 @@ impl TakoApp {
                     .text_size(px(12.5))
                     .text_color(hsla(c.fg))
                     .child(Icon::new(path::ALERT, c.orange).size(14.0))
-                    .child("The newest backup is over a week old. Press b to make a fresh one."),
+                    .child("The newest backup is over a week old. Make a fresh one."),
             );
         }
         if d.backups.is_empty() {
@@ -1098,7 +1096,7 @@ impl TakoApp {
                 .on_click(move |e, w, cx| delete(e, w, cx));
             if on {
                 restore_button = restore_button.shortcut("⏎");
-                delete_button = delete_button.shortcut("d");
+                delete_button = delete_button.shortcut(self.keys_of("settings.remove@settings"));
             }
             list = list.child(
                 div()
@@ -1195,7 +1193,7 @@ impl TakoApp {
             &FindLook {
                 id: "settings-table-find",
                 hint: "Find a table",
-                keycap: "/",
+                keycap: "settings.find@settings",
                 place: |app, at, extend| {
                     let find = &mut app.settings_ui.table_find;
                     find.caret.place(&find.text, at, extend);
@@ -1242,7 +1240,8 @@ impl TakoApp {
                         size(d.database_bytes)
                     ))
                     .when(ui.room >= NARROW, |e| {
-                        e.child(Kbd::new(t, "r")).child("refresh")
+                        e.child(Kbd::new(t, self.keys_of("settings.refresh@settings")))
+                            .child("refresh")
                     }),
             );
         let shown = self.data_tables();

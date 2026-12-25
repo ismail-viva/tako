@@ -151,7 +151,7 @@ fn settings_round_trip_from_the_keys(cx: &mut TestAppContext) {
     );
 
     // Templates: the chosen body is sent for a preview; takod's answer shows.
-    cx.simulate_keystrokes("5");
+    cx.simulate_keystrokes("9");
     cx.run_until_parked();
     let mut previewed = None;
     while let Ok(r) = asked.try_recv() {
@@ -175,8 +175,8 @@ fn settings_round_trip_from_the_keys(cx: &mut TestAppContext) {
         let shown = app.settings_ui.preview.as_ref().map(|(_, r)| r.clone());
         assert_eq!(shown.unwrap().unwrap().text, "You are Nova");
     });
-    // l picks strict, the moment's other template; a makes it the one Launch sends.
-    cx.simulate_keystrokes("l a");
+    // l picks strict, the moment's other template; u makes it the one Launch sends.
+    cx.simulate_keystrokes("l u");
     let SetupCall::SetSetting(p) = next_call(&mut asked) else {
         panic!("not setting.set");
     };
@@ -267,7 +267,7 @@ fn settings_part_two_round_trips(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     // Agent CLIs: e opens the form, ⏎ sends cli_adapter.update with empty fields cleared.
-    cx.simulate_keystrokes("6 e");
+    cx.simulate_keystrokes("9 ] e");
     view.update(cx, |app, _| assert!(app.settings_ui.form.is_some()));
     cx.simulate_keystrokes("enter");
     let SetupCall::UpdateAdapter(p) = one(&mut asked) else {
@@ -290,7 +290,7 @@ fn settings_part_two_round_trips(cx: &mut TestAppContext) {
     );
 
     // Sessions: plain setting rows.
-    cx.simulate_keystrokes("7 space");
+    cx.simulate_keystrokes("3 space");
     let SetupCall::SetSetting(p) = one(&mut asked) else {
         panic!("not setting.set");
     };
@@ -303,7 +303,7 @@ fn settings_part_two_round_trips(cx: &mut TestAppContext) {
             .advance_clock(super::keymap::SEQUENCE_WAIT * 2);
         cx.run_until_parked();
     };
-    cx.simulate_keystrokes("8 enter escape");
+    cx.simulate_keystrokes("4 enter escape");
     view.update(cx, |app, _| assert!(app.settings_ui.recording.is_none()));
     assert!(calls(&mut asked).0.is_empty());
     cx.simulate_keystrokes("enter alt-9");
@@ -321,7 +321,7 @@ fn settings_part_two_round_trips(cx: &mut TestAppContext) {
         panic!("not keybinding.rebind");
     };
     assert_eq!(p.keys, "g t");
-    cx.simulate_keystrokes("j x");
+    cx.simulate_keystrokes("j space");
     assert_eq!(
         one(&mut asked),
         SetupCall::DisableKey(tako_proto::setup::DisableParams {
@@ -356,8 +356,8 @@ fn settings_part_two_round_trips(cx: &mut TestAppContext) {
         (p.id.as_str(), p.keys.as_str(), p.take_over),
         ("k3", "f", true)
     );
-    // a adds a second set of keys.
-    cx.simulate_keystrokes("a alt-7");
+    // n adds a second set of keys.
+    cx.simulate_keystrokes("n alt-7");
     pause(cx);
     let SetupCall::Rebind(p) = one(&mut asked) else {
         panic!("not keybinding.rebind");
@@ -374,7 +374,7 @@ fn settings_part_two_round_trips(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("f f f h");
 
     // Themes: ⏎ uses the focused theme, s follows the system.
-    cx.simulate_keystrokes("9 enter");
+    cx.simulate_keystrokes("5 enter");
     let SetupCall::SetSetting(p) = one(&mut asked) else {
         panic!("not setting.set");
     };
@@ -395,8 +395,8 @@ fn settings_part_two_round_trips(cx: &mut TestAppContext) {
     assert_ne!(p.value, first);
     cx.simulate_keystrokes("escape");
     view.update(cx, |app, _| assert!(app.settings_ui.theme_focus.is_none()));
-    // a moves the accent on; f shows only dark themes, then only light ones.
-    cx.simulate_keystrokes("a");
+    // c moves the accent on; f shows only dark themes, then only light ones.
+    cx.simulate_keystrokes("c");
     let SetupCall::SetSetting(p) = one(&mut asked) else {
         panic!("not setting.set");
     };
@@ -431,7 +431,7 @@ fn settings_part_two_round_trips(cx: &mut TestAppContext) {
     assert_eq!((p.key.as_str(), p.value), ("ui.follow_system", json!(true)));
 
     // Data and daemon: asks takod's status, backs up, restores on the second press.
-    cx.simulate_keystrokes("9 ]");
+    cx.simulate_keystrokes("6");
     cx.run_until_parked();
     assert_eq!(calls(&mut asked).1, 1, "daemon.status asked once");
     tx.unbounded_send(Update::Daemon(Ok(Box::new(
@@ -467,8 +467,8 @@ fn settings_part_two_round_trips(cx: &mut TestAppContext) {
             path: "/data/tako/backups/tako-1.db".into()
         })
     );
-    // d deletes the focused backup, also after a second press.
-    cx.simulate_keystrokes("d");
+    // x deletes the focused backup, also after a second press.
+    cx.simulate_keystrokes("x");
     assert!(calls(&mut asked).0.is_empty(), "the first press only asks");
     cx.simulate_keystrokes("enter");
     assert_eq!(
@@ -477,7 +477,7 @@ fn settings_part_two_round_trips(cx: &mut TestAppContext) {
             path: "/data/tako/backups/tako-1.db".into()
         })
     );
-    // / finds a table by its name in words; r asks takod again.
+    // / finds a table by its name in words; i asks takod again.
     cx.simulate_keystrokes("/ l i n e s enter");
     view.update(cx, |app, _| {
         let shown = app.data_tables();
@@ -486,15 +486,18 @@ fn settings_part_two_round_trips(cx: &mut TestAppContext) {
         app.settings_ui.table_find.clear();
         assert_eq!(app.data_tables().len(), 3);
     });
-    cx.simulate_keystrokes("r");
+    cx.simulate_keystrokes("i");
     cx.run_until_parked();
     assert_eq!(calls(&mut asked).1, 1, "daemon.status asked again");
-    cx.simulate_keystrokes("x");
+    cx.simulate_keystrokes("e");
     let SetupCall::Export(path) = one(&mut asked) else {
         panic!("not config.export");
     };
     assert!(path.ends_with("tako.toml") && path.starts_with("/data/tako"));
-    cx.simulate_keystrokes("shift-R");
+    // Restarting stops every agent, so it asks.
+    cx.simulate_keystrokes("shift-T");
+    assert!(calls(&mut asked).0.is_empty());
+    cx.simulate_keystrokes("enter");
     assert_eq!(one(&mut asked), SetupCall::StopDaemon);
 }
 
@@ -516,7 +519,7 @@ fn template_form_previews_as_you_type(cx: &mut TestAppContext) {
     tx.unbounded_send(Update::Setup(Box::new(setup()))).unwrap();
     cx.run_until_parked();
     view.update(cx, |app, cx| app.go(Destination::Settings, cx));
-    cx.simulate_keystrokes("5 e");
+    cx.simulate_keystrokes("9 e");
     cx.run_until_parked();
     cx.simulate_keystrokes("!");
     let mut bodies = Vec::new();
@@ -559,7 +562,7 @@ fn template_moments_variants_and_variables(cx: &mut TestAppContext) {
     tx.unbounded_send(Update::Setup(Box::new(s))).unwrap();
     cx.run_until_parked();
     view.update(cx, |app, cx| app.go(Destination::Settings, cx));
-    cx.simulate_keystrokes("5");
+    cx.simulate_keystrokes("9");
     cx.run_until_parked();
     tx.unbounded_send(Update::Preview {
         body: "You are {{agent.name}}".into(),
@@ -721,7 +724,7 @@ fn the_flow_panes_edit_types_sources_and_delivery(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     // Task types: a built-in can't be archived; e then ⏎ saves; x on a custom one asks first.
-    cx.simulate_keystrokes("3 x");
+    cx.simulate_keystrokes("7 x");
     view.update(cx, |app, _| assert!(app.confirm.is_none()));
     cx.simulate_keystrokes("e enter");
     let SetupCall::UpdateType(p) = next_call(&mut asked) else {

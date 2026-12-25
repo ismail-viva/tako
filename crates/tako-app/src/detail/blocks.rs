@@ -529,7 +529,10 @@ impl TakoApp {
                             format!("{words} words")
                         },
                     ))
-                    .child(crate::components::badge::Kbd::new(t, "i")),
+                    .child(crate::components::badge::Kbd::new(
+                        t,
+                        self.keys_of("task.brief@task"),
+                    )),
             )
             .when(open, |d| {
                 d.child(

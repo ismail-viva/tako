@@ -710,10 +710,6 @@ impl TakoApp {
                 self.git_only(((now + by) % n).checked_sub(1), cx);
             }
             ("enter", false) => self.git_pick(|g| g.open = !g.open, cx),
-            ("y", shift) => self.git_copy(shift, cx),
-            ("g", false) if t.side.as_ref().is_some_and(|s| s.made.is_some()) => {
-                self.git_stage(cx);
-            }
             _ => return false,
         }
         true

@@ -13,8 +13,10 @@ use super::registry::{COMMANDS, Command};
 pub(crate) enum Run {
     /// Runs a registered command.
     Command(&'static Command),
-    /// Opens a screen (tasks, sessions and agents open their list until their own views exist).
-    Go(Destination),
+    /// Opens a task's page (by key).
+    Task(String),
+    /// Shows an agent on Agents (by id).
+    Agent(String),
     /// Opens a session's terminal pane (by session id and handle).
     Session(String, String),
 }
@@ -64,12 +66,20 @@ pub(crate) fn list_child(rows: &[Item], selected: usize) -> usize {
 }
 
 /// Every row, in order: commands (global ones and those of the screen's `contexts`), then
-/// tasks, sessions and agents.
+/// tasks, sessions and agents. `applies` leaves out the screen's commands that do nothing there
+/// now.
 #[must_use]
-pub(crate) fn items(map: &Keymap, finder: &Finder, contexts: &[&str]) -> Vec<Item> {
+pub(crate) fn items(
+    map: &Keymap,
+    finder: &Finder,
+    contexts: &[&str],
+    applies: impl Fn(&Command) -> bool,
+) -> Vec<Item> {
     let mut out: Vec<Item> = COMMANDS
         .iter()
-        .filter(|c| c.context == "global" || contexts.contains(&c.context))
+        .filter(|c| c.context == "global" || (contexts.contains(&c.context) && applies(c)))
+        // A screen's own key for something you can do everywhere is one row.
+        .filter(|c| c.context == "global" || !COMMANDS.iter().any(|g| g.context == "global" && g == *c))
         .map(|c| Item {
             group: c.group,
             label: c.title.to_owned(),
@@ -84,17 +94,26 @@ pub(crate) fn items(map: &Keymap, finder: &Finder, contexts: &[&str]) -> Vec<Ite
         ("Sessions", &finder.sessions, Destination::Sessions),
         ("Agents", &finder.agents, Destination::Agents),
     ] {
-        out.extend(found.iter().map(|f| Item {
-            group,
-            label: f.label.clone(),
-            hint: f.hint.clone(),
-            keys: None,
-            icon: d.icon(),
-            run: if d == Destination::Sessions && !f.id.is_empty() {
-                Run::Session(f.id.clone(), f.label.clone())
-            } else {
-                Run::Go(d)
-            },
+        out.extend(found.iter().map(|f| {
+            Item {
+                group,
+                label: f.label.clone(),
+                hint: f.hint.clone(),
+                keys: None,
+                icon: d.icon(),
+                run: match d {
+                    Destination::Sessions => Run::Session(f.id.clone(), f.label.clone()),
+                    Destination::Agents => Run::Agent(f.id.clone()),
+                    // The label is the key, then the title.
+                    _ => Run::Task(
+                        f.label
+                            .split_whitespace()
+                            .next()
+                            .unwrap_or_default()
+                            .to_owned(),
+                    ),
+                },
+            }
         }));
     }
     out
@@ -174,6 +193,53 @@ pub(crate) fn command_icon(c: &Command) -> Glyph {
         "workflow.dry_run" => Some(path::PLAY),
         "workflow.preview_template" => Some(path::WATCH),
         "workflow.builtin_template" => Some(path::REFRESH),
+        "inbox.approve" | "settings.use" => Some(path::CHECK),
+        "inbox.reject" => Some(path::CLOSE),
+        "inbox.backlog" => Some(path::ITEMS),
+        "inbox.duplicate" | "settings.duplicate" | "settings.duplicate_project" => Some(path::DOC),
+        "inbox.rewrite" | "task.rewrite" => Some(path::SPARKLES),
+        "inbox.edit" | "projects.edit" | "agents.edit" | "settings.edit" | "projects.verify" => {
+            Some(path::EDIT)
+        }
+        "projects.new" | "projects.workspace" | "settings.new" => Some(path::PLUS),
+        "agents.new" => Some(path::PERSON_ADD),
+        "agents.avatar" | "agents.role" | "agents.role_back" | "projects.agents"
+        | "task.reassign" => Some(path::PERSON),
+        "agents.color" | "agents.color_edit" | "settings.accent" => Some(path::PALETTE),
+        "agents.disable" => Some(path::PAUSE),
+        "agents.reset" | "settings.reset" | "settings.reset_all" => Some(path::UNDO),
+        "agents.archive" | "projects.archive" | "settings.remove" => Some(path::ARCHIVE),
+        "projects.preview" => Some(path::EYE),
+        "projects.next_tab" | "task.tab" => Some(path::COLUMNS),
+        "activity.search" | "settings.find" | "settings.lookup" => Some(path::SEARCH),
+        "activity.copy" | "task.copy" | "task.copy_branch" => Some(path::DOC),
+        "dashboard.measure" | "usage.measure" | "usage.export" => Some(path::USAGE),
+        "activity.details" => Some(path::LAYERS),
+        "activity.kind" | "activity.status" | "activity.project" | "activity.task"
+        | "activity.agent" | "activity.clear" | "usage.project" | "usage.workspace"
+        | "usage.agent" | "usage.model" | "usage.clear" => Some(path::FILTER),
+        "activity.minimal" | "usage.list" | "usage.group" => Some(path::LIST),
+        "usage.range" | "usage.range_back" => Some(path::HISTORY),
+        "usage.prices" => Some(path::MONEY),
+        "projects.more"
+        | "projects.fewer"
+        | "agents.sessions_fewer"
+        | "agents.sessions_more"
+        | "agents.rank_down"
+        | "agents.rank_up" => Some(path::UPDOWN),
+        "agents.cli" | "settings.patterns" | "settings.transcript" => Some(path::SESSIONS),
+        "settings.scope" => Some(path::PROJECTS),
+        "settings.preset" => Some(path::KEYBOARD),
+        "settings.follow_system" => Some(path::MONITOR),
+        "settings.backup" => Some(path::DATABASE),
+        "task.needs" => Some(path::ALERT),
+        "task.source" | "task.brief" => Some(path::DOC),
+        "task.turn" | "task.fit" | "task.zoom_in" | "task.zoom_out" => Some(path::ZOOM),
+        "task.attempt" | "task.run" => Some(path::UPDOWN),
+        "task.stage" => Some(path::BRANCH),
+        "task.retry" | "settings.refresh" | "settings.restart" => Some(path::REFRESH),
+        "task.resume" | "settings.test" => Some(path::PLAY),
+        "task.skip" => Some(path::FORWARD),
         "worktree.editor" => Some(path::EDIT),
         "worktree.reveal" => Some(path::FOLDER_OPEN),
         _ => None,
@@ -245,9 +311,9 @@ mod tests {
     #[test]
     fn every_registered_command_has_a_palette_entry() {
         let map = Keymap::builtin("vim");
-        let all = items(&map, &Finder::default(), &[]);
+        let all = items(&map, &Finder::default(), &[], |_| true);
         for c in COMMANDS {
-            let screen = items(&map, &Finder::default(), &[c.context]);
+            let screen = items(&map, &Finder::default(), &[c.context], |_| true);
             assert!(
                 screen
                     .iter()
@@ -307,12 +373,15 @@ mod tests {
             }],
             ..Finder::default()
         };
-        let all = items(&Keymap::builtin("vim"), &finder, &[]);
+        let all = items(&Keymap::builtin("vim"), &finder, &[], |_| true);
         let first = |q: &str| filter(all.clone(), q).first().map(|i| i.label.clone());
         assert_eq!(first("tasks").as_deref(), Some("Tasks"));
         assert_eq!(first("csv").as_deref(), Some("SHOP-42 Add CSV export"));
         assert_eq!(first("orion").as_deref(), Some("orion@SHOP-42.fe"));
         assert_eq!(first("nova").as_deref(), Some("Nova"));
+        let run = |q: &str| filter(all.clone(), q).first().map(|i| i.run.clone());
+        assert_eq!(run("csv"), Some(Run::Task("SHOP-42".into())));
+        assert!(matches!(run("nova"), Some(Run::Agent(_))));
         assert!(filter(all.clone(), "zzzz").is_empty());
         assert_eq!(filter(all.clone(), "").len(), all.len());
         assert!(fuzzy("sb", "sidebar") < fuzzy("sb", "show both"));

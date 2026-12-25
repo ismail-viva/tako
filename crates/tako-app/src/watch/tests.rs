@@ -170,7 +170,7 @@ fn f_picks_which_kinds_show(cx: &mut TestAppContext) {
     let on = |k: Kind| page!(view, cx, |w| w.menu.unwrap().picked).has(k);
     assert!(on(Kind::Prompt) && on(Kind::Output) && on(Kind::Summary));
     assert!(!on(Kind::Tool) && !on(Kind::Result));
-    cx.simulate_keystrokes("j j j j space w x j space");
+    cx.simulate_keystrokes("j j j j space w space j space");
     assert_eq!(ids(&view, cx), start);
     // Tool calls went on and off again; edits are on.
     cx.simulate_keystrokes("enter");
@@ -192,7 +192,7 @@ fn f_picks_which_kinds_show(cx: &mut TestAppContext) {
 
     // Escape: as it was. With nothing picked, Enter waits.
     let picked = page!(view, cx, |w| w.filters.kinds);
-    cx.simulate_keystrokes("f a a enter");
+    cx.simulate_keystrokes("f * * enter");
     assert!(page!(view, cx, |w| w.menu.is_some()));
     cx.simulate_keystrokes("escape");
     assert_eq!(page!(view, cx, |w| w.filters.kinds), picked);
@@ -419,8 +419,13 @@ fn the_hints_are_the_pages(cx: &mut TestAppContext) {
     let (view, cx, _asked) = pages(&[("s1", "running")], cx);
     view.read_with(cx, |app, _| {
         let hints = crate::shell::status_bar::hints(app);
-        assert!(hints.contains(&("f", "filter")), "{hints:?}");
-        assert!(!hints.iter().any(|(_, what)| *what == "attach or detach"));
+        assert!(
+            hints
+                .iter()
+                .any(|h| (h.keys.as_str(), h.what) == ("f", "filter")),
+            "{hints:?}"
+        );
+        assert!(!hints.iter().any(|h| h.what == "open or close"));
         let panel = app.which_key_sections(&[]);
         assert!(panel[0].title.starts_with("Watch"), "{}", panel[0].title);
         let f: Vec<_> = panel[0].hints.iter().filter(|h| h.key == "f").collect();

@@ -288,7 +288,13 @@ fn setting(setup: &Setup, key: &str, scope: &str, scope_id: Option<&str>) -> Opt
 }
 
 /// The detail of project `id`, when it exists.
+#[cfg(test)]
 pub(crate) fn detail(setup: &Setup, id: &str) -> Option<Detail> {
+    detail_with(setup, id, false)
+}
+
+/// As [`detail`], with the archived workspaces too when `archived`.
+pub(crate) fn detail_with(setup: &Setup, id: &str, archived: bool) -> Option<Detail> {
     let p = setup.projects.iter().find(|p| text(p, "id") == id)?;
     let everyone: Vec<AgentPick> = setup
         .agents
@@ -319,7 +325,8 @@ pub(crate) fn detail(setup: &Setup, id: &str) -> Option<Detail> {
     let workspaces = setup
         .workspaces
         .iter()
-        .filter(|w| text(w, "project_id") == id && text(w, "status") != "archived")
+        .filter(|w| text(w, "project_id") == id)
+        .filter(|w| archived || text(w, "status") != "archived")
         .map(|w| {
             let wid = text(w, "id");
             let own = setting(setup, "verify.command", "workspace", Some(&wid))
@@ -602,6 +609,8 @@ pub(crate) struct Form {
     pub(crate) kind: FormKind,
     /// Its fields and their text.
     pub(crate) fields: Vec<(Field, String)>,
+    /// What they held when the form opened.
+    pub(crate) was: Vec<(Field, String)>,
     /// The focused field's index.
     pub(crate) focus: usize,
     /// The caret and selection in the focused text field.
@@ -668,6 +677,7 @@ impl Form {
                 before: fields.clone(),
             },
             fields,
+            was: Vec::new(),
             focus: 0,
             caret: crate::textedit::Caret::default(),
             error: None,
@@ -681,11 +691,23 @@ impl Form {
         Self {
             kind,
             fields: fields.iter().map(|f| (*f, String::new())).collect(),
+            was: Vec::new(),
             focus: 0,
             caret: crate::textedit::Caret::default(),
             error: None,
             submitting: false,
         }
+    }
+
+    /// Notes what the form opens with, for [`Self::changed`].
+    pub(crate) fn opened(mut self) -> Self {
+        self.was.clone_from(&self.fields);
+        self
+    }
+
+    /// Whether closing it would lose something you put in.
+    pub(crate) fn changed(&self) -> bool {
+        self.fields != self.was
     }
 
     /// The focused field.

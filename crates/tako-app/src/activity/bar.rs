@@ -90,7 +90,7 @@ pub(crate) enum Pick {
     Project,
     /// The task (t).
     Task,
-    /// The agent (a).
+    /// The agent (g).
     Agent,
 }
 
@@ -104,12 +104,13 @@ impl Pick {
         }
     }
 
-    fn key(self) -> &'static str {
+    /// The command that steps through its values.
+    fn command(self) -> &'static str {
         match self {
-            Self::Kind => "f",
-            Self::Project => "p",
-            Self::Task => "t",
-            Self::Agent => "a",
+            Self::Kind => "activity.kind@activity",
+            Self::Project => "activity.project@activity",
+            Self::Task => "activity.task@activity",
+            Self::Agent => "activity.agent@activity",
         }
     }
 
@@ -214,7 +215,7 @@ impl TakoApp {
             .when(!small, |d| d.child(self.activity_search_field(false, cx)))
             .child(levels)
             .when(!small, |d| {
-                d.child(div().ml(px(-4.0)).child(Kbd::new(t, "m")))
+                d.child(div().ml(px(-4.0)).child(Kbd::new(t, self.keys_of("activity.minimal@activity"))))
             })
     }
 
@@ -264,7 +265,7 @@ impl TakoApp {
             )
             .map(|d| {
                 if text.is_empty() {
-                    d.child(Kbd::new(t, "/"))
+                    d.child(Kbd::new(t, self.keys_of("activity.search@activity")))
                 } else {
                     d.child(
                         div()
@@ -486,7 +487,9 @@ impl TakoApp {
                         app.activity.menu = Some(pick);
                         cx.notify();
                     }))
-                    .when(!small, |d| d.child(Kbd::new(t, pick.key())))
+                    .when(!small, |d| {
+                        d.child(Kbd::new(t, self.keys_of(pick.command())))
+                    })
                     .child(div().text_color(hsla(c.fg3)).child(label))
                     .child(
                         div()

@@ -298,7 +298,6 @@ impl TakoApp {
         match key.as_str() {
             "h" | "left" => self.dash.day = self.dash.day.saturating_sub(1),
             "l" | "right" => self.dash.day = (self.dash.day + 1).min(6),
-            "m" => self.dash.by_tokens = !self.dash.by_tokens,
             _ => {
                 return key
                     .parse::<usize>()
@@ -343,7 +342,9 @@ impl TakoApp {
             .pb(px(28.0))
             .child(tiles::tiles(self, &m, work.as_ref()));
         if m.empty {
-            return page.child(first_task(&t)).into_any_element();
+            return page
+                .child(first_task(&t, self.keys_of("task.new")))
+                .into_any_element();
         }
         // j and k go down the left column first, then on to what finished on the right.
         let mut rows = Rows::new(self.dashboard_selected(&m));
@@ -359,18 +360,20 @@ impl TakoApp {
             .when(!m.done.is_empty(), |d| {
                 d.child(self.dash_done(&m, &mut rows))
             });
-        page.when(self.active_only, |d| d.child(active_chip(&t, cx)))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .items_start()
-                    .gap(px(14.0))
-                    .child(left)
-                    .child(right),
-            )
-            .into_any_element()
+        page.when(self.active_only, |d| {
+            d.child(active_chip(&t, self.keys_of("filter.active_only"), cx))
+        })
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_start()
+                .gap(px(14.0))
+                .child(left)
+                .child(right),
+        )
+        .into_any_element()
     }
 }
 
@@ -436,7 +439,7 @@ fn more(t: &Theme, id: &'static str, label: String, to: Destination) -> impl Int
 }
 
 /// What a project without tasks shows under its numbers.
-fn first_task(t: &Arc<Theme>) -> impl IntoElement {
+fn first_task(t: &Arc<Theme>, key: String) -> impl IntoElement {
     card(t)
         .items_center()
         .gap(px(10.0))
@@ -467,7 +470,7 @@ fn first_task(t: &Arc<Theme>) -> impl IntoElement {
                 Button::new(t, "dash-new-task", "New task")
                     .kind(ButtonKind::Primary)
                     .icon(path::PLUS)
-                    .shortcut(crate::shell::actions::key("⌘N", "⌃N"))
+                    .shortcut(key)
                     .on_click(with_app(|app: &mut TakoApp, _: &ClickEvent, cx| {
                         app.open_new_task(cx);
                     })),
@@ -483,7 +486,7 @@ fn first_task(t: &Arc<Theme>) -> impl IntoElement {
 }
 
 /// The small chip that says only active tasks show; a click (or A) shows all again.
-fn active_chip(t: &Arc<Theme>, cx: &mut Context<TakoApp>) -> impl IntoElement {
+fn active_chip(t: &Arc<Theme>, key: String, cx: &mut Context<TakoApp>) -> impl IntoElement {
     div().flex().flex_row().justify_end().child(
         div()
             .id("dash-active-only")
@@ -507,7 +510,7 @@ fn active_chip(t: &Arc<Theme>, cx: &mut Context<TakoApp>) -> impl IntoElement {
             .on_click(cx.listener(|app, _: &ClickEvent, _, cx| app.dashboard_toggle_active(cx)))
             .child(Icon::new(path::FILTER, t.c.accent_fg).size(12.0))
             .child("Active tasks only")
-            .child(Kbd::new(t, "A")),
+            .child(Kbd::new(t, key)),
     )
 }
 

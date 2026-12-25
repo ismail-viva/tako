@@ -1,10 +1,10 @@
 //! What you can do in the workflow editor, by key and by click.
 //!
 //! In the graph: h j k l or the arrows move the selection, Enter or Tab goes to the inspector,
-//! a adds a stage, e starts an edge (move to where it ends, Enter), Space marks a stage and g
+//! n adds a stage, e starts an edge (move to where it ends, Enter), Space marks a stage and g
 //! groups the marked ones, G ungroups, x deletes (asks first), Alt with an arrow moves a stage
 //! or group, [ and ] change the profile, = makes the profile the same as Balanced or gives it
-//! its own graph, t runs the dry run, Ctrl+Enter (Cmd+Enter on a Mac) publishes, u and U
+//! its own graph, t runs the dry run, Ctrl+Enter (Cmd+Enter on a Mac) publishes, d and D
 //! duplicate the workflow, X drops the draft, Esc goes back to the list.
 //!
 //! Moving, Enter, Tab and Esc are fixed. The rest are the keybindings' `workflow` rows, so
@@ -164,6 +164,29 @@ impl TakoApp {
         cx.notify();
     }
 
+    /// As [`Self::wf_same`], but asks before a graph of its own is dropped.
+    pub(crate) fn wf_ask_same(&mut self, same: bool, cx: &mut Context<Self>) {
+        let own = self
+            .workflows
+            .ed
+            .as_ref()
+            .filter(|ed| same && !ed.read_only && !ed.same_as_balanced(ed.profile));
+        let Some(profile) = own.map(|ed| ed.profile.as_str()) else {
+            self.wf_same(same, cx);
+            return;
+        };
+        self.ask(
+            Confirm {
+                title: format!("Use the Balanced graph for {profile}?").into(),
+                body: format!("The graph {profile} has now is dropped from the draft.").into(),
+                label: "Use Balanced".into(),
+                danger: true,
+                action: ConfirmAction::SameAsBalanced,
+            },
+            cx,
+        );
+    }
+
     /// Makes the profile on show the same as Balanced, or gives it its own graph.
     pub(crate) fn wf_same(&mut self, same: bool, cx: &mut Context<Self>) {
         self.wf_settle();
@@ -283,7 +306,7 @@ impl TakoApp {
         }
     }
 
-    /// Asks before deleting what is selected; an edge goes at once.
+    /// Asks before deleting what is selected.
     pub(crate) fn wf_ask_delete(&mut self, cx: &mut Context<Self>) {
         let Some(ed) = self.workflows.ed.as_ref() else {
             return;
@@ -302,10 +325,10 @@ impl TakoApp {
                 g.group(key).map(|x| x.name.clone()),
                 "Its stages go with it, and the edges into it go on to where it went. The draft keeps the change until you publish or drop it.",
             ),
-            Some(Sel::Edge(_)) => {
-                self.wf_delete(cx);
-                return;
-            }
+            Some(Sel::Edge(_)) => (
+                Some("this edge".to_owned()),
+                "The workflow no longer goes that way. The draft keeps the change until you publish or drop it.",
+            ),
             None => {
                 self.toast("Select a stage, a group or an edge first".into(), cx);
                 return;
@@ -812,7 +835,7 @@ const EDITOR_KEYS: [(&str, Run); 18] = [
             .ed
             .as_ref()
             .is_some_and(|ed| ed.same_as_balanced(ed.profile));
-        a.wf_same(!same, cx);
+        a.wf_ask_same(!same, cx);
     }),
     ("workflow.dry_run", |a, cx| a.wf_dry_run(cx)),
     ("workflow.duplicate:global", |a, cx| {

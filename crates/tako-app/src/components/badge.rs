@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{App, FontWeight, IntoElement, RenderOnce, SharedString, Styled as _, Window, div, px};
 
 use super::icon::{Glyph, Icon, path};
@@ -297,6 +298,8 @@ impl RenderOnce for Kbd {
             .text_color(hsla(t.c.fg2))
             .font(t.fonts.mono.clone())
             .text_size(px(10.5))
+            // A command without keys shows none.
+            .when(self.keys.is_empty(), |d| d.hidden())
             .child(self.keys)
     }
 }

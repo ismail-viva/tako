@@ -259,7 +259,7 @@ impl TakoApp {
             Some(Ok(_)) if page.blank => Some(StateView::empty(
                 &t,
                 "No usage in this range",
-                "Tokens and agent time show here once agents work. Press r for a longer range.",
+                "Tokens and agent time show here once agents work. A longer range may have some.",
             )),
             Some(Ok(_)) if page.empty => Some(
                 StateView::empty(
@@ -405,7 +405,9 @@ impl TakoApp {
                     .items_center()
                     .gap(px(8.0))
                     .child(ranges)
-                    .when(!small, |d| d.child(Kbd::new(t, "r")))
+                    .when(!small, |d| {
+                        d.child(Kbd::new(t, self.keys_of("usage.range@usage")))
+                    })
                     .when(u.dates.is_some(), |d| {
                         d.child(self.usage_dates_view(t, window, cx))
                     }),
@@ -413,7 +415,7 @@ impl TakoApp {
             .child(
                 Button::new(t, "usage-export", "Export")
                     .kind(ButtonKind::Secondary)
-                    .shortcut("e")
+                    .shortcut(self.keys_of("usage.export@usage"))
                     .on_click(cx.listener(|app, _, _, cx| app.usage_export(cx))),
             )
     }
@@ -709,7 +711,7 @@ impl TakoApp {
         let pills: Vec<Div> = PICKS
             .iter()
             .enumerate()
-            .map(|(i, (group, key))| {
+            .map(|(i, (group, command))| {
                 let value = u.filters.picks[i].as_ref();
                 let open = u.menu == Some(i);
                 let n = page.choices[i].len();
@@ -717,12 +719,12 @@ impl TakoApp {
                     .relative()
                     .flex_none()
                     .child(
-                        pill(t, format!("usage-pick-{key}"), value.is_some() || open)
+                        pill(t, format!("usage-pick-{i}"), value.is_some() || open)
                             .on_click(cx.listener(move |app, _, _, cx| {
                                 app.usage.menu = Some(i);
                                 cx.notify();
                             }))
-                            .when(!small, |d| d.child(Kbd::new(t, *key)))
+                            .when(!small, |d| d.child(Kbd::new(t, self.keys_of(command))))
                             .child(div().text_color(hsla(c.fg3)).child(group.label()))
                             .child(
                                 div()
@@ -893,7 +895,12 @@ impl TakoApp {
             .when(!three, |d| d.flex_col())
             .gap(px(14.0))
             .child(share(self.usage_ranks(t, page, Group::Agent, cx)))
-            .child(share(usage_kinds(t, page, cx)))
+            .child(share(usage_kinds(
+                t,
+                page,
+                self.keys_of("usage.prices@usage"),
+                cx,
+            )))
             .child(share(usage_insights(t, &page.insights)))
     }
 
@@ -940,7 +947,7 @@ impl TakoApp {
                     .action(
                         Button::new(t, "usage-set-prices", "Set prices")
                             .kind(ButtonKind::Secondary)
-                            .shortcut("c")
+                            .shortcut(self.keys_of("usage.prices@usage"))
                             .on_click(cx.listener(|app, _, _, cx| app.usage_prices(cx))),
                     ),
                 ),
@@ -1432,7 +1439,7 @@ impl TakoApp {
             .px(px(8.0))
             .pb(px(8.0))
             .child(views)
-            .child(Kbd::new(t, "v"))
+            .child(Kbd::new(t, self.keys_of("usage.list@usage")))
             .when(breakdown, |d| {
                 d.when(!layout.small(), |d| {
                     d.child(
@@ -1450,7 +1457,7 @@ impl TakoApp {
                         .overflow_x_scroll()
                         .child(groups),
                 )
-                .child(Kbd::new(t, "b"))
+                .child(Kbd::new(t, self.keys_of("usage.group@usage")))
             })
             .child(div().flex_1())
             .child(
@@ -1815,7 +1822,7 @@ fn table(t: &Theme, heads: impl Iterator<Item = (f32, bool, String)>) -> Div {
     )
 }
 
-fn usage_kinds(t: &Arc<Theme>, page: &Page, cx: &mut Context<TakoApp>) -> Div {
+fn usage_kinds(t: &Arc<Theme>, page: &Page, key: String, cx: &mut Context<TakoApp>) -> Div {
     let c = &t.c;
     let s = &page.total.spend;
     let kinds = page::kinds(s);
@@ -1911,7 +1918,7 @@ fn usage_kinds(t: &Arc<Theme>, page: &Page, cx: &mut Context<TakoApp>) -> Div {
                         .text_color(hsla(c.accent_fg))
                         .on_click(cx.listener(|app, _, _, cx| app.usage_prices(cx)))
                         .child("Prices")
-                        .child(Kbd::new(t, "c")),
+                        .child(Kbd::new(t, key)),
                 ),
         )
         .child(

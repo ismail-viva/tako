@@ -143,11 +143,11 @@ impl TakoApp {
                     .child(Icon::new(path::PLUS, c.accent_fg).size(14.0)),
             )
             .when(small, |d| {
-                d.tooltip(Tooltip::with_shortcut(t, "Add project", Some("a")))
+                d.tooltip(Tooltip::with_shortcut(t, "Add project", Some(self.keys_of("projects.new@projects"))))
             })
             .when(!small, |d| {
                 d.child(div().flex_1().child("Add project"))
-                    .child(Kbd::new(t, "a"))
+                    .child(Kbd::new(t, self.keys_of("projects.new@projects")))
             });
         div()
             .flex()
@@ -229,7 +229,7 @@ impl TakoApp {
                     },
                 ),
             )
-            .child(Kbd::new(t, "t"))
+            .child(Kbd::new(t, self.keys_of("projects.next_tab@projects")))
             .into_any_element()
     }
 
@@ -270,7 +270,7 @@ impl TakoApp {
                     "Add a workspace before this project's first task. Tako checks for one when \
                      a task is created.",
                 ))
-                .child(Kbd::new(t, "w"))
+                .child(Kbd::new(t, self.keys_of("projects.workspace@projects")))
         });
         let archive = self.projects_click(|app, cx| app.archive_selected(cx));
         let top = (!d.id.is_empty()).then(|| {
@@ -294,7 +294,7 @@ impl TakoApp {
                     )
                     .kind(ButtonKind::Secondary)
                     .icon(path::ARCHIVE)
-                    .shortcut("x")
+                    .shortcut(self.keys_of("projects.archive@projects"))
                     .on_click(move |e, w, cx| archive(e, w, cx)),
                 )
         });
@@ -517,7 +517,8 @@ impl TakoApp {
                     d.child(Kbd::new(t, "tab")).child("next field")
                 }),
         };
-        let cancel = self.projects_click(|app, cx| app.projects_close(cx));
+        let cancel =
+            self.projects_click(|app, cx| app.drop_form(crate::confirm::OpenForm::Project, cx));
         let save = self.projects_click(|app, cx| app.projects_submit(cx));
         div()
             .flex()
@@ -802,7 +803,7 @@ impl TakoApp {
                             .text_color(hsla(c.fg3))
                             .child("Another repo: a service, the docs, infra"),
                     )
-                    .child(Kbd::new(t, "w"))
+                    .child(Kbd::new(t, self.keys_of("projects.workspace@projects")))
                     .into_any_element(),
             );
         }
@@ -1134,8 +1135,10 @@ impl TakoApp {
             "missing" => ("Missing", c.orange),
             _ => ("Archived", c.gray),
         };
-        let name = w.name.clone();
-        let remove = self.projects_click(move |app, cx| app.projects_archive_workspace(&name, cx));
+        let (id, name, archived) = (w.id.clone(), w.name.clone(), w.status == "archived");
+        let remove = self.projects_click(move |app, cx| {
+            app.projects_archive_workspace(&id, &name, archived, cx);
+        });
         div()
             .flex()
             .flex_row()
@@ -1185,9 +1188,19 @@ impl TakoApp {
                     .rounded(px(5.0))
                     .hover(|s| s.bg(hsla(c.hover)))
                     .cursor_pointer()
-                    .tooltip(Tooltip::text(t, format!("Remove {}", w.name)))
+                    .tooltip(Tooltip::text(
+                        t,
+                        format!(
+                            "{} {}",
+                            if archived { "Un-archive" } else { "Archive" },
+                            w.name
+                        ),
+                    ))
                     .on_click(remove)
-                    .child(Icon::new(path::CLOSE, c.fg3).size(12.0)),
+                    .child(
+                        Icon::new(if archived { path::UNDO } else { path::ARCHIVE }, c.fg3)
+                            .size(12.0),
+                    ),
             )
     }
 

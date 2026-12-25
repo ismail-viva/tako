@@ -1,6 +1,6 @@
 //! Attach, Watch and Terminal from a task (Dashboard, Tasks, task detail, Sessions): which of
 //! its agents, or workspaces, to open. One running agent opens at once. With more, a picker
-//! lists them, all selected, for the keyboard (j/k move, Space picks, `a` all or none, 1 to 9,
+//! lists them, all selected, for the keyboard (j/k move, Space picks, `*` all or none, 1 to 9,
 //! Enter opens, Escape cancels) and the mouse. Attach also lists the task's stopped agents, not
 //! selected: picking one resumes its conversation. With none running it says so: Attach then
 //! offers the stopped ones alone, and Watch opens what they did. Terminal asks the same
@@ -219,7 +219,7 @@ impl TakoApp {
         }
     }
 
-    /// `a` on a task: its running agents' terminals.
+    /// `t` on a task: its running agents' terminals.
     pub(crate) fn attach_key(&mut self, cx: &mut Context<Self>) {
         match self.current_task() {
             Some(task) => self.attach_task(&task, cx),
@@ -389,8 +389,8 @@ impl TakoApp {
             "escape" => self.picker = None,
             "enter" => self.picker_open(cx),
             "tab" => p.step(if m.shift { -1 } else { 1 }),
-            "space" | "x" => p.toggle(p.cursor),
-            "a" => p.toggle_all(),
+            "space" => p.toggle(p.cursor),
+            _ if crate::keys::plain_key(ks).as_deref() == Some("*") => p.toggle_all(),
             k => {
                 if let Some(n) = k.parse::<usize>().ok().filter(|n| (1..=9).contains(n)) {
                     p.toggle(n - 1);
@@ -520,7 +520,7 @@ impl TakoApp {
                                 cx.notify();
                             }))
                             .child(if all { "Select none" } else { "Select all" })
-                            .child(Kbd::new(&t, "a")),
+                            .child(Kbd::new(&t, "*")),
                     ),
             )
             .child(
@@ -758,7 +758,7 @@ mod tests {
     #[gpui::test]
     fn one_running_agent_attaches_at_once(cx: &mut TestAppContext) {
         let (view, cx, mut asked, _) = open(&["stopped", "idle"], cx);
-        cx.simulate_keystrokes("a");
+        cx.simulate_keystrokes("t");
         view.read_with(cx, |app, _| {
             assert!(app.picker.is_none());
             assert!(app.on_terminal());
@@ -784,7 +784,7 @@ mod tests {
                 .apply(crate::store::Update::Detail(Ok(Box::new(d))));
             cx.notify();
         });
-        cx.simulate_keystrokes("a");
+        cx.simulate_keystrokes("t");
         cx.update(|window, cx| window.draw(cx).clear(cx));
         view.read_with(cx, |app, _| {
             let p = app.picker.as_ref().unwrap();
@@ -795,13 +795,13 @@ mod tests {
             assert_eq!(p.action(), "Attach 3");
         });
         // Other keys don't reach the screen under it; none selected opens nothing.
-        cx.simulate_keystrokes("a enter w s");
+        cx.simulate_keystrokes("* enter w s");
         view.read_with(cx, |app, _| {
             assert_eq!(app.picker.as_ref().unwrap().count(), 0);
             assert!(!app.on_terminal());
         });
         // All again, without the second.
-        cx.simulate_keystrokes("a j space enter");
+        cx.simulate_keystrokes("* j space enter");
         assert_eq!(attached(&mut asked), ["s0", "s3"]);
         assert_eq!(panes(&view, cx), ["s0", "s3"], "the task's agents alone");
         view.read_with(cx, |app, _| {
@@ -813,7 +813,7 @@ mod tests {
     #[gpui::test]
     fn with_none_running_it_says_so(cx: &mut TestAppContext) {
         let (view, cx, mut asked, task) = open(&["stopped", "failed"], cx);
-        cx.simulate_keystrokes("a");
+        cx.simulate_keystrokes("t");
         view.read_with(cx, |app, _| {
             let p = app.picker.as_ref().unwrap();
             assert_eq!(p.purpose, Purpose::Resume);
@@ -823,14 +823,14 @@ mod tests {
         cx.simulate_keystrokes("escape");
         assert!(view.read_with(cx, |app, _| app.picker.is_none()));
         // Picking one starts it.
-        cx.simulate_keystrokes("a 2 enter");
+        cx.simulate_keystrokes("t 2 enter");
         assert_eq!(attached(&mut asked), ["s0"]);
         // No sessions at all.
         view.update(cx, |app, cx| {
             app.go(Destination::Tasks, cx);
             app.store.finder.rows.clear();
         });
-        cx.simulate_keystrokes("a");
+        cx.simulate_keystrokes("t");
         view.read_with(cx, |app, _| {
             assert!(app.picker.is_none());
             assert!(app.toast.as_deref().unwrap().contains(&task));
@@ -840,7 +840,7 @@ mod tests {
     #[gpui::test]
     fn an_agent_that_ended_meanwhile_is_left_out(cx: &mut TestAppContext) {
         let (view, cx, mut asked, _) = open(&["running", "running"], cx);
-        cx.simulate_keystrokes("a");
+        cx.simulate_keystrokes("t");
         view.update(cx, |app, _| {
             app.store.finder.rows[0].status = "completed".into();
         });
@@ -851,7 +851,7 @@ mod tests {
     #[gpui::test]
     fn a_stopped_agent_picked_beside_running_ones_resumes(cx: &mut TestAppContext) {
         let (view, cx, mut asked, _) = open(&["running", "stopped", "idle"], cx);
-        cx.simulate_keystrokes("a 3 enter");
+        cx.simulate_keystrokes("t 3 enter");
         assert_eq!(attached(&mut asked), ["s0", "s2", "s1"]);
         assert_eq!(panes(&view, cx), ["s0", "s2", "s1"]);
     }
@@ -878,7 +878,7 @@ mod tests {
 
         let (view, cx, mut asked, task) = open(&["running"], cx);
         while asked.try_recv().is_ok() {}
-        cx.simulate_keystrokes("s");
+        cx.simulate_keystrokes("S");
         assert_eq!(asked.try_recv().ok(), Some(Request::Shells(task.clone())));
         let three = shells(&task, &["be", "fe", "docs"]);
         view.update(cx, |app, cx| app.shells_listed(&task, Ok(three), cx));
@@ -918,10 +918,10 @@ mod tests {
             app.term_event(TermEvent::Ended { subscription: 1 }, cx);
         });
         assert_eq!(panes(&view, cx), [id("docs")]);
-        cx.simulate_keystrokes("a");
+        cx.simulate_keystrokes("t");
         assert_eq!(panes(&view, cx), ["s0"], "agents only");
         // One workspace opens at once.
-        cx.simulate_keystrokes("t");
+        cx.simulate_keystrokes("S");
         let one = shells(&task, &["be"]);
         view.update(cx, |app, cx| app.shells_listed(&task, Ok(one), cx));
         assert_eq!(panes(&view, cx), [id("be")]);

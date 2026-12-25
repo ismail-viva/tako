@@ -4,6 +4,17 @@
 
 use gpui::{App, KeyBinding, Menu, MenuItem, OsAction, actions};
 
+/// Runs one of a screen's own commands: the screens built on [`crate::keys::page`] take the
+/// registry's name and argument rather than an action type each.
+#[derive(Debug, Clone, PartialEq, gpui::Action)]
+#[action(namespace = tako, no_json)]
+pub(crate) struct PageKey {
+    /// The registry's command name (`usage.range`).
+    pub(crate) command: &'static str,
+    /// Its argument, when it has one (`tokens`).
+    pub(crate) arg: &'static str,
+}
+
 actions!(
     tako,
     [
@@ -117,9 +128,9 @@ actions!(
         PriorityUp,
         /// Tasks: lower the selected task's priority (-).
         PriorityDown,
-        /// Task detail: resume the task's agents (a).
+        /// Task detail: resume the task's agents (t).
         AttachAgents,
-        /// Your shell in a task's workspaces (s; t on Sessions).
+        /// Your shell in a task's workspaces (S).
         OpenShell,
         /// Task detail: show the task's worktree in Finder or the file manager (o).
         RevealWorktree,
@@ -139,13 +150,13 @@ actions!(
         PickOption2,
         /// Needs you: type the note (n).
         WriteNote,
-        /// Task detail: the task's approval in Needs you (r).
+        /// Task detail: the task's approval in Needs you (p).
         OpenApproval,
         /// Terminal: type into the session (i).
         TerminalInsert,
         /// Terminal: stop typing (ctrl-space).
         TerminalLeave,
-        /// Terminal: detach the pane (x).
+        /// Terminal: detach the pane (q).
         PaneDetach,
         /// Sessions: switch the agents on screen between Attach and Watch (w).
         SessionWatch,
@@ -205,7 +216,7 @@ actions!(
         WatchNextTab,
         /// Watch: the agent's previous session (g T).
         WatchPrevTab,
-        /// Watch: show or fold the selected entry's body (z a, enter).
+        /// Watch: show or fold the selected entry's body (z, enter).
         WatchFold,
         /// Watch: follow live entries or pause (F).
         WatchFollow,
@@ -221,9 +232,9 @@ actions!(
         WatchNextFailed,
         /// Watch: only what failed, or everything again (E).
         WatchOnlyFailed,
-        /// Watch: answer the agent from the page (a).
+        /// Watch: answer the agent from the page (n).
         WatchAnswer,
-        /// Workflow editor: add a stage after the selection (a).
+        /// Workflow editor: add a stage after the selection (n).
         WorkflowAddStage,
         /// Workflow editor: start an edge at the selection (e).
         WorkflowAddEdge,
@@ -247,9 +258,9 @@ actions!(
         WorkflowSameAsBalanced,
         /// Workflow editor: dry run (t).
         WorkflowDryRun,
-        /// Workflow editor: a global copy (u).
+        /// Workflow editor: a global copy (d).
         WorkflowDuplicate,
-        /// Workflow editor: a copy for the current project (U).
+        /// Workflow editor: a copy for the current project (D).
         WorkflowDuplicateProject,
         /// Workflow editor: drop the draft (X).
         WorkflowDiscardDraft,

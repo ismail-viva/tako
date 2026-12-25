@@ -125,15 +125,20 @@ impl Destination {
         }
     }
 
-    /// The keybinding context of the screen's own keys, once the screen is built.
+    /// The keybinding context of the screen's own keys.
     #[must_use]
-    pub(crate) fn key_context(self) -> Option<&'static str> {
+    pub(crate) fn key_context(self) -> &'static str {
         match self {
-            Self::Dashboard => Some("dashboard"),
-            Self::Tasks => Some("task_list"),
-            Self::NeedsYou => Some("approval"),
-            Self::Sessions => Some("terminal"),
-            _ => None,
+            Self::Dashboard => "dashboard",
+            Self::Tasks => "task_list",
+            Self::NeedsYou => "approval",
+            Self::Inbox => "inbox",
+            Self::Sessions => "terminal",
+            Self::Activity => "activity",
+            Self::Usage => "usage",
+            Self::Projects => "projects",
+            Self::Agents => "agents",
+            Self::Settings => "settings",
         }
     }
 

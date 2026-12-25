@@ -4,7 +4,7 @@
 //! the Inherited / AI / Override chip. It reads takod's `task.board` (the list) and
 //! `task.intake` (the card, re-read after every change), and moves tasks with `task.move`.
 //!
-//! Keys (fixed on this screen): j/k or ↓/↑ move, a approves to Ready, b sends to Backlog,
+//! Keys (the `inbox` rows of Settings, Keybindings, but for moving and Enter): j/k or ↓/↑ move, a approves to Ready, b sends to Backlog,
 //! x rejects and d archives as a duplicate (both ask first), e edits its setup, ⇧W has it
 //! rewritten, Enter opens the task.
 
@@ -187,7 +187,7 @@ impl TakoApp {
         self.inbox_send(id, "reject", Some(reason), cx);
     }
 
-    /// A key on the Inbox; true when it was used.
+    /// One of the Inbox's fixed keys; true when it was used.
     pub(crate) fn inbox_key(&mut self, ks: &Keystroke, cx: &mut Context<Self>) -> bool {
         if ks.modifiers.platform || ks.modifiers.control || ks.modifiers.alt {
             return false;
@@ -196,18 +196,23 @@ impl TakoApp {
             self.inbox_move(by, cx);
             return true;
         }
-        match ks.key.as_str() {
-            "w" if ks.modifiers.shift => self.rewrite_open(cx),
-            "a" => self.inbox_decide("approve", cx),
-            "b" => self.inbox_decide("backlog", cx),
-            "x" => self.inbox_archive(false, cx),
-            "d" => self.inbox_archive(true, cx),
-            "e" => self.edit_open(cx),
-            "enter" => {
-                if let Some((_, item)) = self.inbox_selected() {
-                    self.open_detail(item.key, cx);
-                }
-            }
+        if ks.key != "enter" {
+            return false;
+        }
+        if let Some((_, item)) = self.inbox_selected() {
+            self.open_detail(item.key, cx);
+        }
+        true
+    }
+
+    /// Runs an `inbox.` command; false for one it doesn't have.
+    pub(crate) fn inbox_run(&mut self, verb: &str, cx: &mut Context<Self>) -> bool {
+        match verb {
+            "approve" | "backlog" => self.inbox_decide(verb, cx),
+            "reject" => self.inbox_archive(false, cx),
+            "duplicate" => self.inbox_archive(true, cx),
+            "edit" => self.edit_open(cx),
+            "rewrite" => self.rewrite_open(cx),
             _ => return false,
         }
         true
@@ -536,40 +541,40 @@ impl TakoApp {
                 Button::new(t, "inbox-approve", "Approve")
                     .kind(ButtonKind::Primary)
                     .icon(path::CHECK)
-                    .shortcut("a")
+                    .shortcut(self.keys_of("inbox.approve@inbox"))
                     .on_click(cx.listener(|app, _, _, cx| app.inbox_decide("approve", cx))),
             )
             .child(
                 Button::new(t, "inbox-backlog", "Backlog")
                     .kind(ButtonKind::Secondary)
-                    .shortcut("b")
+                    .shortcut(self.keys_of("inbox.backlog@inbox"))
                     .on_click(cx.listener(|app, _, _, cx| app.inbox_decide("backlog", cx))),
             )
             .child(
                 Button::new(t, "inbox-edit", "Edit")
                     .kind(ButtonKind::Plain)
                     .icon(path::PENCIL)
-                    .shortcut("e")
+                    .shortcut(self.keys_of("inbox.edit@inbox"))
                     .on_click(cx.listener(|app, _, _, cx| app.edit_open(cx))),
             )
             .child(
                 Button::new(t, "inbox-rewrite", "Rewrite")
                     .kind(ButtonKind::Plain)
                     .icon(path::SPARKLES)
-                    .shortcut("⇧W")
+                    .shortcut(self.keys_of("inbox.rewrite@inbox"))
                     .on_click(cx.listener(|app, _, _, cx| app.rewrite_open(cx))),
             )
             .child(div().flex_1())
             .child(
                 Button::new(t, "inbox-dup", "Duplicate")
                     .kind(ButtonKind::Plain)
-                    .shortcut("d")
+                    .shortcut(self.keys_of("inbox.duplicate@inbox"))
                     .on_click(cx.listener(|app, _, _, cx| app.inbox_archive(true, cx))),
             )
             .child(
                 Button::new(t, "inbox-reject", "Reject")
                     .kind(ButtonKind::Danger)
-                    .shortcut("x")
+                    .shortcut(self.keys_of("inbox.reject@inbox"))
                     .on_click(cx.listener(|app, _, _, cx| app.inbox_archive(false, cx))),
             );
         div()

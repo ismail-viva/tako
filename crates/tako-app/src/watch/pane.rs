@@ -193,7 +193,7 @@ impl TakoApp {
                                 .bg(gpui::black().opacity(0.16))
                                 .font(t.fonts.mono.clone())
                                 .text_size(px(10.5))
-                                .child(self.page_hint("list.last", "G")),
+                                .child(self.page_hint("list.last")),
                         ),
                 )
         });
@@ -268,7 +268,7 @@ impl TakoApp {
                             .font_weight(FontWeight::MEDIUM)
                             .child(w.filters.kinds.words()),
                     )
-                    .child(Kbd::new(t, self.page_hint("watch.pick_kinds", "f"))),
+                    .child(Kbd::new(t, self.page_hint("watch.pick_kinds"))),
             )
             .children(self.watch_menu(w, cx));
         let mut bar = div()
@@ -292,7 +292,7 @@ impl TakoApp {
                     .child(Icon::new(path::RISK, c.red).size(12.0))
                     .child(div().text_color(hsla(c.red)).child("Failed"))
                     .child(count(errors))
-                    .child(Kbd::new(t, self.page_hint("watch.next_failed", "e"))),
+                    .child(Kbd::new(t, self.page_hint("watch.next_failed"))),
             );
         }
         let searching = w.typing || !w.filters.search.is_empty();
@@ -314,7 +314,7 @@ impl TakoApp {
                     )
                 } else {
                     d.child("Search")
-                        .child(Kbd::new(t, self.page_hint("watch.search", "/")))
+                        .child(Kbd::new(t, self.page_hint("watch.search")))
                 }
             });
         let following = w.live();
@@ -331,7 +331,7 @@ impl TakoApp {
                     .border_color(hsla(c.fg3))
             })
             .child(if following { "Follow" } else { "Paused" })
-            .child(Kbd::new(t, self.page_hint("watch.follow_live", "F")));
+            .child(Kbd::new(t, self.page_hint("watch.follow_live")));
         bar.child(div().flex_1()).child(search).child(follow)
     }
 
@@ -566,8 +566,8 @@ fn page_run(command: &str) -> Option<Run> {
 }
 
 impl TakoApp {
-    /// The key that runs Watch command `command`, as Settings has it, or `or`.
-    pub(crate) fn page_hint(&self, command: &str, or: &str) -> String {
-        self.hint_or(&format!("{command}@watch"), or)
+    /// The key that runs Watch command `command`, as Settings has it.
+    pub(crate) fn page_hint(&self, command: &str) -> String {
+        self.keys_of(&format!("{command}@watch"))
     }
 }

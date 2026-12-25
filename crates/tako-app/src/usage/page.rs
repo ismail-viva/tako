@@ -189,12 +189,12 @@ impl<'a> Keys<'a> {
     }
 }
 
-/// The filters above the chart, with the key of each.
+/// The filters above the chart, with the command of each.
 pub(crate) const PICKS: [(Group, &str); 4] = [
-    (Group::Project, "p"),
-    (Group::Workspace, "w"),
-    (Group::Agent, "a"),
-    (Group::Model, "m"),
+    (Group::Project, "usage.project@usage"),
+    (Group::Workspace, "usage.workspace@usage"),
+    (Group::Agent, "usage.agent@usage"),
+    (Group::Model, "usage.model@usage"),
 ];
 
 /// What the page is narrowed to.

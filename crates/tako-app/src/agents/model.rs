@@ -609,6 +609,8 @@ pub(crate) struct Form {
     pub(crate) clis: Vec<String>,
     /// The role codes a role field picks from.
     pub(crate) roles: Vec<String>,
+    /// What they held when the form opened.
+    pub(crate) was: Vec<(Field, String)>,
     /// The focused field's index.
     pub(crate) focus: usize,
     /// The caret and selection in the focused text field.
@@ -694,6 +696,7 @@ impl Form {
             picks: Map::new(),
             clis,
             roles: roles(None).into_iter().map(|r| r.0).collect(),
+            was: Vec::new(),
             focus: 0,
             caret: crate::textedit::Caret::default(),
             error: None,
@@ -705,6 +708,17 @@ impl Form {
         if let Some(f) = self.fields.iter_mut().find(|f| f.0 == field) {
             value.clone_into(&mut f.1);
         }
+    }
+
+    /// Notes what the form opens with, for [`Self::changed`].
+    pub(crate) fn opened(mut self) -> Self {
+        self.was.clone_from(&self.fields);
+        self
+    }
+
+    /// Whether closing it would lose something you put in.
+    pub(crate) fn changed(&self) -> bool {
+        self.fields != self.was || !self.picks.is_empty()
     }
 
     /// The focused field.

@@ -154,7 +154,7 @@ pub(super) fn row(
             )
             .child(blocks(t, &c.blocks))
             .children(more)
-            .child(answer_button(t, p, app.page_hint("watch.answer", "a"), cx)),
+            .child(answer_button(t, p, app.page_hint("watch.answer"), cx)),
         Look::Thinking => thinking(t, r, c).children(more.map(|m| div().pl(px(14.0)).child(m))),
         Look::Tool | Look::Chip => call(t, r, c)
             .when(p.open && !c.blocks.is_empty(), |d| {

@@ -327,7 +327,7 @@ impl TakoApp {
             .when(crate::rewrite::can_rewrite(&m.status), |d| {
                 d.child(
                     button("detail-rewrite", "Rewrite", path::SPARKLES)
-                        .shortcut("⇧W")
+                        .shortcut(self.keys_of("task.rewrite@task"))
                         .on_click(cx.listener(|app, _, _, cx| app.rewrite_open(cx))),
                 )
             })
@@ -398,7 +398,7 @@ impl TakoApp {
             .child(
                 Button::new(t, "detail-need", n.label)
                     .kind(ButtonKind::Primary)
-                    .shortcut("n")
+                    .shortcut(self.keys_of("task.needs@task"))
                     .on_click(cx.listener(|app, _, _, cx| app.detail_needs(cx))),
             )
     }
@@ -414,7 +414,7 @@ impl TakoApp {
                 "detail-source",
                 if source { "Formatted" } else { "Markdown" },
             )
-            .shortcut("m")
+            .shortcut(self.keys_of("task.source@task"))
             .on_click(cx.listener(|app, _, _, cx| app.detail_source(cx)))
             .into_any_element()
         });
@@ -523,7 +523,7 @@ impl TakoApp {
                     });
                 }),
             )
-            .child(Kbd::new(&t, "f"));
+            .child(Kbd::new(&t, self.keys_of("task.filter@task")));
         div()
             .flex()
             .flex_col()

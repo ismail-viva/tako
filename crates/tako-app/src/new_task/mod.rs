@@ -4,7 +4,7 @@
 //!
 //! Keys stay in the overlay while it's open: typing fills the goal or the dependency field,
 //! Tab and Shift-Tab move between fields, ← and → (or h and l) change a choice, Space toggles a
-//! workspace, 0 to 4 set the priority and a leaves it to the writer, Esc closes.
+//! workspace, 0 to 4 set the priority and - leaves it to the writer, Esc closes.
 
 pub(crate) mod model;
 
@@ -136,7 +136,7 @@ impl TakoApp {
             return true;
         }
         if k == "escape" {
-            self.close_new_task(cx);
+            self.drop_form(crate::confirm::OpenForm::NewTask, cx);
             return true;
         }
         let Some(form) = self.new_task.as_mut() else {
@@ -168,7 +168,7 @@ impl TakoApp {
             (_, Field::Priority) if typed.is_some_and(|c| ("0"..="4").contains(&c)) => {
                 form.priority = typed.and_then(|c| c.parse().ok());
             }
-            ("a", Field::Priority) => form.priority = None,
+            ("-", Field::Priority) => form.priority = None,
             ("space", f) if f.takes_text() => form.type_text(" "),
             (_, f) if f.takes_text() => {
                 if let Some(c) = typed {
@@ -331,7 +331,9 @@ impl TakoApp {
         let cancel = {
             let this = this.clone();
             move |_: &gpui::ClickEvent, _: &mut gpui::Window, cx: &mut gpui::App| {
-                let _gone = this.update(cx, |app, cx| app.close_new_task(cx));
+                let _gone = this.update(cx, |app, cx| {
+                    app.drop_form(crate::confirm::OpenForm::NewTask, cx)
+                });
             }
         };
         let create = move |_: &gpui::ClickEvent, _: &mut gpui::Window, cx: &mut gpui::App| {

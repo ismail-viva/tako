@@ -510,7 +510,7 @@ impl TakoApp {
                                     "Copy details",
                                 )
                                 .kind(ButtonKind::Secondary)
-                                .shortcut("y")
+                                .shortcut(self.keys_of("activity.copy@activity"))
                                 .on_click(
                                     cx.listener(move |app, _, _, cx| app.activity_copy(&id, cx)),
                                 ),

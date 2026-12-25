@@ -159,7 +159,10 @@ impl TakoApp {
                         .flex()
                         .flex_row()
                         .gap(px(4.0))
-                        .when(many, |d| d.child(Kbd::new(t, "[")).child(Kbd::new(t, "]")))
+                        .when(many, |d| {
+                            d.child(Kbd::new(t, self.keys_of("task.run:prev@task")))
+                                .child(Kbd::new(t, self.keys_of("task.run:next@task")))
+                        })
                         .into_any_element(),
                 ]
             }
@@ -207,7 +210,7 @@ impl TakoApp {
                     .child(
                         chip(t, "zoom-fit", false)
                             .child(percent)
-                            .child(Kbd::new(t, "f"))
+                            .child(Kbd::new(t, self.keys_of("task.fit@task")))
                             .on_click(cx.listener(|app, _, _, cx| app.detail_fit(cx))),
                     )
                     .child(
@@ -232,7 +235,7 @@ impl TakoApp {
                     let _gone = app.update(cx, |app, cx| app.detail_turn(to, cx));
                 }),
             )
-            .child(Kbd::new(t, "v"))
+            .child(Kbd::new(t, self.keys_of("task.turn@task")))
     }
 
     /// The details of the selected stage or step.
@@ -323,16 +326,16 @@ impl TakoApp {
     }
 
     fn stage_buttons(&self, t: &Arc<Theme>, p: &Panel, cx: &mut Context<Self>) -> Option<Div> {
-        let act = |id: &'static str, label: &'static str, keys: &'static str| {
+        let act = |id: &'static str, label: &'static str, command: &str| {
             Button::new(t, id, label)
                 .kind(ButtonKind::Secondary)
-                .shortcut(keys)
+                .shortcut(self.keys_of(command))
         };
         let mut row: Vec<Button> = Vec::new();
         if p.track.is_empty() {
             if p.status == "waiting" {
                 row.push(
-                    act("step-review", "Review and approve", "r")
+                    act("step-review", "Review and approve", "approval.open@task")
                         .kind(ButtonKind::Primary)
                         .icon(path::CHECK)
                         .on_click(cx.listener(|app, _, _, cx| app.needs_open_from_detail(cx))),
@@ -341,20 +344,20 @@ impl TakoApp {
         } else {
             if p.can_decide {
                 row.push(
-                    act("stage-approve", "Approve", "a")
+                    act("stage-approve", "Approve", "approval.approve@task")
                         .kind(ButtonKind::Primary)
                         .icon(path::CHECK)
                         .on_click(cx.listener(|app, _, _, cx| app.stage_decide(true, cx))),
                 );
                 row.push(
-                    act("stage-reject", "Send back", "⇧X")
+                    act("stage-reject", "Send back", "approval.deny@task")
                         .kind(ButtonKind::Danger)
                         .on_click(cx.listener(|app, _, _, cx| app.stage_decide(false, cx))),
                 );
             }
             if p.can_resume {
                 row.push(
-                    act("stage-resume", "Resume", "u")
+                    act("stage-resume", "Resume", "task.resume@task")
                         .kind(ButtonKind::Primary)
                         .icon(path::PLAY)
                         .on_click(cx.listener(|app, _, _, cx| app.stage_action("resume", cx))),
@@ -362,21 +365,21 @@ impl TakoApp {
             }
             if p.can_retry && !p.can_decide && p.status != "not_started" {
                 row.push(
-                    act("stage-retry", "Retry", "r")
+                    act("stage-retry", "Retry", "task.retry@task")
                         .icon(path::REFRESH)
                         .on_click(cx.listener(|app, _, _, cx| app.stage_action("retry", cx))),
                 );
             }
             if p.can_retry && !p.can_decide {
                 row.push(
-                    act("stage-reassign", "Reassign", "⇧R")
+                    act("stage-reassign", "Reassign", "task.reassign@task")
                         .icon(path::PERSON)
                         .on_click(cx.listener(|app, _, _, cx| app.set_picker(Some(0), cx))),
                 );
             }
             if p.can_skip {
                 row.push(
-                    act("stage-skip", "Skip", "x")
+                    act("stage-skip", "Skip", "task.skip@task")
                         .on_click(cx.listener(|app, _, _, cx| app.stage_action("skip", cx))),
                 );
             }

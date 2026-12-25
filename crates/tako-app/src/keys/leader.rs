@@ -135,9 +135,10 @@ const MOVING_KEYS: &[&str] = &[
     "⇥",
     "[ ]",
     // Listed one by one.
-    "⌃U ⌃D",
     "␣",
-    "⌘P",
+    "h j k l",
+    "J K",
+    "esc",
     "drag",
 ];
 
@@ -250,11 +251,15 @@ pub(crate) fn hints(map: &Keymap, context: &str, prefix: &[String]) -> Vec<Hint>
 /// The screen's own keys in `context`: one line per command, in table order, without the
 /// moving keys. Keys are written for display.
 #[must_use]
-pub(crate) fn page_hints(map: &Keymap, context: &str) -> Vec<Hint> {
+pub(crate) fn page_hints(
+    map: &Keymap,
+    context: &str,
+    applies: impl Fn(&Command) -> bool,
+) -> Vec<Hint> {
     let mut out: Vec<Hint> = Vec::new();
     let mut seen: Vec<String> = Vec::new();
     for (keys, command) in map.direct_bindings(context) {
-        if is_moving(keys, Some(command.command)) {
+        if is_moving(keys, Some(command.command)) || !applies(command) {
             continue;
         }
         let id = command.id();
@@ -273,20 +278,16 @@ pub(crate) fn page_hints(map: &Keymap, context: &str) -> Vec<Hint> {
     out
 }
 
-/// The status bar's keys for a screen the keymap has no context for, without the moving ones
-/// and without keys `known` already lists.
+/// The screen's fixed keys that the status bar lists, without the moving ones and without keys
+/// `known` already lists.
 #[must_use]
-pub(crate) fn extra_hints(listed: &[(&str, &str)], known: &[Hint], mac: bool) -> Vec<Hint> {
+pub(crate) fn extra_hints(listed: &[super::page::Shown], known: &[Hint]) -> Vec<Hint> {
     listed
         .iter()
-        .filter(|(keys, _)| !is_moving(keys, None))
-        .map(|(keys, what)| {
-            let key = if mac {
-                (*keys).to_owned()
-            } else {
-                keys.replace('⌘', "⌃")
-            };
-            let mut label = (*what).to_owned();
+        .filter(|h| h.fixed && !is_moving(&h.keys, None))
+        .map(|h| {
+            let (keys, what) = (&h.keys, h.what);
+            let mut label = what.to_owned();
             if let Some(first) = label.get(..1) {
                 label = first.to_uppercase() + &label[1..];
             }
@@ -297,7 +298,7 @@ pub(crate) fn extra_hints(listed: &[(&str, &str)], known: &[Hint], mac: bool) ->
                 _ => String::new(),
             };
             Hint {
-                key,
+                key: keys.clone(),
                 label,
                 group: false,
                 icon: listed_icon(what),
@@ -455,14 +456,14 @@ mod tests {
     #[test]
     fn page_keys_skip_moving_keys_and_leader_keys_are_grouped() {
         let map = Keymap::builtin("vim");
-        let page = page_hints(&map, "task_list");
+        let page = page_hints(&map, "task_list", |_| true);
         let keys: Vec<&str> = page.iter().map(|h| h.key.as_str()).collect();
         assert!(keys.contains(&"v") && keys.contains(&"/"), "{keys:?}");
         for moving in ["j", "k", "h", "l", "⏎"] {
             assert!(!keys.contains(&moving), "{moving} in {keys:?}");
         }
         // One line per command: watch's `x` and `m` both toggle the view.
-        let watch = page_hints(&map, "watch");
+        let watch = page_hints(&map, "watch", |_| true);
         let toggles = watch
             .iter()
             .filter(|h| h.key == "x" || h.key == "m")
@@ -526,13 +527,18 @@ mod tests {
     #[test]
     fn status_bar_keys_fill_in_without_moving_keys_or_repeats() {
         let listed = [
-            ("j k", "item"),
-            ("a", "approve"),
-            ("⏎", "open"),
-            ("⌘P", "commands"),
-            ("1–3", "tabs"),
-            ("⇧W", "rewrite"),
-        ];
+            ("j k", "item", true),
+            ("a", "approve", true),
+            ("⏎", "open", true),
+            ("⌃P", "commands", false),
+            ("1–3", "tabs", true),
+            ("⇧W", "rewrite", true),
+        ]
+        .map(|(keys, what, fixed)| crate::keys::page::Shown {
+            keys: keys.into(),
+            what,
+            fixed,
+        });
         let hint = |key: &str, label: &str, icon, press: &str| Hint {
             key: key.into(),
             label: label.into(),
@@ -541,7 +547,7 @@ mod tests {
             press: press.into(),
         };
         let known = vec![hint("a", "Approve", path::CHECK, "a")];
-        let extra = extra_hints(&listed, &known, false);
+        let extra = extra_hints(&listed, &known);
         assert_eq!(
             extra,
             vec![

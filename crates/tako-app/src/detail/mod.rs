@@ -4,8 +4,8 @@
 //! Overview and Activity, the selected stage's on Run and Delivery, the selected commit's on Git.
 //!
 //! It opens over Tasks or the Dashboard (Enter), reads takod's `task.detail` through the
-//! connection thread (re-read after every event) and runs its actions: Attach (a), Watch (w),
-//! Terminal (s) and what needs you (n). Escape goes back.
+//! connection thread (re-read after every event) and runs its actions: Attach (t), Watch (w),
+//! Terminal (S) and what needs you (n). Escape goes back.
 
 mod blocks;
 pub(crate) mod git;
@@ -407,14 +407,14 @@ mod tests {
             assert_eq!(app.detail_model().unwrap().unwrap().key, key);
         });
 
-        // a with no session to attach to says so (crate::picker tests the rest).
-        cx.simulate_keystrokes("a");
+        // t with no session to attach to says so (crate::picker tests the rest).
+        cx.simulate_keystrokes("t");
         view.read_with(cx, |app, _| {
             let toast = app.toast.as_deref().unwrap();
             assert!(toast.contains("no agents running"), "{toast}");
         });
-        // s asks takod for the task's workspaces (crate::picker tests what follows).
-        cx.simulate_keystrokes("s");
+        // S asks takod for the task's workspaces (crate::picker tests what follows).
+        cx.simulate_keystrokes("S");
         assert_eq!(asked.try_recv().ok(), Some(Request::Shells(key.clone())));
         // o reveals the first worktree; e opens it in an editor.
         cx.simulate_keystrokes("o");

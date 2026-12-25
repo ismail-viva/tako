@@ -410,10 +410,7 @@ impl TakoApp {
                     }
                 ),
             ),
-            None => (
-                "No project".into(),
-                "Create one with tako project create".into(),
-            ),
+            None => ("No project".into(), "Click to add one".into()),
         };
         let open = self.switcher_open;
         div().px(px(10.0)).pb(px(6.0)).child(
@@ -435,7 +432,9 @@ impl TakoApp {
                     format!("{name} · switch project"),
                 ))
                 .on_click(cx.listener(|app, _, window, cx| {
-                    if app.switcher_open {
+                    if app.store.projects.is_empty() {
+                        app.add_project(cx);
+                    } else if app.switcher_open {
                         app.switcher_open = false;
                         cx.notify();
                     } else {

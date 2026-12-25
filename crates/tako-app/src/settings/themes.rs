@@ -203,7 +203,7 @@ impl TakoApp {
         }
     }
 
-    fn themes_follow(&mut self, on: bool, cx: &mut Context<Self>) {
+    pub(crate) fn themes_follow(&mut self, on: bool, cx: &mut Context<Self>) {
         self.projects_send(
             model::set("ui.follow_system", &Scope::Global, json!(on)),
             cx,
@@ -254,7 +254,7 @@ impl TakoApp {
         self.projects_send(model::set("ui.accent", &Scope::Global, json!(name)), cx);
     }
 
-    fn themes_next_accent(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn themes_next_accent(&mut self, cx: &mut Context<Self>) {
         let at = ACCENTS
             .iter()
             .position(|a| *a == self.accent_choice())
@@ -262,7 +262,7 @@ impl TakoApp {
         self.themes_set_accent(ACCENTS[(at + 1) % ACCENTS.len()], cx);
     }
 
-    fn themes_step_kind(&mut self) {
+    pub(crate) fn themes_step_kind(&mut self) {
         let at = Kind::EVERY
             .iter()
             .position(|k| *k == self.settings_ui.theme_kind)
@@ -270,25 +270,18 @@ impl TakoApp {
         self.settings_ui.theme_kind = Kind::EVERY[(at + 1) % Kind::EVERY.len()];
     }
 
-    fn themes_find(&mut self) {
+    pub(crate) fn themes_find(&mut self) {
         let find = &mut self.settings_ui.theme_find;
         find.on = true;
         find.caret.place(&find.text, find.text.len(), false);
     }
 
-    /// A key on the page while its find box is closed; true when it was used.
+    /// One of the page's fixed keys; true when it was used.
     pub(super) fn themes_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
         match key {
             "enter" | "space" | " " => self.themes_use_focused(cx),
             "l" | "right" => self.themes_move(1),
             "h" | "left" => self.themes_move(-1),
-            "s" => {
-                let on = !self.look_choice().follow_system;
-                self.themes_follow(on, cx);
-            }
-            "a" => self.themes_next_accent(cx),
-            "f" => self.themes_step_kind(),
-            "/" => self.themes_find(),
             "escape" if self.settings_ui.theme_focus.is_some() => {
                 self.settings_ui.theme_focus = None;
                 self.settings_ui.theme_hover = None;
@@ -341,7 +334,7 @@ impl TakoApp {
             &FindLook {
                 id: "settings-theme-find",
                 hint: "Find a theme",
-                keycap: "/",
+                keycap: "settings.find@settings",
                 place: |app, at, extend| {
                     let find = &mut app.settings_ui.theme_find;
                     find.caret.place(&find.text, at, extend);
@@ -383,7 +376,7 @@ impl TakoApp {
             )
             .child(find.w(px(230.0)).flex_none())
             .child(kinds)
-            .child(Kbd::new(t, "f"))
+            .child(Kbd::new(t, self.keys_of("settings.filter@settings")))
             .child(div().flex_1())
             .when(wide, |d| {
                 d.child(
@@ -568,7 +561,7 @@ impl TakoApp {
                     .items_center()
                     .gap(px(8.0))
                     .child(label("APPEARANCE"))
-                    .child(Kbd::new(t, "s"))
+                    .child(Kbd::new(t, self.keys_of("settings.follow_system@settings")))
                     .child(
                         div()
                             .text_size(px(11.5))
@@ -755,7 +748,7 @@ impl TakoApp {
                     .items_center()
                     .gap(px(8.0))
                     .child(label("ACCENT"))
-                    .child(Kbd::new(t, "a"))
+                    .child(Kbd::new(t, self.keys_of("settings.accent@settings")))
                     .child(
                         div()
                             .text_size(px(11.5))

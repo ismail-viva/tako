@@ -11,11 +11,12 @@ use crate::connection::SetupCall;
 /// What a confirmed popup does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ConfirmAction {
-    /// Archive a workspace.
-    ArchiveWorkspace {
-        /// Its name.
-        name: String,
-    },
+    /// Restart takod.
+    RestartDaemon,
+    /// Drop the profile's own graph for the Balanced one, in the open workflow draft.
+    SameAsBalanced,
+    /// Close a form and lose what was typed in it.
+    DropForm(OpenForm),
     /// Reject a task (to Archived), as `rejected` or `duplicate`.
     RejectTask {
         /// Its id.
@@ -54,6 +55,21 @@ pub(crate) enum ConfirmAction {
     Setups(Vec<SetupCall>),
 }
 
+/// The form [`ConfirmAction::DropForm`] closes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OpenForm {
+    /// New task.
+    NewTask,
+    /// Projects' form.
+    Project,
+    /// Agents' form.
+    Agent,
+    /// Settings' form (a source on Projects too).
+    Settings,
+    /// A role's or a stage type's, on Workflows.
+    Workflow,
+}
+
 /// What to do to a session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SessionAct {
@@ -87,6 +103,45 @@ impl TakoApp {
         cx.notify();
     }
 
+    /// Escape on a form: closes it, once you confirm when what you typed would be lost.
+    pub(crate) fn drop_form(&mut self, form: OpenForm, cx: &mut Context<Self>) {
+        // Whether it waits for takod's answer, and whether it holds something to lose.
+        let at = match form {
+            OpenForm::NewTask => self.new_task.as_ref().map(|f| (f.submitting, f.typed())),
+            OpenForm::Project => {
+                let form = self.projects_ui.form.as_ref();
+                form.map(|f| (f.submitting, f.changed()))
+            }
+            OpenForm::Agent => {
+                let form = self.agents_ui.form.as_ref();
+                form.map(|f| (f.submitting, f.changed()))
+            }
+            OpenForm::Settings => {
+                let form = self.settings_ui.form.as_ref();
+                form.map(|f| (f.submitting, f.changed()))
+            }
+            OpenForm::Workflow => {
+                let form = self.workflows.form.as_ref();
+                form.map(|f| (f.sending, f.fields != f.was))
+            }
+        };
+        let Some((false, typed)) = at else {
+            return;
+        };
+        let action = ConfirmAction::DropForm(form);
+        self.confirm = Some(Confirm {
+            title: "Drop what you typed?".into(),
+            body: "The form closes and nothing in it is saved.".into(),
+            label: "Drop it".into(),
+            danger: true,
+            action,
+        });
+        if !typed {
+            self.confirm_run(cx);
+        }
+        cx.notify();
+    }
+
     /// A key while the popup is open: Enter confirms, Esc cancels, the rest is swallowed.
     pub(crate) fn confirm_key(&mut self, ks: &Keystroke, cx: &mut Context<Self>) -> bool {
         if ks.modifiers.platform || ks.modifiers.control {
@@ -112,9 +167,13 @@ impl TakoApp {
             return;
         };
         match c.action {
-            ConfirmAction::ArchiveWorkspace { name } => {
-                self.toast_error(format!("Not saved: takod can't archive {name} yet"), cx);
-            }
+            ConfirmAction::RestartDaemon => self.settings_restart(cx),
+            ConfirmAction::SameAsBalanced => self.wf_same(true, cx),
+            ConfirmAction::DropForm(OpenForm::NewTask) => self.close_new_task(cx),
+            ConfirmAction::DropForm(OpenForm::Project) => self.projects_close(cx),
+            ConfirmAction::DropForm(OpenForm::Agent) => self.agents_close(cx),
+            ConfirmAction::DropForm(OpenForm::Settings) => self.settings_close(cx),
+            ConfirmAction::DropForm(OpenForm::Workflow) => self.workflows.form = None,
             ConfirmAction::RejectTask { id, reason } => self.inbox_reject(id, &reason, cx),
             ConfirmAction::Stage(params) => self.stage_send(params, cx),
             ConfirmAction::DeleteSelected => self.wf_delete(cx),
@@ -170,6 +229,29 @@ mod tests {
 
     use super::*;
 
+    /// Escape on a form with nothing typed closes it; with something typed it asks first, and
+    /// Escape again goes back to the form as it was.
+    #[gpui::test]
+    fn a_form_with_text_in_it_asks_before_it_closes(cx: &mut TestAppContext) {
+        let (_tx, rx) = unbounded();
+        let (view, cx) = cx.add_window_view(|window, cx| TakoApp::new(rx, None, window, cx));
+        let goal = |cx: &mut gpui::VisualTestContext| {
+            view.read_with(cx, |app, _| app.new_task.as_ref().map(|f| f.goal.clone()))
+        };
+        let asking =
+            |cx: &mut gpui::VisualTestContext| view.read_with(cx, |app, _| app.confirm.is_some());
+        view.update(cx, |app, cx| app.open_new_task(cx));
+        cx.simulate_keystrokes("escape");
+        assert_eq!((goal(cx), asking(cx)), (None, false));
+        view.update(cx, |app, cx| app.open_new_task(cx));
+        cx.simulate_keystrokes("h i escape");
+        assert_eq!((goal(cx), asking(cx)), (Some("hi".into()), true));
+        cx.simulate_keystrokes("escape");
+        assert_eq!((goal(cx), asking(cx)), (Some("hi".into()), false));
+        cx.simulate_keystrokes("escape enter");
+        assert_eq!((goal(cx), asking(cx)), (None, false));
+    }
+
     #[gpui::test]
     fn enter_confirms_and_escape_cancels(cx: &mut TestAppContext) {
         let (_tx, rx) = unbounded();
@@ -182,7 +264,7 @@ mod tests {
                         body: "Its tasks leave the board.".into(),
                         label: "Archive".into(),
                         danger: true,
-                        action: ConfirmAction::ArchiveWorkspace { name: "Web".into() },
+                        action: ConfirmAction::SameAsBalanced,
                     },
                     cx,
                 );
@@ -201,10 +283,6 @@ mod tests {
         cx.simulate_keystrokes("enter");
         view.read_with(cx, |app, _| {
             assert!(app.confirm.is_none());
-            assert_eq!(
-                app.toast_error.as_ref().map(ToString::to_string).as_deref(),
-                Some("Not saved: takod can't archive Web yet")
-            );
         });
     }
 }

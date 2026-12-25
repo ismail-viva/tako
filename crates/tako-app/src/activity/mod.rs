@@ -4,8 +4,8 @@
 //! [`line`] the rows with their details.
 //!
 //! Keys (fixed on this screen; the data model has no `activity` keybinding context yet): j/k or
-//! ↓/↑ move, Enter opens, z a shows or hides the details, f picks the next kind and s the next
-//! card, p, t and a cycle the project, task and agent, m is Minimal, / searches, y copies, and
+//! ↓/↑ move, Enter opens, z shows or hides the details, f picks the next kind and s the next
+//! card, p, t and g cycle the project, task and agent, m is Minimal, / searches, y copies, and
 //! Escape clears the filters.
 
 mod bar;
@@ -85,7 +85,6 @@ pub(crate) struct ActivityState {
     /// The filter whose list is open.
     menu: Option<Pick>,
     /// z was pressed: a shows or hides the details.
-    folding: bool,
     /// The head scrolls with the rows, on a small window.
     head: bool,
     list: ListState,
@@ -107,7 +106,6 @@ impl Default for ActivityState {
             open: HashSet::new(),
             typing: false,
             menu: None,
-            folding: false,
             head: false,
             list: ListState::new(0, ListAlignment::Top, px(OVERDRAW)),
         }
@@ -461,45 +459,47 @@ impl TakoApp {
         true
     }
 
-    /// A key on Activity; true when it was used.
+    /// One of Activity's fixed keys; true when it was used.
     pub(crate) fn activity_key(&mut self, ks: &Keystroke, cx: &mut Context<Self>) -> bool {
-        let folding = std::mem::take(&mut self.activity.folding);
-        let Some(key) = plain_key(ks) else {
-            return false;
-        };
-        if folding && key == "a" {
-            if let Some(id) = self.activity.at().map(|(_, r)| r.id.clone()) {
-                self.activity.fold(&id);
-                cx.notify();
-            }
-            return true;
-        }
         if let Some(by) = list_step(ks) {
             self.activity_move(by, cx);
             return true;
         }
-        match key.as_str() {
-            "enter" => self.activity_open(cx),
-            "z" => self.activity.folding = true,
-            "f" => {
+        match plain_key(ks).as_deref() {
+            Some("enter") => self.activity_open(cx),
+            Some("escape") if self.activity.filters.any() => self.activity_clear(cx),
+            _ => return false,
+        }
+        true
+    }
+
+    /// Runs an `activity.` command; false for one it doesn't have.
+    pub(crate) fn activity_run(&mut self, verb: &str, cx: &mut Context<Self>) -> bool {
+        match verb {
+            "details" => {
+                if let Some(id) = self.activity.at().map(|(_, r)| r.id.clone()) {
+                    self.activity.fold(&id);
+                }
+            }
+            "kind" => {
                 self.activity.filters.next_kind();
                 self.activity_refilter(cx);
             }
-            "s" => {
+            "status" => {
                 self.activity.filters.next_outcome();
                 self.activity_refilter(cx);
             }
-            "p" => self.activity_cycle(Pick::Project, cx),
-            "t" => self.activity_cycle(Pick::Task, cx),
-            "a" => self.activity_cycle(Pick::Agent, cx),
-            "m" => self.activity_minimal(!self.activity.filters.minimal, cx),
-            "/" => self.activity_search(cx),
-            "y" => {
+            "project" => self.activity_cycle(Pick::Project, cx),
+            "task" => self.activity_cycle(Pick::Task, cx),
+            "agent" => self.activity_cycle(Pick::Agent, cx),
+            "minimal" => self.activity_minimal(!self.activity.filters.minimal, cx),
+            "search" => self.activity_search(cx),
+            "copy" => {
                 if let Some(id) = self.activity.at().map(|(_, r)| r.id.clone()) {
                     self.activity_copy(&id, cx);
                 }
             }
-            "escape" if self.activity.filters.any() => self.activity_clear(cx),
+            "clear" => self.activity_clear(cx),
             _ => return false,
         }
         true

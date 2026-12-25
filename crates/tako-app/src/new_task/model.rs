@@ -291,6 +291,11 @@ impl NewTaskForm {
         }
     }
 
+    /// Whether it holds text that closing it would lose.
+    pub(crate) fn typed(&self) -> bool {
+        !(self.goal.trim().is_empty() && self.depends_on.trim().is_empty())
+    }
+
     /// The `task.create` parameters, or the first field to fix. `known` are the task keys the
     /// app knows of (a dependency must name one).
     ///
@@ -313,7 +318,7 @@ impl NewTaskForm {
         let project = self.project().ok_or_else(|| {
             bad(
                 Field::Project,
-                "Create a project first (tako project create).",
+                "Add a project on the Projects screen first.",
             )
         })?;
         for w in &self.workspaces {

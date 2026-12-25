@@ -1,5 +1,5 @@
 //! The task page's tabs, selection and keys, and what you can do to a stage: Retry (r),
-//! Reassign (R), Skip (optional stages, x), Resume (u), Approve (a) and Send back (X). Retry and
+//! Reassign (R), Skip (optional stages, >), Resume (u), Approve (a) and Send back (x). Retry and
 //! reassign ask first while an attempt is still going, since its work is lost.
 
 use gpui::{Context, Keystroke};
@@ -330,27 +330,18 @@ impl TakoApp {
         }
         let tab = state.tab;
         match (key, shift) {
-            ("1", false) => self.detail_tab(Tab::Overview, cx),
-            ("2", false) => self.detail_tab(Tab::Run, cx),
-            ("3", false) | ("d", false) => self.detail_tab(Tab::Delivery, cx),
-            ("4", false) => self.detail_tab(Tab::Git, cx),
-            ("5", false) => self.detail_tab(Tab::Activity, cx),
-            ("w", true) => self.rewrite_open(cx),
-            ("n", false) => self.detail_needs(cx),
             // J and K go over a commit's files; with one or none they scroll as elsewhere.
             _ if tab == Tab::Git && self.git_key(ks, cx) => {}
             ("j", true) => self.detail_scroll(1, cx),
             ("k", true) => self.detail_scroll(-1, cx),
-            ("m", false) if tab == Tab::Overview => self.detail_source(cx),
-            ("f", false) if tab == Tab::Activity => self.detail_filter(None, cx),
-            _ if tab.graph() => return self.work_key(ks, tab, cx),
+            _ if tab.graph() => return self.work_key(ks, cx),
             _ => return false,
         }
         true
     }
 
-    /// A key on a tab with a graph.
-    fn work_key(&mut self, ks: &Keystroke, tab: Tab, cx: &mut Context<Self>) -> bool {
+    /// A key on a tab with a graph: they move over its stages.
+    fn work_key(&mut self, ks: &Keystroke, cx: &mut Context<Self>) -> bool {
         if let Some(by) = list_step(ks) {
             match by {
                 FIRST | LAST => self.detail_move((0.0, 0.0), Some(by), cx),
@@ -362,7 +353,34 @@ impl TakoApp {
         match (ks.key.as_str(), ks.modifiers.shift) {
             ("l" | "right", false) => self.detail_move((1.0, 0.0), None, cx),
             ("h" | "left", false) => self.detail_move((-1.0, 0.0), None, cx),
-            ("v", false) => {
+            _ => return false,
+        }
+        true
+    }
+
+    /// Runs a `task.` command of the task page; false for one the tab on show doesn't have.
+    pub(crate) fn detail_run(&mut self, verb: &str, arg: &str, cx: &mut Context<Self>) -> bool {
+        let Some(tab) = self.detail.as_ref().map(|d| d.tab) else {
+            return false;
+        };
+        let (run, git) = (tab == Tab::Run, tab == Tab::Git);
+        let back = arg == "prev";
+        match verb {
+            "tab" => {
+                let to = Tab::ALL
+                    .into_iter()
+                    .find(|t| t.label().eq_ignore_ascii_case(arg))
+                    .unwrap_or_default();
+                self.detail_tab(to, cx);
+            }
+            "rewrite" => self.rewrite_open(cx),
+            "needs" => self.detail_needs(cx),
+            "source" if tab == Tab::Overview => self.detail_source(cx),
+            "filter" if tab == Tab::Activity => self.detail_filter(None, cx),
+            "copy" if git => self.git_copy(false, cx),
+            "copy_branch" if git => self.git_copy(true, cx),
+            "stage" if git => self.git_stage(cx),
+            "turn" if tab.graph() => {
                 let to = self.detail_work().map(|w| self.detail_direction(&w.graph));
                 self.detail_turn(
                     match to {
@@ -372,32 +390,31 @@ impl TakoApp {
                     cx,
                 );
             }
-            ("f", false) => self.detail_fit(cx),
-            ("+", _) | ("=", _) => self.detail_zoom(true, cx),
-            ("-", false) => self.detail_zoom(false, cx),
-            _ if tab != Tab::Run => return false,
-            ("{", _) | ("[", true) => self.detail_attempt(-1, cx),
-            ("}", _) | ("]", true) => self.detail_attempt(1, cx),
-            ("[", false) | ("]", false) => {
+            "fit" if tab.graph() => self.detail_fit(cx),
+            "zoom_in" if tab.graph() => self.detail_zoom(true, cx),
+            "zoom_out" if tab.graph() => self.detail_zoom(false, cx),
+            "attempt" if run => self.detail_attempt(if back { -1 } else { 1 }, cx),
+            "run" if run => {
                 let at = self.detail.as_ref().map_or(0, |d| d.run);
-                let to = if ks.key == "[" {
-                    at.saturating_sub(1)
-                } else {
-                    at + 1
-                };
+                let to = if back { at.saturating_sub(1) } else { at + 1 };
                 self.detail_run_at(to, cx);
             }
-            ("i", false) => self.detail_brief(cx),
-            ("r", false) => self.stage_action("retry", cx),
-            ("r", true) => self.set_picker(Some(0), cx),
-            ("x", false) => self.stage_action("skip", cx),
-            ("u", false) => self.stage_action("resume", cx),
-            // A stage that doesn't wait for you leaves `a` to Attach.
-            ("a", false) if self.stage_waits() => self.stage_decide(true, cx),
-            ("x", true) => self.stage_decide(false, cx),
+            "brief" if run => self.detail_brief(cx),
+            "retry" | "skip" | "resume" if run => self.stage_action(verb, cx),
+            "reassign" if run => self.set_picker(Some(0), cx),
             _ => return false,
         }
         true
+    }
+
+    /// a and x on a task: its stage that waits for you, which only the Run tab shows.
+    pub(crate) fn detail_decide(&mut self, approve: bool, cx: &mut Context<Self>) {
+        let on_run = self.detail.as_ref().is_some_and(|d| d.tab == Tab::Run);
+        if on_run && self.stage_panel().is_some() {
+            self.stage_decide(approve, cx);
+        } else {
+            self.toast("Nothing here waits for your decision".into(), cx);
+        }
     }
 
     /// n: the thing on this task that waits for you.
@@ -464,7 +481,8 @@ impl TakoApp {
             .unwrap_or_default()
     }
 
-    /// Retry, skip or resume the focused stage; retry asks first while an attempt is going.
+    /// Retry, skip or resume the focused stage. Skipping asks first, as does a retry while an
+    /// attempt is going.
     pub(crate) fn stage_action(&mut self, action: &str, cx: &mut Context<Self>) {
         let Some(p) = self.stage_panel() else {
             return;
@@ -493,7 +511,7 @@ impl TakoApp {
             agent: None,
             note: None,
         };
-        if p.going && action != "resume" {
+        if (p.going && action != "resume") || action == "skip" {
             let name = p.name.clone();
             let (title, verb) = if action == "retry" {
                 (format!("Retry {name}?"), "Retry")
@@ -503,10 +521,19 @@ impl TakoApp {
             self.ask(
                 Confirm {
                     title: title.into(),
-                    body: format!(
-                        "Attempt in {} is still going. It stops now and its unsaved work is lost.",
-                        p.workspace
-                    )
+                    body: if p.going {
+                        format!(
+                            "Attempt in {} is still going. It stops now and its unsaved work is \
+                             lost.",
+                            p.workspace
+                        )
+                    } else {
+                        format!(
+                            "{} goes on without it: nothing it checks or makes is there for the \
+                             stages after it.",
+                            p.workspace
+                        )
+                    }
                     .into(),
                     label: verb.into(),
                     danger: true,
@@ -520,11 +547,11 @@ impl TakoApp {
     }
 
     /// Whether the focused stage waits for your decision.
-    fn stage_waits(&self) -> bool {
+    pub(crate) fn stage_waits(&self) -> bool {
         self.stage_panel().is_some_and(|p| p.can_decide)
     }
 
-    /// Approves (`a`) or sends back (`⇧X`, asked first) the focused stage when it waits for you.
+    /// Approves (`a`) or sends back (`x`, asked first) the focused stage when it waits for you.
     pub(crate) fn stage_decide(&mut self, approve: bool, cx: &mut Context<Self>) {
         let Some(p) = self.stage_panel() else {
             return;
@@ -933,7 +960,7 @@ pub(crate) mod tests {
     }
 
     /// 2 opens Run on the stage that runs, h and l move along the graph, r on a running attempt asks first and Enter sends the
-    /// retry; Shift+R opens the agent picker; d opens Delivery.
+    /// retry; Shift+R opens the agent picker; 3 opens Delivery.
     #[gpui::test]
     fn runs_tab_keys_retry_and_reassign(cx: &mut gpui::TestAppContext) {
         use crate::connection::Request;
@@ -1017,7 +1044,32 @@ pub(crate) mod tests {
             ("reassign", Some("orion"))
         );
 
-        cx.simulate_keystrokes("d");
+        // Skipping an optional stage asks, and a decision only goes to a stage that waits.
+        view.update(cx, |app, cx| {
+            let mut d = looping();
+            for s in d
+                .runs
+                .iter_mut()
+                .flat_map(|r| &mut r.tracks)
+                .flat_map(|t| &mut t.stages)
+            {
+                s.optional = true;
+            }
+            app.store.apply(Update::Detail(Ok(Box::new(d))));
+            cx.notify();
+        });
+        cx.simulate_keystrokes("a x");
+        assert!(asked.try_recv().is_err(), "Test isn't waiting");
+        cx.simulate_keystrokes(">");
+        assert!(asked.try_recv().is_err(), "nothing is sent yet");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        let Request::StageAction(p) = asked.try_recv().unwrap() else {
+            panic!("not a stage action")
+        };
+        assert_eq!((p.action.as_str(), p.stage.as_str()), ("skip", "test"));
+
+        cx.simulate_keystrokes("3");
         cx.update(|window, cx| window.draw(cx).clear(cx));
         view.read_with(cx, |app, _| {
             assert_eq!(app.detail.as_ref().unwrap().tab, Tab::Delivery);

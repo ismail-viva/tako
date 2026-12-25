@@ -87,7 +87,7 @@ fn searches_fit_a_frame_per_keystroke() {
     for end in 0..=typed.len() {
         let query = &typed[..end];
         worst_palette = worst_palette.max(slowest(5, || {
-            let rows = palette::filter(palette::items(&map, &finder, &[]), query);
+            let rows = palette::filter(palette::items(&map, &finder, &[], |_| true), query);
             assert!(!rows.is_empty());
         }));
         let f = Filters {

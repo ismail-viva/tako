@@ -3,7 +3,7 @@
 //! while the screen shows; [`page`] works out what to show of it, [`view`] draws it and
 //! [`prices`] is the Model prices sheet.
 //!
-//! Keys: 1 to 4 pick what the page measures, r and R the next or previous range, p w a m the
+//! Keys: 1 to 4 pick what the page measures, r and R the next or previous range, p w g m the
 //! next project, workspace, agent or model, v Breakdown or History, b the next grouping, j/k or
 //! ↓/↑ move, Enter drills into the selected row (or opens the run's task), Escape clears the
 //! filters, c opens the prices, e exports the list as CSV.
@@ -516,40 +516,52 @@ impl TakoApp {
         self.on_usage() && (self.usage.menu.is_some() || self.usage.dates.is_some())
     }
 
-    /// A key on Usage; true when it was used.
+    /// One of Usage's fixed keys; true when it was used.
     pub(crate) fn usage_key(&mut self, ks: &Keystroke, cx: &mut Context<Self>) -> bool {
-        let Some(key) = plain_key(ks) else {
-            return false;
-        };
         if let Some(by) = list_step(ks) {
             self.usage_move(by, cx);
             return true;
         }
-        if let Some(i) = PICKS.iter().position(|(_, k)| *k == key) {
-            self.usage_pick_next(i, cx);
-            return true;
+        match plain_key(ks).as_deref() {
+            Some("enter") => self.usage_open(cx),
+            Some("escape") if self.usage.filters.any() => self.usage_clear(cx),
+            _ => return false,
         }
-        let shift = ks.modifiers.shift;
-        match key.as_str() {
-            "1" => self.usage_measure(Measure::Tokens, cx),
-            "2" => self.usage_measure(Measure::Time, cx),
-            "3" => self.usage_measure(Measure::Cost, cx),
-            "4" => self.usage_measure(Measure::Runs, cx),
-            "R" => self.usage_range(self.usage.range.step(-1), cx),
-            "r" => self.usage_range(self.usage.range.step(if shift { -1 } else { 1 }), cx),
-            "v" => {
+        true
+    }
+
+    /// Runs a `usage.` command; false for one it doesn't have.
+    pub(crate) fn usage_command(&mut self, verb: &str, arg: &str, cx: &mut Context<Self>) -> bool {
+        match verb {
+            "measure" => self.usage_measure(
+                match arg {
+                    "time" => Measure::Time,
+                    "cost" => Measure::Cost,
+                    "runs" => Measure::Runs,
+                    _ => Measure::Tokens,
+                },
+                cx,
+            ),
+            "range" => self.usage_range(self.usage.range.step(1), cx),
+            "range_back" => self.usage_range(self.usage.range.step(-1), cx),
+            "list" => {
                 let other = match self.usage.list {
                     List::Breakdown => List::History,
                     List::History => List::Breakdown,
                 };
                 self.usage_list(other, cx);
             }
-            "b" => self.usage_group(self.usage.group.next(), cx),
-            "enter" => self.usage_open(cx),
-            "escape" | "x" if self.usage.filters.any() => self.usage_clear(cx),
-            "c" => self.usage_prices(cx),
-            "e" => self.usage_export(cx),
-            _ => return false,
+            "group" => self.usage_group(self.usage.group.next(), cx),
+            "clear" => self.usage_clear(cx),
+            "prices" => self.usage_prices(cx),
+            "export" => self.usage_export(cx),
+            _ => {
+                let id = format!("usage.{verb}@usage");
+                let Some(i) = PICKS.iter().position(|(_, c)| *c == id) else {
+                    return false;
+                };
+                self.usage_pick_next(i, cx);
+            }
         }
         true
     }

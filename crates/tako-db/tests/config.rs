@@ -322,6 +322,79 @@ fn a_database_from_an_earlier_build_is_refused_and_not_touched() {
     }
 }
 
+/// A database at version 1 has the keybinding table with that build's contexts. Migrated, it is
+/// the same as a new one: its schema, and its rows once the built-ins are seeded. What you set
+/// yourself stays.
+#[test]
+fn a_version_1_database_takes_the_new_key_contexts() {
+    const OLD: &str = "context IN ('global', 'dashboard', 'task_list', 'task', 'terminal', \
+                       'watch', 'approval', 'workflow')";
+    let mut conn = Connection::open_in_memory().unwrap();
+    let first = migrate::expand(&migrate::MIGRATIONS[0]).unwrap();
+    let info = tako_core::status::ENUMS
+        .iter()
+        .find(|e| e.columns.contains(&"keybinding.context"))
+        .unwrap();
+    let now = info.sql_check("context");
+    assert!(first.contains(&now));
+    conn.execute_batch(&first.replace(&now, OLD)).unwrap();
+    conn.pragma_update(None, "application_id", migrate::APPLICATION_ID)
+        .unwrap();
+    conn.pragma_update(None, "user_version", 1).unwrap();
+    conn.execute_batch(
+        "INSERT INTO keybinding (id, context, keys, command, is_builtin, disabled) VALUES
+           ('01ARZ3NDEKTSV4RRFFQ69G5F01', 'task', 'a', 'session.attach', 1, 0),
+           ('01ARZ3NDEKTSV4RRFFQ69G5F02', 'terminal', 'x', 'pane.detach', 1, 1),
+           ('01ARZ3NDEKTSV4RRFFQ69G5F03', 'task', 'w', 'session.watch', 1, 1),
+           ('01ARZ3NDEKTSV4RRFFQ69G5F04', 'task', 'Q', 'session.attach', 0, 0)",
+    )
+    .unwrap();
+    let refused = conn.execute(
+        "INSERT INTO keybinding (id, context, keys, command) VALUES ('01ARZ3NDEKTSV4RRFFQ69G5F05', 'usage', 'r', 'x')",
+        [],
+    );
+    assert!(refused.is_err(), "the old table knows no usage context");
+
+    migrate::migrate(&mut conn).unwrap();
+    let keys = |c: &Connection| -> Vec<(String, String, String, bool)> {
+        c.prepare("SELECT context, keys, command, disabled FROM keybinding ORDER BY 1, 2, 3")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    let row = |k: &str, c: &str, off| ("task".to_owned(), k.to_owned(), c.to_owned(), off);
+    assert_eq!(
+        keys(&conn),
+        [
+            row("Q", "session.attach", false),
+            row("w", "session.watch", true)
+        ]
+    );
+
+    let new = db();
+    let schema = |c: &Connection| -> Vec<(String, String)> {
+        c.prepare("SELECT name, sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    assert_eq!(schema(&conn), schema(&new.conn));
+    tako_db::seed::seed_builtins(&conn).unwrap();
+    tako_db::seed::seed_builtins(&new.conn).unwrap();
+    let mut want = keys(&new.conn);
+    want.retain(|k| (k.0.as_str(), k.1.as_str()) != ("task", "w"));
+    want.extend([
+        row("Q", "session.attach", false),
+        row("w", "session.watch", true),
+    ]);
+    want.sort();
+    assert_eq!(keys(&conn), want);
+}
+
 /// A copy, as a backup makes one, still says which application made it.
 #[test]
 fn a_copy_opens_like_the_database_it_came_from() {

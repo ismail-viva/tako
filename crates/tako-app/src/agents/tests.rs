@@ -45,8 +45,8 @@ fn agents_are_made_and_changed_from_the_keys(cx: &mut TestAppContext) {
     view.update(cx, |app, cx| app.go(Destination::Agents, cx));
     cx.run_until_parked();
 
-    // d disables Nova; ] allows one more live session; i steps to the next CLI.
-    cx.simulate_keystrokes("d");
+    // d disables Nova once confirmed; ] allows one more live session; i steps to the next CLI.
+    cx.simulate_keystrokes("d enter");
     let Request::Setup(SetupCall::UpdateAgent(p)) = asked.try_recv().unwrap() else {
         panic!("not an agent update");
     };
@@ -251,7 +251,7 @@ fn cancel_undoes_every_change(cx: &mut TestAppContext) {
             let at = bounds(cx, name).center();
             cx.simulate_click(at, gpui::Modifiers::none());
         }
-        cx.simulate_keystrokes("alt-a");
+        cx.simulate_keystrokes("alt-p");
         let at = bounds(cx, "character-tako-fox").center();
         cx.simulate_click(at, gpui::Modifiers::none());
         cx.simulate_keystrokes("escape");
@@ -266,7 +266,10 @@ fn cancel_undoes_every_change(cx: &mut TestAppContext) {
         assert_eq!((d.rank, d.max_sessions), (3, 3));
         assert!(d.color.eq_ignore_ascii_case("#22B3A6") && d.flag("may_message_user"));
     });
+    // Escape asks, since there is something to lose.
     cx.simulate_keystrokes("escape");
+    view.update(cx, |app, _| assert!(app.agents_ui.form.is_some()));
+    cx.simulate_keystrokes("enter");
     assert!(asked.try_recv().is_err(), "Cancel sends nothing");
     view.update(cx, |app, _| {
         assert!(app.agents_ui.form.is_none());
@@ -294,7 +297,7 @@ fn cancel_undoes_every_change(cx: &mut TestAppContext) {
 fn a_new_agent_is_made_whole(cx: &mut TestAppContext) {
     let (view, cx, mut asked) = open(cx);
     cx.simulate_resize(gpui::size(gpui::px(1400.0), gpui::px(1400.0)));
-    cx.simulate_keystrokes("n l y r a alt-3 b e shift-enter o k alt-4 space alt-a l enter");
+    cx.simulate_keystrokes("n l y r a alt-3 b e shift-enter o k alt-4 space alt-p l enter");
     let more = |cx: &mut gpui::VisualTestContext, name| {
         let at = bounds(cx, name).center();
         cx.simulate_click(at, gpui::Modifiers::none());
@@ -322,7 +325,7 @@ fn a_new_agent_is_made_whole(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_left_and_right_cards_line_up(cx: &mut TestAppContext) {
     let (_view, cx, _asked) = open(cx);
-    for width in [1000.0, 1280.0, 1800.0] {
+    for width in [1240.0, 1400.0, 1800.0] {
         cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(900.0)));
         for keys in ["escape", "e", "escape n"] {
             cx.simulate_keystrokes(keys);
@@ -375,5 +378,33 @@ fn the_sidebar_opens_the_clicked_agent(cx: &mut TestAppContext) {
             assert!(app.on_agents());
             assert_eq!(app.agents_detail().unwrap().id, id);
         });
+    }
+}
+
+/// In a window 940 px wide the cards stand one under the other, each as wide as the page: beside
+/// each other the right-hand ones were a letter wide.
+#[gpui::test]
+fn the_cards_stack_in_a_narrow_window(cx: &mut TestAppContext) {
+    let (_view, cx, _asked) = open(cx);
+    cx.simulate_resize(gpui::size(gpui::px(1_440.0), gpui::px(900.0)));
+    let (profile, model) = (bounds(cx, "agent-section-1"), bounds(cx, "agent-section-2"));
+    assert_eq!(profile.top(), model.top(), "side by side with room for it");
+    for width in [940.0, 800.0] {
+        cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(700.0)));
+        let first = bounds(cx, "agent-section-1");
+        let mut last = first;
+        for card in [
+            "agent-section-2",
+            "agent-section-3",
+            "agent-section-4",
+            "agent-section-5",
+        ] {
+            let b = bounds(cx, card);
+            assert!(b.top() >= last.bottom(), "{card} is under the one before");
+            assert_eq!(b.size.width, first.size.width, "{card}");
+            assert!(b.right() <= gpui::px(width), "{card} ends in the window");
+            last = b;
+        }
+        assert!(first.size.width > gpui::px(240.0), "{:?}", first.size.width);
     }
 }

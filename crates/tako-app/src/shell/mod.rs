@@ -31,7 +31,7 @@ use self::actions::{
     ToggleBoardView, Zoom,
 };
 use self::actions::{
-    Approve, Deny, OpenApproval, PaneDetach, PaneReadOnly, PickOption1, PickOption2,
+    Approve, Deny, OpenApproval, PageKey, PaneDetach, PaneReadOnly, PickOption1, PickOption2,
     RequestChanges, SessionWatch, TerminalCopy, TerminalInsert, TerminalLeave, TerminalPaste,
     TerminalSearch, WriteNote,
 };
@@ -222,7 +222,9 @@ impl TakoApp {
     /// Picks the project at `index` in the switcher.
     pub(crate) fn pick_project(&mut self, index: usize, cx: &mut Context<Self>) {
         self.switcher_open = false;
-        if let Some(p) = self.store.projects.get(index) {
+        if self.store.projects.is_empty() {
+            self.add_project(cx);
+        } else if let Some(p) = self.store.projects.get(index) {
             self.shell.project = Some(p.id.clone());
             self.save_shell();
         }
@@ -284,9 +286,15 @@ impl TakoApp {
         }
     }
 
-    /// a, c or x: on Needs you its selected approval, on the Dashboard the selected task's.
+    /// a, c or x: on Needs you its selected approval, on the Dashboard the selected task's, on a
+    /// task its stage that waits.
     fn decide_key(&mut self, act: Act, cx: &mut Context<Self>) {
-        if self.on_needs() {
+        if self.on_detail() {
+            // Only the Run tab's stage has something to decide here.
+            if act != Act::Changes {
+                self.detail_decide(act == Act::Approve, cx);
+            }
+        } else if self.on_needs() {
             self.needs_decide(act, cx);
         } else if self.shell.destination == Destination::Dashboard && !self.on_detail() {
             self.dashboard_decide(act, cx);
@@ -357,17 +365,22 @@ impl TakoApp {
             );
         let mut root = div()
             .id("tako-app")
-            .key_context(match to.key_context() {
-                // Over any screen, whose own keys must not run.
-                _ if self.embedded().is_some() => "TakoApp terminal_insert",
-                _ if self.on_detail() => "TakoApp task",
-                _ if self.term_typing() => "TakoApp terminal_insert",
-                _ if self.on_terminal() => "TakoApp terminal",
-                Some("dashboard") => "TakoApp dashboard",
-                Some("approval") => "TakoApp approval",
-                Some("task_list") => "TakoApp task_list",
-                _ => "TakoApp",
-            })
+            .key_context(
+                format!(
+                    "TakoApp {}",
+                    if self.embedded().is_some() {
+                        // Over any screen, whose own keys must not run.
+                        "terminal_insert"
+                    } else if self.on_detail() {
+                        "task"
+                    } else if self.term_typing() {
+                        "terminal_insert"
+                    } else {
+                        to.key_context()
+                    }
+                )
+                .as_str(),
+            )
             .track_focus(&self.focus)
             .relative()
             .flex()
@@ -449,6 +462,9 @@ impl TakoApp {
             }))
             .on_action(cx.listener(|app, _: &About, _, cx| {
                 app.toast(format!("Tako {}", env!("CARGO_PKG_VERSION")), cx);
+            }))
+            .on_action(cx.listener(|app, a: &PageKey, _, cx| {
+                app.page_run(a.command, a.arg, cx);
             }))
             .on_action(cx.listener(|app, _: &ListNext, _, cx| app.list_move(1, cx)))
             .on_action(cx.listener(|app, _: &ListPrev, _, cx| app.list_move(-1, cx)))
@@ -706,7 +722,7 @@ impl TakoApp {
         let t = &self.theme;
         let current = self.current_project().map(|p| p.id.clone());
         let items: Vec<MenuItem> = if self.store.projects.is_empty() {
-            vec![MenuItem::action("No projects yet")]
+            vec![MenuItem::action("Add a project…")]
         } else {
             self.store
                 .projects

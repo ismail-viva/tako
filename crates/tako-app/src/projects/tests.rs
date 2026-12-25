@@ -118,8 +118,8 @@ fn projects_are_set_up_from_the_keys(cx: &mut TestAppContext) {
         assert_eq!(app.toast.as_deref(), Some("web added on main"));
     });
 
-    // a opens the new project form; the key prefix is upper case as typed.
-    cx.simulate_keystrokes("a");
+    // n opens the new project form; the key prefix is upper case as typed.
+    cx.simulate_keystrokes("n");
     // A click on a field focuses it; the form is drawn in the details, so p1 stays chosen.
     view.update(cx, |app, cx| {
         let form = app.projects_ui.form.as_mut().unwrap();
@@ -156,6 +156,57 @@ fn projects_are_set_up_from_the_keys(cx: &mut TestAppContext) {
             archived: true,
         }))
     );
+}
+
+/// A workspace card's button archives it once you confirm; with archived items shown, it brings
+/// it back at once.
+#[gpui::test]
+fn a_workspace_is_archived_and_comes_back(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (tx, rx) = unbounded();
+    let (control, mut asked) = Control::for_test();
+    let (view, cx) = cx.add_window_view(move |window, cx| {
+        let mut app = TakoApp::new(rx, None, window, cx);
+        app.control = Some(control);
+        app
+    });
+    tx.unbounded_send(Update::Connected {
+        daemon_version: "0.1.0".into(),
+        counts: tako_proto::setup::Counts::default(),
+    })
+    .unwrap();
+    let mut rows = setup(dir.path());
+    let name = rows.workspaces[0]["name"].as_str().unwrap().to_owned();
+    tx.unbounded_send(Update::Setup(Box::new(rows.clone())))
+        .unwrap();
+    cx.run_until_parked();
+    let call = |archived| {
+        Request::Setup(SetupCall::SetArchived(ArchiveSetParams {
+            table: "workspace".into(),
+            id: "w1".into(),
+            archived,
+        }))
+    };
+    view.update(cx, |app, cx| {
+        app.go(Destination::Projects, cx);
+        app.projects_archive_workspace("w1", &name, false, cx);
+    });
+    while let Ok(r) = asked.try_recv() {
+        assert_ne!(r, call(true), "it asks first");
+    }
+    cx.simulate_keystrokes("enter");
+    assert_eq!(asked.try_recv().unwrap(), call(true));
+    rows.workspaces[0]["status"] = json!("archived");
+    tx.unbounded_send(Update::Setup(Box::new(rows))).unwrap();
+    cx.run_until_parked();
+    let shown = |app: &mut TakoApp| app.projects_detail().unwrap().workspaces.len();
+    view.update(cx, |app, cx| {
+        let without = shown(app);
+        app.toggle_archived(cx);
+        assert_eq!(shown(app), without + 1);
+        app.projects_archive_workspace("w1", &name, true, cx);
+        assert!(app.confirm.is_none());
+    });
 }
 
 /// Name, description and verify command are edited in place; picking another project drops the

@@ -67,7 +67,7 @@ pub(super) struct FindLook {
     pub(super) id: &'static str,
     /// What it says while empty.
     pub(super) hint: &'static str,
-    /// The key that starts it.
+    /// The command that starts it, for its keycap; empty for none.
     pub(super) keycap: &'static str,
     /// Puts its caret where a click landed.
     pub(super) place: fn(&mut TakoApp, usize, bool),
@@ -508,7 +508,15 @@ impl TakoApp {
     /// The Prompt templates page.
     pub(crate) fn settings_templates_view(&self, t: &Arc<Theme>) -> AnyElement {
         let Some(tpl) = self.chosen_template() else {
-            return StateView::empty(t, "No templates", "Press n to add one.").into_any_element();
+            return StateView::empty(
+                t,
+                "No templates",
+                format!(
+                    "Press {} to add one.",
+                    self.keys_of("settings.new@settings")
+                ),
+            )
+            .into_any_element();
         };
         let form = self.pane_form();
         let shown = Shown {
@@ -617,7 +625,7 @@ impl TakoApp {
             .on_click(start)
             .child(Icon::new(path::SEARCH, c.fg3).size(13.0))
             .child(div().flex_1().min_w_0().child(inner))
-            .when(!typing, |d| d.child(Kbd::new(t, keycap)))
+            .when(!typing, |d| d.child(Kbd::new(t, self.keys_of(keycap))))
     }
 
     /// The list of moments: a find box, then each moment under its heading.
@@ -631,7 +639,7 @@ impl TakoApp {
             &FindLook {
                 id: "settings-moment-find",
                 hint: "Find a moment",
-                keycap: "f",
+                keycap: "settings.filter@settings",
                 place: |app, at, extend| {
                     let find = &mut app.settings_ui.moment_find;
                     find.caret.place(&find.text, at, extend);
@@ -1007,7 +1015,7 @@ impl TakoApp {
                 d.child(
                     Button::new(t, "settings-new", "New")
                         .icon(path::PLUS)
-                        .shortcut("n")
+                        .shortcut(self.keys_of("settings.new@settings"))
                         .on_click(move |e, w, cx| new(e, w, cx)),
                 )
             })
@@ -1028,7 +1036,7 @@ impl TakoApp {
             Button::new(t, "settings-use", format!("Use for {moment}"))
                 .kind(ButtonKind::Primary)
                 .icon(path::CHECK)
-                .shortcut("a")
+                .shortcut(self.keys_of("settings.use@settings"))
                 .disabled(tpl.archived)
                 .on_click(move |e, w, cx| activate(e, w, cx))
         });
@@ -1047,14 +1055,14 @@ impl TakoApp {
                 Button::new(t, "settings-edit", "Edit")
                     .kind(ButtonKind::Secondary)
                     .icon(path::EDIT)
-                    .shortcut("e")
+                    .shortcut(self.keys_of("settings.edit@settings"))
                     .on_click(move |e, w, cx| edit(e, w, cx)),
             )
             .child(
                 Button::new(t, "settings-dup", "Duplicate")
                     .kind(ButtonKind::Secondary)
                     .icon(path::LAYERS)
-                    .shortcut("d")
+                    .shortcut(self.keys_of("settings.duplicate@settings"))
                     .on_click(move |e, w, cx| dup(e, w, cx)),
             )
             // Reset is offered once there is something to put back.
@@ -1063,7 +1071,7 @@ impl TakoApp {
                     Button::new(t, "settings-reset", "Reset")
                         .kind(ButtonKind::Secondary)
                         .icon(path::UNDO)
-                        .shortcut("⇧R")
+                        .shortcut(self.keys_of("settings.reset@settings"))
                         .on_click(move |e, w, cx| reset(e, w, cx)),
                 )
             })
@@ -1075,7 +1083,7 @@ impl TakoApp {
                 )
                 .kind(ButtonKind::Secondary)
                 .icon(path::ARCHIVE)
-                .shortcut("x")
+                .shortcut(self.keys_of("settings.remove@settings"))
                 .on_click(move |e, w, cx| archive(e, w, cx)),
             )
             .into_any_element()
@@ -1087,7 +1095,8 @@ impl TakoApp {
         let Some(form) = self.pane_form() else {
             return div().into_any_element();
         };
-        let cancel = self.settings_click(|app, cx| app.settings_close(cx));
+        let cancel =
+            self.settings_click(|app, cx| app.drop_form(crate::confirm::OpenForm::Settings, cx));
         let submit = self.settings_click(|app, cx| app.settings_submit(cx));
         let save = match (
             form.submitting,
@@ -1345,7 +1354,7 @@ impl TakoApp {
             &FindLook {
                 id: "settings-variable-find",
                 hint: "Find a variable",
-                keycap: "/",
+                keycap: "settings.find@settings",
                 place: |app, at, extend| {
                     let find = &mut app.settings_ui.var_find;
                     find.caret.place(&find.text, at, extend);

@@ -378,32 +378,32 @@ impl TakoApp {
 
     fn git_buttons(&self, s: &Side, cx: &mut Context<Self>) -> Div {
         let t = &self.theme;
-        let act = |id: &'static str, label: &'static str, keys: &'static str| {
+        let act = |id: &'static str, label: &'static str, command: &str| {
             Button::new(t, id, label)
                 .kind(ButtonKind::Secondary)
-                .shortcut(keys)
+                .shortcut(self.keys_of(command))
         };
         let mut row = Vec::new();
         if s.sha.is_some() {
             row.push(
-                act("git-hash", "Copy hash", "y")
+                act("git-hash", "Copy hash", "task.copy@task")
                     .on_click(cx.listener(|app, _, _, cx| app.git_copy(false, cx))),
             );
         }
         if s.is == Is::Base {
             row.push(
-                act("git-branch", "Copy branch", "⇧Y")
+                act("git-branch", "Copy branch", "task.copy_branch@task")
                     .on_click(cx.listener(|app, _, _, cx| app.git_copy(true, cx))),
             );
         }
         if s.made.is_some() {
             row.push(
-                act("git-stage", "Show its stage", "g")
+                act("git-stage", "Show its stage", "task.stage@task")
                     .on_click(cx.listener(|app, _, _, cx| app.git_stage(cx))),
             );
         }
         row.push(
-            act("git-worktree", "Open worktree", "o")
+            act("git-worktree", "Open worktree", "worktree.reveal@task")
                 .on_click(cx.listener(|app, _, _, cx| app.detail_reveal(cx))),
         );
         div()

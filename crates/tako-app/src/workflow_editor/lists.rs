@@ -210,6 +210,8 @@ pub(crate) struct ItemForm {
     pub(crate) id: Option<String>,
     /// The fields and their text, in order.
     pub(crate) fields: Vec<(Field, String)>,
+    /// What they held when the form opened.
+    pub(crate) was: Vec<(Field, String)>,
     /// The focused field.
     pub(crate) focus: usize,
     /// Why it was refused.
@@ -232,6 +234,7 @@ impl ItemForm {
         Self {
             what,
             id,
+            was: fields.clone(),
             fields,
             focus: 0,
             error: None,

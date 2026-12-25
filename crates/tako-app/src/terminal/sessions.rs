@@ -491,15 +491,15 @@ impl TakoApp {
             format!("{} · {}", row.task_key, row.task)
         };
         let to = (!row.task_key.is_empty()).then(|| Ref::Task(row.task_key.clone()));
-        let hint = |id: &str, or: &str| self.hint_or(id, or);
+        let hint = |id: &str| self.keys_of(id);
         let keys = [
             (
-                hint("terminal.insert@terminal", "i"),
+                hint("terminal.insert@terminal"),
                 "Insert mode: type to the agent",
             ),
-            (hint("session.watch@terminal", "w"), "Watch or attach"),
-            (hint("session.stop@terminal", "s"), "Stop"),
-            (hint("session.resume@terminal", "r"), "Resume"),
+            (hint("session.watch@terminal"), "Watch or attach"),
+            (hint("session.stop@terminal"), "Stop"),
+            (hint("session.resume@terminal"), "Resume"),
         ];
         div()
             .flex()
@@ -554,15 +554,15 @@ impl TakoApp {
     fn shell_panel(&self, p: &TermPane) -> AnyElement {
         let t = std::sync::Arc::clone(&self.theme);
         let c = &t.c;
-        let hint = |id: &str, or: &str| self.hint_or(id, or);
+        let hint = |id: &str| self.keys_of(id);
         let keys = [
-            (hint("terminal.insert@terminal", "i"), "Insert mode: type"),
-            (hint("session.attach@terminal", "a"), "The task's agents"),
+            (hint("terminal.insert@terminal"), "Insert mode: type"),
+            (hint("session.attach@terminal"), "The task's agents"),
             (
-                hint("pane.detach@terminal", "x"),
+                hint("pane.detach@terminal"),
                 "Close the pane, keep it running",
             ),
-            (hint("session.stop@terminal", "s"), "End it"),
+            (hint("session.stop@terminal"), "End it"),
         ];
         div()
             .flex()

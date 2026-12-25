@@ -301,7 +301,7 @@ impl TakoApp {
     }
 
     fn settings_open(&mut self, form: Form, cx: &mut Context<Self>) {
-        self.settings_ui.form = Some(form);
+        self.settings_ui.form = Some(form.opened());
         cx.notify();
     }
 
@@ -372,12 +372,24 @@ impl TakoApp {
                 .and_then(|t| model::reset_template(&t)),
             _ => None,
         };
-        match call {
-            Some(call) => {
-                self.projects_send(call, cx);
-            }
-            None => self.toast("Only built-ins can be reset".into(), cx),
-        }
+        let Some(call) = call else {
+            self.toast("Only built-ins can be reset".into(), cx);
+            return;
+        };
+        let name = match self.pane() {
+            model::CLIS => self.chosen_adapter().map(|a| a.name),
+            _ => self.chosen_template().map(|t| t.name),
+        };
+        self.ask(
+            crate::confirm::Confirm {
+                title: format!("Reset {}?", name.unwrap_or_default()).into(),
+                body: "It goes back to what Tako ships. Your changes to it are lost.".into(),
+                label: "Reset".into(),
+                danger: true,
+                action: crate::confirm::ConfirmAction::Setup(call),
+            },
+            cx,
+        );
     }
 
     fn settings_activate(&mut self, cx: &mut Context<Self>) {
@@ -520,7 +532,7 @@ impl TakoApp {
             return true;
         }
         if k == "escape" {
-            self.settings_close(cx);
+            self.drop_form(crate::confirm::OpenForm::Settings, cx);
             return true;
         }
         if let Some(form) = self.settings_ui.form.as_mut()
@@ -574,7 +586,8 @@ impl TakoApp {
         true
     }
 
-    /// A key on Settings; true when it was used.
+    /// One of Settings' fixed keys; true when it was used. The rest are its commands
+    /// ([`Self::settings_run`]).
     pub(crate) fn settings_key(&mut self, ks: &Keystroke, cx: &mut Context<Self>) -> bool {
         if self.pane() == model::WORKFLOWS && self.workflows_key(ks, cx) {
             return true;
@@ -597,23 +610,10 @@ impl TakoApp {
             "[" => self.settings_go(section.saturating_sub(1)),
             "l" | "right" if section == model::TEMPLATES => self.templates_move_variant(1),
             "h" | "left" if section == model::TEMPLATES => self.templates_move_variant(-1),
-            "f" if section == model::TEMPLATES => self.templates_find_moment(),
-            "/" if section == model::TEMPLATES => self.templates_find_variable(),
-            "t" if section == model::CLIS => self.settings_test_adapter(cx),
-            "/" if section == model::CLIS => {
-                self.settings_ui.cli_filtering = true;
-                self.settings_ui.cli_caret.reset();
-            }
-            "p" if section == model::CLIS => {
-                self.settings_ui.cli_patterns_shut = !self.settings_ui.cli_patterns_shut;
-            }
-            "o" if section == model::CLIS => {
-                self.settings_ui.cli_transcript_open = !self.settings_ui.cli_transcript_open;
-            }
             k if section == model::KEYS && self.keymap_key(k, cx) => {}
             k if section == model::THEMES && self.themes_key(k, cx) => {}
-            k if section == model::DATA && self.data_key(k, cx) => {}
-            k if section == model::GENERAL && self.general_key(k, cx) => {}
+            "enter" if section == model::DATA => self.settings_restore(cx),
+            k if section == model::GENERAL && self.general_key(k) => {}
             _ if !model::keys(section).is_empty() => {
                 let keys = model::keys(section);
                 let Some(k) = keys.get(self.settings_ui.row.min(keys.len().saturating_sub(1)))
@@ -624,26 +624,85 @@ impl TakoApp {
                     "space" | " " | "enter" => self.settings_poke(k, false, cx),
                     "-" | "left" | "h" => self.settings_poke(k, true, cx),
                     "+" | "=" | "right" | "l" => self.settings_poke(k, false, cx),
-                    "g" if section == model::AUTOMATION => {
-                        self.settings_ui.for_project = !self.settings_ui.for_project;
-                    }
                     _ => return false,
                 }
             }
-            "n" => self.settings_new(cx),
-            "e" | "enter" => self.settings_edit(cx),
-            "d" => self.settings_duplicate(cx),
-            "R" => self.settings_reset(cx),
-            "a" if section == model::TEMPLATES => self.settings_activate(cx),
-            "x" if matches!(section, model::TYPES | model::TEMPLATES | model::CLIS) => {
-                self.archive_selected(cx);
-            }
-            "x" if section == model::SOURCES => self.sources_archive(cx),
-            "p" if section == model::SOURCES => self.sources_preview(cx),
+            "enter" => self.settings_edit(cx),
             _ => return false,
         }
         self.settings_ask_preview();
         cx.notify();
+        true
+    }
+
+    /// Runs a `settings.` command; false for one the section on show doesn't have (its hints say
+    /// which it has).
+    pub(crate) fn settings_run(&mut self, verb: &str, cx: &mut Context<Self>) -> bool {
+        let at = self.pane();
+        let id = format!("settings.{verb}@settings");
+        let has = crate::keys::registry::by_id(&id).is_some_and(|c| self.page_applies(c));
+        if !has {
+            return false;
+        }
+        if at == model::WORKFLOWS {
+            // The row just made is where the keys go on from.
+            self.workflows.row = self.wf_row();
+            self.workflows.pick = None;
+        }
+        let item = at == model::WORKFLOWS && self.wf_item().is_some();
+        match (verb, at) {
+            ("new", model::WORKFLOWS) => self.wf_new_item(false, cx),
+            ("new", model::KEYS) => self.keymap_record(true, cx),
+            ("new", _) => self.settings_new(cx),
+            ("edit", model::DATA) => self.settings_export(cx),
+            ("edit", _) => self.settings_edit(cx),
+            ("duplicate", model::WORKFLOWS) if item => self.wf_new_item(true, cx),
+            ("duplicate", model::WORKFLOWS) => self.wf_use_template(false, cx),
+            ("duplicate", _) => self.settings_duplicate(cx),
+            ("duplicate_project", _) => self.wf_use_template(true, cx),
+            ("remove", model::WORKFLOWS) if item => self.wf_archive_item(cx),
+            ("remove", model::DATA) => self.settings_delete_backup(cx),
+            ("remove", _) => self.archive_selected(cx),
+            ("use", _) => self.settings_activate(cx),
+            ("reset", model::GENERAL) => self.general_reset_focused(cx),
+            ("reset", _) => self.settings_reset(cx),
+            ("reset_all", model::KEYS) => self.keymap_reset_all(cx),
+            ("reset_all", _) => self.general_reset_all(cx),
+            ("find", model::TEMPLATES) => self.templates_find_variable(),
+            ("find", model::KEYS) => self.keymap_find(),
+            ("find", model::THEMES) => self.themes_find(),
+            ("find", model::DATA) => self.data_find(),
+            ("find", _) => {
+                self.settings_ui.cli_filtering = true;
+                self.settings_ui.cli_caret.reset();
+            }
+            ("filter", model::TEMPLATES) => self.templates_find_moment(),
+            ("filter", model::KEYS) => self.keymap_step_show(),
+            ("filter", _) => self.themes_step_kind(),
+            ("scope", _) => self.settings_ui.for_project = !self.settings_ui.for_project,
+            ("preset", _) => self.keymap_next_preset(cx),
+            ("lookup", _) => self.keymap_lookup(),
+            ("accent", _) => self.themes_next_accent(cx),
+            ("follow_system", _) => {
+                let on = !self.look_choice().follow_system;
+                self.themes_follow(on, cx);
+            }
+            ("test", _) => self.settings_test_adapter(cx),
+            ("patterns", _) => {
+                self.settings_ui.cli_patterns_shut = !self.settings_ui.cli_patterns_shut;
+            }
+            ("transcript", _) => {
+                self.settings_ui.cli_transcript_open = !self.settings_ui.cli_transcript_open;
+            }
+            ("backup", _) => self.settings_backup(cx),
+            ("refresh", _) => {
+                self.settings_refresh_daemon();
+                self.toast("Asked takod again".into(), cx);
+            }
+            ("restart", _) => self.settings_ask_restart(cx),
+            _ => return false,
+        }
+        self.settings_ask_preview();
         true
     }
 
@@ -847,6 +906,19 @@ impl TakoApp {
         let c = &t.c;
         let mut list = div().flex().flex_col().gap(px(2.0));
         for (i, s) in SECTIONS.iter().enumerate() {
+            if let Some((_, head)) = model::GROUPS.iter().find(|(first, _)| *first == i) {
+                // As the sidebar heads its groups.
+                list = list.child(
+                    div()
+                        .px(px(10.0))
+                        .when(i > 0, |d| d.pt(px(12.0)))
+                        .pb(px(4.0))
+                        .text_size(px(11.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(hsla(c.fg3))
+                        .child(*head),
+                );
+            }
             let on = i == at;
             let pick = self.settings_click(move |app, _| app.settings_go(i));
             list = list.child(
@@ -967,7 +1039,7 @@ impl TakoApp {
                     }
                 }),
             )
-            .child(Kbd::new(t, "g"))
+            .child(Kbd::new(t, self.keys_of("settings.scope@settings")))
             .child(
                 div()
                     .ml_auto()
@@ -1107,27 +1179,27 @@ impl TakoApp {
             .child(
                 Button::new(t, "settings-edit", "Edit")
                     .kind(ButtonKind::Primary)
-                    .shortcut("e")
+                    .shortcut(self.keys_of("settings.edit@settings"))
                     .on_click(move |e, w, cx| edit(e, w, cx)),
             )
             .child(
                 Button::new(t, "settings-dup", "Duplicate")
                     .kind(ButtonKind::Secondary)
-                    .shortcut("d")
+                    .shortcut(self.keys_of("settings.duplicate@settings"))
                     .on_click(move |e, w, cx| dup(e, w, cx)),
             )
             .when(builtin, |d| {
                 d.child(
                     Button::new(t, "settings-reset", "Reset")
                         .kind(ButtonKind::Secondary)
-                        .shortcut("⇧R")
+                        .shortcut(self.keys_of("settings.reset@settings"))
                         .on_click(move |e, w, cx| reset(e, w, cx)),
                 )
             })
             .child(
                 Button::new(t, "settings-archive", flow::archive_label(archived))
                     .kind(ButtonKind::Secondary)
-                    .shortcut("x")
+                    .shortcut(self.keys_of("settings.remove@settings"))
                     .on_click(move |e, w, cx| archive(e, w, cx)),
             )
             .children(extra)
@@ -1135,7 +1207,7 @@ impl TakoApp {
             .child(
                 Button::new(t, "settings-new", "New")
                     .kind(ButtonKind::Secondary)
-                    .shortcut("n")
+                    .shortcut(self.keys_of("settings.new@settings"))
                     .on_click(move |e, w, cx| new(e, w, cx)),
             )
             .into_any_element()
@@ -1381,7 +1453,8 @@ impl TakoApp {
                 .text_color(hsla(c.red))
                 .child(format!("{}: {}", form.label(e.field), e.message))
         });
-        let cancel = self.settings_click(|app, cx| app.settings_close(cx));
+        let cancel =
+            self.settings_click(|app, cx| app.drop_form(crate::confirm::OpenForm::Settings, cx));
         let submit = self.settings_click(|app, cx| app.settings_submit(cx));
         let save = if self.settings_fresh() {
             "Create"
@@ -1601,14 +1674,14 @@ fn section_icon(i: usize) -> Glyph {
     const ICONS: [Glyph; 10] = [
         path::SETTINGS,
         path::ROCKET,
-        path::TAG,
-        path::MERGE,
-        path::DOC,
-        path::AGENTS,
         path::SESSIONS,
         path::KEYBOARD,
         path::THEME,
         path::DATABASE,
+        path::TAG,
+        path::MERGE,
+        path::DOC,
+        path::AGENTS,
     ];
     ICONS.get(i).copied().unwrap_or(path::SETTINGS)
 }

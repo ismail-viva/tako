@@ -593,7 +593,7 @@ impl TakoApp {
                     }))
                     .child(query),
             )
-            .child(Kbd::new(t, "/"))
+            .child(Kbd::new(t, self.keys_of("list.filter@task_list")))
     }
 
     /// The Filters chip and, while open, its menu: project, priority, agent, mode and sort,

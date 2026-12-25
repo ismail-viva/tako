@@ -575,7 +575,7 @@ impl TakoApp {
                     )
                     .kind(ButtonKind::Secondary)
                     .shortcut(self.wf_key("workflow.same_as_balanced"))
-                    .on_click(cx.listener(move |app, _, _, cx| app.wf_same(!same, cx))),
+                    .on_click(cx.listener(move |app, _, _, cx| app.wf_ask_same(!same, cx))),
                 )
             })
     }

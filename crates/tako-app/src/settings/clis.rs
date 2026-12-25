@@ -223,8 +223,15 @@ impl TakoApp {
             // A new CLI can be written with none on the list.
             (None, Some(form)) => self.cli_detail(t, &Adapter::default(), Some(form)),
             (None, None) if self.settings_ui.cli_filter.is_empty() => {
-                return StateView::empty(t, "No agent CLIs", "Press n to add one.")
-                    .into_any_element();
+                return StateView::empty(
+                    t,
+                    "No agent CLIs",
+                    format!(
+                        "Press {} to add one.",
+                        self.keys_of("settings.new@settings")
+                    ),
+                )
+                .into_any_element();
             }
             (None, None) => div()
                 .flex_1()
@@ -299,7 +306,9 @@ impl TakoApp {
                             .into_any_element()
                     }),
             )
-            .when(!typing, |d| d.child(Kbd::new(t, "/")));
+            .when(!typing, |d| {
+                d.child(Kbd::new(t, self.keys_of("settings.find@settings")))
+            });
         let group = |label: &'static str| {
             div()
                 .px(px(8.0))
@@ -434,7 +443,7 @@ impl TakoApp {
                 .cursor_pointer()
                 .on_click(add)
                 .child("+ Add a CLI")
-                .child(Kbd::new(t, "n")),
+                .child(Kbd::new(t, self.keys_of("settings.new@settings"))),
         );
         card(t)
             .w(px(250.0))
@@ -505,7 +514,13 @@ impl TakoApp {
             let on = self.settings_click(|app, _| {
                 app.settings_ui.cli_patterns_shut = !app.settings_ui.cli_patterns_shut;
             });
-            fold_button(t, "settings-cli-patterns", patterns_open, "p", on)
+            fold_button(
+                t,
+                "settings-cli-patterns",
+                patterns_open,
+                self.keys_of("settings.patterns@settings"),
+                on,
+            )
         });
         let patterns = card(t)
             .child(section_head(
@@ -529,7 +544,13 @@ impl TakoApp {
             let on = self.settings_click(|app, _| {
                 app.settings_ui.cli_transcript_open = !app.settings_ui.cli_transcript_open;
             });
-            fold_button(t, "settings-cli-transcript", transcript_open, "o", on)
+            fold_button(
+                t,
+                "settings-cli-transcript",
+                transcript_open,
+                self.keys_of("settings.transcript@settings"),
+                on,
+            )
         });
         let transcript = card(t)
             .child(section_head(
@@ -567,7 +588,7 @@ impl TakoApp {
         let test = self.settings_click(|app, cx| app.settings_test_adapter(cx));
         let test_button = Button::new(t, "settings-test", "Test launch")
             .kind(ButtonKind::Secondary)
-            .shortcut("t")
+            .shortcut(self.keys_of("settings.test@settings"))
             .on_click(move |e, w, cx| test(e, w, cx))
             .into_any_element();
         div()
@@ -1181,7 +1202,7 @@ fn fold_button(
     t: &Arc<Theme>,
     id: &'static str,
     open: bool,
-    key: &'static str,
+    key: String,
     on: OnClick,
 ) -> AnyElement {
     Button::new(t, id, if open { "Hide" } else { "Show" })

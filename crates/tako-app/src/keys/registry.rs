@@ -22,10 +22,10 @@ use crate::shell::actions::{
     WatchToggleView,
 };
 use crate::shell::actions::{
-    LayoutCycle, PaneDetach, PaneDown, PaneEarlier, PaneLater, PaneLeft, PaneRight, PaneUp,
-    PaneZoom, RestartSession, ResumeSession, SessionFilter, SessionNext, SessionOnly, SessionPrev,
-    SessionToggle, SessionWatch, StopSession, TerminalCopy, TerminalInsert, TerminalLeave,
-    TerminalPaste, TerminalSearch,
+    LayoutCycle, PageKey, PaneDetach, PaneDown, PaneEarlier, PaneLater, PaneLeft, PaneRight,
+    PaneUp, PaneZoom, RestartSession, ResumeSession, SessionFilter, SessionNext, SessionOnly,
+    SessionPrev, SessionToggle, SessionWatch, StopSession, TerminalCopy, TerminalInsert,
+    TerminalLeave, TerminalPaste, TerminalSearch,
 };
 use crate::shell::actions::{
     WorkflowAddEdge, WorkflowAddStage, WorkflowBuiltinTemplate, WorkflowDelete,
@@ -159,6 +159,26 @@ const fn with(
         destination: None,
         action,
     }
+}
+
+/// A command a screen runs by its name ([`crate::keys::page`]).
+macro_rules! page {
+    ($context:literal, $command:literal, $title:literal) => {
+        on($context, $command, $title, || {
+            Box::new(PageKey {
+                command: $command,
+                arg: "",
+            })
+        })
+    };
+    ($context:literal, $command:literal, ($key:literal, $arg:literal), $title:literal) => {
+        with($context, $command, ($key, $arg), $title, || {
+            Box::new(PageKey {
+                command: $command,
+                arg: $arg,
+            })
+        })
+    };
 }
 
 /// Every command, in palette order.
@@ -793,6 +813,175 @@ pub(crate) const COMMANDS: &[Command] = &[
         "Use the built-in template",
         || Box::new(WorkflowBuiltinTemplate),
     ),
+    page!(
+        "dashboard",
+        "dashboard.measure",
+        "Agent hours or tokens by day"
+    ),
+    page!("inbox", "inbox.approve", "Approve the new task"),
+    page!("inbox", "inbox.backlog", "Put it in the backlog"),
+    page!("inbox", "inbox.reject", "Reject the new task"),
+    page!("inbox", "inbox.duplicate", "Close it as a duplicate"),
+    page!("inbox", "inbox.edit", "Edit what the Writer made of it"),
+    page!("inbox", "inbox.rewrite", "Have the Writer rewrite it"),
+    page!("activity", "activity.details", "Show or hide the details"),
+    page!("activity", "activity.kind", "Next kind"),
+    page!("activity", "activity.status", "Next status"),
+    page!("activity", "activity.project", "Next project"),
+    page!("activity", "activity.task", "Next task"),
+    page!("activity", "activity.agent", "Next agent"),
+    page!("activity", "activity.minimal", "Minimal or full rows"),
+    page!("activity", "activity.search", "Search the activity"),
+    page!("activity", "activity.copy", "Copy the event"),
+    page!("activity", "activity.clear", "Clear the filters"),
+    page!("usage", "usage.measure", ("by", "tokens"), "Measure tokens"),
+    page!(
+        "usage",
+        "usage.measure",
+        ("by", "time"),
+        "Measure working time"
+    ),
+    page!("usage", "usage.measure", ("by", "cost"), "Measure cost"),
+    page!("usage", "usage.measure", ("by", "runs"), "Measure runs"),
+    page!("usage", "usage.range", "Next range"),
+    page!("usage", "usage.range_back", "Previous range"),
+    page!("usage", "usage.project", "Next project"),
+    page!("usage", "usage.workspace", "Next workspace"),
+    page!("usage", "usage.agent", "Next agent"),
+    page!("usage", "usage.model", "Next model"),
+    page!("usage", "usage.list", "Breakdown or history"),
+    page!("usage", "usage.group", "Group by the next thing"),
+    page!("usage", "usage.clear", "Clear the filters"),
+    page!("usage", "usage.prices", "Edit the model prices"),
+    page!("usage", "usage.export", "Export as CSV"),
+    page!("projects", "projects.next_tab", "Next tab"),
+    page!(
+        "projects",
+        "projects.new",
+        "New project, or a source on Sources"
+    ),
+    page!("projects", "projects.workspace", "Add a workspace"),
+    page!("projects", "projects.edit", "Edit the project or source"),
+    page!("projects", "projects.more", "More tasks at once"),
+    page!("projects", "projects.fewer", "Fewer tasks at once"),
+    page!("projects", "projects.verify", "Edit the verify command"),
+    page!("projects", "projects.agents", "Next row of agents"),
+    page!(
+        "projects",
+        "projects.preview",
+        "Preview what the source imports"
+    ),
+    page!(
+        "projects",
+        "projects.archive",
+        "Archive the project or source"
+    ),
+    page!("agents", "agents.new", "New agent"),
+    page!("agents", "agents.edit", "Edit the agent"),
+    page!("agents", "agents.avatar", "Pick its avatar"),
+    page!("agents", "agents.color", "Next colour"),
+    page!("agents", "agents.color_edit", "Type a colour"),
+    page!("agents", "agents.role", "Next role"),
+    page!("agents", "agents.role_back", "Previous role"),
+    page!("agents", "agents.cli", "Next agent CLI"),
+    page!("agents", "agents.sessions_fewer", "Fewer sessions at once"),
+    page!("agents", "agents.sessions_more", "More sessions at once"),
+    page!("agents", "agents.rank_down", "Lower its rank"),
+    page!("agents", "agents.rank_up", "Raise its rank"),
+    page!("agents", "agents.disable", "Disable or enable the agent"),
+    page!("agents", "agents.reset", "Reset a built-in agent"),
+    page!("agents", "agents.archive", "Archive the agent"),
+    page!("settings", "settings.new", "New item, or a set of keys"),
+    page!(
+        "settings",
+        "settings.edit",
+        "Edit the item, or export on Data and daemon"
+    ),
+    page!("settings", "settings.duplicate", "Duplicate the item"),
+    page!(
+        "settings",
+        "settings.duplicate_project",
+        "Duplicate the workflow for this project"
+    ),
+    page!(
+        "settings",
+        "settings.remove",
+        "Archive the item, or delete the backup"
+    ),
+    page!("settings", "settings.use", "Use the template"),
+    page!(
+        "settings",
+        "settings.reset",
+        "Put the item back to its default"
+    ),
+    page!(
+        "settings",
+        "settings.reset_all",
+        "Put everything on the page back"
+    ),
+    page!("settings", "settings.find", "Find on this page"),
+    page!(
+        "settings",
+        "settings.filter",
+        "Next filter, or find a moment"
+    ),
+    page!("settings", "settings.scope", "Global or this project"),
+    page!("settings", "settings.preset", "Mac or Vim keys"),
+    page!("settings", "settings.lookup", "Look up a key"),
+    page!("settings", "settings.accent", "Next accent colour"),
+    page!(
+        "settings",
+        "settings.follow_system",
+        "Follow the system theme"
+    ),
+    page!("settings", "settings.test", "Test the agent CLI"),
+    page!("settings", "settings.patterns", "Show or fold the patterns"),
+    page!(
+        "settings",
+        "settings.transcript",
+        "Show or fold the transcript settings"
+    ),
+    page!("settings", "settings.backup", "Back up now"),
+    page!("settings", "settings.refresh", "Read the daemon again"),
+    page!("settings", "settings.restart", "Restart takod"),
+    page!("task", "task.tab", ("tab", "overview"), "Overview tab"),
+    page!("task", "task.tab", ("tab", "run"), "Run tab"),
+    page!("task", "task.tab", ("tab", "delivery"), "Delivery tab"),
+    page!("task", "task.tab", ("tab", "git"), "Git tab"),
+    page!("task", "task.tab", ("tab", "activity"), "Activity tab"),
+    page!("task", "task.needs", "Go to what waits for you"),
+    page!("task", "task.rewrite", "Have the Writer rewrite it"),
+    page!("task", "task.source", "Rendered text or its Markdown"),
+    page!("task", "task.filter", "Next kind of activity"),
+    page!("task", "task.turn", "Turn the graph"),
+    page!("task", "task.fit", "Fit the graph"),
+    page!("task", "task.zoom_in", "Zoom the graph in"),
+    page!("task", "task.zoom_out", "Zoom the graph out"),
+    page!("task", "task.attempt", ("go", "prev"), "Previous attempt"),
+    page!("task", "task.attempt", ("go", "next"), "Next attempt"),
+    page!("task", "task.run", ("go", "prev"), "Previous run"),
+    page!("task", "task.run", ("go", "next"), "Next run"),
+    page!("task", "task.brief", "Show the stage's prompt"),
+    page!("task", "task.retry", "Retry the stage"),
+    page!("task", "task.reassign", "Reassign the stage"),
+    page!("task", "task.skip", "Skip the stage"),
+    page!("task", "task.resume", "Resume the stage"),
+    page!("task", "task.copy", "Copy the commit hash"),
+    page!("task", "task.copy_branch", "Copy the branch"),
+    page!("task", "task.stage", "Show the stage that made it"),
+    on(
+        "task",
+        "approval.approve",
+        "Approve the stage that waits",
+        || Box::new(Approve),
+    ),
+    on(
+        "task",
+        "approval.deny",
+        "Send back the stage that waits",
+        || Box::new(Deny),
+    ),
+    on("task_list", "task.new", "New task", || Box::new(NewTask)),
 ];
 
 /// The registry entry a keybinding row names, if the app has that command yet.
@@ -815,7 +1004,6 @@ pub(crate) fn find_in(
 }
 
 /// The entry with this id.
-#[cfg(test)]
 #[must_use]
 pub(crate) fn by_id(id: &str) -> Option<&'static Command> {
     COMMANDS.iter().find(|c| c.id() == id)

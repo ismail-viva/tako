@@ -123,11 +123,11 @@ fn the_editor_edits_saves_and_publishes(cx: &mut TestAppContext) {
         app.workflow_result(Ok(Box::new(view_of("w1", true))), cx);
     });
     draw(cx);
-    cx.simulate_keystrokes("a");
+    cx.simulate_keystrokes("n");
     view.read_with(cx, |app, _| {
         assert!(app.toast.as_deref().unwrap().contains("duplicate it"));
     });
-    cx.simulate_keystrokes("u");
+    cx.simulate_keystrokes("d");
     let Request::Workflow(Call::Duplicate(p)) = next(&mut asked) else {
         panic!("not a copy")
     };
@@ -204,7 +204,7 @@ fn profiles_groups_and_edges(cx: &mut TestAppContext) {
     let (view, cx, mut asked) = open(cx);
     open_ours(&view, cx, &mut asked);
 
-    cx.simulate_keystrokes("[ a");
+    cx.simulate_keystrokes("[ n");
     view.read_with(cx, |app, _| {
         let toast = app.toast.as_deref().unwrap();
         assert!(toast.contains("Economy is the same as Balanced"), "{toast}");
@@ -355,6 +355,35 @@ fn a_template_completes_placeholders_and_refuses_unknown_ones(cx: &mut TestAppCo
     draw(cx);
 }
 
+/// Deleting an edge asks, and so does = where a profile has a graph of its own to lose.
+#[gpui::test]
+fn an_edge_and_a_graph_of_its_own_go_after_asking(cx: &mut TestAppContext) {
+    let (view, cx, mut asked) = open(cx);
+    open_ours(&view, cx, &mut asked);
+    let asking = |cx: &mut VisualTestContext| view.read_with(cx, |app, _| app.confirm.is_some());
+    let edges = view_of("w2", false).doc["balanced"]["edges"]
+        .as_array()
+        .unwrap()
+        .len();
+    view.update(cx, |app, cx| app.wf_pick(Sel::Edge(1), cx));
+    cx.simulate_keystrokes("x");
+    assert!(asking(cx) && asked.try_recv().is_err());
+    cx.simulate_keystrokes("enter");
+    let graph = saved(&mut asked);
+    assert_eq!(
+        graph["balanced"]["edges"].as_array().unwrap().len(),
+        edges - 1
+    );
+
+    cx.simulate_keystrokes("[ =");
+    assert!(!asking(cx), "its own graph is new: nothing to lose");
+    saved(&mut asked);
+    cx.simulate_keystrokes("=");
+    assert!(asking(cx) && asked.try_recv().is_err());
+    cx.simulate_keystrokes("enter");
+    assert!(saved(&mut asked).get("economy").is_none());
+}
+
 /// takod's read after a save keeps the profile and the selection; a refused save puts back
 /// what takod has.
 #[gpui::test]
@@ -381,7 +410,7 @@ fn a_read_after_a_save_keeps_your_place(cx: &mut TestAppContext) {
         assert!(!ed.dirty() && !ed.same_as_balanced(ed.profile));
     });
 
-    cx.simulate_keystrokes("a");
+    cx.simulate_keystrokes("n");
     saved(&mut asked);
     view.update(cx, |app, cx| app.workflow_done(Err("no".into()), cx));
     assert_eq!(next(&mut asked), Request::WorkflowGet("w2".into()));
@@ -422,7 +451,7 @@ fn roles_and_stage_types_are_made_copied_and_archived(cx: &mut TestAppContext) {
         assert!(app.toast.as_deref().unwrap().contains("read only"));
         assert!(app.workflows.form.is_none());
     });
-    cx.simulate_keystrokes("u");
+    cx.simulate_keystrokes("d");
     view.read_with(cx, |app, _| {
         let form = app.workflows.form.as_ref().unwrap();
         assert_eq!(form.title(), "New role");
@@ -517,8 +546,8 @@ fn roles_and_stage_types_are_made_copied_and_archived(cx: &mut TestAppContext) {
     );
 }
 
-/// The editor's keys come from the keybindings: with "add a stage" moved from a to n, n adds
-/// the stage and a does nothing; its command also runs as an action, as the palette sends it.
+/// The editor's keys come from the keybindings: with "add a stage" moved from n to s, s adds
+/// the stage and n does nothing; its command also runs as an action, as the palette sends it.
 #[gpui::test]
 fn the_editors_keys_can_be_rebound(cx: &mut TestAppContext) {
     use crate::keys::bindings::{Binding, Keymap};
@@ -529,23 +558,23 @@ fn the_editors_keys_can_be_rebound(cx: &mut TestAppContext) {
         .iter_mut()
         .find(|b| b.context == "workflow" && b.command == "workflow.add_stage")
         .expect("the editor's keys are seeded");
-    assert_eq!(row.keys, "a");
-    row.keys = "n".into();
+    assert_eq!(row.keys, "n");
+    row.keys = "s".into();
     view.update(cx, |app, cx| {
         app.set_keymap(Keymap::load(rows, "space"), cx);
-        assert_eq!(app.page_contexts(), Vec::<&str>::new());
+        assert_eq!(app.page_contexts(), ["settings"]);
     });
     open_ours(&view, cx, &mut asked);
     view.read_with(cx, |app, _| {
         assert_eq!(app.page_contexts(), ["workflow"]);
         // The buttons show the keys as they are now.
-        assert_eq!(app.wf_key("workflow.add_stage"), "n");
+        assert_eq!(app.wf_key("workflow.add_stage"), "s");
         assert_eq!(app.wf_key("workflow.ungroup"), "G");
     });
 
-    cx.simulate_keystrokes("a");
-    assert!(asked.try_recv().is_err());
     cx.simulate_keystrokes("n");
+    assert!(asked.try_recv().is_err());
+    cx.simulate_keystrokes("s");
     let graph = saved(&mut asked);
     assert_eq!(graph["balanced"]["stages"].as_array().unwrap().len(), 4);
 

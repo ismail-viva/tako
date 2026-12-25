@@ -6,6 +6,7 @@
 
 pub(crate) mod bindings;
 pub(crate) mod leader;
+pub(crate) mod page;
 pub(crate) mod palette;
 pub(crate) mod registry;
 
@@ -25,6 +26,7 @@ use crate::components::hsla;
 use crate::components::icon::{Glyph, Icon, path};
 use crate::selection::SelectText as _;
 use crate::shell::actions::base_bindings;
+use crate::shell::nav::Destination;
 
 /// The context the leader reads until screens add their own.
 const LEADER_CONTEXT: &str = "global";
@@ -346,6 +348,9 @@ impl TakoApp {
         if !typing && self.on_settings() && self.settings_key(ks, cx) {
             return true;
         }
+        if !typing && self.page_stroke(ks, cx) {
+            return true;
+        }
         if !typing
             && plain_key(ks).is_some_and(|k| k == self.keymap.leader)
             && self.keymap.leader_bindings(LEADER_CONTEXT).next().is_some()
@@ -469,10 +474,10 @@ impl TakoApp {
             .map(|p| p.query.as_str())
             .unwrap_or("");
         let contexts = self.page_contexts();
-        let mut rows = palette::filter(
-            palette::items(&self.keymap, &self.store.finder, &contexts),
-            query,
-        );
+        let all = palette::items(&self.keymap, &self.store.finder, &contexts, |c| {
+            self.page_applies(c)
+        });
+        let mut rows = palette::filter(all, query);
         rows.truncate(PALETTE_ROWS);
         rows
     }
@@ -532,7 +537,14 @@ impl TakoApp {
         self.palette = None;
         match row.map(|r| r.run) {
             Some(Run::Command(c)) => window.dispatch_action((c.action)(), cx),
-            Some(Run::Go(d)) => self.go_main(d, cx),
+            Some(Run::Task(key)) => {
+                self.go_main(Destination::Tasks, cx);
+                self.open_detail(key, cx);
+            }
+            Some(Run::Agent(id)) => {
+                self.go_main(Destination::Agents, cx);
+                self.agents_show(&id, cx);
+            }
             Some(Run::Session(id, handle)) => self.open_terminal(id, handle, cx),
             None => {}
         }
@@ -550,7 +562,7 @@ impl TakoApp {
         }
         let page = self.pane_reading().then_some("watch");
         let screen = self.shell.destination.key_context();
-        page.into_iter().chain(screen).collect()
+        page.into_iter().chain([screen]).collect()
     }
 
     /// The name of the screen on show, as the panel heads its keys.
@@ -580,18 +592,15 @@ impl TakoApp {
     fn page_hints(&self) -> Vec<leader::Hint> {
         let mut hints: Vec<leader::Hint> = Vec::new();
         for context in self.page_contexts() {
-            for h in leader::page_hints(&self.keymap, context) {
+            for h in leader::page_hints(&self.keymap, context, |c| self.page_applies(c)) {
                 // The page's key wins over the screen's.
                 if !hints.iter().any(|x| x.key == h.key) {
                     hints.push(h);
                 }
             }
         }
-        let extra = leader::extra_hints(
-            crate::shell::status_bar::hints(self),
-            &hints,
-            cfg!(target_os = "macos"),
-        );
+        let fixed = page::shown(self.hint_table(), &self.keymap);
+        let extra = leader::extra_hints(&fixed, &hints);
         hints.extend(extra);
         hints
     }
@@ -1229,7 +1238,7 @@ mod tests {
         });
     }
 
-    /// No key shows twice on any screen, and in Projects a, e and w are the screen's.
+    /// No key shows twice on any screen, and in Projects n, e and w are the screen's.
     #[gpui::test]
     fn which_key_lines_never_clash(cx: &mut TestAppContext) {
         let (view, cx, _tx) = open(cx);
@@ -1249,7 +1258,7 @@ mod tests {
             });
         }
         view.update(cx, |app, cx| app.go(Destination::Projects, cx));
-        cx.simulate_keystrokes("space a");
+        cx.simulate_keystrokes("space n");
         cx.run_until_parked();
         view.update(cx, |app, _| {
             assert!(app.projects_ui.form.take().is_some(), "adds a project");
@@ -1347,9 +1356,14 @@ mod tests {
             assert_eq!(app.shell.destination, Destination::Usage);
         });
         cx.simulate_keystrokes(&platform_keys("cmd-p"));
-        cx.simulate_keystrokes("c s v enter");
+        cx.simulate_keystrokes("s h o p - 4 enter");
         view.read_with(cx, |app, _| {
-            assert_eq!(app.shell.destination, Destination::Tasks)
+            assert_eq!(app.shell.destination, Destination::Tasks);
+            assert_eq!(
+                app.detail.as_ref().unwrap().task,
+                "SHOP-42",
+                "its page opens"
+            );
         });
         cx.simulate_keystrokes(&platform_keys("cmd-p"));
         cx.simulate_keystrokes("escape");

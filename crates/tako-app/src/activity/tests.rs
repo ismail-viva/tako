@@ -250,7 +250,7 @@ fn the_page_narrows_and_unfolds_what_it_has(cx: &mut TestAppContext) {
 
     // The details: by key, and by a click on the row.
     let open = |cx: &mut VisualTestContext| view.read_with(cx, |app, _| app.activity.open.len());
-    cx.simulate_keystrokes("j z a");
+    cx.simulate_keystrokes("j z");
     assert_eq!(open(cx), 1);
     draw(cx);
     cx.simulate_keystrokes("y");
@@ -307,7 +307,7 @@ fn lists_and_small_windows(cx: &mut TestAppContext) {
     let checks = last(&mut asked);
     assert_eq!(checks.kind.as_deref(), Some("check_run"));
     answer(&view, cx, &checks, feed());
-    cx.simulate_keystrokes("$ z a");
+    cx.simulate_keystrokes("$ z");
     for (w, h) in [
         (1920.0, 1080.0),
         (1440.0, 560.0),

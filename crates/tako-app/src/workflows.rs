@@ -11,8 +11,8 @@
 //! ([`crate::workflow_editor::lists`]): Tako's own are read only, yours are made, copied,
 //! changed and archived here.
 //!
-//! Keys in the list: j k move, Enter opens a workflow or one of your roles or stage types, u
-//! and U make a global or project copy of a workflow, u a copy of a role or stage type, n a new
+//! Keys in the list: j k move, Enter opens a workflow or one of your roles or stage types, d
+//! and D make a global or project copy of a workflow, d a copy of a role or stage type, n a new
 //! one, x archives. In the form Tab moves, Ctrl+Enter saves and Esc closes. The editor's keys
 //! are in [`crate::workflow_editor::keys`].
 
@@ -223,7 +223,7 @@ impl TakoApp {
     }
 
     /// Opens the form of a new role or stage type: a copy of the row's when `copy`.
-    fn wf_new_item(&mut self, copy: bool, cx: &mut Context<Self>) {
+    pub(crate) fn wf_new_item(&mut self, copy: bool, cx: &mut Context<Self>) {
         let Some(item) = self.wf_item() else {
             self.toast("Move to a role or a stage type first".into(), cx);
             return;
@@ -258,7 +258,7 @@ impl TakoApp {
     }
 
     /// Asks before archiving the row's role or stage type.
-    fn wf_archive_item(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn wf_archive_item(&mut self, cx: &mut Context<Self>) {
         let Some(item) = self.wf_item() else {
             return;
         };
@@ -360,7 +360,7 @@ impl TakoApp {
             }
         }
         match ks.key.as_str() {
-            "escape" => self.workflows.form = None,
+            "escape" => self.drop_form(crate::confirm::OpenForm::Workflow, cx),
             "enter" if m.control || m.platform => self.wf_form_save(cx),
             "tab" => form.step(if m.shift { -1 } else { 1 }),
             "up" if !several => form.step(-1),
@@ -574,13 +574,7 @@ impl TakoApp {
         let item = self.wf_item().is_some();
         match typed.as_str() {
             "enter" | "l" | "right" if item => self.wf_edit_item(cx),
-            "u" if item => self.wf_new_item(true, cx),
-            "x" if item => self.wf_archive_item(cx),
-            "n" => self.wf_new_item(false, cx),
             "enter" | "l" | "right" => self.wf_open(cx),
-            "u" => self.wf_use_template(false, cx),
-            "U" => self.wf_use_template(true, cx),
-            "x" => self.archive_selected(cx),
             _ => return false,
         }
         cx.notify();
@@ -778,7 +772,7 @@ impl TakoApp {
                         .text_color(hsla(c.fg3))
                         .whitespace_normal()
                         .child(
-                            "None yet. Pick a built-in workflow and press u to make your own copy.",
+                            "None yet. Pick a built-in workflow and duplicate it to make your own.",
                         ),
                 )
             })
@@ -892,21 +886,21 @@ impl TakoApp {
                 Button::new(t, "wf-item-copy", "Duplicate")
                     .kind(ButtonKind::Secondary)
                     .icon(path::LAYERS)
-                    .shortcut("u")
+                    .shortcut(self.keys_of("settings.duplicate@settings"))
                     .on_click(cx.listener(|app, _, _, cx| app.wf_new_item(true, cx))),
             )
             .child(
                 Button::new(t, "wf-item-new", format!("New {noun}"))
                     .kind(ButtonKind::Secondary)
                     .icon(path::PLUS)
-                    .shortcut("n")
+                    .shortcut(self.keys_of("settings.new@settings"))
                     .on_click(cx.listener(|app, _, _, cx| app.wf_new_item(false, cx))),
             );
         if !item.builtin && !item.archived {
             buttons = buttons.child(
                 Button::new(t, "wf-item-archive", "Archive")
                     .kind(ButtonKind::Plain)
-                    .shortcut("x")
+                    .shortcut(self.keys_of("settings.remove@settings"))
                     .on_click(cx.listener(|app, _, _, cx| app.wf_archive_item(cx))),
             );
         }

@@ -5,8 +5,8 @@
 //! `setting.set`, the calls the CLI makes. Settings draws Sources and Delivery and takes their
 //! keys.
 //!
-//! Keys (fixed on this screen): t shows the next tab, and [ and ] pick a project on Sources and
-//! Delivery, where j/k move through their rows. On Overview j/k or ↓/↑ pick a project, a adds a project, w adds a
+//! Keys (the `projects` rows of Settings, Keybindings, but for moving and digits): t shows the next tab, and [ and ] pick a project on Sources and
+//! Delivery, where j/k move through their rows. On Overview j/k or ↓/↑ pick a project, n adds a project, w adds a
 //! workspace, e edits the name and description, + and - change tasks at
 //! once, [ and ] pick a workspace card and v edits its verify command, r picks the lead or a role
 //! row and 1 to 9 toggle that row's agents, x archives (after a confirmation popup).
@@ -136,7 +136,7 @@ impl TakoApp {
             })
             .or_else(|| rows.first().map(|r| r.id.clone()))?;
         self.projects_ui.selected = Some(picked.clone());
-        model::detail(self.store.setup.as_deref()?, &picked)
+        model::detail_with(self.store.setup.as_deref()?, &picked, self.show_archived)
     }
 
     /// Sends a change to takod; false (with a toast) when it isn't connected.
@@ -201,8 +201,14 @@ impl TakoApp {
     /// Opens `form` (closes any other), on the tab it belongs to.
     fn projects_open(&mut self, form: Form, cx: &mut Context<Self>) {
         self.projects_ui.tab = Tab::Overview;
-        self.projects_ui.form = Some(form);
+        self.projects_ui.form = Some(form.opened());
         cx.notify();
+    }
+
+    /// Goes to Projects with the form for a new one open.
+    pub(crate) fn add_project(&mut self, cx: &mut Context<Self>) {
+        self.go_main(Destination::Projects, cx);
+        self.projects_open(Form::new_project(), cx);
     }
 
     /// Validates the open form and sends it.
@@ -244,7 +250,7 @@ impl TakoApp {
     }
 
     /// Closes the form unless it's waiting for takod.
-    fn projects_close(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn projects_close(&mut self, cx: &mut Context<Self>) {
         if self
             .projects_ui
             .form
@@ -335,7 +341,7 @@ impl TakoApp {
             return true;
         }
         if k == "escape" {
-            self.projects_close(cx);
+            self.drop_form(crate::confirm::OpenForm::Project, cx);
             return true;
         }
         if let Some(form) = self.projects_ui.form.as_mut()
@@ -393,7 +399,7 @@ impl TakoApp {
         }
     }
 
-    /// A key on Projects; true when it was used.
+    /// One of Projects' fixed keys; true when it was used.
     pub(crate) fn projects_key(&mut self, ks: &Keystroke, cx: &mut Context<Self>) -> bool {
         let Some(key) = plain_key(ks) else {
             return false;
@@ -413,32 +419,60 @@ impl TakoApp {
             return true;
         }
         match key.as_str() {
-            "t" => {
+            // The digits pick a section in Settings; here only 0 does something.
+            n if !overview => {
+                let section = n != "0" && n.chars().all(|c| c.is_ascii_digit());
+                return !section && self.settings_key(ks, cx);
+            }
+            "[" | "]" => {
+                let n = detail.as_ref().map_or(0, |d| d.workspaces.len());
+                let at = self.projects_ui.workspace.min(n.saturating_sub(1));
+                self.projects_ui.workspace = if key == "]" {
+                    (at + 1).min(n.saturating_sub(1))
+                } else {
+                    at.saturating_sub(1)
+                };
+            }
+            n if n.len() == 1 && ("1"..="9").contains(&n) => {
+                let Some(d) = &detail else {
+                    return true;
+                };
+                let i = n.parse::<usize>().unwrap_or(1) - 1;
+                self.projects_pick_agent(d, self.projects_ui.role, i, cx);
+            }
+            _ => return false,
+        }
+        cx.notify();
+        true
+    }
+
+    /// Runs a `projects.` command; false for one the tab on show doesn't have.
+    pub(crate) fn projects_run(&mut self, verb: &str, cx: &mut Context<Self>) -> bool {
+        let detail = self.projects_detail();
+        match (verb, self.projects_ui.tab) {
+            ("next_tab", _) => {
                 let at = Tab::ALL.iter().position(|t| *t == self.projects_ui.tab);
                 let next = Tab::ALL[(at.unwrap_or(0) + 1) % Tab::ALL.len()];
                 if detail.is_some() {
                     self.projects_tab(next, cx);
                 }
             }
-            // The digits pick a section in Settings; here only 0 does something.
-            n if !overview => {
-                let section = n != "0" && n.chars().all(|c| c.is_ascii_digit());
-                return !section && self.settings_key(ks, cx);
-            }
-            "a" => self.projects_open(Form::new_project(), cx),
-            "w" => {
+            (_, Tab::Sources) => return self.sources_run(verb, cx),
+            (_, Tab::Delivery) => return false,
+            ("new", _) => self.projects_open(Form::new_project(), cx),
+            ("workspace", _) => {
                 if let Some(d) = &detail {
                     self.projects_open(Form::add_workspace(d), cx);
                 }
             }
-            "e" => {
+            ("edit", _) => {
                 if let Some(d) = &detail {
                     self.projects_open(Form::edit_project(d), cx);
                 }
             }
-            "+" | "=" | "-" => {
+            ("more" | "fewer", _) => {
                 if let Some(d) = &detail {
-                    let n = if key == "-" {
+                    let n = if verb == "fewer" {
                         d.parallel.saturating_sub(1).max(1)
                     } else {
                         (d.parallel + 1).min(50)
@@ -451,16 +485,7 @@ impl TakoApp {
                     }
                 }
             }
-            "[" | "]" => {
-                let n = detail.as_ref().map_or(0, |d| d.workspaces.len());
-                let at = self.projects_ui.workspace.min(n.saturating_sub(1));
-                self.projects_ui.workspace = if key == "]" {
-                    (at + 1).min(n.saturating_sub(1))
-                } else {
-                    at.saturating_sub(1)
-                };
-            }
-            "v" => {
+            ("verify", _) => {
                 let card = detail
                     .as_ref()
                     .and_then(|d| d.workspaces.get(self.projects_ui.workspace));
@@ -469,15 +494,10 @@ impl TakoApp {
                     self.projects_open(form, cx);
                 }
             }
-            "r" => self.projects_ui.role = (self.projects_ui.role + 1) % (model::ROWS + 1),
-            "x" => self.archive_selected(cx),
-            n if n.len() == 1 && ("1"..="9").contains(&n) => {
-                let Some(d) = &detail else {
-                    return true;
-                };
-                let i = n.parse::<usize>().unwrap_or(1) - 1;
-                self.projects_pick_agent(d, self.projects_ui.role, i, cx);
+            ("agents", _) => {
+                self.projects_ui.role = (self.projects_ui.role + 1) % (model::ROWS + 1)
             }
+            ("archive", _) => self.archive_selected(cx),
             _ => return false,
         }
         cx.notify();
@@ -537,12 +557,12 @@ impl TakoApp {
             (Some(_), None, None) => StateView::empty(
                 &t,
                 "No projects yet",
-                "A project holds tasks and the git repos they change. Press a to add one.",
+                "A project holds tasks and the git repos they change.",
             )
             .action(
                 Button::new(&t, "projects-empty-add", "Add project")
                     .kind(ButtonKind::Primary)
-                    .shortcut("a")
+                    .shortcut(self.keys_of("projects.new@projects"))
                     .on_click(self.projects_click(|app, cx| {
                         app.projects_open(Form::new_project(), cx);
                     })),
@@ -629,19 +649,32 @@ impl TakoApp {
         }
     }
 
-    /// Asks before archiving workspace `name`.
-    pub(crate) fn projects_archive_workspace(&mut self, name: &str, cx: &mut Context<Self>) {
+    /// Asks before archiving the workspace `id`, or brings an archived one back.
+    pub(crate) fn projects_archive_workspace(
+        &mut self,
+        id: &str,
+        name: &str,
+        archived: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let call = SetupCall::SetArchived(tako_proto::setup::ArchiveSetParams {
+            table: "workspace".into(),
+            id: id.to_owned(),
+            archived: !archived,
+        });
+        if archived {
+            self.projects_send(call, cx);
+            return;
+        }
         self.ask(
             Confirm {
                 title: format!("Archive {name}?").into(),
-                body: "Agents stop working in it and new tasks can't pick it. Its folder and \
-                       branches stay on disk."
+                body: "New tasks can't pick it. Its folder and branches stay on disk, and you can \
+                       un-archive it later."
                     .into(),
                 label: "Archive workspace".into(),
                 danger: true,
-                action: ConfirmAction::ArchiveWorkspace {
-                    name: name.to_owned(),
-                },
+                action: ConfirmAction::Setup(call),
             },
             cx,
         );

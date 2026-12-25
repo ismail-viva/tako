@@ -182,11 +182,6 @@ impl TakoApp {
             .unwrap_or(self.theme.c.accent)
     }
 
-    /// A key's hint, or `fallback` when it isn't bound.
-    pub(crate) fn hint_or(&self, id: &str, fallback: &str) -> String {
-        self.key_hint(id).unwrap_or_else(|| fallback.into())
-    }
-
     /// The strip: filter chips over a card per session, by task then agent.
     pub(crate) fn session_strip(&mut self, fit: Fit, cx: &mut Context<Self>) -> AnyElement {
         let t = Arc::clone(&self.theme);
@@ -463,9 +458,8 @@ impl TakoApp {
                 gpui::transparent_black()
             }
         };
-        let tip = |what: &str, id: &str, or: &str| {
-            Tooltip::text(&t, format!("{what} ({})", self.hint_or(id, or)))
-        };
+        let tip =
+            |what: &'static str, id: &str| Tooltip::with_shortcut(&t, what, self.key_hint(id));
         let attach = seg_track(&t)
             .child(
                 seg_option(
@@ -477,7 +471,7 @@ impl TakoApp {
                 )
                 .border_1()
                 .border_color(ring(Mode::Attach))
-                .tooltip(tip("The task's agents", "session.attach@terminal", "a"))
+                .tooltip(tip("The task's agents", "session.attach@terminal"))
                 .on_click(cx.listener(|app, _, _, cx| {
                     if app.sessions.cur().is_some_and(TermPane::shell) {
                         app.attach_key(cx);
@@ -500,7 +494,6 @@ impl TakoApp {
                 .tooltip(tip(
                     "Watch these agents here, read-only",
                     "session.watch@terminal",
-                    "w",
                 ))
                 .on_click(cx.listener(|app, _, _, cx| app.panes_watch(true, cx))),
             )
@@ -517,7 +510,6 @@ impl TakoApp {
                 .tooltip(tip(
                     "Your shell in its workspaces",
                     "session.shell@terminal",
-                    "t",
                 ))
                 .on_click(cx.listener(|app, _, _, cx| app.terminal_key_task(cx))),
             );
@@ -565,7 +557,7 @@ impl TakoApp {
             })
             .child(div().flex_1())
             .child(layouts)
-            .child(Kbd::new(&t, self.hint_or("layout.cycle@terminal", "L")))
+            .child(Kbd::new(&t, self.keys_of("layout.cycle@terminal")))
             .child(
                 small_button(
                     &t,
@@ -577,7 +569,7 @@ impl TakoApp {
                         (_, true) => "Back to split",
                         (_, false) => "Zoom",
                     },
-                    self.hint_or("pane.zoom@terminal", "Z"),
+                    self.keys_of("pane.zoom@terminal"),
                 )
                 .on_click(cx.listener(|app, _, _, cx| app.pane_zoom(cx))),
             )
@@ -589,7 +581,7 @@ impl TakoApp {
                         false,
                         Some(path::SIDE_RIGHT),
                         "Details",
-                        self.hint_or("inspector.cycle@global", "I"),
+                        self.keys_of("inspector.cycle"),
                     )
                     .on_click(cx.listener(|app, _, _, cx| app.cycle_side_panel(cx))),
                 )
@@ -884,7 +876,7 @@ impl TakoApp {
                     false,
                     None,
                     "Answer",
-                    self.hint_or("terminal.insert@terminal", "i"),
+                    self.keys_of("terminal.insert@terminal"),
                 )
                 .on_click(cx.listener(move |app, _, _, cx| {
                     app.focus_pane(i);
@@ -970,12 +962,12 @@ impl TakoApp {
             };
             let keys = format!(
                 "{} attach · {} filter · {} {} scroll · {} expand · {} answer",
-                self.hint_or("session.watch@terminal", "w"),
-                self.page_hint("watch.pick_kinds", "f"),
-                self.page_hint("list.next", "j"),
-                self.page_hint("list.prev", "k"),
-                self.page_hint("watch.toggle_fold", "⏎"),
-                self.page_hint("watch.answer", "a"),
+                self.keys_of("session.watch@terminal"),
+                self.page_hint("watch.pick_kinds"),
+                self.page_hint("list.next"),
+                self.page_hint("list.prev"),
+                self.page_hint("watch.toggle_fold"),
+                self.page_hint("watch.answer"),
             );
             return div()
                 .flex()

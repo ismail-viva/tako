@@ -4,7 +4,7 @@
 //! and follows the pane's size. An attached pane has two modes: Normal, where keys are Tako's,
 //! and Insert (`i`), where every key but ctrl-space goes to the program. The wheel scrolls back
 //! through the output, or scrolls a full-screen program. A read-only pane (`W`) leaves the
-//! program's keys and mouse alone. `x` detaches.
+//! program's keys and mouse alone. `q` detaches.
 
 #[cfg(test)]
 mod bench;
@@ -711,7 +711,7 @@ impl TakoApp {
         s.save();
     }
 
-    /// Detaches and closes the focused pane (x).
+    /// Detaches and closes the focused pane (q).
     pub(crate) fn close_terminal(&mut self, cx: &mut Context<Self>) {
         self.close_pane(self.sessions.focus);
         cx.notify();
@@ -815,15 +815,15 @@ impl TakoApp {
         } else if p.subscription.is_none() {
             format!(
                 "This session isn't running. Press {} to resume it",
-                self.hint_or("session.resume@terminal", "r")
+                self.keys_of("session.resume@terminal")
             )
         } else {
             format!(
                 "This pane is in Watch mode. Press {} to attach",
                 if p.shell() {
-                    self.hint_or("pane.read_only@terminal", "W")
+                    self.keys_of("pane.read_only@terminal")
                 } else {
-                    self.hint_or("session.watch@terminal", "w")
+                    self.keys_of("session.watch@terminal")
                 }
             )
         }
@@ -873,7 +873,7 @@ impl TakoApp {
         if agents == 0 {
             let text = format!(
                 "Only agents have a Watch mode. Press {} to make this terminal read-only",
-                self.hint_or("pane.read_only@terminal", "W")
+                self.keys_of("pane.read_only@terminal")
             );
             self.toast(text, cx);
             return;
@@ -885,7 +885,7 @@ impl TakoApp {
             } else {
                 format!(" {agents} agents")
             };
-            let key = self.hint_or("session.watch@terminal", "w");
+            let key = self.keys_of("session.watch@terminal");
             let text = match (on, agents) {
                 (true, _) => format!("Watching{who}. Press {key} for the terminal"),
                 (false, 1) => "Back to the terminal".to_owned(),
@@ -1539,9 +1539,9 @@ impl TakoApp {
             .key_hint("terminal.leave@terminal")
             .unwrap_or_else(|| "⌃Space".into());
         let watch_key = if p.shell() {
-            self.hint_or("pane.read_only@terminal", "W")
+            self.keys_of("pane.read_only@terminal")
         } else {
-            self.hint_or("session.watch@terminal", "w")
+            self.keys_of("session.watch@terminal")
         };
         let detach_key = self
             .key_hint("pane.detach@terminal")
@@ -1623,10 +1623,10 @@ impl TakoApp {
                 format!(
                     "WATCH · reading {}: {} filter, {} search, {} copy, {} next failure",
                     p.handle,
-                    self.page_hint("watch.pick_kinds", "f"),
-                    self.page_hint("watch.search", "/"),
-                    self.page_hint("watch.copy_entry", "y"),
-                    self.page_hint("watch.next_failed", "e"),
+                    self.page_hint("watch.pick_kinds"),
+                    self.page_hint("watch.search"),
+                    self.page_hint("watch.copy_entry"),
+                    self.page_hint("watch.next_failed"),
                 ),
                 c.fg3,
             ))
@@ -1660,9 +1660,9 @@ impl TakoApp {
         let shell = p.shell();
         let grid = self.panes_view(window, cx);
         let (text, color) = footer.unwrap_or_default();
-        let stop_key = self.hint_or("session.stop@terminal", "s");
-        let resume_key = self.hint_or("session.resume@terminal", "r");
-        let restart_key = self.hint_or("session.restart@terminal", "R");
+        let stop_key = self.keys_of("session.stop@terminal");
+        let resume_key = self.keys_of("session.resume@terminal");
+        let restart_key = self.keys_of("session.restart@terminal");
         let actions = div()
             .flex()
             .gap_3()
@@ -2499,8 +2499,8 @@ mod tests {
         draw(cx);
         term_requests(&mut asked);
 
-        // x detaches and closes the pane.
-        cx.simulate_keystrokes("x");
+        // q detaches and closes the pane.
+        cx.simulate_keystrokes("q");
         assert_eq!(
             term_requests(&mut asked),
             [TermRequest::Detach {
@@ -2925,7 +2925,7 @@ mod tests {
         cx.simulate_keystrokes("g g");
         assert!(view.read_with(cx, |app, _| app.wref().is_none()));
         // The same with no pane open yet.
-        cx.simulate_keystrokes("x w");
+        cx.simulate_keystrokes("q w");
         assert!(view.read_with(cx, |app, _| {
             app.on_terminal() && app.sessions.panes[0].page
         }));
@@ -3053,9 +3053,9 @@ mod tests {
             assert_eq!(w.unseen, 0);
         });
 
-        // a: the answer goes to the agent's terminal, though the pane is only being read.
+        // n: the answer goes to the agent's terminal, though the pane is only being read.
         term_requests(&mut asked);
-        cx.simulate_keystrokes("a y e s space w enter");
+        cx.simulate_keystrokes("n y e s space w enter");
         let sent = term_requests(&mut asked);
         assert!(
             matches!(
@@ -3100,7 +3100,7 @@ mod tests {
                 .cloned()
                 .map(|mut b| {
                     if b.context == "watch" && b.command == "watch.next_failed" {
-                        b.keys = "n".into();
+                        b.keys = "N".into();
                     }
                     b
                 })
@@ -3110,7 +3110,7 @@ mod tests {
         });
         cx.simulate_keystrokes("e");
         assert_eq!(view.read_with(cx, |app, _| app.wref().unwrap().sel), 0);
-        cx.simulate_keystrokes("n");
+        cx.simulate_keystrokes("N");
         assert_eq!(view.read_with(cx, |app, _| app.wref().unwrap().sel), 2);
         draw(cx);
     }
@@ -3201,7 +3201,7 @@ mod tests {
         assert_eq!(typed(&mut asked), "");
         assert!(view.read_with(cx, |app, _| app.sessions.menu.is_none()));
         // ctrl-space is the one way out; then keys are Tako's again.
-        cx.simulate_keystrokes("ctrl-space q");
+        cx.simulate_keystrokes("ctrl-space v");
         assert_eq!(typed(&mut asked), "");
         // A program in application mode gets the arrows it asked for.
         with_modes(
@@ -3331,8 +3331,8 @@ mod tests {
             assert!(!app.term_typing() && p.subscription.is_none());
             assert_eq!(p.status, "completed");
         });
-        // The rest of the word: x would detach the pane, s stop it.
-        cx.simulate_keystrokes("x s");
+        // The rest of the word: q would detach the pane, s stop it.
+        cx.simulate_keystrokes("q s");
         assert!(term_requests(&mut asked).is_empty());
         assert_eq!(
             visible(&view, cx)[1],

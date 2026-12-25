@@ -24,11 +24,18 @@ pub struct Migration {
 
 /// Every migration, oldest first. The first is the whole schema of a new database; a later
 /// change to the schema is a new migration at the end.
-pub const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    name: "initial",
-    sql: include_str!("../migrations/0001_initial.sql"),
-}];
+pub const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "initial",
+        sql: include_str!("../migrations/0001_initial.sql"),
+    },
+    Migration {
+        version: 2,
+        name: "key_contexts",
+        sql: include_str!("../migrations/0002_key_contexts.sql"),
+    },
+];
 
 /// SQLite's `application_id` in every database these migrations made ("TAKO" in ASCII). Builds
 /// up to 0.1.0-rc.1 numbered their migrations from 1 too and left it 0, so it tells their

@@ -69,8 +69,15 @@ impl TakoApp {
         }
     }
 
+    /// Puts the focused setting back.
+    pub(super) fn general_reset_focused(&mut self, cx: &mut Context<Self>) {
+        if let Some(k) = self.general_focused() {
+            self.general_reset(&k, cx);
+        }
+    }
+
     /// Puts every setting on the page back, once you confirm.
-    fn general_reset_all(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn general_reset_all(&mut self, cx: &mut Context<Self>) {
         let changed = self.general_changes();
         if changed.is_empty() {
             self.toast("Everything here is at its default".into(), cx);
@@ -176,13 +183,11 @@ impl TakoApp {
     }
 
     /// A key on the page; true when it was used. The rest go on to the rows' own keys.
-    pub(super) fn general_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+    pub(super) fn general_key(&mut self, key: &str) -> bool {
         let Some(k) = self.general_focused() else {
             return false;
         };
         match key {
-            "r" => self.general_reset(&k, cx),
-            "R" => self.general_reset_all(cx),
             "enter" | "space" | " " if k.kind == Kind::Font => self.general_pick_font(&k),
             _ => return false,
         }
@@ -195,7 +200,7 @@ impl TakoApp {
         let wide = self.settings_ui.room >= NARROW;
         let changed = self.general_changes().len();
         let reset_all = self.settings_click(|app, cx| app.general_reset_all(cx));
-        let hint = |keys: &'static str, what: &'static str| {
+        let hint = |keys: String, what: &'static str| {
             div()
                 .flex()
                 .flex_row()
@@ -213,10 +218,13 @@ impl TakoApp {
             .text_size(px(12.0))
             .text_color(hsla(c.fg2))
             .when(wide, |d| {
-                d.child(hint("j k", "move"))
-                    .child(hint("h l", "change"))
-                    .child(hint("space", "switch"))
-                    .child(hint("r", "reset this one"))
+                d.child(hint("j k".into(), "move"))
+                    .child(hint("h l".into(), "change"))
+                    .child(hint("space".into(), "switch"))
+                    .child(hint(
+                        self.keys_of("settings.reset@settings"),
+                        "reset this one",
+                    ))
             })
             .child(div().flex_1())
             .child(match changed {
@@ -228,7 +236,7 @@ impl TakoApp {
                     Button::new(t, "settings-reset-all", "Reset all to defaults")
                         .kind(ButtonKind::Secondary)
                         .icon(path::UNDO)
-                        .shortcut("⇧R")
+                        .shortcut(self.keys_of("settings.reset_all@settings"))
                         .on_click(move |e, w, cx| reset_all(e, w, cx)),
                 )
             });

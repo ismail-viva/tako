@@ -1,5 +1,5 @@
 //! The popup that picks which kinds of entry a page shows (`f`, or a click on the filter in the
-//! page's bar): a list with a tick on each, taken by the keyboard (j/k move, Space picks, `a`
+//! page's bar): a list with a tick on each, taken by the keyboard (j/k move, Space picks, `*`
 //! all or none, `d` the ones a page starts with, Enter applies, Escape leaves it as it was) and
 //! by the mouse. Nothing changes until it is applied.
 
@@ -67,8 +67,8 @@ impl Menu {
             "g" => self.g = true,
             "G" => self.step(LAST),
             "tab" => self.step(if ks.modifiers.shift { -1 } else { 1 }),
-            "space" | "x" => self.picked.toggle(Kind::ALL[self.cursor]),
-            "a" => self.toggle_all(),
+            "space" => self.picked.toggle(Kind::ALL[self.cursor]),
+            "*" => self.toggle_all(),
             "d" => self.picked = Kinds::default(),
             _ => return false,
         }
@@ -210,7 +210,7 @@ impl TakoApp {
                             .text_color(hsla(c.fg))
                             .child("Show"),
                     )
-                    .child(quick("watch-menu-all", "a", "All").on_click(cx.listener(
+                    .child(quick("watch-menu-all", "*", "All").on_click(cx.listener(
                         |app, _, _, cx| {
                             if let Some(m) = app.wmut().and_then(|w| w.menu.as_mut()) {
                                 m.toggle_all();
@@ -375,8 +375,8 @@ mod tests {
         assert_eq!(press("g g").cursor, 0);
         assert_eq!(press("g j").cursor, 1, "a lone g does nothing");
         assert_eq!(press("k k").cursor, Kind::ALL.len() - 1, "it goes round");
-        assert_eq!(press("a").picked, Kinds::ALL);
-        assert_eq!(press("a").picked, Kinds::NONE);
+        assert_eq!(press("*").picked, Kinds::ALL);
+        assert_eq!(press("*").picked, Kinds::NONE);
         assert_eq!(press("d").picked, Kinds::default());
     }
 }

@@ -568,8 +568,8 @@ fn usage_keys_drill_and_export(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
     assert_eq!(row_names(&view, cx).len(), 3);
 
-    // a goes through the agents, m through the models, and Escape clears both.
-    cx.simulate_keystrokes("a a m");
+    // g goes through the agents, m through the models, and Escape clears both.
+    cx.simulate_keystrokes("g g m");
     view.read_with(cx, |app, _| {
         let picks = &app.usage.filters.picks;
         assert_eq!(picks[2], Some(key("Mira")));
@@ -627,7 +627,7 @@ fn usage_answers_the_mouse(cx: &mut TestAppContext) {
     click(cx, "usage-card-2");
     view.read_with(cx, |app, _| assert_eq!(app.usage.measure, Measure::Cost));
 
-    click(cx, "usage-pick-w");
+    click(cx, "usage-pick-1");
     view.read_with(cx, |app, _| assert_eq!(app.usage.menu, Some(1)));
     click(cx, "usage-option-1");
     view.read_with(cx, |app, _| {

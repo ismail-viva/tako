@@ -3,12 +3,12 @@
 //! Changes go to takod's `agent.create` and `agent.update`, the calls `tako config` makes; the
 //! assignment reactor picks agents from the same rows.
 //!
-//! Keys (fixed on this screen): j/k or ↓/↑ pick an agent, n adds one, 1 to 5 go to a section, e
-//! edits from there, r steps the role, a opens the avatars, h and l step them, c the colour, C
+//! Keys (the `agents` rows of Settings, Keybindings, but for moving and digits): j/k or ↓/↑ pick an agent, n adds one, 1 to 5 go to a section, e
+//! edits from there, r steps the role, p opens the avatars, h and l step them, c the colour, C
 //! picks any colour, i the CLI, [ and ] change live sessions at once, - and + the rank, d
-//! disables or enables, x archives (asks first) or un-archives, b puts a built-in agent back as
+//! disables (asks first) or enables, x archives (asks first) or un-archives, b puts a built-in agent back as
 //! Tako ships it (asks first), and in Permissions space flips the switch. While typing, Alt with
-//! 1 to 5 or a does the same.
+//! 1 to 5 or p does the same.
 
 mod avatars;
 pub(crate) mod model;
@@ -75,6 +75,12 @@ pub(crate) struct AgentsState {
 
 pub(crate) type OnClick = Box<dyn Fn(&ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static>;
 
+/// The list's width.
+const NAV: f32 = 260.0;
+/// The page's width from which its cards stand in two columns; with less, the right-hand ones
+/// had room for a letter a line.
+const TWO_COLUMNS: f32 = 720.0;
+
 impl TakoApp {
     /// Whether Agents is what shows.
     pub(crate) fn on_agents(&self) -> bool {
@@ -128,7 +134,7 @@ impl TakoApp {
             self.toast("Save or cancel your edits first".into(), cx);
             return;
         }
-        self.agents_ui.form = Some(form);
+        self.agents_ui.form = Some(form.opened());
         self.agents_follow_focus();
         cx.notify();
     }
@@ -171,7 +177,7 @@ impl TakoApp {
             .is_some_and(|f| field_section(f.focused()) != self.agents_ui.section)
     }
 
-    fn agents_close(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn agents_close(&mut self, cx: &mut Context<Self>) {
         if self.agents_ui.form.as_ref().is_some_and(|f| !f.submitting) {
             self.agents_ui.form = None;
             cx.notify();
@@ -404,7 +410,7 @@ impl TakoApp {
             return true;
         }
         if k == "escape" {
-            self.agents_close(cx);
+            self.drop_form(crate::confirm::OpenForm::Agent, cx);
             return true;
         }
         let hidden = self.agents_field_hidden();
@@ -415,7 +421,7 @@ impl TakoApp {
                 cx.notify();
                 return true;
             }
-            if k == "a" {
+            if k == "p" {
                 self.avatar_show(true);
                 cx.notify();
                 return true;
@@ -485,7 +491,7 @@ impl TakoApp {
         }
     }
 
-    /// A key on Agents; true when it was used.
+    /// One of Agents' fixed keys; true when it was used.
     pub(crate) fn agents_key(&mut self, ks: &Keystroke, cx: &mut Context<Self>) -> bool {
         let Some(key) = plain_key(ks) else {
             return false;
@@ -497,23 +503,13 @@ impl TakoApp {
             return true;
         }
         match key.as_str() {
-            "n" => self.agents_new(cx),
             n @ ("1" | "2" | "3" | "4" | "5") => {
                 self.agents_jump(n.parse::<usize>().unwrap_or(1) - 1);
             }
             _ if detail.is_none() => return false,
-            "e" => self.agents_edit(cx),
-            "C" => self.agents_color(cx),
-            "a" => self.avatar_show(true),
-            "r" | "R" | "h" | "l" | "c" | "i" | "[" | "]" | "-" | "+" | "=" | "d" => {
+            "h" | "l" => {
                 if let Some(d) = &detail {
                     self.agents_step(d, &key, cx);
-                }
-            }
-            "x" => self.archive_selected(cx),
-            "b" => {
-                if let Some(d) = &detail {
-                    self.agents_put_back(d, cx);
                 }
             }
             "space" | " " if self.agents_ui.section == 3 => self.agents_flip_message(cx),
@@ -521,6 +517,60 @@ impl TakoApp {
         }
         cx.notify();
         true
+    }
+
+    /// Runs an `agents.` command; false for one it doesn't have.
+    pub(crate) fn agents_run(&mut self, verb: &str, cx: &mut Context<Self>) -> bool {
+        if verb == "new" {
+            self.agents_new(cx);
+            return true;
+        }
+        let Some(d) = self.agents_detail() else {
+            return false;
+        };
+        match verb {
+            "edit" => self.agents_edit(cx),
+            "color_edit" => self.agents_color(cx),
+            "avatar" => self.avatar_show(true),
+            "archive" => self.archive_selected(cx),
+            "reset" => self.agents_put_back(&d, cx),
+            "disable" => self.agents_flip_status(&d, cx),
+            "role" | "role_back" | "color" | "cli" | "sessions_fewer" | "sessions_more"
+            | "rank_down" | "rank_up" => self.agents_step(&d, verb, cx),
+            _ => return false,
+        }
+        true
+    }
+
+    /// Turns the agent on, or off once you confirm: its waiting stages go to someone else.
+    fn agents_flip_status(&mut self, d: &Detail, cx: &mut Context<Self>) {
+        let to = if d.status == "active" {
+            "inactive"
+        } else {
+            "active"
+        };
+        let call = model::update(&d.id, "status", json!(to));
+        if to == "active" {
+            self.projects_send(call, cx);
+            return;
+        }
+        self.ask(
+            Confirm {
+                title: format!("Disable {}?", d.name).into(),
+                body: "It gets no new work until you enable it again. Its settings stay.".into(),
+                label: "Disable agent".into(),
+                danger: true,
+                action: ConfirmAction::Setup(call),
+            },
+            cx,
+        );
+    }
+
+    /// Shows the agent `id` (the palette's rows).
+    pub(crate) fn agents_show(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.agents_pick(id);
+        self.agents_ui.reveal.follow(1);
+        cx.notify();
     }
 
     /// Asks before a built-in agent gets its shipped name, role and rules back.
@@ -551,16 +601,19 @@ impl TakoApp {
         let roles = model::roles(self.store.setup.as_deref());
         let roles: Vec<&str> = roles.iter().map(|r| r.0.as_str()).collect();
         let (col, value) = match key {
-            "r" | "R" => ("role", json!(model::cycle(&roles, &d.role, key == "R"))),
+            "role" | "role_back" => (
+                "role",
+                json!(model::cycle(&roles, &d.role, key == "role_back")),
+            ),
             "h" | "l" => (
                 "icon",
                 json!(model::cycle(&model::characters(), &d.character, key == "h")),
             ),
-            "c" => {
+            "color" => {
                 let names: Vec<&str> = avatar::COLORS.iter().map(|c| c.0).collect();
                 ("color", json!(model::cycle(&names, &d.color, false)))
             }
-            "i" => {
+            "cli" => {
                 let Some(setup) = self.store.setup.as_deref() else {
                     return;
                 };
@@ -576,8 +629,8 @@ impl TakoApp {
                     json!(model::cycle(&ids, &d.cli_id, false)),
                 )
             }
-            "[" | "]" => {
-                let n = if key == "[" {
+            "sessions_fewer" | "sessions_more" => {
+                let n = if key == "sessions_fewer" {
                     (d.max_sessions - 1).max(1)
                 } else {
                     (d.max_sessions + 1).min(20)
@@ -587,8 +640,8 @@ impl TakoApp {
                 }
                 ("max_concurrent_sessions", json!(n))
             }
-            "-" | "+" | "=" => {
-                let n = if key == "-" {
+            _ => {
+                let n = if key == "rank_down" {
                     (d.rank - 1).max(0)
                 } else {
                     (d.rank + 1).min(99)
@@ -598,14 +651,6 @@ impl TakoApp {
                 }
                 ("rank", json!(n))
             }
-            _ => (
-                "status",
-                json!(if d.status == "active" {
-                    "inactive"
-                } else {
-                    "active"
-                }),
-            ),
         };
         self.projects_send(model::update(&d.id, col, value), cx);
     }
@@ -628,12 +673,12 @@ impl TakoApp {
             (Some(_), None) => StateView::empty(
                 &t,
                 "No agents yet",
-                "Agents are the coding CLIs Tako runs, each with a role. Press n to add one.",
+                "Agents are the coding CLIs Tako runs, each with a role.",
             )
             .action(
                 Button::new(&t, "agents-empty-add", "New agent")
                     .kind(ButtonKind::Primary)
-                    .shortcut("n")
+                    .shortcut(self.keys_of("agents.new@agents"))
                     .on_click(self.agents_click(|app, cx| app.agents_new(cx))),
             )
             .into_any_element(),
@@ -687,7 +732,7 @@ impl TakoApp {
             .on_click(self.agents_click(|app, cx| app.agents_new(cx)))
             .child(Icon::new(path::PLUS, c.accent_fg).size(12.0))
             .child(div().flex_1().child("New agent"))
-            .child(Kbd::new(t, "n"))
+            .child(Kbd::new(t, self.keys_of("agents.new@agents")))
             .into_any_element()
     }
 
@@ -784,7 +829,7 @@ impl TakoApp {
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(260.0))
+            .w(px(NAV))
             .h_full()
             .bg(t.glass.pane(c.win))
             .border_r_1()
@@ -863,6 +908,7 @@ impl TakoApp {
         let header = div()
             .flex()
             .flex_row()
+            .flex_wrap()
             .items_center()
             .gap(px(18.0))
             .child(
@@ -903,7 +949,7 @@ impl TakoApp {
                     .flex()
                     .flex_col()
                     .flex_1()
-                    .min_w_0()
+                    .min_w(px(180.0))
                     .gap(px(3.0))
                     .child(
                         div()
@@ -957,7 +1003,7 @@ impl TakoApp {
                     .child(
                         Button::new(t, "agent-edit", "Edit")
                             .kind(ButtonKind::Secondary)
-                            .shortcut("e")
+                            .shortcut(self.keys_of("agents.edit@agents"))
                             .on_click(self.agents_click(|app, cx| app.agents_edit(cx))),
                     )
                     .when(d.builtin, |e| {
@@ -965,7 +1011,7 @@ impl TakoApp {
                         e.child(
                             Button::new(t, "agent-reset", "Reset")
                                 .kind(ButtonKind::Secondary)
-                                .shortcut("b")
+                                .shortcut(self.keys_of("agents.reset@agents"))
                                 .on_click(
                                     self.agents_click(move |app, cx| app.agents_put_back(&d, cx)),
                                 ),
@@ -974,11 +1020,11 @@ impl TakoApp {
                     .child(
                         Button::new(t, "agent-disable", if off { "Enable" } else { "Disable" })
                             .kind(ButtonKind::Secondary)
-                            .shortcut("d")
-                            .on_click(self.agents_set_click(
-                                "status",
-                                json!(if off { "active" } else { "inactive" }),
-                            )),
+                            .shortcut(self.keys_of("agents.disable@agents"))
+                            .on_click({
+                                let d = d.clone();
+                                self.agents_click(move |app, cx| app.agents_flip_status(&d, cx))
+                            }),
                     )
             }));
         let banner = off.then(|| {
@@ -998,10 +1044,20 @@ impl TakoApp {
                     "{} is disabled: Tako won't assign it new work. Its open sessions finish.",
                     d.name
                 )))
-                .child(Kbd::new(t, "d"))
+                .child(Kbd::new(t, self.keys_of("agents.disable@agents")))
         });
+        let stacked = self.width - self.sidebar_width() - NAV < TWO_COLUMNS;
         // Both cards of a row are as high as the higher one, and every row has the same columns.
+        // In a narrow window they go one under the other.
         let row = |left: gpui::Stateful<gpui::Div>, right: AnyElement| {
+            if stacked {
+                return div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(14.0))
+                    .child(left)
+                    .child(div().flex().flex_col().child(right));
+            }
             div()
                 .flex()
                 .flex_row()
@@ -1043,7 +1099,7 @@ impl TakoApp {
                         .child(self.agents_work(t, d, new).flex_1())
                         .into_any_element(),
                 )
-                .min_h(px(340.0)),
+                .when(!stacked, |d| d.min_h(px(340.0))),
             )
             .child(
                 section_card(t)
@@ -1133,7 +1189,9 @@ impl TakoApp {
                 Button::new(t, "agents-form-cancel", "Cancel")
                     .kind(ButtonKind::Secondary)
                     .shortcut("esc")
-                    .on_click(self.agents_click(|app, cx| app.agents_close(cx))),
+                    .on_click(self.agents_click(|app, cx| {
+                        app.drop_form(crate::confirm::OpenForm::Agent, cx)
+                    })),
             )
             .child(
                 Button::new(
@@ -1207,7 +1265,7 @@ impl TakoApp {
     /// edits.
     fn agents_field(&self, t: &Arc<Theme>, f: Field, value: &str) -> gpui::Div {
         let c = &t.c;
-        labelled(t, f.label(), "").child(match self.agents_input(t, f) {
+        labelled(t, f.label(), String::new()).child(match self.agents_input(t, f) {
             Some(input) => input,
             None => div()
                 .id(SharedString::from(format!("agent-field-{}", f.label())))
@@ -1311,25 +1369,31 @@ impl TakoApp {
                     )
                     .child(second.flex_1().min_w_0()),
             )
-            .child(labelled(t, "Role", self.agents_hint("r")).child(roles))
-            .child(labelled(t, "Colour", self.agents_hint("c")).child(self.agents_swatches(t, d)))
+            .child(labelled(t, "Role", self.agents_hint(&["agents.role"])).child(roles))
+            .child(
+                labelled(t, "Colour", self.agents_hint(&["agents.color"]))
+                    .child(self.agents_swatches(t, d)),
+            )
             .child(div().flex_1())
             .child(setting(
                 t,
                 "Rank",
                 "Lower is picked first",
-                self.agents_hint("- +"),
+                self.agents_hint(&["agents.rank_down", "agents.rank_up"]),
                 self.agents_number(t, "rank", d.rank, (0, 99)),
             ))
     }
 
     /// A one-key change's hint; none while a form is open, where the key types.
-    fn agents_hint(&self, keys: &'static str) -> &'static str {
+    fn agents_hint(&self, commands: &[&str]) -> String {
         if self.agents_ui.form.is_some() {
-            ""
-        } else {
-            keys
+            return String::new();
         }
+        let keys: Vec<String> = commands
+            .iter()
+            .filter_map(|c| self.key_hint(&format!("{c}@agents")))
+            .collect();
+        keys.join(" ")
     }
 
     /// Whether the open form's focus is on `f`, and typing reaches it.
@@ -1417,7 +1481,9 @@ impl TakoApp {
                 } else {
                     "Custom…".to_owned()
                 })
-                .when(self.agents_ui.form.is_none(), |e| e.child(Kbd::new(t, "C"))),
+                .when(self.agents_ui.form.is_none(), |e| {
+                    e.child(Kbd::new(t, self.keys_of("agents.color_edit@agents")))
+                }),
         );
         let chart = picking.then(|| {
             let mut rows = div().flex().flex_col().gap(px(2.0));
@@ -1497,7 +1563,7 @@ impl TakoApp {
             }),
         );
         self.agents_card(t, 1, path::SESSIONS, "")
-            .child(labelled(t, "CLI", self.agents_hint("i")).child(cli_chips))
+            .child(labelled(t, "CLI", self.agents_hint(&["agents.cli"])).child(cli_chips))
             .child(self.agents_field(t, Field::Model, &d.model))
             .child(
                 div()
@@ -1521,7 +1587,7 @@ impl TakoApp {
                 t,
                 "Live sessions",
                 "At once, in all projects",
-                self.agents_hint("[ ]"),
+                self.agents_hint(&["agents.sessions_fewer", "agents.sessions_more"]),
                 self.agents_number(t, "max_concurrent_sessions", d.max_sessions, (1, 20)),
             ))
     }
@@ -1578,7 +1644,7 @@ impl TakoApp {
             t,
             "May message you",
             "Questions and blockers always reach you. Other limits are the CLI's own.",
-            "␣",
+            "␣".into(),
             control.into_any_element(),
         ))
     }
@@ -1689,7 +1755,7 @@ impl TakoApp {
 }
 
 /// A small label with its key, over the control the caller adds.
-fn labelled(t: &Arc<Theme>, label: &'static str, keys: &'static str) -> gpui::Div {
+fn labelled(t: &Arc<Theme>, label: &'static str, keys: String) -> gpui::Div {
     div().flex().flex_col().gap(px(5.0)).child(
         div()
             .flex()
@@ -1711,7 +1777,7 @@ fn setting(
     t: &Arc<Theme>,
     title: &'static str,
     help: &'static str,
-    keys: &'static str,
+    keys: String,
     control: AnyElement,
 ) -> AnyElement {
     let c = &t.c;

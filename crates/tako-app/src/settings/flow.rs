@@ -949,6 +949,18 @@ impl TakoApp {
         }
     }
 
+    /// Runs a `projects.` command on the Sources tab; false for one it doesn't have.
+    pub(crate) fn sources_run(&mut self, verb: &str, cx: &mut Context<Self>) -> bool {
+        match verb {
+            "new" => self.sources_new(cx),
+            "edit" => self.sources_edit(cx),
+            "archive" => self.sources_archive(cx),
+            "preview" => self.sources_preview(cx),
+            _ => return false,
+        }
+        true
+    }
+
     pub(super) fn sources_new(&mut self, cx: &mut Context<Self>) {
         let Some(project) = self.pane_project().map(|p| p.id.clone()) else {
             self.toast("Open a project first: sources belong to one".into(), cx);
@@ -1134,7 +1146,8 @@ impl TakoApp {
             .filter(|f| matches!(&f.kind, FormKind::SettingText { key, .. } if *key == k.key));
         if let Some(form) = editing {
             let save = self.settings_click(|app, cx| app.settings_submit(cx));
-            let cancel = self.settings_click(|app, cx| app.settings_close(cx));
+            let cancel = self
+                .settings_click(|app, cx| app.drop_form(crate::confirm::OpenForm::Settings, cx));
             let error = form.error.as_ref().map(|e| {
                 div()
                     .text_size(px(11.5))
@@ -1227,7 +1240,15 @@ impl TakoApp {
         };
         let all = self.types_now();
         let Some(ty) = self.chosen_type() else {
-            return StateView::empty(t, "No task types", "Press n to add one.").into_any_element();
+            return StateView::empty(
+                t,
+                "No task types",
+                format!(
+                    "Press {} to add one.",
+                    self.keys_of("settings.new@settings")
+                ),
+            )
+            .into_any_element();
         };
         let mut list = div().flex().flex_col().gap(px(2.0)).p(px(6.0));
         for (i, row) in all.iter().enumerate() {
@@ -1398,7 +1419,7 @@ impl TakoApp {
             .child(
                 Button::new(t, "types-edit", "Edit")
                     .kind(ButtonKind::Primary)
-                    .shortcut("e")
+                    .shortcut(self.keys_of("settings.edit@settings"))
                     .on_click(move |e, w, cx| edit(e, w, cx)),
             )
             .child(
@@ -1412,14 +1433,14 @@ impl TakoApp {
                     },
                 )
                 .kind(ButtonKind::Secondary)
-                .shortcut("d")
+                .shortcut(self.keys_of("settings.duplicate@settings"))
                 .on_click(move |e, w, cx| dup(e, w, cx)),
             )
             .when(!ty.builtin, |d| {
                 d.child(
                     Button::new(t, "types-archive", archive_label(ty.archived))
                         .kind(ButtonKind::Secondary)
-                        .shortcut("x")
+                        .shortcut(self.keys_of("settings.remove@settings"))
                         .on_click(move |e, w, cx| archive(e, w, cx)),
                 )
             })
@@ -1427,7 +1448,7 @@ impl TakoApp {
             .child(
                 Button::new(t, "types-new", "New type")
                     .kind(ButtonKind::Secondary)
-                    .shortcut("n")
+                    .shortcut(self.keys_of("settings.new@settings"))
                     .on_click(move |e, w, cx| new(e, w, cx)),
             )
             .into_any_element();
@@ -1935,14 +1956,14 @@ impl TakoApp {
             .child(
                 Button::new(t, "sources-edit", "Edit")
                     .kind(ButtonKind::Primary)
-                    .shortcut("e")
+                    .shortcut(self.keys_of("projects.edit@projects"))
                     .on_click(move |e, w, cx| edit(e, w, cx)),
             )
             .when(!manual, |d| {
                 d.child(
                     Button::new(t, "sources-preview", "Preview import")
                         .kind(ButtonKind::Secondary)
-                        .shortcut("p")
+                        .shortcut(self.keys_of("projects.preview@projects"))
                         .on_click(move |e, w, cx| preview(e, w, cx)),
                 )
             })
@@ -1950,7 +1971,7 @@ impl TakoApp {
                 d.child(
                     Button::new(t, "sources-archive", "Archive")
                         .kind(ButtonKind::Secondary)
-                        .shortcut("x")
+                        .shortcut(self.keys_of("projects.archive@projects"))
                         .on_click(move |e, w, cx| archive(e, w, cx)),
                 )
             })
@@ -1958,7 +1979,7 @@ impl TakoApp {
             .child(
                 Button::new(t, "sources-new", "New source")
                     .kind(ButtonKind::Secondary)
-                    .shortcut("n")
+                    .shortcut(self.keys_of("projects.new@projects"))
                     .on_click(move |e, w, cx| new(e, w, cx)),
             )
             .into_any_element();

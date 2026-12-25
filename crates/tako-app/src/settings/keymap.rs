@@ -56,6 +56,8 @@ pub(crate) enum Purpose {
     Terminal,
     /// Changing a workflow's graph in the editor.
     Workflows,
+    /// Changing projects, agents and settings.
+    Setup,
     /// Files, editors and the clipboard.
     Files,
     /// The app itself, its windows and the daemon.
@@ -77,23 +79,41 @@ impl Purpose {
             | ("session", "next" | "prev")
             | ("watch", "next_tab" | "prev_tab")
             | ("workflow", "profile")
+            | ("projects", "next_tab" | "agents")
+            | ("task", "tab" | "needs" | "attempt" | "run" | "stage")
             | ("terminal", "scroll") => Self::Moving,
             ("list" | "filter" | "palette" | "leader", _)
             | ("archive", "toggle")
             | ("session", "filter" | "only")
             | ("terminal", "search")
-            | ("watch", "search" | "next_failed" | "only_failed" | "pick_kinds") => Self::Finding,
+            | ("watch", "search" | "next_failed" | "only_failed" | "pick_kinds")
+            | ("activity", "kind" | "status" | "project" | "task" | "agent" | "search" | "clear")
+            | (
+                "usage",
+                "range" | "range_back" | "project" | "workspace" | "agent" | "model" | "clear",
+            )
+            | ("settings", "find" | "filter" | "lookup")
+            | ("task", "filter") => Self::Finding,
             ("layout" | "pane" | "sidebar" | "inspector" | "theme" | "keys", _)
             | ("board", "toggle_view")
             | ("watch", "toggle_view" | "toggle_fold" | "follow_live")
-            | ("workflow", "preview_template" | "dry_run") => Self::View,
+            | ("workflow", "preview_template" | "dry_run")
+            | ("dashboard", "measure")
+            | ("activity", "details" | "minimal")
+            | ("usage", "measure" | "list" | "group")
+            | ("settings", "accent" | "follow_system" | "patterns" | "transcript")
+            | ("task", "source" | "turn" | "fit" | "zoom_in" | "zoom_out" | "brief") => Self::View,
+            ("activity" | "task", "copy" | "copy_branch") | ("usage", "export") => Self::Files,
             ("task", _) => Self::Tasks,
-            ("approval", _) => Self::Approvals,
+            ("approval" | "inbox", _) => Self::Approvals,
             ("session", _) | ("watch", "answer") => Self::Sessions,
             ("terminal", _) => Self::Terminal,
             ("workflow", _) => Self::Workflows,
             ("field" | "worktree", _) | ("watch", "copy_entry" | "open_file") => Self::Files,
-            ("app" | "window" | "daemon", _) => Self::App,
+            ("app" | "window" | "daemon", _) | ("settings", "backup" | "refresh" | "restart") => {
+                Self::App
+            }
+            ("projects" | "agents" | "settings" | "usage", _) => Self::Setup,
             _ => Self::Other,
         }
     }
@@ -108,6 +128,7 @@ impl Purpose {
             Self::Sessions => "Agents and sessions",
             Self::Terminal => "Terminal",
             Self::Workflows => "Editing the workflow",
+            Self::Setup => "Setting things up",
             Self::Files => "Files and copying",
             Self::App => "Tako and its window",
             Self::Other => "Other",
@@ -124,6 +145,7 @@ impl Purpose {
             Self::Sessions => path::ROBOT,
             Self::Terminal => path::KEYBOARD,
             Self::Workflows => path::BRANCH,
+            Self::Setup => path::SETTINGS,
             Self::Files => path::DOC,
             Self::App => path::TAKO,
             Self::Other => path::MORE,
@@ -337,6 +359,9 @@ fn place_rank(c: &str) -> (usize, &str) {
 pub(crate) fn place_label(ctx: &str) -> String {
     match ctx {
         "global" => "Everywhere".into(),
+        // As the screens are named.
+        "approval" => "Needs you".into(),
+        "terminal" => "Sessions".into(),
         "task_list" => "Task list".into(),
         "workflow" => "Workflow editor".into(),
         other => {
@@ -470,7 +495,7 @@ impl TakoApp {
         );
     }
 
-    fn keymap_step_show(&mut self) {
+    pub(super) fn keymap_step_show(&mut self) {
         let at = Show::EVERY
             .iter()
             .position(|s| *s == self.settings_ui.key_show)
@@ -480,7 +505,7 @@ impl TakoApp {
     }
 
     /// Starts recording keys for the focused action: new ones, or a set more.
-    fn keymap_record(&mut self, add: bool, cx: &mut Context<Self>) {
+    pub(super) fn keymap_record(&mut self, add: bool, cx: &mut Context<Self>) {
         let Some(a) = self.keymap_focused() else {
             return;
         };
@@ -542,22 +567,31 @@ impl TakoApp {
             .collect()
     }
 
-    /// Puts the focused action back to what Tako ships.
+    /// Asks before putting the focused action back to what Tako ships.
     pub(super) fn keymap_reset(&mut self, cx: &mut Context<Self>) {
         let calls = self
             .keymap_focused()
             .map(|a| Self::keymap_reset_calls(&a))
             .unwrap_or_default();
-        if calls.is_empty() {
+        let Some(a) = self.keymap_focused().filter(|_| !calls.is_empty()) else {
             self.toast("These are already the keys Tako ships".into(), cx);
-        }
-        for call in calls {
-            self.projects_send(call, cx);
-        }
+            return;
+        };
+        self.ask(
+            crate::confirm::Confirm {
+                title: format!("Reset the keys of {}?", a.label).into(),
+                body: "It goes back to the keys Tako ships. Keys you chose for it are removed."
+                    .into(),
+                label: "Reset keys".into(),
+                danger: true,
+                action: crate::confirm::ConfirmAction::Setups(calls),
+            },
+            cx,
+        );
     }
 
     /// Asks before putting every action on show back to what Tako ships.
-    fn keymap_reset_all(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn keymap_reset_all(&mut self, cx: &mut Context<Self>) {
         let calls: Vec<SetupCall> = self
             .keymap_shown()
             .iter()
@@ -588,24 +622,22 @@ impl TakoApp {
     /// A key on the page while nothing captures; true when it was used.
     pub(super) fn keymap_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
         match key {
-            "enter" | "c" => self.keymap_record(false, cx),
-            "a" | "+" => self.keymap_record(true, cx),
-            "x" => self.keymap_toggle(cx),
-            "f" => self.keymap_step_show(),
+            "enter" => self.keymap_record(false, cx),
+            "space" | " " => self.keymap_toggle(cx),
             "h" | "left" => self.keymap_step_place(-1),
             "l" | "right" => self.keymap_step_place(1),
-            "p" => {
-                let next = PRESETS[usize::from(self.key_preset() != "mac")];
-                self.keymap_set_preset(next, cx);
-            }
-            "/" => self.keymap_find(),
-            "?" => self.keymap_lookup(),
             _ => return false,
         }
         true
     }
 
-    fn keymap_find(&mut self) {
+    /// Switches between the Mac and Vim keys.
+    pub(super) fn keymap_next_preset(&mut self, cx: &mut Context<Self>) {
+        let next = PRESETS[usize::from(self.key_preset() != "mac")];
+        self.keymap_set_preset(next, cx);
+    }
+
+    pub(super) fn keymap_find(&mut self) {
         let ui = &mut self.settings_ui;
         ui.key_lookup = None;
         ui.key_find.on = true;
@@ -614,7 +646,7 @@ impl TakoApp {
             .place(&ui.key_find.text, ui.key_find.text.len(), false);
     }
 
-    fn keymap_lookup(&mut self) {
+    pub(super) fn keymap_lookup(&mut self) {
         self.settings_ui.key_find.on = false;
         self.settings_ui.key_lookup = Some(String::new());
         self.settings_ui.row = 0;
@@ -829,7 +861,7 @@ impl TakoApp {
             &FindLook {
                 id: "settings-key-find",
                 hint: "Find an action, a command or a key",
-                keycap: "/",
+                keycap: "settings.find@settings",
                 place: |app, at, extend| {
                     let find = &mut app.settings_ui.key_find;
                     find.caret.place(&find.text, at, extend);
@@ -867,7 +899,7 @@ impl TakoApp {
             }))
             .child(Icon::new(path::KEYBOARD, c.fg2).size(13.0))
             .child("Find by pressing a key")
-            .child(Kbd::new(t, "?"));
+            .child(Kbd::new(t, self.keys_of("settings.lookup@settings")));
         let top = div()
             .flex()
             .flex_row()
@@ -886,7 +918,7 @@ impl TakoApp {
                     .text_size(px(12.0))
                     .text_color(hsla(c.fg2))
                     .child(presets)
-                    .child(Kbd::new(t, "p"))
+                    .child(Kbd::new(t, self.keys_of("settings.preset@settings")))
                     .child(div().pl(px(6.0)).child("Leader"))
                     .child(Kbd::new(t, self.keymap.show(LEADER))),
             );
@@ -914,7 +946,7 @@ impl TakoApp {
             .items_center()
             .gap(px(8.0))
             .child(shows)
-            .child(Kbd::new(t, "f"));
+            .child(Kbd::new(t, self.keys_of("settings.filter@settings")));
 
         let list = if looking {
             self.keymap_lookup_card(t, &shown, focus)
@@ -1404,32 +1436,29 @@ impl TakoApp {
     /// What the focused action offers, each with its key.
     fn keymap_row_actions(&self, t: &Arc<Theme>, a: &Action, i: usize) -> AnyElement {
         let c = &t.c;
-        let button = |id: &'static str,
-                      glyph: Glyph,
-                      label: &'static str,
-                      key: &'static str,
-                      on: OnClick| {
-            div()
-                .id((id, i))
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(6.0))
-                .h(px(28.0))
-                .px(px(9.0))
-                .rounded(px(t.radii.input))
-                .bg(hsla(c.raised))
-                .border_1()
-                .border_color(hsla(c.line2))
-                .text_size(px(12.0))
-                .text_color(hsla(c.fg))
-                .hover(|s| s.bg(hsla(c.hover)))
-                .cursor_pointer()
-                .on_click(on)
-                .child(Icon::new(glyph, c.fg2).size(12.0))
-                .child(label)
-                .child(Kbd::new(t, key))
-        };
+        let button =
+            |id: &'static str, glyph: Glyph, label: &'static str, key: String, on: OnClick| {
+                div()
+                    .id((id, i))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(6.0))
+                    .h(px(28.0))
+                    .px(px(9.0))
+                    .rounded(px(t.radii.input))
+                    .bg(hsla(c.raised))
+                    .border_1()
+                    .border_color(hsla(c.line2))
+                    .text_size(px(12.0))
+                    .text_color(hsla(c.fg))
+                    .hover(|s| s.bg(hsla(c.hover)))
+                    .cursor_pointer()
+                    .on_click(on)
+                    .child(Icon::new(glyph, c.fg2).size(12.0))
+                    .child(label)
+                    .child(Kbd::new(t, key))
+            };
         let at = move |f: fn(&mut Self, &mut Context<Self>)| {
             self.settings_click(move |app, cx| {
                 app.settings_ui.row = i;
@@ -1447,7 +1476,7 @@ impl TakoApp {
                 "settings-key-change",
                 path::EDIT,
                 "Change",
-                "⏎",
+                "⏎".into(),
                 at(|app, cx| app.keymap_record(false, cx)),
             ))
             .when(!off, |d| {
@@ -1455,7 +1484,7 @@ impl TakoApp {
                     "settings-key-add",
                     path::PLUS,
                     "Add a key",
-                    "a",
+                    self.keys_of("settings.new@settings"),
                     at(|app, cx| app.keymap_record(true, cx)),
                 ))
             })
@@ -1463,7 +1492,7 @@ impl TakoApp {
                 "settings-key-toggle",
                 if off { path::CHECK } else { path::CLOSE },
                 if off { "Turn on" } else { "Turn off" },
-                "x",
+                "␣".into(),
                 at(Self::keymap_toggle),
             ))
             .when(reset, |d| {
@@ -1471,7 +1500,7 @@ impl TakoApp {
                     "settings-key-reset",
                     path::UNDO,
                     "Reset",
-                    "⇧R",
+                    self.keys_of("settings.reset@settings"),
                     at(Self::keymap_reset),
                 ))
             })

@@ -99,7 +99,7 @@ fn the_status_bar_hints_follow_the_approval(cx: &mut TestAppContext) {
     for kind in ["work", "merge", "permission", "clarification", "blocker"] {
         set(&view, cx, vec![row("a1", kind, 1)]);
         let hints = view.read_with(cx, |app, _| crate::shell::status_bar::hints(app));
-        let hint = |key: &str| hints.iter().find(|(k, _)| *k == key).map(|(_, what)| *what);
+        let hint = |key: &str| hints.iter().find(|h| h.keys == key).map(|h| h.what);
         let b = model::buttons(kind);
         let a = hint("a").unwrap_or_else(|| panic!("{kind}: no hint for a"));
         assert!(b.primary.to_lowercase().starts_with(a), "{kind}: a is {a}");
@@ -219,6 +219,27 @@ fn rejecting_a_merge_asks_first(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
     sent(&mut asked, "a1", "reject", None, None);
+}
+
+/// Rejecting a stage's work throws it away, so it asks; denying one permission doesn't.
+#[gpui::test]
+fn rejecting_work_asks_first_and_a_deny_does_not(cx: &mut TestAppContext) {
+    let (view, cx, mut asked) = open(&[row("a1", "work", 1)], cx);
+    cx.simulate_keystrokes("x");
+    draw(cx);
+    assert!(asked.try_recv().is_err(), "nothing is sent yet");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    sent(&mut asked, "a1", "reject", None, None);
+    // The Dashboard decides the same way.
+    view.update(cx, |app, cx| app.needs_decide_id("a1", Act::Reject, "", cx));
+    assert!(view.read_with(cx, |app, _| app.confirm.is_some()));
+    cx.simulate_keystrokes("escape");
+    set(&view, cx, vec![row("a2", "permission", 1)]);
+    cx.simulate_keystrokes("x");
+    assert!(view.read_with(cx, |app, _| app.confirm.is_none()));
+    cx.run_until_parked();
+    assert!(asked.try_recv().is_ok(), "a deny goes at once");
 }
 
 /// A card's buttons decide it in one press, whichever card is selected.

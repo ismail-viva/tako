@@ -18,7 +18,7 @@ pub(crate) struct Section {
     pub(crate) desc: &'static str,
 }
 
-/// Settings' sections. What belongs to one project (its sources and delivery) is on Projects.
+/// Settings' sections, the everyday ones first ([`GROUPS`]). What belongs to one project (its sources and delivery) is on Projects.
 pub(crate) const SECTIONS: [Section; 10] = [
     Section {
         name: "General",
@@ -27,6 +27,22 @@ pub(crate) const SECTIONS: [Section; 10] = [
     Section {
         name: "Automation",
         desc: "How far Tako goes before it asks you. Pick a scope to override the global defaults.",
+    },
+    Section {
+        name: "Sessions",
+        desc: "How agent sessions resume and when Tako calls a session failed.",
+    },
+    Section {
+        name: "Keybindings",
+        desc: "Every action, the keys that run it, and where. Changes apply at once.",
+    },
+    Section {
+        name: "Themes",
+        desc: "How Tako looks. Move over a theme to preview it, press Enter to use it.",
+    },
+    Section {
+        name: "Data and daemon",
+        desc: "The background daemon, your backups, and everything Tako stores.",
     },
     Section {
         name: "Task types",
@@ -49,44 +65,31 @@ pub(crate) const SECTIONS: [Section; 10] = [
         desc: "How the daemon drives each coding agent: launch and resume commands, the \
                patterns it watches for and where transcripts live.",
     },
-    Section {
-        name: "Sessions",
-        desc: "How agent sessions resume and when Tako calls a session failed.",
-    },
-    Section {
-        name: "Keybindings",
-        desc: "Every action, the keys that run it, and where. Changes apply at once.",
-    },
-    Section {
-        name: "Themes",
-        desc: "How Tako looks. Move over a theme to preview it, press Enter to use it.",
-    },
-    Section {
-        name: "Data and daemon",
-        desc: "The background daemon, your backups, and everything Tako stores.",
-    },
 ];
 
-/// The sections that are lists of setting rows.
+/// The list's headings, each with the first section under it.
+pub(crate) const GROUPS: [(usize, &str); 2] = [(GENERAL, "Everyday"), (TYPES, "Advanced")];
+
+/// General.
 pub(crate) const GENERAL: usize = 0;
 /// Automation.
 pub(crate) const AUTOMATION: usize = 1;
-/// Task types and the workflow each uses per level (step 11.7).
-pub(crate) const TYPES: usize = 2;
-/// The workflow builder (step 11.5).
-pub(crate) const WORKFLOWS: usize = 3;
-/// Prompt templates.
-pub(crate) const TEMPLATES: usize = 4;
-/// Agent CLIs.
-pub(crate) const CLIS: usize = 5;
 /// Sessions.
-pub(crate) const SESSIONS: usize = 6;
+pub(crate) const SESSIONS: usize = 2;
 /// Keybindings.
-pub(crate) const KEYS: usize = 7;
+pub(crate) const KEYS: usize = 3;
 /// Themes.
-pub(crate) const THEMES: usize = 8;
+pub(crate) const THEMES: usize = 4;
 /// Data and daemon.
-pub(crate) const DATA: usize = 9;
+pub(crate) const DATA: usize = 5;
+/// Task types and the workflow each uses per level (step 11.7).
+pub(crate) const TYPES: usize = 6;
+/// The workflow builder (step 11.5).
+pub(crate) const WORKFLOWS: usize = 7;
+/// Prompt templates.
+pub(crate) const TEMPLATES: usize = 8;
+/// Agent CLIs.
+pub(crate) const CLIS: usize = 9;
 /// A project's task sources: a tab on Projects, drawn and edited like a section here.
 pub(crate) const SOURCES: usize = 10;
 /// A project's delivery pipeline: a tab on Projects too.
@@ -861,6 +864,8 @@ pub(crate) struct Form {
     pub(crate) kind: FormKind,
     /// The fields and their text, in order.
     pub(crate) fields: Vec<(Field, String)>,
+    /// What they held when the form opened.
+    pub(crate) was: Vec<(Field, String)>,
     /// The focused field's index.
     pub(crate) focus: usize,
     /// The caret and selection in the focused text field.
@@ -886,6 +891,7 @@ impl Form {
         Self {
             kind,
             fields,
+            was: Vec::new(),
             focus: 0,
             caret: crate::textedit::Caret::default(),
             error: None,
@@ -955,6 +961,17 @@ impl Form {
         if field == Field::Kind {
             self.reshape_source();
         }
+    }
+
+    /// Notes what the form opens with, for [`Self::changed`].
+    pub(crate) fn opened(mut self) -> Self {
+        self.was.clone_from(&self.fields);
+        self
+    }
+
+    /// Whether closing it would lose something you put in.
+    pub(crate) fn changed(&self) -> bool {
+        self.fields != self.was || self.logo.is_some()
     }
 
     /// The focused field.
@@ -1409,14 +1426,20 @@ pub(crate) fn key_rows(setup: &Setup) -> Vec<KeyRow> {
 }
 
 /// Contexts in the order the filter shows them; others follow by name.
-pub(crate) const KEY_CONTEXTS: [&str; 8] = [
+pub(crate) const KEY_CONTEXTS: [&str; 14] = [
     "global",
     "dashboard",
+    "approval",
     "task_list",
     "task",
-    "approval",
-    "watch",
+    "inbox",
     "terminal",
+    "watch",
+    "activity",
+    "usage",
+    "projects",
+    "agents",
+    "settings",
     "workflow",
 ];
 
