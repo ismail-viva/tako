@@ -79,11 +79,7 @@ impl Purpose {
             | ("archive", "toggle")
             | ("session", "filter" | "only")
             | ("terminal", "search")
-            | (
-                "watch",
-                "search" | "next_failed" | "only_failed" | "pick_kinds" | "filter_path"
-                | "filter_tool",
-            ) => Self::Finding,
+            | ("watch", "search" | "next_failed" | "only_failed" | "pick_kinds") => Self::Finding,
             ("layout" | "pane" | "sidebar" | "inspector" | "theme" | "keys", _)
             | ("board", "toggle_view")
             | ("watch", "toggle_view" | "toggle_fold" | "follow_live") => Self::View,

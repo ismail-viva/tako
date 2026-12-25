@@ -210,13 +210,6 @@ pub(crate) fn hints(app: &TakoApp) -> &'static [(&'static str, &'static str)] {
             ("⇧W", "rewrite"),
             ("⏎", "open"),
         ],
-        Destination::Sessions if app.on_watch() => &[
-            ("j k", "scroll"),
-            ("h l", "tab"),
-            ("/", "search"),
-            ("w", "terminals"),
-            ("esc", "back"),
-        ],
         Destination::Sessions if app.term_typing() => {
             if cfg!(target_os = "macos") {
                 &[("⌃␣", "Normal mode"), ("⌘C ⌘V", "copy, paste")]
@@ -230,6 +223,16 @@ pub(crate) fn hints(app: &TakoApp) -> &'static [(&'static str, &'static str)] {
             ("⏎", "open"),
             ("i", "insert"),
             ("⌃U ⌃D", "scroll"),
+        ],
+        Destination::Sessions if app.pane_reading() => &[
+            ("j k", "scroll"),
+            ("g g", "first"),
+            ("⇧G", "newest"),
+            ("f", "filter"),
+            ("/", "search"),
+            ("⏎", "show or fold"),
+            ("e", "next failure"),
+            ("w", "terminals"),
         ],
         Destination::Sessions => &[
             ("i", "insert"),

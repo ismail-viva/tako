@@ -92,7 +92,6 @@ fn sessions(view: &Entity<TakoApp>, cx: &mut VisualTestContext, rows: Vec<Value>
             sessions: rows,
             tasks: vec![json!({"id": "T1", "key": key})],
         })));
-        app.watch_sync(cx);
         cx.notify();
     });
     cx.run_until_parked();
@@ -181,7 +180,7 @@ fn a_dependency_opens_from_the_detail(cx: &mut TestAppContext) {
 }
 
 /// A session whose conversation was cleared: the pane goes on in the new session and shows both
-/// as tabs; the earlier one opens its transcript, and the current one's tab goes back.
+/// as tabs; the earlier one opens what it did there, and the current one's tab goes back.
 #[gpui::test]
 fn earlier_sessions_are_tabs_of_the_current_one(cx: &mut TestAppContext) {
     let (view, cx, _asked) = crate::tasks::tests::open(5, cx);
@@ -201,26 +200,38 @@ fn earlier_sessions_are_tabs_of_the_current_one(cx: &mut TestAppContext) {
     });
     click(cx, "pane-0-tab-s1");
     view.read_with(cx, |app, _| {
-        assert!(app.on_watch());
-        assert_eq!(app.watch.as_ref().unwrap().session().unwrap().id, "s1");
+        assert_eq!(app.sessions.panes.len(), 1, "in the same pane");
+        assert_eq!(app.wref().unwrap().session().unwrap().id, "s1");
     });
-    view.update(cx, |app, cx| {
-        app.watch.as_mut().unwrap().loaded = true;
-        cx.notify();
-    });
-    click(cx, "watch-tab-s2");
+    click(cx, "pane-0-tab-s2");
     view.read_with(cx, |app, _| {
-        assert!(app.on_terminal(), "back in the terminal");
+        assert!(app.wref().is_none(), "back in the terminal");
         assert_eq!(app.sessions.panes.len(), 1);
         assert_eq!(app.sessions.cur().unwrap().session, "s2");
     });
 
-    // All closed: the agent opens in its newest transcript.
+    // Watched, its tabs only change what the page reads.
+    cx.simulate_keystrokes("w");
+    for id in ["s1", "s2"] {
+        let tab = if id == "s1" {
+            "pane-0-tab-s1"
+        } else {
+            "pane-0-tab-s2"
+        };
+        click(cx, tab);
+        let on = view.read_with(cx, |app, _| {
+            app.wref().unwrap().session().unwrap().id.clone()
+        });
+        assert_eq!(on, id);
+    }
+
+    // All closed: the agent opens at what its newest session did.
+    view.update(cx, |app, _| app.sessions.panes.clear());
     let closed = vec![session("s1", 1, "closed"), session("s2", 2, "closed")];
     sessions(&view, cx, closed, "SHOP-1");
     view.update(cx, |app, cx| app.open_agent("Nova", None, cx));
     view.read_with(cx, |app, _| {
-        let w = app.watch.as_ref().unwrap();
+        let w = app.wref().unwrap();
         assert_eq!(
             (w.session().unwrap().id.as_str(), w.sessions.len()),
             ("s2", 2)
@@ -228,31 +239,41 @@ fn earlier_sessions_are_tabs_of_the_current_one(cx: &mut TestAppContext) {
     });
 }
 
-/// Watch mode that follows a session goes on in the next one when its conversation is cleared.
+/// A page that follows its session goes on in the next one when its conversation is cleared; one
+/// that is being read stays on what is read.
 #[gpui::test]
 fn watch_follows_a_cleared_session(cx: &mut TestAppContext) {
     let (view, cx, _asked) = crate::tasks::tests::open(5, cx);
-    sessions(&view, cx, vec![session("s1", 1, "running")], "SHOP-1");
-    let target = || Target::Session {
-        id: "s1".into(),
-        handle: "nova@SHOP-1.be".into(),
-    };
-    view.update(cx, |app, cx| app.open_watch(target(), Vec::new(), cx));
     let both = vec![session("s1", 1, "closed"), session("s2", 2, "running")];
-    sessions(&view, cx, both.clone(), "SHOP-1");
-    let on = |view: &Entity<TakoApp>, cx: &mut VisualTestContext| {
+    for (follows, want) in [(true, "s2"), (false, "s1")] {
+        view.update(cx, |app, _| {
+            app.sessions.panes.clear();
+            app.sessions.reads.clear();
+        });
+        sessions(&view, cx, vec![session("s1", 1, "running")], "SHOP-1");
+        let picked = [("s1".to_owned(), "nova@SHOP-1.be".to_owned())];
+        view.update(cx, |app, cx| app.watch_sessions(&picked, cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        view.update(cx, |app, _| {
+            let w = app.wmut().unwrap();
+            w.loaded = true;
+            if !follows {
+                w.follow = false;
+            }
+        });
+        if follows {
+            view.update(cx, |app, cx| app.watch_latest(cx));
+        }
+        sessions(&view, cx, both.clone(), "SHOP-1");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
         view.read_with(cx, |app, _| {
-            app.watch.as_ref().unwrap().session().unwrap().id.clone()
-        })
-    };
-    assert_eq!(on(&view, cx), "s2");
-
-    // Reading back pauses following, so it stays on what is read.
-    sessions(&view, cx, vec![session("s1", 1, "running")], "SHOP-1");
-    view.update(cx, |app, cx| {
-        app.open_watch(target(), Vec::new(), cx);
-        app.watch.as_mut().unwrap().follow = false;
-    });
-    sessions(&view, cx, both, "SHOP-1");
-    assert_eq!(on(&view, cx), "s1");
+            assert_eq!(
+                app.sessions.cur().unwrap().session,
+                "s2",
+                "the pane goes on"
+            );
+            assert_eq!(app.wref().unwrap().session().unwrap().id, want);
+        });
+    }
 }

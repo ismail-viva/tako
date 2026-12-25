@@ -234,7 +234,7 @@ pub(crate) fn parts(t: &Theme, tab: Tab, s: &Totals) -> Vec<(i64, gpui::Hsla)> {
 impl TakoApp {
     /// Whether Usage is what shows.
     pub(crate) fn on_usage(&self) -> bool {
-        self.shell.destination == Destination::Usage && !self.on_detail() && !self.on_watch()
+        self.shell.destination == Destination::Usage && !self.on_detail()
     }
 
     /// Starts or stops reading the report as Usage comes and goes (called after every move).

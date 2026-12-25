@@ -83,7 +83,7 @@ fn panel_mode(chosen: PanelMode, narrow: bool) -> PanelMode {
 impl TakoApp {
     /// Moves the selection of the screen on show (j, k, 0 and $).
     fn list_move(&mut self, by: isize, cx: &mut Context<Self>) {
-        if self.on_watch() {
+        if self.pane_reading() {
             self.watch_move(by, cx);
         } else if self.on_needs() {
             self.needs_move(by, cx);
@@ -137,6 +137,7 @@ impl TakoApp {
         // A half-typed workflow field never follows you to another screen: it would take
         // every key there, with nothing on show to say so.
         self.workflows.typing = None;
+        self.sessions.from = None;
         if self.shell.go(to) {
             self.save_shell();
         }
@@ -148,13 +149,12 @@ impl TakoApp {
         cx.notify();
     }
 
-    /// Goes to `to`'s main screen, as the menu does: a task detail or Watch mode left open
+    /// Goes to `to`'s main screen, as the menu does: a task detail left open
     /// anywhere closes, so it doesn't show again on return.
     pub(crate) fn go_main(&mut self, to: Destination, cx: &mut Context<Self>) {
         if self.detail.is_some() {
             self.close_detail(cx);
         }
-        self.drop_watch();
         self.go(to, cx);
     }
 
@@ -172,6 +172,7 @@ impl TakoApp {
         if moved {
             self.switcher_open = false;
             self.workflows.typing = None;
+            self.sessions.from = None;
             self.detail = None;
             self.parts.reset();
             self.save_shell();
@@ -359,7 +360,6 @@ impl TakoApp {
             .key_context(match to.key_context() {
                 // Over any screen, whose own keys must not run.
                 _ if self.embedded().is_some() => "TakoApp terminal_insert",
-                _ if self.on_watch() => "TakoApp watch",
                 _ if self.on_detail() => "TakoApp task",
                 _ if self.term_typing() => "TakoApp terminal_insert",
                 _ if self.on_terminal() => "TakoApp terminal",
@@ -441,9 +441,8 @@ impl TakoApp {
                 } else if app.switcher_open {
                     app.switcher_open = false;
                     cx.notify();
-                } else if app.needs_back(cx) {
-                } else if app.on_watch() {
-                    app.close_watch(cx);
+                } else if app.needs_back(cx) || app.watch_back(cx) {
+                    // One of them went back.
                 } else if app.on_detail() {
                     app.close_detail(cx);
                 }
@@ -689,7 +688,7 @@ impl TakoApp {
                             .text_size(px(t.sizes.small))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(hsla(t.c.fg2))
-                            .child(if self.on_watch() {
+                            .child(if self.pane_reading() {
                                 "Watched session"
                             } else {
                                 to.side_panel_title()
@@ -825,7 +824,7 @@ mod tests {
         });
     }
 
-    /// The menu opens a screen itself, not the task detail or Watch mode left open on it.
+    /// The menu opens a screen itself, not the task detail left open on it.
     #[gpui::test]
     fn the_menu_opens_main_screens(cx: &mut TestAppContext) {
         let (view, cx, _asked) = crate::tasks::tests::open(20, cx);
@@ -838,11 +837,6 @@ mod tests {
         cx.simulate_keystrokes(&destination_key(Destination::Dashboard));
         cx.simulate_keystrokes(&destination_key(Destination::Tasks));
         view.read_with(cx, |app, _| assert!(app.on_tasks() && !app.on_detail()));
-
-        cx.simulate_keystrokes("w");
-        view.read_with(cx, |app, _| assert!(app.on_watch()));
-        cx.simulate_keystrokes(&destination_key(Destination::Sessions));
-        view.read_with(cx, |app, _| assert!(app.on_terminal() && !app.on_watch()));
     }
 
     /// The connection hears when the screens that read the dashboard's summary go and come.

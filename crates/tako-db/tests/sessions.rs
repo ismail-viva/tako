@@ -127,7 +127,7 @@ fn fixture(conn: &Connection) -> Fixture {
     }
 }
 
-/// An agent on a schema from before migration 30, which has no per-profile models.
+/// An agent on a schema from before migration 31, which has no per-profile models.
 fn old_agent(conn: &Connection, code_name: &str, cli: CliAdapterId) -> AgentId {
     let id = new_id!(AgentId);
     conn.execute(
@@ -563,8 +563,8 @@ fn activity_entry(seq: i64) -> ActivityLog {
 fn all_47_tables_exist_strict_with_their_triggers() {
     let db = db();
     let c = &db.conn;
-    assert_eq!(migrate::latest_version(), 31);
-    assert_eq!(migrate::current_version(c).unwrap(), 31);
+    assert_eq!(migrate::latest_version(), 32);
+    assert_eq!(migrate::current_version(c).unwrap(), 32);
     let mut stmt = c
         .prepare(
             "SELECT name FROM pragma_table_list \
@@ -579,7 +579,7 @@ fn all_47_tables_exist_strict_with_their_triggers() {
     let expected: BTreeSet<String> = TABLES.iter().map(|t| (*t).to_owned()).collect();
     assert_eq!(found, expected);
     assert_eq!(found.len(), 47);
-    // tako-core has one id type per table, for the same 47 (role and stage_type from migration 30; 29 from the data model less
+    // tako-core has one id type per table, for the same 47 (role and stage_type from migration 31; 29 from the data model less
     // work_mode and file_claim, then 4, 4 and 6 from steps 9.3, 9.4 and 9.5, stage_file and the three
     // commit tables).
     let core: BTreeSet<String> = ids::TABLES.iter().map(|t| (*t).to_owned()).collect();
@@ -1326,16 +1326,16 @@ fn daemon_instances_and_event_consumers_round_trip() {
 
 // ---------- upgrade ----------
 
-/// 0030: agents, assignments, role defaults and runs made before it are all still there, with
+/// 0031: agents, assignments, role defaults and runs made before it are all still there, with
 /// their roles now rows of `role`, an empty model per extra profile and the Balanced profile.
 #[test]
-fn migration_30_keeps_agents_assignments_and_runs() {
+fn migration_31_keeps_agents_assignments_and_runs() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("tako.db");
     let (w, run) = {
         let mut conn = Connection::open(&path).unwrap();
         tako_db::conn::configure(&conn).unwrap();
-        for m in &migrate::MIGRATIONS[..29] {
+        for m in &migrate::MIGRATIONS[..30] {
             let tx = conn.transaction().unwrap();
             tx.execute_batch(&migrate::expand(m).unwrap()).unwrap();
             tx.pragma_update(None, "user_version", m.version).unwrap();
@@ -1355,7 +1355,7 @@ fn migration_30_keeps_agents_assignments_and_runs() {
         (w, run)
     };
     let c = tako_db::open(&path).unwrap();
-    assert_eq!(migrate::current_version(&c).unwrap(), 31);
+    assert_eq!(migrate::current_version(&c).unwrap(), 32);
     let agent = repo::get::<Agent>(&c, w.f.agent).unwrap().unwrap().data;
     assert_eq!(agent.role.as_str(), "custom");
     assert_eq!(agent.model.as_deref(), Some("opus"));

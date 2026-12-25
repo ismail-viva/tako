@@ -78,7 +78,7 @@ pub(crate) type OnClick = Box<dyn Fn(&ClickEvent, &mut gpui::Window, &mut gpui::
 impl TakoApp {
     /// Whether Agents is what shows.
     pub(crate) fn on_agents(&self) -> bool {
-        self.shell.destination == Destination::Agents && !self.on_detail() && !self.on_watch()
+        self.shell.destination == Destination::Agents && !self.on_detail()
     }
 
     fn roster_rows(&self) -> Vec<Row> {

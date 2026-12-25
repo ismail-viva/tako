@@ -197,13 +197,13 @@ actions!(
         RestartSession,
         /// Sessions: watch the focused pane alone, or attach (W).
         PaneReadOnly,
-        /// T on Sessions, and leader g w: the transcript of the focused or selected session.
+        /// Leader g w: the Sessions screen with its agents in Watch mode.
         GoWatch,
-        /// Watch: minimal or everything (m).
+        /// Watch: the conversation, or everything (m).
         WatchToggleView,
-        /// Watch: the next session tab (l, g t).
+        /// Watch: the agent's next session (g t).
         WatchNextTab,
-        /// Watch: the previous session tab (h).
+        /// Watch: the agent's previous session (g T).
         WatchPrevTab,
         /// Watch: show or fold the selected entry's body (z a, enter).
         WatchFold,
@@ -211,18 +211,12 @@ actions!(
         WatchFollow,
         /// Watch: type a search (/).
         WatchSearch,
-        /// Watch: the next kind filter (f).
+        /// Watch: pick which kinds of entry show (f).
         WatchKinds,
-        /// Watch: the next tool filter (t).
-        WatchTool,
-        /// Watch: the next file filter (p).
-        WatchPath,
-        /// Watch: open the selected entry's file (o).
+        /// Watch: open the selected entry's file (g f).
         WatchOpenFile,
         /// Watch: copy the selected entry (y).
         WatchCopy,
-        /// Watch: back to the Sessions panes (w).
-        WatchAttach,
         /// Watch: the next entry that failed (e).
         WatchNextFailed,
         /// Watch: only what failed, or everything again (E).

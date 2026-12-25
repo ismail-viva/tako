@@ -17,9 +17,9 @@ use crate::shell::actions::{
     ToggleArchived, ToggleBoardView, WriteNote, Zoom,
 };
 use crate::shell::actions::{
-    GoWatch, PaneReadOnly, WatchAnswer, WatchAttach, WatchCopy, WatchFold, WatchFollow, WatchKinds,
-    WatchNextFailed, WatchNextTab, WatchOnlyFailed, WatchOpenFile, WatchPath, WatchPrevTab,
-    WatchSearch, WatchToggleView, WatchTool,
+    GoWatch, PaneReadOnly, WatchAnswer, WatchCopy, WatchFold, WatchFollow, WatchKinds,
+    WatchNextFailed, WatchNextTab, WatchOnlyFailed, WatchOpenFile, WatchPrevTab, WatchSearch,
+    WatchToggleView,
 };
 use crate::shell::actions::{
     LayoutCycle, PaneDetach, PaneDown, PaneEarlier, PaneLater, PaneLeft, PaneRight, PaneUp,
@@ -503,12 +503,6 @@ pub(crate) const COMMANDS: &[Command] = &[
         "Watch or attach, in place",
         || Box::new(SessionWatch),
     ),
-    on(
-        "terminal",
-        "session.transcript",
-        "The session's transcript",
-        || Box::new(GoWatch),
-    ),
     on("terminal", "pane.detach", "Detach the pane", || {
         Box::new(PaneDetach)
     }),
@@ -626,7 +620,7 @@ pub(crate) const COMMANDS: &[Command] = &[
     Command {
         command: "nav.go",
         arg: Some(("screen", "watch")),
-        title: "The session's transcript",
+        title: "Sessions in Watch mode",
         group: "Go to",
         context: "global",
         destination: None,
@@ -644,15 +638,21 @@ pub(crate) const COMMANDS: &[Command] = &[
     on(
         "watch",
         "watch.toggle_view",
-        "Minimal or everything",
+        "The conversation or everything",
         || Box::new(WatchToggleView),
     ),
-    on("watch", "watch.next_tab", "Next session tab", || {
-        Box::new(WatchNextTab)
-    }),
-    on("watch", "watch.prev_tab", "Previous session tab", || {
-        Box::new(WatchPrevTab)
-    }),
+    on(
+        "watch",
+        "watch.next_tab",
+        "The agent's next session",
+        || Box::new(WatchNextTab),
+    ),
+    on(
+        "watch",
+        "watch.prev_tab",
+        "The agent's previous session",
+        || Box::new(WatchPrevTab),
+    ),
     on(
         "watch",
         "watch.toggle_fold",
@@ -662,26 +662,17 @@ pub(crate) const COMMANDS: &[Command] = &[
     on("watch", "watch.follow_live", "Follow live entries", || {
         Box::new(WatchFollow)
     }),
-    on("watch", "watch.search", "Search the transcript", || {
+    on("watch", "watch.search", "Search what the agent did", || {
         Box::new(WatchSearch)
     }),
-    on("watch", "watch.pick_kinds", "Next kind filter", || {
+    on("watch", "watch.pick_kinds", "Pick what shows", || {
         Box::new(WatchKinds)
-    }),
-    on("watch", "watch.filter_tool", "Next tool filter", || {
-        Box::new(WatchTool)
-    }),
-    on("watch", "watch.filter_path", "Next file filter", || {
-        Box::new(WatchPath)
     }),
     on("watch", "watch.open_file", "Open the edited file", || {
         Box::new(WatchOpenFile)
     }),
     on("watch", "watch.copy_entry", "Copy the entry", || {
         Box::new(WatchCopy)
-    }),
-    on("watch", "session.attach", "Back to the terminals", || {
-        Box::new(WatchAttach)
     }),
     on("watch", "watch.next_failed", "Next failed entry", || {
         Box::new(WatchNextFailed)

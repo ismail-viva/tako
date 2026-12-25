@@ -63,13 +63,13 @@ pub(crate) fn list_child(rows: &[Item], selected: usize) -> usize {
     selected + headings
 }
 
-/// Every row, in order: commands (global ones and those of the screen's `context`), then
+/// Every row, in order: commands (global ones and those of the screen's `contexts`), then
 /// tasks, sessions and agents.
 #[must_use]
-pub(crate) fn items(map: &Keymap, finder: &Finder, context: Option<&str>) -> Vec<Item> {
+pub(crate) fn items(map: &Keymap, finder: &Finder, contexts: &[&str]) -> Vec<Item> {
     let mut out: Vec<Item> = COMMANDS
         .iter()
-        .filter(|c| c.context == "global" || Some(c.context) == context)
+        .filter(|c| c.context == "global" || contexts.contains(&c.context))
         .map(|c| Item {
             group: c.group,
             label: c.title.to_owned(),
@@ -157,7 +157,6 @@ pub(crate) fn command_icon(c: &Command) -> Glyph {
         "session.restart" | "session.resume" => Some(path::REFRESH),
         "session.watch" | "watch.follow_live" => Some(path::WATCH),
         "session.attach" | "session.shell" | "terminal.insert" => Some(path::SESSIONS),
-        "session.transcript" => Some(path::BOOK),
         "terminal.copy" | "watch.copy_entry" => Some(path::DOC),
         "terminal.paste" => Some(path::ATTACH),
         "terminal.scroll" => Some(path::UPDOWN),
@@ -236,9 +235,9 @@ mod tests {
     #[test]
     fn every_registered_command_has_a_palette_entry() {
         let map = Keymap::builtin("vim");
-        let all = items(&map, &Finder::default(), None);
+        let all = items(&map, &Finder::default(), &[]);
         for c in COMMANDS {
-            let screen = items(&map, &Finder::default(), Some(c.context));
+            let screen = items(&map, &Finder::default(), &[c.context]);
             assert!(
                 screen
                     .iter()
@@ -298,7 +297,7 @@ mod tests {
             }],
             ..Finder::default()
         };
-        let all = items(&Keymap::builtin("vim"), &finder, None);
+        let all = items(&Keymap::builtin("vim"), &finder, &[]);
         let first = |q: &str| filter(all.clone(), q).first().map(|i| i.label.clone());
         assert_eq!(first("tasks").as_deref(), Some("Tasks"));
         assert_eq!(first("csv").as_deref(), Some("SHOP-42 Add CSV export"));

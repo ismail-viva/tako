@@ -183,7 +183,7 @@ impl ActivityState {
 impl TakoApp {
     /// Whether Activity is what shows.
     pub(crate) fn on_activity(&self) -> bool {
-        self.shell.destination == Destination::Activity && !self.on_detail() && !self.on_watch()
+        self.shell.destination == Destination::Activity && !self.on_detail()
     }
 
     /// Starts or stops reading the feed as Activity comes and goes (called after every move).

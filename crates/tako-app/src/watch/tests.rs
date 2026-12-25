@@ -4,246 +4,278 @@ use futures::channel::mpsc::UnboundedReceiver;
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use tako_proto::transcript::{Item, QueryParams, QueryResult, SessionInfo};
 
-use super::model::{self, LIMIT};
+use super::model::{self, Kind, Kinds, LIMIT};
 use super::*;
-use crate::connection::{Request, WatchQuery};
+use crate::connection::Request;
+use crate::store::SessionRow;
 
-fn info(id: &str, seq: u32, status: &str) -> SessionInfo {
-    SessionInfo {
-        id: id.into(),
-        handle: "nova@SHOP-1.be".into(),
-        seq,
-        status: status.into(),
-    }
-}
-
-/// The next Watch query the app sent.
-fn sent(asked: &mut UnboundedReceiver<Request>) -> WatchQuery {
-    loop {
-        match asked.try_recv().expect("a request") {
-            Request::Watch(Some(q)) => return q,
-            Request::Watch(None) => panic!("stopped watching"),
-            _ => {}
+/// The queries the app asked for last, if it asked again.
+fn asks(asked: &mut UnboundedReceiver<Request>) -> Option<Vec<QueryParams>> {
+    let mut last = None;
+    while let Ok(r) = asked.try_recv() {
+        if let Request::PaneWatch(q) = r {
+            last = Some(q);
         }
     }
+    last
 }
 
-fn answer(
-    view: &Entity<TakoApp>,
-    cx: &mut VisualTestContext,
-    q: &WatchQuery,
-    result: Result<QueryResult, String>,
-) {
-    view.update(cx, |app, cx| app.watch_result(&q.params, result, cx));
+fn draw(cx: &mut VisualTestContext) {
+    cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
 }
 
-fn entries(view: &Entity<TakoApp>, cx: &mut VisualTestContext) -> Vec<String> {
-    view.read_with(cx, |app, _| {
-        app.watch
-            .as_ref()
-            .unwrap()
-            .rows
+fn row(id: &str, handle: &str, status: &str) -> SessionRow {
+    SessionRow {
+        id: id.into(),
+        handle: handle.into(),
+        status: status.into(),
+        ..SessionRow::default()
+    }
+}
+
+/// The Sessions screen with a page for each of `sessions` (id, status), the first focused.
+fn pages<'a>(
+    sessions: &[(&str, &str)],
+    cx: &'a mut TestAppContext,
+) -> (
+    Entity<TakoApp>,
+    &'a mut VisualTestContext,
+    UnboundedReceiver<Request>,
+) {
+    let (view, cx, asked) = crate::tasks::tests::open(3, cx);
+    view.update(cx, |app, cx| {
+        // Scrolls land at once: tests have no frames to spread them over.
+        app.prefs.reduce_motion = true;
+        app.store.finder.rows = sessions
             .iter()
-            .map(|r| r.id.clone())
-            .collect()
+            .map(|(id, status)| row(id, &format!("agent-{id}@SHOP-1.be"), status))
+            .collect();
+        let picked: Vec<_> = sessions
+            .iter()
+            .map(|(id, _)| ((*id).to_owned(), format!("agent-{id}@SHOP-1.be")))
+            .collect();
+        app.watch_sessions(&picked, cx);
+    });
+    draw(cx);
+    (view, cx, asked)
+}
+
+/// Answers the query of the page of `session`, whichever of its agent's it reads.
+fn answer(view: &Entity<TakoApp>, cx: &mut VisualTestContext, pane: &str, entries: &[Item]) {
+    let q = view.read_with(cx, |app, _| {
+        app.sessions.reads[pane].pending.clone().expect("a query")
+    });
+    let result = QueryResult {
+        entries: entries.to_vec(),
+        sessions: Vec::new(),
+    };
+    view.update(cx, |app, cx| app.watch_result(&q, Ok(result), cx));
+    draw(cx);
+}
+
+fn ids(view: &Entity<TakoApp>, cx: &VisualTestContext) -> Vec<String> {
+    view.read_with(cx, |app, _| {
+        let w = app.wref().expect("a page");
+        w.rows.iter().map(|r| r.id.clone()).collect()
     })
 }
 
-/// w on a task opens Watch mode: it asks takod for the task's sessions, shows the newest as a
-/// tab and reads its entries; the filters, search and tabs ask again; Escape goes back.
-#[gpui::test]
-fn a_finished_sessions_transcript_is_browsable(cx: &mut TestAppContext) {
-    let (view, cx, mut asked) = crate::tasks::tests::open(60, cx);
-    let key = view.read_with(cx, |app, _| {
-        let m = app.tasks_model().unwrap();
-        app.tasks_selected(&m).unwrap().key.clone()
-    });
-    cx.simulate_keystrokes("w");
-    cx.run_until_parked();
-    let q = sent(&mut asked);
-    assert_eq!(q.params.task.as_deref(), Some(key.as_str()));
-    assert!(view.read_with(cx, |app, _| app.on_watch() && !app.on_terminal()));
-    answer(
-        &view,
-        cx,
-        &q,
-        Ok(QueryResult {
-            entries: Vec::new(),
-            sessions: vec![info("s1", 1, "crashed"), info("s2", 2, "completed")],
-        }),
-    );
-    // The newest session's entries, with the bodies.
-    let q = sent(&mut asked);
-    assert_eq!(q.params.session.as_deref(), Some("s2"));
-    assert_eq!(q.params.limit, Some(LIMIT));
-    assert!(q.params.bodies && q.follow);
-    let mut sample = model::tests::sample();
-    for e in &mut sample {
-        e.session = "s2".into();
-    }
-    answer(
-        &view,
-        cx,
-        &q,
-        Ok(QueryResult {
-            entries: sample.clone(),
-            sessions: vec![info("s2", 2, "completed")],
-        }),
-    );
-    assert_eq!(entries(&view, cx).len(), 8);
-    // Following keeps the newest selected; k reads back and pauses.
-    view.read_with(cx, |app, _| {
-        let w = app.watch.as_ref().unwrap();
-        assert_eq!(w.sel, 7);
-        assert_eq!(w.session().unwrap().status, "completed");
-    });
-    cx.simulate_keystrokes("k k k k");
-    view.read_with(cx, |app, _| {
-        let w = app.watch.as_ref().unwrap();
-        assert_eq!(w.sel, 3);
-        assert!(!w.follow);
-    });
-    // enter shows the edit's body, and again folds it.
-    cx.simulate_keystrokes("enter");
-    assert!(view.read_with(cx, |app, _| app.watch.as_ref().unwrap().open.contains("e3")));
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.simulate_keystrokes("enter");
-    assert!(view.read_with(cx, |app, _| app.watch.as_ref().unwrap().open.is_empty()));
-
-    // m: minimal still asks for every kind, and folds the work into strips here.
-    cx.simulate_keystrokes("m");
-    cx.run_until_parked();
-    let q = sent(&mut asked);
-    assert!(q.params.kinds.is_empty());
-    assert!(!q.follow, "paused stays paused");
-    answer(&view, cx, &q, Ok(result(&sample, &q.params)));
-    assert_eq!(entries(&view, cx), ["e0", "strip:e1", "e6", "e7"]);
-    cx.simulate_keystrokes("m");
-    cx.run_until_parked();
-    let q = sent(&mut asked);
-    answer(&view, cx, &q, Ok(result(&sample, &q.params)));
-
-    // f cycles kinds: messages, tool calls, then edits only.
-    cx.simulate_keystrokes("f f f");
-    cx.run_until_parked();
-    let mut q = sent(&mut asked);
-    while let Ok(Request::Watch(Some(next))) = asked.try_recv() {
-        q = next;
-    }
-    assert_eq!(q.params.kinds, ["tool_call"]);
-    answer(&view, cx, &q, Ok(result(&sample, &q.params)));
-    assert_eq!(entries(&view, cx), ["e3"]);
-    cx.simulate_keystrokes("f f f");
-    cx.run_until_parked();
-    let mut q = sent(&mut asked);
-    while let Ok(Request::Watch(Some(next))) = asked.try_recv() {
-        q = next;
-    }
-    assert!(q.params.kinds.is_empty(), "back to every kind");
-
-    // t and p cycle the tools and files the tab has.
-    cx.simulate_keystrokes("t");
-    cx.run_until_parked();
-    let q = sent(&mut asked);
-    assert_eq!(q.params.tool.as_deref(), Some("Bash"));
-    cx.simulate_keystrokes("p");
-    cx.run_until_parked();
-    let q = sent(&mut asked);
-    assert_eq!(q.params.path.as_deref(), Some("src/export.rs"));
-    // An older answer is dropped.
-    view.update(cx, |app, cx| {
-        app.watch_result(&QueryParams::default(), Err("stale".into()), cx);
-    });
-    assert!(view.read_with(cx, |app, _| app.watch.as_ref().unwrap().error.is_none()));
-
-    // / searches in takod, one query per key; Escape clears it.
-    cx.simulate_keystrokes("/ c o");
-    cx.run_until_parked();
-    let mut last = None;
-    while let Ok(Request::Watch(Some(next))) = asked.try_recv() {
-        last = Some(next);
-    }
-    assert_eq!(
-        last.unwrap().params.search.as_deref(),
-        Some("\"co\"*"),
-        "typed words are prefix searches"
-    );
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
-    let q = sent(&mut asked);
-    assert_eq!(q.params.search, None);
-    view.read_with(cx, |app, _| assert!(!app.watch.as_ref().unwrap().typing));
-
-    // l and h go round the session tabs, as g t does.
-    for (key, id) in [("l", "s1"), ("l", "s2"), ("h", "s1"), ("h", "s2")] {
-        cx.simulate_keystrokes(key);
-        cx.run_until_parked();
-        let q = sent(&mut asked);
-        assert_eq!(q.params.session.as_deref(), Some(id), "{key}");
-    }
-    // g t: the other session's tab.
-    cx.simulate_keystrokes("g t");
-    cx.run_until_parked();
-    let q = sent(&mut asked);
-    assert_eq!(q.params.session.as_deref(), Some("s1"));
-    assert_eq!(q.params.tool, None, "a new tab starts with every tool");
-
-    // o on an entry whose worktree is gone says so; the transcript still shows it.
-    answer(&view, cx, &q, Ok(result(&gone_file(), &q.params)));
-    view.update(cx, |app, _| {
-        let w = app.watch.as_mut().unwrap();
-        w.sel = w.rows.iter().position(|r| r.file.is_some()).unwrap();
-    });
-    cx.simulate_keystrokes("o");
-    let toast = view.read_with(cx, |app, _| app.toast.clone().unwrap());
-    assert!(toast.contains("is gone"), "{toast}");
-
-    // Escape goes back to Tasks and stops the query.
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
-    let mut stopped = false;
-    while let Ok(r) = asked.try_recv() {
-        stopped |= r == Request::Watch(None);
-    }
-    assert!(stopped);
-    view.read_with(cx, |app, _| {
-        assert!(app.watch.is_none());
-        assert_eq!(app.shell.destination, crate::shell::nav::Destination::Tasks);
-    });
+macro_rules! page {
+    ($view:expr, $cx:expr, $f:expr) => {
+        $view.read_with($cx, |app, _| {
+            let f: fn(&WatchState) -> _ = $f;
+            f(app.wref().expect("a page"))
+        })
+    };
 }
 
-/// A long transcript scrolls under j and k, with the selection on what shows; new entries leave
-/// a paused page where it is and move a followed one to its end; the wheel pauses following.
-#[gpui::test]
-fn j_and_k_scroll_the_page(cx: &mut TestAppContext) {
-    let (view, cx, mut asked) = crate::tasks::tests::open(60, cx);
-    // Scrolls land at once: tests have no frames to spread them over.
-    view.update(cx, |app, cx| {
-        app.prefs.reduce_motion = true;
-        let (id, handle) = ("s1".into(), "nova@SHOP-1.be".into());
-        app.open_watch(Target::Session { id, handle }, Vec::new(), cx);
-    });
-    let q = sent(&mut asked);
-    let mut all: Vec<Item> = (0..60)
+fn long() -> Vec<Item> {
+    (0..60)
         .map(|i| {
-            let kind = ["user_input", "assistant_text", "thinking", "error"][i as usize % 4];
+            let kind = ["user_input", "assistant_text", "summary"][i as usize % 3];
             Item {
                 body: Some("One line of it.\n\n".repeat(5)),
                 ..model::tests::item(i, kind, "x")
             }
         })
-        .collect();
-    let reply = |entries: &[Item]| {
-        Ok(QueryResult {
-            entries: entries.to_vec(),
-            sessions: Vec::new(),
-        })
+        .collect()
+}
+
+/// `g g` and `0` do the same on every page, whether its agent runs or is over: the first entry,
+/// in the same pane. `G` and `$` go to the newest.
+#[gpui::test]
+fn g_g_is_0_on_every_session(cx: &mut TestAppContext) {
+    let (view, cx, _asked) = pages(&[("s1", "running"), ("s2", "completed")], cx);
+    for (i, id) in ["s1", "s2"].into_iter().enumerate() {
+        view.update(cx, |app, _| app.focus_pane(i));
+        draw(cx);
+        answer(&view, cx, id, &long());
+        let at = |cx: &mut VisualTestContext| {
+            draw(cx);
+            view.read_with(cx, |app, _| {
+                assert!(app.on_terminal() && app.sessions.panes.len() == 2, "{id}");
+                assert!(app.sessions.panes.iter().all(|p| p.page), "{id}");
+                let w = app.wref().expect("a page");
+                let top = w.list.logical_scroll_top();
+                (w.sel, top.item_ix, f32::from(top.offset_in_item), w.follow)
+            })
+        };
+        let end = at(cx);
+        assert_eq!((end.0, end.3), (59, true), "{id} opens at its end");
+        for (first, last) in [("0", "$"), ("g g", "shift-g"), ("home", "end")] {
+            // The arrows and Home are the Mac preset's.
+            if first == "home" {
+                view.update(cx, |app, cx| {
+                    app.set_keymap(crate::keys::bindings::Keymap::builtin("mac"), cx);
+                });
+            }
+            cx.simulate_keystrokes(first);
+            assert_eq!(at(cx), (0, 0, 0.0, false), "{id}: {first}");
+            cx.simulate_keystrokes(last);
+            assert_eq!(at(cx), end, "{id}: {last}");
+        }
+        view.update(cx, |app, cx| {
+            app.set_keymap(crate::keys::bindings::Keymap::builtin("vim"), cx);
+        });
+    }
+    // The other page stayed where it was, and g then another key is that key.
+    cx.simulate_keystrokes("0 g j");
+    assert_eq!(page!(view, cx, |w| w.sel), 1);
+    // With the keys on the buttons over the panes, g g scrolls what the pane shows too.
+    cx.simulate_keystrokes("$");
+    view.update(cx, |app, cx| app.sessions_jump(cx));
+    cx.simulate_keystrokes("g g");
+    draw(cx);
+    assert_eq!(page!(view, cx, |w| w.sel), 0);
+}
+
+/// A page starts with the conversation, and `f` picks what shows: j/k move, Space picks, Enter
+/// applies, Escape leaves it as it was. The mouse does the same.
+#[gpui::test]
+fn f_picks_which_kinds_show(cx: &mut TestAppContext) {
+    let (view, cx, mut asked) = pages(&[("s1", "running"), ("s2", "running")], cx);
+    let first = asks(&mut asked).expect("the pages' queries");
+    assert_eq!(first.len(), 2);
+    assert_eq!(first[0].limit, Some(LIMIT));
+    assert!(first[0].bodies && first[0].kinds.is_empty());
+    answer(&view, cx, "s1", &model::tests::sample());
+    let start = ["e0", "strip:e1", "e6", "e7"];
+    assert_eq!(ids(&view, cx), start);
+
+    // Nothing changes until Enter; other keys don't reach the screen.
+    cx.simulate_keystrokes("f");
+    draw(cx);
+    assert!(cx.debug_bounds("watch-menu").is_some());
+    let on = |k: Kind| page!(view, cx, |w| w.menu.unwrap().picked).has(k);
+    assert!(on(Kind::Prompt) && on(Kind::Output) && on(Kind::Summary));
+    assert!(!on(Kind::Tool) && !on(Kind::Result));
+    cx.simulate_keystrokes("j j j j space w x j space");
+    assert_eq!(ids(&view, cx), start);
+    // Tool calls went on and off again; edits are on.
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert_eq!(
+        ids(&view, cx),
+        ["e0", "strip:e1", "e3", "strip:e4", "e6", "e7"]
+    );
+    assert!(page!(view, cx, |w| w.menu.is_none()));
+    assert_eq!(
+        asks(&mut asked),
+        None,
+        "what is here is only laid out again"
+    );
+    view.read_with(cx, |app, _| {
+        assert_eq!(app.sessions.reads["s2"].filters.kinds, Kinds::default());
+        assert!(app.sessions.panes.iter().all(|p| p.page));
+    });
+
+    // Escape: as it was. With nothing picked, Enter waits.
+    let picked = page!(view, cx, |w| w.filters.kinds);
+    cx.simulate_keystrokes("f a a enter");
+    assert!(page!(view, cx, |w| w.menu.is_some()));
+    cx.simulate_keystrokes("escape");
+    assert_eq!(page!(view, cx, |w| w.filters.kinds), picked);
+    assert!(page!(view, cx, |w| w.menu.is_none()));
+
+    // The mouse: the bar's filter opens it, a row picks, Apply applies, a press beside closes.
+    let click = |cx: &mut VisualTestContext, id: &'static str| {
+        draw(cx);
+        let at = cx.debug_bounds(id).expect(id).center();
+        cx.simulate_click(at, gpui::Modifiers::none());
+        draw(cx);
     };
+    click(cx, "page-filter-s1");
+    click(cx, "watch-menu-default");
+    click(cx, "watch-kind-6");
+    click(cx, "watch-menu-apply");
+    let kinds = page!(view, cx, |w| w.filters.kinds);
+    assert!(kinds.has(Kind::Command) && kinds.has(Kind::Prompt) && !kinds.has(Kind::Edit));
+    click(cx, "page-filter-s1");
+    cx.simulate_click(gpui::point(px(2.0), px(2.0)), gpui::Modifiers::none());
+    draw(cx);
+    assert!(page!(view, cx, |w| w.menu.is_none()));
+
+    // m: everything, then the conversation again.
+    cx.simulate_keystrokes("m");
+    assert_eq!(ids(&view, cx).len(), 8);
+    cx.simulate_keystrokes("m");
+    assert_eq!(ids(&view, cx), start);
+}
+
+/// Changing what shows keeps the entry being read in place.
+#[gpui::test]
+fn a_filter_keeps_your_place(cx: &mut TestAppContext) {
+    let (view, cx, _asked) = pages(&[("s1", "completed")], cx);
+    let mut all = long();
+    for (i, e) in all.iter_mut().enumerate().filter(|(i, _)| i % 2 == 1) {
+        e.kind = if i % 4 == 1 { "thinking" } else { "tool_call" }.into();
+    }
+    answer(&view, cx, "s1", &all);
+    cx.simulate_keystrokes("m 0");
+    view.update(cx, |app, _| app.wmut().unwrap().sel = 31);
+    cx.simulate_keystrokes("m");
+    draw(cx);
+    // e31 is folded now: the page is at the last entry before it that shows.
+    let at = |w: &WatchState| w.rows[w.sel].id.clone();
+    assert_eq!(page!(view, cx, at), "strip:e31");
+    cx.simulate_keystrokes("m");
+    assert_eq!(page!(view, cx, at), "e31");
+}
+
+/// / searches in takod as you type; Escape clears it. An answer to an older query is dropped,
+/// and takod's refusal shows.
+#[gpui::test]
+fn the_search_asks_takod(cx: &mut TestAppContext) {
+    let (view, cx, mut asked) = pages(&[("s1", "running")], cx);
+    answer(&view, cx, "s1", &model::tests::sample());
+    let old = asks(&mut asked).unwrap().remove(0);
+    cx.simulate_keystrokes("/ c o");
+    draw(cx);
+    let q = asks(&mut asked).unwrap();
+    assert_eq!(q[0].search.as_deref(), Some("\"co\"*"), "a prefix search");
+    view.update(cx, |app, cx| {
+        app.watch_result(&old, Err("stale".into()), cx);
+        assert!(app.wref().unwrap().error.is_none());
+        app.watch_result(&q[0], Err("no session s1".into()), cx);
+        assert_eq!(app.wref().unwrap().error.as_deref(), Some("no session s1"));
+    });
+    draw(cx);
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert_eq!(asks(&mut asked).unwrap()[0].search, None);
+    assert!(!page!(view, cx, |w| w.typing));
+}
+
+/// A long page scrolls under j and k, with the selection on what shows; new entries leave a
+/// paused page where it is and move a followed one to its end; the wheel pauses following.
+#[gpui::test]
+fn j_and_k_scroll_the_page(cx: &mut TestAppContext) {
+    let (view, cx, _asked) = pages(&[("s1", "running")], cx);
     let at = |view: &Entity<TakoApp>, cx: &mut VisualTestContext| {
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+        draw(cx);
         view.read_with(cx, |app, _| {
-            let w = app.watch.as_ref().unwrap();
+            let w = app.wref().unwrap();
             let top = w.list.logical_scroll_top();
             // The selected row is one that shows.
             let b = w.list.bounds_for_item(w.sel).expect("in view");
@@ -251,7 +283,8 @@ fn j_and_k_scroll_the_page(cx: &mut TestAppContext) {
             (w.sel, (top.item_ix, f32::from(top.offset_in_item)))
         })
     };
-    answer(&view, cx, &q, reply(&all));
+    let mut all = long();
+    answer(&view, cx, "s1", &all);
     let end = at(&view, cx);
     assert_eq!(end.0, 59);
     assert!(end.1.0 > 50, "it opens at the end: {end:?}");
@@ -267,11 +300,11 @@ fn j_and_k_scroll_the_page(cx: &mut TestAppContext) {
     // Paused: new entries leave the page and the selection alone.
     let paused = at(&view, cx);
     all.push(model::tests::item(60, "assistant_text", "new"));
-    answer(&view, cx, &q, reply(&all));
+    answer(&view, cx, "s1", &all);
     assert_eq!(at(&view, cx), paused);
     // The oldest leaving the 1,000 moves every row up by one, not what shows.
     all.remove(0);
-    answer(&view, cx, &q, reply(&all));
+    answer(&view, cx, "s1", &all);
     let (sel, top) = at(&view, cx);
     assert_eq!(
         (sel + 1, top.0 + 1, top.1),
@@ -292,266 +325,106 @@ fn j_and_k_scroll_the_page(cx: &mut TestAppContext) {
     // From the first entry k goes to the last.
     cx.simulate_keystrokes("k");
     assert_eq!(at(&view, cx), last);
-    // 0 and $ go straight to either end.
-    cx.simulate_keystrokes("0");
-    assert_eq!(at(&view, cx), (0, (0, 0.0)));
-    cx.simulate_keystrokes("$");
-    assert_eq!(at(&view, cx), last);
+    // Half a page is more than j's three lines.
+    cx.simulate_keystrokes("0 j");
+    let line = at(&view, cx).1;
+    cx.simulate_keystrokes("0 ctrl-d");
+    assert!(at(&view, cx).1 > line);
 
     // F follows again: the next entry shows. The wheel then pauses it, as k does.
     cx.simulate_keystrokes("shift-f");
-    cx.run_until_parked();
     all.push(model::tests::item(61, "assistant_text", "newer"));
-    let q = sent(&mut asked);
-    answer(&view, cx, &q, reply(&all));
+    answer(&view, cx, "s1", &all);
     assert_eq!(at(&view, cx).0, 60);
-    let middle = view.read_with(cx, |app, _| {
-        app.watch.as_ref().unwrap().list.viewport_bounds().center()
-    });
+    assert!(page!(view, cx, WatchState::live));
+    let middle = page!(view, cx, |w| w.list.viewport_bounds().center());
     cx.simulate_event(gpui::ScrollEvent {
         position: middle,
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(300.0))),
         ..Default::default()
     });
-    view.read_with(cx, |app, _| assert!(!app.watch.as_ref().unwrap().follow));
+    draw(cx);
+    assert!(!page!(view, cx, WatchState::live));
 }
 
-/// Everything the keys do in Watch mode a click does too: following, the view, each filter's
-/// list, the search field, the entry's buttons and the ways out.
+/// Enter and `z a` open an entry and fold it again, `g f` opens its file, and Escape goes back
+/// to the screen the page was opened from.
 #[gpui::test]
-fn every_control_takes_the_mouse(cx: &mut TestAppContext) {
-    let (view, cx, mut asked) = crate::tasks::tests::open(60, cx);
-    view.update(cx, |app, cx| {
-        let (id, handle) = ("s1".into(), "nova@SHOP-1.be".into());
-        app.open_watch(Target::Session { id, handle }, Vec::new(), cx);
-        app.watch.as_mut().unwrap().sessions = vec![info("s1", 1, "closed"), info("s2", 2, "idle")];
-    });
-    let sample = model::tests::sample();
-    let q = sent(&mut asked);
-    answer(&view, cx, &q, Ok(result(&sample, &q.params)));
-    let click = |cx: &mut VisualTestContext, id: &'static str| {
-        cx.run_until_parked();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        let at = cx.debug_bounds(id).expect(id).center();
-        cx.simulate_click(at, gpui::Modifiers::none());
-        cx.run_until_parked();
-    };
-    // What the click asked takod for, answered.
-    let asks = |cx: &mut VisualTestContext, asked: &mut UnboundedReceiver<Request>| {
-        let q = sent(asked);
-        answer(&view, cx, &q, Ok(result(&sample, &q.params)));
-        q
-    };
-    macro_rules! watch {
-        ($f:expr) => {
-            view.read_with(cx, |app, _| {
-                let f: fn(&WatchState) -> _ = $f;
-                f(app.watch.as_ref().unwrap())
-            })
-        };
-    }
-
-    click(cx, "watch-follow");
-    assert!(!asks(cx, &mut asked).follow);
-    click(cx, "watch-follow");
-    assert!(asks(cx, &mut asked).follow);
-
-    click(cx, "watch-view-1");
-    assert!(asks(cx, &mut asked).params.kinds.is_empty());
-    click(cx, "watch-view-0");
-    assert!(asks(cx, &mut asked).params.kinds.is_empty());
-
-    // A filter's list: a pick narrows, the first row is every value again.
-    click(cx, "watch-kinds");
-    assert_eq!(watch!(|w| w.menu), Some(bar::Pick::Kind));
-    click(cx, "watch-option-3");
-    asks(cx, &mut asked);
-    assert_eq!(watch!(|w| w.filters.group), Some(model::Group::Edit));
-    assert_eq!(watch!(|w| w.menu), None);
-    assert_eq!(entries(&view, cx), ["e3"]);
-    click(cx, "watch-kinds");
-    click(cx, "watch-option-0");
-    asks(cx, &mut asked);
-    assert_eq!(watch!(|w| w.filters.group), None);
-    click(cx, "watch-tool");
-    click(cx, "watch-option-1");
-    let q = asks(cx, &mut asked);
-    assert_eq!(q.params.tool.as_deref(), Some("Bash"));
-    click(cx, "watch-file");
-    click(cx, "watch-option-1");
-    let q = asks(cx, &mut asked);
-    assert_eq!(q.params.path.as_deref(), Some("src/export.rs"));
-    click(cx, "watch-clear");
-    let q = asks(cx, &mut asked);
-    assert_eq!((q.params.tool, q.params.path), (None, None));
-
-    // A press beside the list, or Escape, only closes it.
-    click(cx, "watch-kinds");
-    click(cx, "watch-follow");
-    assert_eq!(watch!(|w| (w.menu, w.follow)), (None, true));
-    click(cx, "watch-tool");
-    cx.simulate_keystrokes("escape");
-    assert_eq!(watch!(|w| w.menu), None);
-    assert!(view.read_with(cx, |app, _| app.on_watch()));
-
-    // The search field takes the keys on a click, and its cross clears it.
-    click(cx, "watch-search");
-    cx.simulate_keystrokes("c o");
-    cx.run_until_parked();
-    while asked.try_recv().is_ok() {}
-    assert_eq!(watch!(|w| w.filters.search.clone()), "co");
-    click(cx, "watch-search-clear");
-    let q = asks(cx, &mut asked);
-    assert_eq!(q.params.search, None);
-    assert!(!watch!(|w| w.typing));
-
-    // The selected entry's buttons.
-    view.update(cx, |app, _| {
-        let w = app.watch.as_mut().unwrap();
-        w.sel = w.rows.iter().position(|r| r.id == "e3").unwrap();
-    });
-    click(cx, "watch-fold");
-    assert!(watch!(|w| w.open.contains("e3")));
-    click(cx, "watch-fold");
-    assert!(watch!(|w| w.open.is_empty()));
-    click(cx, "watch-copy");
-    let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
-    assert!(copied.is_some_and(|t| !t.is_empty()));
-    click(cx, "watch-open-file");
-    let q = asks(cx, &mut asked);
-    assert_eq!(q.params.path.as_deref(), Some("src/export.rs"));
-
-    click(cx, "watch-next-tab");
-    let q = asks(cx, &mut asked);
-    assert_eq!(q.params.session.as_deref(), Some("s2"));
-
-    // Out: to the session's terminal, or back to where it opened from.
-    click(cx, "watch-terminals");
-    assert!(view.read_with(cx, |app, _| app.on_terminal()));
-    view.update(cx, |app, cx| {
-        app.go(Destination::Tasks, cx);
-        let (id, handle) = ("s1".into(), "nova@SHOP-1.be".into());
-        app.open_watch(Target::Session { id, handle }, Vec::new(), cx);
-    });
-    let q = loop {
-        if let Ok(Request::Watch(Some(q))) = asked.try_recv() {
-            break q;
-        }
-    };
-    answer(&view, cx, &q, Ok(result(&sample, &q.params)));
-    click(cx, "watch-back");
-    view.read_with(cx, |app, _| {
-        assert!(app.watch.is_none());
-        assert_eq!(app.shell.destination, Destination::Tasks);
-    });
-}
-
-/// takod's refusal shows, and a task with no sessions says so.
-#[gpui::test]
-fn errors_and_empty_tasks_show(cx: &mut TestAppContext) {
-    let (view, cx, mut asked) = crate::tasks::tests::open(60, cx);
-    cx.simulate_keystrokes("w");
-    cx.run_until_parked();
-    let q = sent(&mut asked);
-    answer(
-        &view,
-        cx,
-        &q,
-        Ok(QueryResult {
-            entries: Vec::new(),
-            sessions: Vec::new(),
-        }),
-    );
-    view.read_with(cx, |app, _| {
-        let w = app.watch.as_ref().unwrap();
-        assert!(w.loaded && w.session().is_none());
-    });
-    view.update(cx, |app, cx| {
-        app.open_watch(
-            Target::Session {
-                id: "s9".into(),
-                handle: "vega@SHOP-2.be".into(),
-            },
-            Vec::new(),
-            cx,
-        );
-    });
-    let q = sent(&mut asked);
-    answer(&view, cx, &q, Err("no session s9".into()));
-    view.read_with(cx, |app, _| {
-        let w = app.watch.as_ref().unwrap();
-        assert_eq!(w.error.as_deref(), Some("no session s9"));
-        assert_eq!(w.from, crate::shell::nav::Destination::Tasks);
-    });
-    // w goes to the session's terminal pane.
-    cx.simulate_keystrokes("w");
-    view.read_with(cx, |app, _| {
-        assert!(app.watch.is_none());
-        assert!(app.on_terminal());
-        assert_eq!(app.sessions.cur().unwrap().session, "s9");
-    });
-}
-
-/// What takod would answer: `entries` under the query's kinds, tool and path.
-fn result(entries: &[Item], p: &QueryParams) -> QueryResult {
-    QueryResult {
-        entries: entries
-            .iter()
-            .filter(|e| p.kinds.is_empty() || p.kinds.contains(&e.kind))
-            .filter(|e| p.tool.is_none() || e.tool_name == p.tool)
-            .filter(|e| {
-                p.path
-                    .as_ref()
-                    .is_none_or(|x| e.file_path.as_ref().is_some_and(|f| f.starts_with(x)))
-            })
-            .cloned()
-            .collect(),
-        sessions: Vec::new(),
-    }
-}
-
-fn gone_file() -> Vec<Item> {
-    let mut e = model::tests::sample();
-    e.truncate(4);
-    for i in &mut e {
-        i.session = "s1".into();
-        if i.file_path.is_some() {
+fn an_entry_opens_and_escape_goes_back(cx: &mut TestAppContext) {
+    let (view, cx, _asked) = pages(&[("s1", "completed")], cx);
+    let mut sample = model::tests::sample();
+    for e in &mut sample {
+        if e.file_path.is_some() {
             // Absolute on every OS, and never created.
             let gone = std::env::temp_dir().join("tako-gone-worktree/src/export.rs");
-            i.file_path = Some(gone.to_string_lossy().into_owned());
+            e.file_path = Some(gone.to_string_lossy().into_owned());
         }
     }
-    e
+    answer(&view, cx, "s1", &sample);
+    cx.simulate_keystrokes("m");
+    view.update(cx, |app, _| app.wmut().unwrap().sel = 3);
+    for key in ["enter", "z a"] {
+        cx.simulate_keystrokes(key);
+        draw(cx);
+        assert!(page!(view, cx, |w| w.open.contains("e3")), "{key}");
+        cx.simulate_keystrokes(key);
+        assert!(page!(view, cx, |w| w.open.is_empty()), "{key}");
+    }
+    cx.simulate_keystrokes("g f");
+    let toast = view.read_with(cx, |app, _| app.toast.clone().unwrap());
+    assert!(toast.contains("is gone"), "{toast}");
+    cx.simulate_keystrokes("y");
+    let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
+    assert!(copied.is_some_and(|t| t.starts_with("fn export()")));
+
+    cx.simulate_keystrokes("escape");
+    view.read_with(cx, |app, _| {
+        assert_eq!(app.shell.destination, Destination::Tasks);
+    });
+    // Opened on Sessions itself, there is nowhere to go back to.
+    view.update(cx, |app, cx| app.go(Destination::Sessions, cx));
+    cx.simulate_keystrokes("escape");
+    assert!(view.read_with(cx, |app, _| app.on_terminal()));
 }
 
-/// Watch mode shows over the Sessions screen, but the status bar lists its own keys, not that
-/// screen's.
+/// `g t` and `g T` go through the agent's sessions in the same pane.
 #[gpui::test]
-fn the_status_bar_lists_watch_modes_own_keys(cx: &mut TestAppContext) {
-    let (view, cx, mut asked) = crate::tasks::tests::open(3, cx);
-    view.update(cx, |app, cx| {
-        app.open_watch(
-            Target::Session {
-                id: "s1".into(),
-                handle: "nova@SHOP-1.be".into(),
-            },
-            Vec::new(),
-            cx,
-        );
-    });
-    let q = sent(&mut asked);
-    let result = QueryResult {
-        entries: Vec::new(),
-        sessions: vec![info("s1", 1, "running")],
+fn g_t_reads_the_agents_other_sessions(cx: &mut TestAppContext) {
+    let (view, cx, mut asked) = pages(&[("s2", "running")], cx);
+    let earlier = SessionInfo {
+        id: "s1".into(),
+        handle: "agent-s2@SHOP-1.be".into(),
+        seq: 1,
+        status: "closed".into(),
     };
-    answer(&view, cx, &q, Ok(result));
+    view.update(cx, |app, _| {
+        let w = app.wmut().unwrap();
+        w.sessions.insert(0, earlier);
+        w.tab = 1;
+    });
+    asks(&mut asked);
+    for key in ["g shift-t", "g t"] {
+        cx.simulate_keystrokes(key);
+        draw(cx);
+        let q = asks(&mut asked).expect(key);
+        let want = if key == "g t" { "s2" } else { "s1" };
+        assert_eq!(q[0].session.as_deref(), Some(want), "{key}");
+        assert!(view.read_with(cx, |app, _| app.sessions.panes.len() == 1));
+    }
+}
+
+/// The status bar and the leader's panel list the page's keys, not the terminal's.
+#[gpui::test]
+fn the_hints_are_the_pages(cx: &mut TestAppContext) {
+    let (view, cx, _asked) = pages(&[("s1", "running")], cx);
     view.read_with(cx, |app, _| {
-        assert!(app.on_watch());
         let hints = crate::shell::status_bar::hints(app);
-        assert!(hints.contains(&("w", "terminals")), "{hints:?}");
-        assert!(
-            !hints.iter().any(|(_, what)| *what == "attach or detach"),
-            "the Sessions screen's keys don't work here"
-        );
+        assert!(hints.contains(&("f", "filter")), "{hints:?}");
+        assert!(!hints.iter().any(|(_, what)| *what == "attach or detach"));
+        let panel = app.which_key_sections(&[]);
+        assert!(panel[0].title.starts_with("Watch"), "{}", panel[0].title);
+        let f: Vec<_> = panel[0].hints.iter().filter(|h| h.key == "f").collect();
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].label, "Pick what shows");
     });
 }

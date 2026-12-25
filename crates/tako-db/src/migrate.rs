@@ -171,13 +171,18 @@ pub const MIGRATIONS: &[Migration] = &[
     },
     Migration {
         version: 30,
-        name: "roles_profiles_stage_types",
-        sql: include_str!("../migrations/0030_roles_profiles_stage_types.sql"),
+        name: "watch_keys",
+        sql: include_str!("../migrations/0030_watch_keys.sql"),
     },
     Migration {
         version: 31,
+        name: "roles_profiles_stage_types",
+        sql: include_str!("../migrations/0031_roles_profiles_stage_types.sql"),
+    },
+    Migration {
+        version: 32,
         name: "session_model",
-        sql: include_str!("../migrations/0031_session_model.sql"),
+        sql: include_str!("../migrations/0032_session_model.sql"),
     },
 ];
 

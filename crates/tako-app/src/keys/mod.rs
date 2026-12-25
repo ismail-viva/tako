@@ -297,8 +297,8 @@ impl TakoApp {
         if self.usage_typing() && self.usage_type_key(ks, cx) {
             return true;
         }
-        if self.watch_menu_key(ks, cx) {
-            return true;
+        if self.wref().is_some_and(|w| w.menu.is_some()) {
+            return self.watch_menu_key(ks, cx);
         }
         if self.wref().is_some_and(|w| w.answer.is_some()) {
             return self.pane_answer_key(ks, cx);
@@ -306,7 +306,7 @@ impl TakoApp {
         if self.wref().is_some_and(|w| w.typing) {
             return self.watch_search_key(ks, cx);
         }
-        if self.pane_reading() && self.pane_page_key(ks, cx) {
+        if self.pane_reading() && self.pane_page_key(ks, window, cx) {
             return true;
         }
         if !self.term_typing() && self.ref_key(ks, cx) {
@@ -468,9 +468,9 @@ impl TakoApp {
             .as_ref()
             .map(|p| p.query.as_str())
             .unwrap_or("");
-        let context = self.shell.destination.key_context();
+        let contexts = self.page_contexts();
         let mut rows = palette::filter(
-            palette::items(&self.keymap, &self.store.finder, context),
+            palette::items(&self.keymap, &self.store.finder, &contexts),
             query,
         );
         rows.truncate(PALETTE_ROWS);
@@ -539,23 +539,23 @@ impl TakoApp {
         cx.notify();
     }
 
-    /// The keybinding context of the screen on show, for its own keys.
-    fn page_context(&self) -> Option<&'static str> {
-        if self.on_watch() {
-            Some("watch")
-        } else if self.on_detail() {
-            Some("task")
-        } else {
-            self.shell.destination.key_context()
+    /// The keybinding contexts of the screen on show, for its own keys: a pane's page reads
+    /// the Watch keys before the Sessions screen's.
+    fn page_contexts(&self) -> Vec<&'static str> {
+        if self.on_detail() {
+            return vec!["task"];
         }
+        let page = self.pane_reading().then_some("watch");
+        let screen = self.shell.destination.key_context();
+        page.into_iter().chain(screen).collect()
     }
 
     /// The name of the screen on show, as the panel heads its keys.
     fn page_name(&self) -> &'static str {
-        if self.on_watch() {
-            "Watch"
-        } else if self.on_detail() {
+        if self.on_detail() {
             "Task"
+        } else if self.pane_reading() {
+            "Watch"
         } else {
             self.shell.destination.label()
         }
@@ -563,10 +563,10 @@ impl TakoApp {
 
     /// The icon of the screen on show.
     fn page_icon(&self) -> Glyph {
-        if self.on_watch() {
-            path::WATCH
-        } else if self.on_detail() {
+        if self.on_detail() {
             path::TASKS
+        } else if self.pane_reading() {
+            path::WATCH
         } else {
             self.shell.destination.icon()
         }
@@ -575,10 +575,15 @@ impl TakoApp {
     /// The screen's own keys for the panel: its keymap rows, then what the status bar lists
     /// that the keymap doesn't, without the moving keys.
     fn page_hints(&self) -> Vec<leader::Hint> {
-        let mut hints = self
-            .page_context()
-            .map(|c| leader::page_hints(&self.keymap, c))
-            .unwrap_or_default();
+        let mut hints: Vec<leader::Hint> = Vec::new();
+        for context in self.page_contexts() {
+            for h in leader::page_hints(&self.keymap, context) {
+                // The page's key wins over the screen's.
+                if !hints.iter().any(|x| x.key == h.key) {
+                    hints.push(h);
+                }
+            }
+        }
         let extra = leader::extra_hints(
             crate::shell::status_bar::hints(self),
             &hints,

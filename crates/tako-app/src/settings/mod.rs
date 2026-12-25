@@ -179,7 +179,7 @@ pub(crate) fn font_choices(key: &str, installed: &[String]) -> Vec<String> {
 impl TakoApp {
     /// Whether Settings is what shows.
     pub(crate) fn on_settings(&self) -> bool {
-        self.shell.destination == Destination::Settings && !self.on_detail() && !self.on_watch()
+        self.shell.destination == Destination::Settings && !self.on_detail()
     }
 
     /// Whether the workflow builder is on show.

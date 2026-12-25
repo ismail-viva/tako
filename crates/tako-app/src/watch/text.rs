@@ -2,12 +2,11 @@
 //! code for commands and output. Pure, so it is tested without a window. Folded entries keep
 //! their first lines and count the rest.
 
-use std::ops::Range;
-
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use serde_json::Value;
 
 use super::model::{Look, Row};
+use crate::prose::{Style, Words};
 
 /// Lines drawn of an open entry; y copies all of it.
 const OPEN_LINES: usize = 400;
@@ -16,52 +15,21 @@ const LINE_CHARS: usize = 1000;
 /// Characters of words a folded thought or prompt keeps.
 const THOUGHT_CHARS: usize = 320;
 
-/// How a stretch of words is set.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-#[allow(clippy::struct_excessive_bools)] // Each is one independent text style.
-pub(crate) struct Mark {
-    /// `**bold**`.
-    pub(crate) bold: bool,
-    /// `*italic*`.
-    pub(crate) italic: bool,
-    /// `` `code` ``.
-    pub(crate) code: bool,
-    /// A link's text.
-    pub(crate) link: bool,
-}
-
-/// Words with their styled stretches, in order and without overlap.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct Rich {
-    /// The words.
-    pub(crate) text: String,
-    /// The styled stretches.
-    pub(crate) marks: Vec<(Range<usize>, Mark)>,
-}
-
-impl Rich {
-    fn push(&mut self, text: &str, mark: Mark) {
-        let start = self.text.len();
-        self.text.push_str(text);
-        if mark != Mark::default() && !text.is_empty() {
-            self.marks.push((start..self.text.len(), mark));
-        }
-    }
-}
-
 /// One piece of an entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Block {
     /// A paragraph.
-    Text(Rich),
+    Text(Words),
     /// A heading and its level, 1 to 6.
-    Heading(u8, Rich),
+    Heading(u8, Words),
     /// A list item: its depth from 0, its bullet or number, its words.
-    Item(usize, String, Rich),
+    Item(usize, String, Words),
     /// A quoted paragraph.
-    Quote(Rich),
-    /// Code, a table or output, as written.
+    Quote(Words),
+    /// Code or output, as written.
     Code(String),
+    /// A table: its heading cells, then its rows.
+    Table(Vec<Words>, Vec<Vec<Words>>),
     /// A fenced block of code and the language its fence names.
     Fence(String, String),
     /// A picture: where it is, and what it shows.
@@ -97,7 +65,7 @@ fn fold_lines(r: &Row) -> usize {
         Look::Tool | Look::Output => 0,
         Look::System => 1,
         // One line each; a chip's call opens like a tool's.
-        Look::Strip | Look::Chip => 0,
+        Look::Strip | Look::Chip | Look::Slash => 0,
     }
 }
 
@@ -122,9 +90,9 @@ pub(crate) fn content(r: &Row, open: bool) -> Content {
                 hidden = hidden.max(1);
             }
             Content {
-                blocks: vec![Block::Text(Rich {
+                blocks: vec![Block::Text(Words {
                     text,
-                    marks: Vec::new(),
+                    ..Words::default()
                 })],
                 hidden,
                 ..Content::default()
@@ -133,7 +101,7 @@ pub(crate) fn content(r: &Row, open: bool) -> Content {
         Look::Edit => edit(r, limit),
         Look::Command => code(&command(r), limit),
         Look::Tool | Look::Chip => code(r.body.as_deref().unwrap_or_default(), limit),
-        Look::Strip => Content::default(),
+        Look::Strip | Look::Slash => Content::default(),
         Look::Output | Look::Error => {
             let mut c = code(&plain(r.text()), limit);
             if limit == 0 {
@@ -221,6 +189,17 @@ fn command(r: &Row) -> String {
             d => d.to_owned(),
         },
     }
+}
+
+/// What a search looks for (its place is the call's file).
+#[must_use]
+pub(crate) fn sought(r: &Row) -> Option<String> {
+    let input = input(r)?;
+    ["pattern", "query"]
+        .iter()
+        .find_map(|k| input.get(k)?.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_owned)
 }
 
 /// What a shell call says it is for.
@@ -345,8 +324,8 @@ pub(crate) fn markdown(text: &str) -> Vec<Block> {
 #[derive(Default)]
 struct Builder {
     out: Vec<Block>,
-    words: Rich,
-    mark: Mark,
+    words: Words,
+    mark: Style,
     heading: Option<u8>,
     quotes: usize,
     /// The open lists' next numbers; none for bullets.
@@ -358,7 +337,7 @@ struct Builder {
     lang: String,
     /// The picture whose words (what it shows) are being read.
     image: Option<String>,
-    table: Vec<Vec<String>>,
+    table: Vec<Vec<Words>>,
     in_table: bool,
 }
 
@@ -372,7 +351,7 @@ impl Builder {
                 None => self.words.push(&t, self.mark),
             },
             Event::Code(t) => {
-                let mark = Mark {
+                let mark = Style {
                     code: true,
                     ..self.mark
                 };
@@ -434,6 +413,7 @@ impl Builder {
             Tag::TableHead | Tag::TableRow => self.table.push(Vec::new()),
             Tag::Strong => self.mark.bold = true,
             Tag::Emphasis => self.mark.italic = true,
+            Tag::Strikethrough => self.mark.strike = true,
             Tag::Link { .. } => self.mark.link = true,
             Tag::Image { dest_url, .. } => {
                 self.flush();
@@ -480,19 +460,27 @@ impl Builder {
                 self.bullet = None;
             }
             TagEnd::TableCell => {
-                let cell = std::mem::take(&mut self.words).text;
+                let mut cell = std::mem::take(&mut self.words);
+                if cell.text.chars().count() > LINE_CHARS {
+                    // One endless cell would take the whole page.
+                    cell = Words {
+                        text: short(&cell.text),
+                        ..Words::default()
+                    };
+                }
                 if let Some(row) = self.table.last_mut() {
-                    // Cut, so one endless cell can't stretch the table past what padding takes.
-                    row.push(short(&cell));
+                    row.push(cell.mark());
                 }
             }
             TagEnd::Table => {
                 self.in_table = false;
-                let rows = std::mem::take(&mut self.table);
-                self.out.push(Block::Code(aligned(&rows)));
+                let mut rows = std::mem::take(&mut self.table).into_iter();
+                let head = rows.next().unwrap_or_default();
+                self.out.push(Block::Table(head, rows.collect()));
             }
             TagEnd::Strong => self.mark.bold = false,
             TagEnd::Emphasis => self.mark.italic = false,
+            TagEnd::Strikethrough => self.mark.strike = false,
             TagEnd::Link => self.mark.link = false,
             TagEnd::Paragraph | TagEnd::HtmlBlock => self.flush(),
             _ => {}
@@ -505,15 +493,11 @@ impl Builder {
             return;
         }
         let mut words = std::mem::take(&mut self.words);
-        let len = words.text.trim_end().len();
-        words.text.truncate(len);
-        words.marks.retain(|(r, _)| r.start < len);
-        for (r, _) in &mut words.marks {
-            r.end = r.end.min(len);
-        }
+        words.trim();
         if words.text.is_empty() {
             return;
         }
+        let words = words.mark();
         self.out.push(if let Some(level) = self.heading {
             Block::Heading(level, words)
         } else if !self.lists.is_empty() {
@@ -528,37 +512,9 @@ impl Builder {
     }
 }
 
-/// A table's rows with their columns lined up, for a fixed-width font.
-fn aligned(rows: &[Vec<String>]) -> String {
-    let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
-    let widths: Vec<usize> = (0..columns)
-        .map(|c| {
-            rows.iter()
-                .filter_map(|r| r.get(c))
-                .map(|s| s.chars().count())
-                .max()
-                .unwrap_or(0)
-        })
-        .collect();
-    let line = |r: &Vec<String>| {
-        let cells: Vec<String> = r
-            .iter()
-            .zip(&widths)
-            .map(|(s, w)| format!("{s:<w$}"))
-            .collect();
-        cells.join("   ").trim_end().to_owned()
-    };
-    let mut out: Vec<String> = rows.iter().map(line).collect();
-    if out.len() > 1 {
-        let rule: Vec<String> = widths.iter().map(|w| "─".repeat(*w)).collect();
-        out.insert(1, rule.join("   "));
-    }
-    out.join("\n")
-}
-
 #[cfg(test)]
 mod tests {
-    use super::super::model::{Filters, rows, tests::item};
+    use super::super::model::{rows, tests::everything, tests::item};
     use super::*;
     use tako_proto::transcript::Item;
 
@@ -568,13 +524,13 @@ mod tests {
             body: Some(body.into()),
             ..item(0, kind, tool)
         };
-        rows(&[e], &Filters::default()).remove(0)
+        rows(&[e], &everything()).remove(0)
     }
 
-    fn rich(text: &str) -> Rich {
-        Rich {
+    fn rich(text: &str) -> Words {
+        Words {
             text: text.into(),
-            marks: Vec::new(),
+            ..Words::default()
         }
     }
 
@@ -588,20 +544,20 @@ mod tests {
         };
         assert_eq!(words.text, "Use csv now.\nNext line");
         assert_eq!(
-            words.marks,
+            words.styles,
             [
                 (
                     4..7,
-                    Mark {
+                    Style {
                         code: true,
-                        ..Mark::default()
+                        ..Style::default()
                     }
                 ),
                 (
                     8..11,
-                    Mark {
+                    Style {
                         bold: true,
-                        ..Mark::default()
+                        ..Style::default()
                     }
                 )
             ]
@@ -613,17 +569,38 @@ mod tests {
         assert_eq!(b[5], Block::Quote(rich("quoted")));
         assert_eq!(b[6], Block::Rule);
         assert_eq!(b[7], Block::Fence("rs".into(), "fn a() {}".into()));
-        assert_eq!(b[8], Block::Code("a     bb\n───   ──\nccc   d".into()));
+        assert_eq!(
+            b[8],
+            Block::Table(
+                vec![rich("a"), rich("bb")],
+                vec![vec![rich("ccc"), rich("d")]]
+            )
+        );
         assert_eq!(b[9], Block::Text(rich("<note>hi</note>")));
+    }
+
+    #[test]
+    fn words_that_stand_for_something_are_marked() {
+        use crate::prose::Badge;
+        let b = markdown("- SHOP-42: tests PASS, +31 −6 in `PASS.rs`");
+        let Block::Item(_, _, words) = &b[0] else {
+            panic!("{b:?}");
+        };
+        let badges: Vec<Badge> = words.badges.iter().map(|(_, b)| *b).collect();
+        assert_eq!(
+            badges,
+            [Badge::Task, Badge::Good, Badge::Added, Badge::Removed],
+            "never inside code"
+        );
     }
 
     #[test]
     fn an_endless_table_cell_is_cut() {
         let b = markdown(&format!("| {} |\n|---|\n| b |\n", "é".repeat(70_000)));
-        let Block::Code(table) = &b[0] else {
+        let Block::Table(head, _) = &b[0] else {
             panic!("a table");
         };
-        assert!(table.lines().all(|l| l.chars().count() <= LINE_CHARS + 1));
+        assert!(head[0].text.chars().count() <= LINE_CHARS + 1);
     }
 
     #[test]
@@ -678,6 +655,20 @@ mod tests {
         let r = row("thinking", "", &"é".repeat(2000));
         assert_eq!(content(&r, false).hidden, 1, "one long line is cut too");
         assert_eq!(content(&r, true).hidden, 0);
+    }
+
+    #[test]
+    fn a_search_shows_what_it_looks_for() {
+        let r = row(
+            "tool_call",
+            "Grep",
+            r#"{"pattern":"def export","path":"/w/src"}"#,
+        );
+        assert_eq!(sought(&r).as_deref(), Some("def export"));
+        assert_eq!(
+            sought(&row("tool_call", "Read", r#"{"file_path":"/w/a"}"#)),
+            None
+        );
     }
 
     #[test]

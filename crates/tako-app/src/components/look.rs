@@ -9,7 +9,7 @@ use super::hsla;
 use super::icon::{Icon, path};
 use crate::app::TakoApp;
 use crate::selection::SelectText as _;
-use crate::theme::{Appearance, Theme, parse_color};
+use crate::theme::{Appearance, Theme, ink_on, parse_color};
 
 /// A workspace colour as the theme shows it: the design's bright hues on dark, deeper ones on
 /// light so they read on white.
@@ -70,7 +70,7 @@ pub(crate) fn check(t: &Theme, on: bool) -> AnyElement {
         .justify_center()
         .when(on, |d| {
             d.bg(hsla(c.accent))
-                .child(Icon::new(path::CHECK, c.accent_fg).size(11.0))
+                .child(Icon::new(path::CHECK, ink_on(c.accent)).size(11.0))
         })
         .when(!on, |d| {
             d.bg(hsla(c.content))

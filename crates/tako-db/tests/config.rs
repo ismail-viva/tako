@@ -106,7 +106,7 @@ fn agent_data(code_name: &str, cli: CliAdapterId) -> Agent {
     }
 }
 
-/// An agent on a schema from before migration 30, which has no per-profile models.
+/// An agent on a schema from before migration 31, which has no per-profile models.
 fn old_agent(conn: &Connection, code_name: &str, cli: CliAdapterId) -> AgentId {
     let id = new_id!(AgentId);
     conn.execute(

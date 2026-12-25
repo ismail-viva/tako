@@ -182,9 +182,9 @@ impl TakoApp {
         if self.needs.typing && self.on_needs() {
             return Some(f(Place::Note, &mut Typing(&mut self.needs.note)));
         }
-        if self.on_watch() {
-            let w = self.watch.as_mut().filter(|w| w.typing)?;
-            return Some(f(Place::WatchSearch, &mut Line(&mut w.filters.search)));
+        if self.wref().is_some_and(|w| w.typing) {
+            let search = &mut self.wmut()?.filters.search;
+            return Some(f(Place::WatchSearch, &mut Line(search)));
         }
         if self.on_terminal() {
             let query = self.sessions.cur_mut()?.search.as_mut()?;
@@ -365,7 +365,7 @@ impl TakoApp {
             }
             Some(Place::Setting) => self.settings_ask_preview(),
             Some(Place::TaskFilter) => self.reset_selection(),
-            Some(Place::WatchSearch) => self.watch_change(cx, |_| {}),
+            Some(Place::WatchSearch) => self.watch_find(cx, |_| {}),
             Some(Place::TerminalSearch) => self.term_search_again(),
             _ => {}
         }
