@@ -280,7 +280,8 @@ fn cancel_undoes_every_change(cx: &mut TestAppContext) {
     };
     assert_eq!(
         serde_json::Value::Object(p.fields),
-        json!({"name": "Novax", "title": null, "model": null, "extra_args": null,
+        json!({"name": "Novax", "title": null, "model": null, "model_economy": null,
+               "model_performance": null, "extra_args": null,
                "instructions": null, "role": "tester", "rank": 3, "color": "#22B3A6",
                "icon": "tako-fox", "cli_adapter_id": "c2", "max_concurrent_sessions": 3,
                "permissions_json": {"may_message_user": true}})

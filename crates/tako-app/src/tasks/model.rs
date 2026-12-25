@@ -195,6 +195,8 @@ pub(crate) struct Card {
     pub(crate) source: Option<String>,
     /// 0 (urgent) to 4.
     pub(crate) priority: u32,
+    /// The profile set on the task itself; none means its project's.
+    pub(crate) profile: Option<String>,
     /// Workspace short codes.
     pub(crate) workspaces: Vec<String>,
     /// Agent names, lead first.
@@ -328,6 +330,7 @@ fn card(t: &SummaryTask, now: i64, meta: String) -> Card {
         labels: t.labels.clone(),
         source: t.source.clone(),
         priority: t.priority,
+        profile: t.profile.clone(),
         workspaces: t.workspaces.clone(),
         agents: t.agents.clone(),
         meta,

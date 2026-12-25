@@ -557,6 +557,10 @@ pub struct SummaryTask {
     /// The name of the source it came from.
     #[serde(default)]
     pub source: Option<String>,
+    /// The profile set on the task itself (`economy`, `balanced`, `performance`); none means
+    /// its project's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
     /// Its workspace tracks in the newest run, in workspace order.
     #[serde(default)]
     pub tracks: Vec<SummaryTrack>,

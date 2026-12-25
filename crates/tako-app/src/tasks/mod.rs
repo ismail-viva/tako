@@ -49,7 +49,7 @@ const LIST_KEY: f32 = 64.0;
 const LIST_STAGE: f32 = 150.0;
 const LIST_WHERE: f32 = 62.0;
 const LIST_AGENTS: f32 = 84.0;
-const LIST_PRIO: f32 = 40.0;
+const LIST_PRIO: f32 = 72.0;
 const LIST_NOTE: f32 = 190.0;
 const LIST_AGE: f32 = 34.0;
 /// A board column's width.
@@ -1260,7 +1260,13 @@ fn list_row(
         .child(
             cell(LIST_PRIO)
                 .flex()
-                .child(PriorityBadge::new(t, u8::try_from(c.priority).unwrap_or(4))),
+                .gap(px(4.0))
+                .child(PriorityBadge::new(t, u8::try_from(c.priority).unwrap_or(4)))
+                .children(
+                    c.profile
+                        .as_deref()
+                        .map(|p| crate::components::badge::ProfileBadge::new(t, p)),
+                ),
         )
         .child(dim(LIST_NOTE, t.c.fg2).child(c.meta.clone()))
         .child(

@@ -58,6 +58,17 @@ pub(super) fn pill(t: &Theme, text: impl Into<SharedString>, col: Rgba) -> Div {
         .child(text.into())
 }
 
+/// The profile a click on the profile pill sets: from the project's (`None`) through Economy,
+/// Balanced and Performance, and back to the project's.
+pub(super) fn next_profile(own: Option<&str>) -> Option<&'static str> {
+    match own {
+        None => Some("economy"),
+        Some("economy") => Some("balanced"),
+        Some("balanced") => Some("performance"),
+        Some(_) => None,
+    }
+}
+
 /// A status as a plain pill in its colour.
 fn status_pill(t: &Theme, status: &str) -> AnyElement {
     pill(t, status_label(status), color(t, status)).into_any_element()
@@ -175,6 +186,37 @@ impl TakoApp {
                     .map(|(name, hex)| pill(&t, name.clone(), tint(&t, hex))),
             )
             .child(pill(&t, format!("Iteration {}", m.iteration), t.c.gray))
+            .children((!m.profile.is_empty()).then(|| {
+                // The profile the next run starts on; a click moves it on: the project's,
+                // then Economy, Balanced and Performance set on this task.
+                let label = status_label(&m.profile);
+                let next = next_profile(m.profile_own.then_some(m.profile.as_str()));
+                let id = m.key.clone();
+                pill(
+                    &t,
+                    if m.profile_own {
+                        format!("{label} profile")
+                    } else {
+                        format!("{label} profile · project's")
+                    },
+                    crate::components::badge::profile_color(&t, &m.profile),
+                )
+                .id("detail-profile")
+                .cursor_pointer()
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.wf_send(
+                        crate::connection::Request::Configure(
+                            tako_proto::setup::TaskConfigureParams {
+                                id: id.clone(),
+                                field: "profile".into(),
+                                workspace: None,
+                                value: serde_json::json!(next),
+                            },
+                        ),
+                        cx,
+                    );
+                }))
+            }))
             .child(div().flex_1())
             .child(self.detail_buttons(m, cx));
         let lead = div()
@@ -1007,4 +1049,23 @@ fn approvals(t: &Arc<Theme>, list: &[Line]) -> Div {
         }
         result(t, status, &l.text, &text)
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::next_profile;
+
+    #[test]
+    fn a_click_on_the_profile_pill_goes_round_and_back_to_the_projects() {
+        let mut at = None;
+        let mut seen = vec![];
+        for _ in 0..4 {
+            at = next_profile(at);
+            seen.push(at);
+        }
+        assert_eq!(
+            seen,
+            [Some("economy"), Some("balanced"), Some("performance"), None]
+        );
+    }
 }

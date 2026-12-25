@@ -20,6 +20,25 @@ pub(crate) const ROLES: [(&str, &str); 6] = [
     ("custom", "Custom"),
 ];
 
+/// The roles an agent can have, as (code, name): takod's rows that aren't archived, in their
+/// order; the built-in list until those are read.
+pub(crate) fn roles(setup: Option<&Setup>) -> Vec<(String, String)> {
+    let rows: Vec<(String, String)> = setup
+        .map(|s| crate::workflow_editor::lists::roles(s, false))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|r| (r.code, r.name))
+        .collect();
+    if rows.is_empty() {
+        ROLES
+            .iter()
+            .map(|(c, l)| ((*c).to_owned(), (*l).to_owned()))
+            .collect()
+    } else {
+        rows
+    }
+}
+
 /// What each role's outfit is (the design's `ROLE_LOOK`).
 pub(crate) fn role_look(role: &str) -> &'static str {
     match role {
@@ -255,8 +274,12 @@ pub(crate) struct Detail {
     pub(crate) cli: String,
     /// The CLI's launch command.
     pub(crate) launch: String,
-    /// Model name, may be empty.
+    /// Model name on the Balanced profile, may be empty (the CLI's default).
     pub(crate) model: String,
+    /// Model name on Economy; empty means the Balanced one.
+    pub(crate) model_economy: String,
+    /// Model name on Performance; empty means the Balanced one.
+    pub(crate) model_performance: String,
     /// Extra launch arguments.
     pub(crate) extra_args: String,
     /// Live sessions at once.
@@ -290,6 +313,8 @@ pub(crate) fn detail(setup: &Setup, id: &str) -> Option<Detail> {
         launch: adapter.map(|c| text(c, "launch_cmd")).unwrap_or_default(),
         cli_id,
         model: text(a, "model"),
+        model_economy: text(a, "model_economy"),
+        model_performance: text(a, "model_performance"),
         extra_args: text(a, "extra_args"),
         max_sessions: int(a, "max_concurrent_sessions").max(1),
         builtin: !text(a, "builtin").is_empty(),
@@ -330,6 +355,8 @@ impl Detail {
             cli: form.get(Field::Cli).to_owned(),
             launch: String::new(),
             model: form.get(Field::Model).trim().to_owned(),
+            model_economy: form.get(Field::ModelEconomy).trim().to_owned(),
+            model_performance: form.get(Field::ModelPerformance).trim().to_owned(),
             extra_args: form.get(Field::Args).trim().to_owned(),
             max_sessions: pick("max_concurrent_sessions")
                 .and_then(Value::as_i64)
@@ -480,8 +507,12 @@ pub(crate) enum Field {
     Role,
     /// CLI adapter (a choice).
     Cli,
-    /// Model name.
+    /// Model name on the Balanced profile.
     Model,
+    /// Model name on the Economy profile; empty means the Balanced one.
+    ModelEconomy,
+    /// Model name on the Performance profile; empty means the Balanced one.
+    ModelPerformance,
     /// Extra launch arguments.
     Args,
     /// The agent's rules.
@@ -500,6 +531,8 @@ impl Field {
             Self::Role => "Role",
             Self::Cli => "CLI",
             Self::Model => "Model",
+            Self::ModelEconomy => "Economy model",
+            Self::ModelPerformance => "Performance model",
             Self::Args => "Arguments",
             Self::Rules => "Rules",
             Self::Color => "Colour",
@@ -514,6 +547,7 @@ impl Field {
             Self::Title => "Backend developer",
             Self::Role | Self::Cli => "",
             Self::Model => "The CLI's default",
+            Self::ModelEconomy | Self::ModelPerformance => "Same as Model",
             Self::Args => "Like --verbose",
             Self::Rules => "Markdown the agent gets at launch",
             Self::Color => "#FFB01F",
@@ -529,7 +563,13 @@ impl Field {
     pub(crate) const fn mono(self) -> bool {
         matches!(
             self,
-            Self::CodeName | Self::Model | Self::Args | Self::Rules | Self::Color
+            Self::CodeName
+                | Self::Model
+                | Self::ModelEconomy
+                | Self::ModelPerformance
+                | Self::Args
+                | Self::Rules
+                | Self::Color
         )
     }
 }
@@ -567,6 +607,8 @@ pub(crate) struct Form {
     pub(crate) picks: Map<String, Value>,
     /// The CLI codes a CLI field picks from.
     pub(crate) clis: Vec<String>,
+    /// The role codes a role field picks from.
+    pub(crate) roles: Vec<String>,
     /// The focused field's index.
     pub(crate) focus: usize,
     /// The caret and selection in the focused text field.
@@ -600,6 +642,8 @@ impl Form {
                 Field::Role,
                 Field::Cli,
                 Field::Model,
+                Field::ModelEconomy,
+                Field::ModelPerformance,
                 Field::Args,
                 Field::Rules,
                 Field::Color,
@@ -620,6 +664,8 @@ impl Form {
                 Field::Name,
                 Field::Title,
                 Field::Model,
+                Field::ModelEconomy,
+                Field::ModelPerformance,
                 Field::Args,
                 Field::Rules,
                 Field::Color,
@@ -629,6 +675,8 @@ impl Form {
         f.set(Field::Name, &d.name);
         f.set(Field::Title, &d.title);
         f.set(Field::Model, &d.model);
+        f.set(Field::ModelEconomy, &d.model_economy);
+        f.set(Field::ModelPerformance, &d.model_performance);
         f.set(Field::Args, &d.extra_args);
         f.set(Field::Rules, &d.instructions);
         f
@@ -645,6 +693,7 @@ impl Form {
             fields: fields.iter().map(|f| (*f, String::new())).collect(),
             picks: Map::new(),
             clis,
+            roles: roles(None).into_iter().map(|r| r.0).collect(),
             focus: 0,
             caret: crate::textedit::Caret::default(),
             error: None,
@@ -674,7 +723,7 @@ impl Form {
     /// The options a choice field picks from.
     pub(crate) fn options(&self, field: Field) -> Vec<String> {
         match field {
-            Field::Role => ROLES.iter().map(|(c, _)| (*c).to_owned()).collect(),
+            Field::Role => self.roles.clone(),
             Field::Cli => self.clis.clone(),
             _ => Vec::new(),
         }
@@ -825,6 +874,8 @@ impl Form {
                 fields.insert("permissions_json".into(), json!(default_perms(&role)));
                 for (key, value) in [
                     ("model", opt(Field::Model)),
+                    ("model_economy", opt(Field::ModelEconomy)),
+                    ("model_performance", opt(Field::ModelPerformance)),
                     ("extra_args", opt(Field::Args)),
                     ("instructions", rules()),
                     ("color", json!(self.typed_color())),
@@ -846,6 +897,8 @@ impl Form {
                 fields.insert("name".into(), json!(name));
                 fields.insert("title".into(), opt(Field::Title));
                 fields.insert("model".into(), opt(Field::Model));
+                fields.insert("model_economy".into(), opt(Field::ModelEconomy));
+                fields.insert("model_performance".into(), opt(Field::ModelPerformance));
                 fields.insert("extra_args".into(), opt(Field::Args));
                 fields.insert("instructions".into(), rules());
                 if let Some(hex) = self.typed_color() {

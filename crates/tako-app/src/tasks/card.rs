@@ -210,6 +210,11 @@ pub(crate) fn card_face(
                 .child(c.key.clone()),
         )
         .child(PriorityBadge::new(t, u8::try_from(c.priority).unwrap_or(4)))
+        .children(
+            c.profile
+                .as_deref()
+                .map(|p| crate::components::badge::ProfileBadge::new(t, p)),
+        )
         .child(div().flex_1());
     if c.needs_answer {
         head = head.child(flag(

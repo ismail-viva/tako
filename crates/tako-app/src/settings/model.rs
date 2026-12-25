@@ -223,6 +223,15 @@ pub(crate) const POLICY: [Key; 1] = [key(
     "false",
 )];
 
+/// Automation: the profile new tasks run on.
+pub(crate) const PROFILE: [Key; 1] = [key(
+    "automation.profile",
+    "Profile for new tasks",
+    "Picks each workflow's graph and each agent's model; a task can set its own",
+    Kind::Choice(&["economy", "balanced", "performance"]),
+    "\"balanced\"",
+)];
+
 /// Automation: the limits.
 pub(crate) const LIMITS: [Key; 2] = [
     key(
@@ -365,6 +374,7 @@ pub(crate) fn groups(at: usize) -> Vec<(&'static str, &'static str, &'static [Ke
         AUTOMATION => vec![
             ("Policy", "space flips", &POLICY),
             ("Limits", "− + change", &LIMITS),
+            ("Profile", "space or a click changes", &PROFILE),
         ],
         DELIVERY => vec![
             ("Pipeline", "enter edits", &PIPELINE),

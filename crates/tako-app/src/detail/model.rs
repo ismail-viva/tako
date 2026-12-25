@@ -514,6 +514,10 @@ pub(crate) struct Model {
     pub(crate) iteration: u32,
     /// P0 to P4.
     pub(crate) priority: u8,
+    /// The profile its next run starts on (`economy`, `balanced`, `performance`).
+    pub(crate) profile: String,
+    /// That profile is set on the task itself (else it is the project's).
+    pub(crate) profile_own: bool,
     /// Its type (`Feature`) and the type's `#RRGGBB`.
     pub(crate) kind: Option<(String, String)>,
     /// What waits for you.
@@ -637,6 +641,8 @@ pub(crate) fn build(d: &Detail) -> Model {
         stage: status_label(&t.status),
         iteration: t.iteration,
         priority: u8::try_from(t.priority).unwrap_or(4),
+        profile: t.profile_effective.clone(),
+        profile_own: t.profile.is_some(),
         kind: t
             .task_type
             .clone()
@@ -1340,6 +1346,8 @@ pub(crate) mod tests {
             assert!(all.contains(want), "{want:?} is missing from:\n{all}");
         }
         assert_eq!(m.priority, 1);
+        // No profile of its own: it runs on the project's.
+        assert_eq!((m.profile.as_str(), m.profile_own), ("balanced", false));
         assert_eq!(m.items_tally(), "1 · all done");
     }
 

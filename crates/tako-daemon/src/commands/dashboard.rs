@@ -98,7 +98,7 @@ fn task_rows(c: &Connection, filter: &str, arg: i64) -> Result<Vec<SummaryTask>>
         "SELECT t.id, t.project_id, t.key, t.title, t.lifecycle_state, t.priority, t.iteration,
            t.queued_at, t.completed_at, t.updated_at, t.created_at,
            t.needs_answer, t.progress, t.labels_json,
-           tt.code, tt.name, tt.icon, tt.color, ts.name
+           tt.code, tt.name, tt.icon, tt.color, ts.name, t.profile
          FROM task t JOIN project p ON p.id = t.project_id
            LEFT JOIN task_type tt ON tt.id = t.task_type_id
            LEFT JOIN task_source ts ON ts.id = t.source_id
@@ -137,6 +137,7 @@ fn task_rows(c: &Connection, filter: &str, arg: i64) -> Result<Vec<SummaryTask>>
                 None => None,
             },
             source: r.get(18)?,
+            profile: r.get(19)?,
             ai: false,
             waiting: false,
             tracks: Vec::new(),

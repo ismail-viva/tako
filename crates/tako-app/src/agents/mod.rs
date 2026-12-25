@@ -185,7 +185,12 @@ impl TakoApp {
             .as_deref()
             .map(model::cli_codes)
             .unwrap_or_default();
-        self.agents_open(Form::new_agent(clis), cx);
+        let mut form = Form::new_agent(clis);
+        form.roles = model::roles(self.store.setup.as_deref())
+            .into_iter()
+            .map(|r| r.0)
+            .collect();
+        self.agents_open(form, cx);
     }
 
     /// `e`: edits from the first field of the section the keys are in.
@@ -543,7 +548,8 @@ impl TakoApp {
 
     /// The one-key changes to the chosen agent.
     fn agents_step(&mut self, d: &Detail, key: &str, cx: &mut Context<Self>) {
-        let roles: Vec<&str> = model::ROLES.iter().map(|r| r.0).collect();
+        let roles = model::roles(self.store.setup.as_deref());
+        let roles: Vec<&str> = roles.iter().map(|r| r.0.as_str()).collect();
         let (col, value) = match key {
             "r" | "R" => ("role", json!(model::cycle(&roles, &d.role, key == "R"))),
             "h" | "l" => (
@@ -1218,8 +1224,11 @@ impl TakoApp {
                 .on_click(self.agents_click(move |app, cx| app.agents_edit_at(f, cx)))
                 .child(if !value.is_empty() {
                     value.to_owned()
-                } else if f == Field::Model {
-                    "The CLI's default".to_owned()
+                } else if matches!(
+                    f,
+                    Field::Model | Field::ModelEconomy | Field::ModelPerformance
+                ) {
+                    f.placeholder().to_owned()
                 } else {
                     "None".to_owned()
                 })
@@ -1274,18 +1283,20 @@ impl TakoApp {
         };
         let roles = chips(
             t,
-            model::ROLES.iter().map(|(code, label)| {
-                (
-                    SharedString::from(*label),
-                    d.role == *code,
-                    self.form_has(Field::Role) && self.agents_on(Field::Role) && d.role == *code,
-                    if self.form_has(Field::Role) {
-                        self.agents_form_pick(Field::Role, (*code).to_owned())
-                    } else {
-                        self.agents_set_click("role", json!(code))
-                    },
-                )
-            }),
+            model::roles(self.store.setup.as_deref())
+                .into_iter()
+                .map(|(code, label)| {
+                    (
+                        SharedString::from(label),
+                        d.role == code,
+                        self.form_has(Field::Role) && self.agents_on(Field::Role) && d.role == code,
+                        if self.form_has(Field::Role) {
+                            self.agents_form_pick(Field::Role, code)
+                        } else {
+                            self.agents_set_click("role", json!(code))
+                        },
+                    )
+                }),
         );
         self.agents_card(t, 0, path::PERSON, "")
             .child(
@@ -1488,6 +1499,22 @@ impl TakoApp {
         self.agents_card(t, 1, path::SESSIONS, "")
             .child(labelled(t, "CLI", self.agents_hint("i")).child(cli_chips))
             .child(self.agents_field(t, Field::Model, &d.model))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(10.0))
+                    .child(
+                        self.agents_field(t, Field::ModelEconomy, &d.model_economy)
+                            .flex_1()
+                            .min_w_0(),
+                    )
+                    .child(
+                        self.agents_field(t, Field::ModelPerformance, &d.model_performance)
+                            .flex_1()
+                            .min_w_0(),
+                    ),
+            )
             .child(self.agents_field(t, Field::Args, &d.extra_args))
             .child(div().flex_1())
             .child(setting(
@@ -1723,7 +1750,9 @@ fn setting(
 fn field_section(f: Field) -> usize {
     match f {
         Field::Name | Field::CodeName | Field::Title | Field::Role | Field::Color => 0,
-        Field::Cli | Field::Model | Field::Args => 1,
+        Field::Cli | Field::Model | Field::ModelEconomy | Field::ModelPerformance | Field::Args => {
+            1
+        }
         Field::Rules => 2,
     }
 }

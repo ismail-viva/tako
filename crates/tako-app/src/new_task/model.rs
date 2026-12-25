@@ -33,18 +33,21 @@ pub(crate) enum Field {
     Workspaces,
     /// P0 to P4.
     Priority,
+    /// The profile it runs on, or the project's.
+    Profile,
     /// Task keys it waits for.
     DependsOn,
 }
 
 impl Field {
     /// Every field in Tab order.
-    pub(crate) const ALL: [Self; 6] = [
+    pub(crate) const ALL: [Self; 7] = [
         Self::Goal,
         Self::Mode,
         Self::Project,
         Self::Workspaces,
         Self::Priority,
+        Self::Profile,
         Self::DependsOn,
     ];
 
@@ -57,6 +60,7 @@ impl Field {
             Self::Project => "Project",
             Self::Workspaces => "Workspaces",
             Self::Priority => "Priority",
+            Self::Profile => "Profile",
             Self::DependsOn => "Depends on",
         }
     }
@@ -67,6 +71,13 @@ impl Field {
         matches!(self, Self::Goal | Self::DependsOn)
     }
 }
+
+/// The profiles a task can run on: the stored code and its name.
+pub(crate) const PROFILES: [(&str, &str); 3] = [
+    ("economy", "Economy"),
+    ("balanced", "Balanced"),
+    ("performance", "Performance"),
+];
 
 /// A field that failed validation, and why.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,6 +105,8 @@ pub(crate) struct NewTaskForm {
     pub(crate) ws_cursor: usize,
     /// 0 (highest) to 4; none lets the writer choose.
     pub(crate) priority: Option<u8>,
+    /// The profile it runs on (see [`PROFILES`]); none uses the project's.
+    pub(crate) profile: Option<&'static str>,
     /// Task keys, as typed (comma or space between them).
     pub(crate) depends_on: String,
     /// The field with the keys.
@@ -121,6 +134,7 @@ impl NewTaskForm {
             workspaces: Vec::new(),
             ws_cursor: 0,
             priority: None,
+            profile: None,
             depends_on: String::new(),
             focus: Field::Goal,
             caret: crate::textedit::Caret::default(),
@@ -220,6 +234,16 @@ impl NewTaskForm {
             Field::Priority => {
                 let at = self.priority.map_or(0, |p| usize::from(p) + 1);
                 self.priority = shift(at, 6).checked_sub(1).and_then(|p| p.try_into().ok());
+            }
+            Field::Profile => {
+                let at = self
+                    .profile
+                    .and_then(|p| PROFILES.iter().position(|(code, _)| *code == p))
+                    .map_or(0, |i| i + 1);
+                self.profile = shift(at, PROFILES.len() + 1)
+                    .checked_sub(1)
+                    .and_then(|i| PROFILES.get(i))
+                    .map(|(code, _)| *code);
             }
             Field::Goal | Field::DependsOn => {}
         }
@@ -334,7 +358,7 @@ impl NewTaskForm {
             priority: self.priority,
             workspaces: self.workspaces.clone(),
             depends_on,
-            profile: None,
+            profile: self.profile.map(str::to_owned),
         })
     }
 }
@@ -456,11 +480,16 @@ mod tests {
         f.tab(false);
         f.step(1);
         f.tab(false);
+        assert_eq!(f.focus, Field::Profile);
+        f.step(-1);
+        f.tab(false);
         f.type_text("shop-1, @SHOP-7 shop-1");
         assert_eq!(f.focus, Field::DependsOn);
         let p = f.validate(&known()).unwrap();
         assert_eq!(p.workspaces, ["be", "fe"]);
         assert_eq!(p.priority, Some(0));
+        // Left of "the project's" wraps to Performance.
+        assert_eq!(p.profile.as_deref(), Some("performance"));
         assert_eq!(p.mode.as_deref(), Some("goal"));
         assert_eq!(p.depends_on, ["SHOP-1", "SHOP-7"]);
         // Tab wraps; shift-Tab goes back.

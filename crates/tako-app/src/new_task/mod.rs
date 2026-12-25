@@ -19,7 +19,7 @@ use gpui::{
 use self::model::{Field, NewTaskForm};
 pub(crate) use self::model::{MODES, mode_note};
 use crate::app::TakoApp;
-use crate::components::badge::StatusBadge;
+use crate::components::badge::{StatusBadge, status_label};
 use crate::components::button::{Button, ButtonKind};
 use crate::components::icon::{Icon, path};
 use crate::components::segmented::Segmented;
@@ -300,6 +300,31 @@ impl TakoApp {
                     })
                     .into_any_element()
                 }
+                Field::Profile => {
+                    let this = cx.entity().downgrade();
+                    let at = form
+                        .profile
+                        .and_then(|p| model::PROFILES.iter().position(|(code, _)| *code == p))
+                        .map_or(0, |i| i + 1);
+                    Segmented::new(
+                        t,
+                        "new-task-profile",
+                        ["Project's", "Economy", "Balanced", "Performance"],
+                        at,
+                    )
+                    .on_select(move |i, _, cx| {
+                        let _gone = this.update(cx, |app, cx| {
+                            if let Some(f) = app.new_task.as_mut() {
+                                f.profile = i
+                                    .checked_sub(1)
+                                    .and_then(|i| model::PROFILES.get(i))
+                                    .map(|(code, _)| *code);
+                                cx.notify();
+                            }
+                        });
+                    })
+                    .into_any_element()
+                }
                 Field::DependsOn => text_box_at(
                     t,
                     &form.depends_on,
@@ -395,7 +420,11 @@ impl TakoApp {
                 form.priority
                     .map_or("Auto priority".into(), |p| format!("P{p}").into()),
                 t.c.gray,
-            ));
+            ))
+            .children(
+                form.profile
+                    .map(|p| pill(status_label(p).into(), t.c.accent)),
+            );
         let header = div()
             .flex()
             .flex_row()
@@ -491,6 +520,12 @@ impl TakoApp {
                         path::GOAL,
                         "Priority",
                         take(Field::Priority),
+                    ))
+                    .child(field(
+                        Field::Profile,
+                        path::RULES,
+                        "Profile",
+                        take(Field::Profile),
                     ))
                     .child(field(
                         Field::DependsOn,
@@ -818,7 +853,7 @@ mod tests {
         });
         cx.simulate_keystrokes("shift-left shift-left shift-left X Y Z left left left");
         cx.simulate_keystrokes("shift-end C S V");
-        cx.simulate_keystrokes("tab right tab right space tab 1 tab s h o p - 4 2");
+        cx.simulate_keystrokes("tab right tab right space tab 1 tab tab s h o p - 4 2");
         cx.simulate_keystrokes(&platform_keys("cmd-enter"));
         let sent = asked.try_recv().unwrap();
         assert_eq!(

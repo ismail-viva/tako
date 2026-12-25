@@ -132,6 +132,56 @@ impl RenderOnce for PriorityBadge {
     }
 }
 
+/// A task's own profile as a small tag: `ECO`, `BAL` or `PERF`.
+#[derive(IntoElement)]
+pub(crate) struct ProfileBadge {
+    theme: Arc<Theme>,
+    profile: String,
+}
+
+impl ProfileBadge {
+    /// A tag for `profile` (`economy`, `balanced` or `performance`).
+    pub(crate) fn new(theme: &Arc<Theme>, profile: &str) -> Self {
+        Self {
+            theme: Arc::clone(theme),
+            profile: profile.to_owned(),
+        }
+    }
+}
+
+/// The colour a profile is shown in.
+pub(crate) fn profile_color(t: &Theme, profile: &str) -> gpui::Rgba {
+    match profile {
+        "economy" => t.c.green,
+        "performance" => t.c.orange,
+        _ => t.c.blue,
+    }
+}
+
+impl RenderOnce for ProfileBadge {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let t = &self.theme;
+        let col = profile_color(t, &self.profile);
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(px(16.0))
+            .px(px(4.0))
+            .rounded(px(t.radii.chip))
+            .bg(wash(col, 0.14))
+            .text_color(hsla(col))
+            .font(t.fonts.mono.clone())
+            .text_size(px(10.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(match self.profile.as_str() {
+                "economy" => "ECO",
+                "performance" => "PERF",
+                _ => "BAL",
+            })
+    }
+}
+
 /// A filled tag for what is urgent: a task of the highest priority.
 #[derive(IntoElement)]
 pub(crate) struct UrgentTag {
