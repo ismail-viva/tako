@@ -1,4 +1,4 @@
-//! The Git tab: each workspace's branch, where it started, and every commit on it, with the
+//! The Changes tab: each workspace's branch, where it started, and every commit on it, with the
 //! selected one's message, files and changed lines beside the list.
 
 use std::cell::Cell;
@@ -16,7 +16,7 @@ use crate::app::TakoApp;
 use crate::connection::Request;
 use crate::keys::{FIRST, LAST, list_step};
 
-/// What the Git tab has picked.
+/// What the Changes tab has picked.
 #[derive(Debug, Clone)]
 pub(crate) struct GitState {
     /// The workspace on show, by its place; all of them until you pick.
@@ -564,7 +564,7 @@ pub(crate) fn tab(d: &Detail, s: &GitState) -> GitTab {
 impl TakoApp {
     /// The Git tab, while it is on show and read.
     pub(crate) fn git_tab(&self) -> Option<GitTab> {
-        let state = self.detail.as_ref().filter(|d| d.tab == Tab::Git)?;
+        let state = self.detail.as_ref().filter(|d| d.tab == Tab::Changes)?;
         let Some(Ok(d)) = self.store.detail.as_ref() else {
             return None;
         };
@@ -644,7 +644,7 @@ impl TakoApp {
         let made = self.git_tab().and_then(|t| t.side).and_then(|s| s.made);
         if let Some(m) = made {
             let (run, node, attempt) = m.at;
-            self.detail_show(Tab::Run, run, node, cx);
+            self.detail_show(Tab::Progress, run, node, cx);
             self.detail_attempt_at(attempt, cx);
         }
     }
@@ -661,7 +661,7 @@ impl TakoApp {
         }
     }
 
-    /// A key on the Git tab; true when it was used.
+    /// A key on the Changes tab; true when it was used.
     pub(super) fn git_key(&mut self, ks: &Keystroke, cx: &mut Context<Self>) -> bool {
         let Some(t) = self.git_tab() else {
             return false;

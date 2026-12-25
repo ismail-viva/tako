@@ -1,17 +1,22 @@
-//! The task page: a header with what waits for you, then five tabs. Overview has the goal,
-//! criteria, results, notes; Run and Delivery show their stages as one graph; Git has the commits;
-//! Activity is what happened. The panel on the right always shows the details of the selection: the task's on
-//! Overview and Activity, the selected stage's on Run and Delivery, the selected commit's on Git.
+//! The task page: a header with what waits for you and its answers, then three tabs. Overview
+//! has the ask, criteria, what the delivery came to, results and notes; Progress shows the
+//! stages and the delivery's steps as lines or as one graph, and what happened; Changes has the
+//! commits. The panel on the right always shows the details of the selection: the task's on
+//! Overview, the selected step's on Progress, the selected commit's on Changes.
 //!
 //! It opens over Tasks or the Dashboard (Enter), reads takod's `task.detail` through the
 //! connection thread (re-read after every event) and runs its actions: Attach (t), Watch (w),
-//! Terminal (S) and what needs you (n). Escape goes back.
+//! Terminal (S), what needs you (n, or a, c and x right there), Cancel (X) and when Tako asks
+//! you (A). Escape goes back.
 
+pub(crate) mod act;
 mod blocks;
 pub(crate) mod git;
 mod git_view;
 pub(crate) mod graph;
+mod line;
 pub(crate) mod model;
+pub(crate) mod moments;
 pub(crate) mod runs;
 pub(crate) mod stage;
 mod view;
@@ -43,16 +48,18 @@ pub(crate) struct DetailState {
     pub(crate) task: String,
     /// The screen it opened over; it shows while that screen is the destination.
     pub(crate) from: Destination,
-    /// The page's scroll, on Overview and Activity.
+    /// The page's scroll, on Overview and under the lines.
     pub(crate) reveal: Reveal,
     /// The tab on show.
     pub(crate) tab: runs::Tab,
-    /// The run on the Run tab (0 = newest).
+    /// The run on the Progress tab (0 = newest).
     pub(crate) run: usize,
-    /// The selected stage on the Run tab; the most telling one until you pick.
+    /// The Progress tab shows its graph, not its lines.
+    pub(crate) graph: bool,
+    /// The selected step on the Progress tab; the most telling one until you pick.
     pub(crate) focus: Option<usize>,
-    /// The selected step on the Delivery tab, the same way.
-    pub(crate) step: Option<usize>,
+    /// The note being written under what waits for you.
+    pub(crate) note: Option<act::Note>,
     /// The attempt on show, by its place from the first; the newest until you pick.
     pub(crate) attempt: Option<usize>,
     /// The reassign picker's row, while open.
@@ -73,9 +80,9 @@ pub(crate) struct DetailState {
     pub(crate) brief: bool,
     /// The goal shows as its Markdown source.
     pub(crate) source: bool,
-    /// What the Activity tab shows.
+    /// Which activity of the task shows.
     pub(crate) filter: model::Kind,
-    /// What the Git tab has picked.
+    /// What the Changes tab has picked.
     pub(crate) git: git::GitState,
 }
 
@@ -88,8 +95,9 @@ impl DetailState {
             reveal: Reveal::default(),
             tab: runs::Tab::default(),
             run: 0,
+            graph: false,
             focus: None,
-            step: None,
+            note: None,
             attempt: None,
             picker: None,
             view: Reveal::default(),
@@ -275,31 +283,40 @@ impl TakoApp {
                 .child(inside)
                 .into_any_element()
         };
-        let main = match (&work, tab) {
-            (Some(w), _) => self.work_view(w, tab, cx).into_any_element(),
-            (None, runs::Tab::Activity) => self.detail_activity(&m, cx),
-            (None, runs::Tab::Git) => match &git {
+        let graph = self.on_graph();
+        // Before the task starts there are no steps: the tab says so over its activity.
+        let idle = work.as_ref().is_some_and(|w| w.rows.is_empty());
+        let main = match &work {
+            Some(w) if graph && !idle => self.work_view(w, cx).into_any_element(),
+            Some(w) => self.story_view(w, &m, cx),
+            None => match &git {
                 Some(g) => div()
                     .relative()
                     .child(work::measure(&state.git.width))
                     .child(self.git_view(g, cx))
                     .into_any_element(),
-                None => div().into_any_element(),
+                None => self.detail_overview(&m, cx),
             },
-            _ => self.detail_overview(&m, cx),
         };
         let side = match work.as_ref().map(|w| w.panel.as_ref()) {
-            Some(Some(p)) => Some(self.stage_view(p, cx).into_any_element()),
-            // An empty graph has nothing selected.
+            Some(Some(p)) => Some(self.stage_view(p, narrow && !graph, cx).into_any_element()),
+            // Nothing has a step to select.
             Some(None) => None,
             None => Some(match &git {
                 Some(g) => self.git_side(g, cx).into_any_element(),
-                None => self.detail_side(&m).into_any_element(),
+                None => self.detail_side(&m, cx).into_any_element(),
             }),
         };
+        let steps = work.is_some();
+        let mut lines = work
+            .as_ref()
+            .filter(|_| !graph && !idle)
+            .map(|w| self.lines_view(w, cx));
         let aside = |d: gpui::Div| d.bg(t.glass.pane(t.c.win)).border_color(hsla(t.c.line));
+        // The canvas scrolls by itself.
+        let still = graph && !idle;
         let body = if !narrow {
-            let main = if tab.graph() {
+            let main = if still {
                 main
             } else {
                 scrolls("task-detail", main)
@@ -312,7 +329,7 @@ impl TakoApp {
                     self.part(
                         Part::Panel,
                         aside(div().flex_none().w(px(SIDE)).h_full().border_l_1()).child(
-                            if tab.graph() {
+                            if steps {
                                 s
                             } else {
                                 div()
@@ -326,7 +343,7 @@ impl TakoApp {
                         ),
                     )
                 }))
-        } else if tab.graph() {
+        } else if still {
             div()
                 .flex()
                 .flex_col()
@@ -345,11 +362,22 @@ impl TakoApp {
                     )
                 }))
         } else {
-            // One column that scrolls as a whole.
-            let all = div()
-                .child(main)
-                .children(side.map(|s| aside(div().border_t_1()).child(s)))
-                .into_any_element();
+            // One column that scrolls as a whole; what a step did comes right under the lines.
+            let side = side.map(|s| {
+                let d = aside(div());
+                if steps {
+                    d.border_b_1()
+                } else {
+                    d.border_t_1()
+                }
+                .child(s)
+            });
+            let all = if steps {
+                div().children(lines.take()).children(side).child(main)
+            } else {
+                div().child(main).children(side)
+            }
+            .into_any_element();
             div().child(self.part(
                 Part::Detail,
                 div().size_full().child(scrolls("task-detail", all)),
@@ -362,6 +390,15 @@ impl TakoApp {
             .flex_col()
             .child(work::measure(&state.page))
             .child(self.detail_header(&m, tab, cx))
+            // Many workspaces never push their story off the page.
+            .children(lines.map(|l| {
+                div()
+                    .id("detail-lines")
+                    .flex_none()
+                    .max_h(gpui::relative(0.5))
+                    .overflow_y_scroll()
+                    .child(l)
+            }))
             .child(body.flex_1().min_h_0().w_full())
             .into_any_element()
     }

@@ -27,6 +27,7 @@ pub(crate) struct ConfirmDialog {
     title: SharedString,
     body: SharedString,
     confirm: SharedString,
+    keep: SharedString,
     danger: bool,
     on_confirm: Option<Callback>,
     on_cancel: Option<Callback>,
@@ -45,6 +46,7 @@ impl ConfirmDialog {
             title: title.into(),
             body: body.into(),
             confirm: confirm.into(),
+            keep: "Cancel".into(),
             danger: true,
             on_confirm: None,
             on_cancel: None,
@@ -55,6 +57,13 @@ impl ConfirmDialog {
     #[must_use]
     pub(crate) fn safe(mut self) -> Self {
         self.danger = false;
+        self
+    }
+
+    /// What the way out says when "Cancel" would read as the act itself.
+    #[must_use]
+    pub(crate) fn keep(mut self, label: impl Into<SharedString>) -> Self {
+        self.keep = label.into();
         self
     }
 
@@ -79,7 +88,7 @@ impl RenderOnce for ConfirmDialog {
         let c = &t.c;
         let tone = if self.danger { c.red } else { c.accent };
         let (ok, cancel) = (self.on_confirm.clone(), self.on_cancel.clone());
-        let key = |label: &'static str, k: &'static str| {
+        let key = |label: SharedString, k: &'static str| {
             div()
                 .flex()
                 .flex_row()
@@ -159,11 +168,11 @@ impl RenderOnce for ConfirmDialog {
                             .gap(px(12.0))
                             .text_size(px(11.0))
                             .text_color(hsla(c.fg3))
-                            .child(key("Cancel", "esc"))
-                            .child(key("Confirm", "↩")),
+                            .child(key(self.keep.clone(), "esc"))
+                            .child(key("Confirm".into(), "↩")),
                     )
                     .child(
-                        Button::new(t, "confirm-cancel", "Cancel")
+                        Button::new(t, "confirm-cancel", self.keep.clone())
                             .kind(ButtonKind::Secondary)
                             .when_some(cancel.clone(), |b, f| {
                                 b.on_click(move |_: &ClickEvent, w, cx| f(w, cx))

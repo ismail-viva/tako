@@ -1,7 +1,5 @@
-//! A board card's face (step 11.1), on the Tasks board: type icon, key,
-//! priority and flags (AI, waits on another task, needs your answer); the title; one chip per
-//! workspace track with its stage and a small progress line; the overall progress bar; agents,
-//! the card line and its age.
+//! A board card's face, on the Tasks board: type, key, priority and flags; the title; the
+//! stages of a task under way; and why it is where it is, with who is at it.
 
 use std::sync::Arc;
 
@@ -11,16 +9,18 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, div, px, rgb,
 };
 
-use super::model::{Card, Track};
+use super::model::Card;
 use crate::components::badge::PriorityBadge;
 use crate::components::icon::{Icon, path, type_glyph};
+use crate::components::strip::Strip;
 use crate::components::tooltip::Tooltip;
 use crate::components::{hsla, wash};
+use crate::live::{Place, Tone};
 use crate::selection::SelectText as _;
 use crate::theme::Theme;
 
-/// How many track chips a card shows before `+N`.
-const MAX_TRACKS: usize = 3;
+/// How many strips a card shows before `+N`.
+pub(super) const STRIPS: usize = 2;
 
 /// `#RRGGBB` as a colour.
 #[must_use]
@@ -47,63 +47,6 @@ pub(crate) fn ws_chip(t: &Theme, code: &str, color: Rgba) -> gpui::Div {
         .font_weight(FontWeight::MEDIUM)
         .text_color(hsla(color))
         .child(code.to_owned())
-}
-
-/// One workspace track: code, stage, and its progress as a line along the bottom.
-fn track_chip(t: &Arc<Theme>, id: &str, tr: &Track, color: Rgba) -> AnyElement {
-    let c = &t.c;
-    let tone = match tr.status.as_str() {
-        "failed" | "blocked" => c.red,
-        "done" => c.green,
-        "waiting" | "pending" => c.fg3,
-        _ => color,
-    };
-    #[allow(clippy::cast_precision_loss)]
-    let share = tr.progress.min(100) as f32 / 100.0;
-    div()
-        .id(SharedString::from(format!("track-{id}-{}", tr.workspace)))
-        .relative()
-        .flex()
-        .flex_row()
-        .flex_none()
-        .items_center()
-        .gap(px(5.0))
-        .h(px(20.0))
-        .pl(px(6.0))
-        .pr(px(7.0))
-        .rounded(px(5.0))
-        .overflow_hidden()
-        .bg(wash(color, 0.10))
-        .border_1()
-        .border_color(wash(color, 0.26))
-        .tooltip(Tooltip::text(
-            t,
-            format!("{}: {} · {}%", tr.workspace, tr.stage, tr.progress),
-        ))
-        .child(
-            div()
-                .font(t.fonts.mono.clone())
-                .text_size(px(10.5))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(hsla(color))
-                .child(tr.workspace.clone()),
-        )
-        .child(
-            div()
-                .text_size(px(11.0))
-                .text_color(hsla(if tone == color { c.fg2 } else { tone }))
-                .child(tr.stage.clone()),
-        )
-        .child(
-            div()
-                .absolute()
-                .bottom_0()
-                .left_0()
-                .w(gpui::relative(share))
-                .h(px(2.0))
-                .bg(hsla(tone)),
-        )
-        .into_any_element()
 }
 
 /// A small flag pill: icon and word in one colour.
@@ -135,7 +78,7 @@ fn flag(
         .into_any_element()
 }
 
-/// The overall progress bar (the design's `.kprog`).
+/// A thin progress bar.
 pub(crate) fn progress_bar(t: &Theme, percent: u32, color: Rgba) -> gpui::Div {
     #[allow(clippy::cast_precision_loss)]
     let share = percent.min(100) as f32 / 100.0;
@@ -155,6 +98,17 @@ pub(crate) fn progress_bar(t: &Theme, percent: u32, color: Rgba) -> gpui::Div {
         )
 }
 
+/// A line's colour.
+pub(crate) fn tone_color(t: &Theme, tone: Tone) -> Rgba {
+    match tone {
+        Tone::Quiet => t.c.fg3,
+        Tone::Work => t.c.blue,
+        Tone::You => t.c.orange,
+        Tone::Ask => t.c.yellow,
+        Tone::Bad => t.c.red,
+    }
+}
+
 /// The card's face. `ws_color` gives a workspace code's colour; `avatars` is the agents row.
 pub(crate) fn card_face(
     t: &Arc<Theme>,
@@ -164,49 +118,29 @@ pub(crate) fn card_face(
     avatars: AnyElement,
 ) -> gpui::Div {
     let col = &t.c;
-    let has_tracks = !c.tracks.is_empty();
-    let title = div()
-        .flex_none()
-        .overflow_hidden()
-        .text_size(px(12.5))
-        .line_height(px(17.0))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(hsla(col.fg))
-        .map(|d| {
-            if has_tracks && c.progress.is_some() {
-                d.truncate()
-            } else {
-                d.line_clamp(2)
-            }
-        })
-        .child(c.title.clone());
     let type_icon = c.task_type.as_ref().map(|ty| {
         let color = hex_color(&ty.color).unwrap_or(col.fg2);
         div()
             .id(SharedString::from(format!("type-{}", c.id)))
-            .flex()
             .flex_none()
-            .items_center()
-            .justify_center()
-            .size(px(18.0))
-            .rounded(px(5.0))
-            .bg(wash(color, 0.16))
             .tooltip(Tooltip::text(t, ty.name.clone()))
-            .child(Icon::new(type_glyph(&ty.icon), color).size(12.0))
+            .child(Icon::new(type_glyph(&ty.icon), t.readable(color)).size(13.0))
     });
-    let mut head = div()
+    let head = div()
         .flex()
         .flex_row()
         .flex_none()
         .items_center()
         .gap(px(6.0))
         .h(px(18.0))
+        .overflow_hidden()
         .children(type_icon)
         .child(
             div()
+                .flex_none()
                 .font(t.fonts.mono.clone())
-                .text_size(px(11.5))
-                .text_color(hsla(col.fg3))
+                .text_size(px(12.0))
+                .text_color(hsla(col.fg2))
                 .child(c.key.clone()),
         )
         .child(PriorityBadge::new(t, u8::try_from(c.priority).unwrap_or(4)))
@@ -215,96 +149,119 @@ pub(crate) fn card_face(
                 .as_deref()
                 .map(|p| crate::components::badge::ProfileBadge::new(t, p)),
         )
-        .child(div().flex_1());
-    if c.needs_answer {
-        head = head.child(flag(
-            t,
-            format!("ask-{}", c.id),
-            path::QUESTION,
-            "",
-            col.orange,
-            "An agent asked a question only you can answer",
-        ));
-    }
-    if c.waiting {
-        head = head.child(flag(
-            t,
-            format!("lock-{}", c.id),
-            path::LOCK,
-            "",
-            col.fg2,
-            "Waits for another task to finish",
-        ));
-    }
-    if c.ai {
-        head = head.child(flag(
-            t,
-            format!("ai-{}", c.id),
-            path::SPARKLES,
-            "AI",
-            col.violet,
-            "Intake set its type, workspaces or agents",
-        ));
-    }
-    if !has_tracks {
-        head = head.children(
+        .child(div().flex_1())
+        .when(c.ai && c.place == Place::Backlog, |d| {
+            d.child(flag(
+                t,
+                format!("ai-{}", c.id),
+                path::SPARKLES,
+                "AI",
+                col.violet,
+                "Intake set its type, workspaces or agents",
+            ))
+        })
+        .children(
             c.workspaces
                 .iter()
                 .take(3)
-                .map(|w| ws_chip(t, w, ws_color(w))),
+                .map(|w| ws_chip(t, w, t.readable(ws_color(w)))),
         );
-    }
-    let tracks = has_tracks.then(|| {
-        // Three fit; past that, two and a count.
-        let shown = if c.tracks.len() > MAX_TRACKS {
-            MAX_TRACKS - 1
-        } else {
-            MAX_TRACKS
-        };
-        let more = c.tracks.len().saturating_sub(shown);
-        div()
-            .flex()
-            .flex_row()
-            .flex_none()
-            .items_center()
-            .gap(px(5.0))
-            .overflow_hidden()
-            .children(
-                c.tracks
-                    .iter()
-                    .take(shown)
-                    .map(|tr| track_chip(t, &c.id, tr, ws_color(&tr.workspace))),
-            )
-            .when(more > 0, |d| {
-                d.child(
-                    div()
-                        .text_size(px(11.0))
-                        .text_color(hsla(col.fg3))
-                        .child(format!("+{more}")),
-                )
+    let title = div()
+        .flex_none()
+        .overflow_hidden()
+        .text_size(px(13.0))
+        .line_height(px(18.0))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(hsla(col.fg))
+        .line_clamp(2)
+        .child(c.title.clone());
+    // A task that waits for you says what for; its stages show once it goes on.
+    let strips = (c.place == Place::Running).then(|| {
+        let several = c.lines.len() > 1;
+        c.lines
+            .iter()
+            .filter(|l| !l.steps.is_empty())
+            .take(STRIPS)
+            .enumerate()
+            .map(|(i, l)| {
+                div()
+                    .flex()
+                    .flex_none()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(7.0))
+                    .when(several && !l.workspace.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .w(px(26.0))
+                                .flex_none()
+                                .truncate()
+                                .font(t.fonts.mono.clone())
+                                .text_size(px(10.5))
+                                .line_height(px(11.0))
+                                .text_color(hsla(t.readable(ws_color(&l.workspace))))
+                                .child(l.workspace.clone()),
+                        )
+                    })
+                    .child(Strip::new(t, format!("strip-{}-{i}", c.key), &l.steps))
             })
+            .collect::<Vec<_>>()
     });
-    let bar_color = t.lifecycle_color(&c.lifecycle);
+    let tone = tone_color(t, c.why.tone);
+    let why = div()
+        .id(SharedString::from(format!("why-{}", c.id)))
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(6.0))
+        .text_size(px(12.0))
+        .text_color(hsla(tone))
+        .tooltip(Tooltip::text(t, c.why.text.clone()))
+        .children(
+            c.why
+                .icon
+                .map(|g| div().flex_none().child(Icon::new(g, tone).size(13.0))),
+        )
+        .child(div().min_w_0().truncate().child(c.why.text.clone()));
+    let edge = match c.place {
+        _ if selected => hsla(col.accent_fg),
+        Place::NeedsYou => wash(
+            if c.why.tone == Tone::Bad {
+                col.red
+            } else {
+                col.orange
+            },
+            0.42,
+        ),
+        _ => hsla(col.line2),
+    };
     div()
         .size_full()
-        .pt(px(9.0))
-        .px(px(10.0))
-        .pb(px(9.0))
+        .py(px(10.0))
+        .px(px(12.0))
         .flex()
         .flex_col()
         .gap(px(7.0))
-        .rounded(px(9.0))
-        .bg(hsla(col.content))
+        .rounded(px(10.0))
+        .bg(hsla(col.raised))
         .border_1()
-        .shadow_sm()
-        .border_color(hsla(if selected { col.accent_fg } else { col.line2 }))
-        .when(selected, |d| d.border_2())
-        .hover(|d| d.shadow_md())
+        .border_color(edge)
+        // The edge's second pixel is outside the card's own, so nothing in it moves.
+        .when(selected, |d| {
+            d.shadow(vec![gpui::BoxShadow {
+                color: hsla(col.accent_fg),
+                offset: gpui::point(px(0.0), px(0.0)),
+                blur_radius: px(0.0),
+                spread_radius: px(1.0),
+                inset: false,
+            }])
+        })
         .child(head)
         .child(title)
-        .children(tracks)
-        .children(c.progress.map(|p| progress_bar(t, p, bar_color)))
         .child(div().flex_1())
+        .children(strips.into_iter().flatten())
         .child(
             div()
                 .flex()
@@ -312,24 +269,9 @@ pub(crate) fn card_face(
                 .flex_none()
                 .items_center()
                 .gap(px(8.0))
-                .h(px(20.0))
-                .child(avatars)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(11.5))
-                        .text_color(hsla(if c.needs_answer { col.orange } else { col.fg2 }))
-                        .child(c.meta.clone()),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .text_size(px(11.0))
-                        .text_color(hsla(col.fg3))
-                        .child(c.age.clone()),
-                ),
+                .h(px(18.0))
+                .child(why)
+                .child(avatars),
         )
 }
 

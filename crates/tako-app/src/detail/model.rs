@@ -5,10 +5,14 @@
 use std::collections::BTreeMap;
 
 use tako_proto::detail::{Detail, DetailAgent};
+use tako_proto::setup::{SummaryDelivery, SummaryStage, SummaryTask, SummaryTrack};
 
 use super::graph::ago;
+use super::stage::{Check, first_line};
 use crate::components::badge::status_label;
 use crate::dashboard::model::{age, approval_label, describe};
+use crate::live::{self, Place};
+use crate::needs::model::buttons;
 
 /// One line of a list: the text, a dimmer note after it, a status pill and a body.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -331,98 +335,161 @@ impl Event {
 /// Where something that waits for you is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Goto {
-    /// A stage: its run (0 the newest) and its node.
-    Run(usize, usize),
-    /// A delivery step.
-    Delivery(usize),
+    /// A stage of the newest run or a delivery step: its node on the Progress tab.
+    Step(usize),
     /// Needs you.
     Needs,
 }
 
-/// The one thing that waits for you, as the header's banner says it.
+/// What you can do about it, as the buttons say it: a, c and x.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Acts {
+    /// a.
+    pub(crate) approve: Option<&'static str>,
+    /// c.
+    pub(crate) changes: Option<&'static str>,
+    /// x.
+    pub(crate) reject: Option<&'static str>,
+}
+
+/// The one thing that waits for you, as the banner on top says it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Need {
     /// `waiting` or `failed`, for its colour.
     pub(crate) status: &'static str,
-    /// `Approve design waits for you.`
+    /// `Merge SHOP-9 into main?`, or what went wrong.
     pub(crate) title: String,
     /// What it holds up, or why it stopped.
     pub(crate) text: String,
-    /// The button.
-    pub(crate) label: &'static str,
-    /// What the button shows.
+    /// What you can do right here.
+    pub(crate) acts: Acts,
+    /// The task is stuck: you try it again, send it back or cancel it.
+    pub(crate) stuck: bool,
+    /// The approval that asks, when one does.
+    pub(crate) approval: Option<String>,
+    /// Where it is.
     pub(crate) to: Goto,
 }
 
-/// What waits for you on `d`: a stage, the merge, a failed delivery, a block, then any other
-/// approval.
+/// What waits for you on `d`: a problem when it is stuck, else the oldest approval, else a stage
+/// or a merge that waits without one.
 pub(crate) fn need(d: &Detail) -> Option<Need> {
-    let run = d.runs.first().filter(|r| r.status == "running");
-    if let Some(r) = run {
-        let (g, stops) = super::graph::run(d, r);
-        if let Some(at) = g.nodes.iter().position(|n| n.status == "waiting") {
-            let place = super::graph::workspace_name(d, &r.tracks[stops[at].0].workspace);
-            return Some(Need {
-                status: "waiting",
-                title: format!("{} waits for you.", g.nodes[at].name),
-                text: format!("{place} can't go on until you decide."),
-                label: "Decide",
-                to: Goto::Run(0, at),
-            });
-        }
-    }
-    if let Some(run) = &d.delivery {
-        let g = super::graph::delivery(d);
-        let find = |status: &str| g.nodes.iter().position(|n| n.status == status);
-        if let Some(at) = find("waiting") {
-            return Some(Need {
-                status: "waiting",
-                title: "The merge waits for you.".into(),
-                text: "Every track is done.".into(),
-                label: "Review",
-                to: Goto::Delivery(at),
-            });
-        }
-        if run.status == "failed"
-            && d.task.status == "blocked"
-            && let Some(at) = find("failed")
-        {
-            return Some(Need {
-                status: "failed",
-                title: format!("{} stopped.", g.nodes[at].name),
-                text: text(d.task.blocked_reason.as_deref()).unwrap_or_default(),
-                label: "Show",
-                to: Goto::Delivery(at),
-            });
-        }
-    }
-    let asked = d.approvals.iter().rfind(|a| a.status == "pending");
-    if let Some(why) = text(d.task.blocked_reason.as_deref()) {
-        // The stage it is blocked on, when a track is.
-        let stage = run.and_then(|r| {
-            let (_, stops) = super::graph::run(d, r);
-            stops.iter().position(|(t, s)| {
-                let t = &r.tracks[*t];
-                t.status == "blocked" && t.current_stage_key.as_ref() == Some(&t.stages[*s].key)
-            })
-        });
+    let work = super::runs::progress(d, 0, None, None);
+    let node = |status: &[&str]| {
+        work.graph
+            .nodes
+            .iter()
+            .position(|n| status.contains(&n.status.as_str()))
+    };
+    let pending = |kind: Option<&str>| {
+        d.approvals
+            .iter()
+            .rfind(|a| a.status == "pending" && kind.is_none_or(|k| a.kind == k))
+    };
+    if d.task.status == "blocked" {
+        let asked = pending(Some("problem"));
+        let why = text(d.task.blocked_reason.as_deref());
+        let title = match (asked, &why) {
+            (Some(a), _) => live::problem(&d.task.key, &a.title),
+            (None, Some(why)) => live::sentence(first_line(why)),
+            (None, None) => "It is stuck".to_owned(),
+        };
+        let more = asked
+            .and_then(|a| text(a.body.as_deref()))
+            .or(why)
+            .filter(|w| !same_words(w, &title))
+            .unwrap_or_default();
         return Some(Need {
             status: "failed",
-            title: "Blocked.".into(),
-            text: why,
-            label: "Show",
-            to: match (stage, asked) {
-                (Some(at), _) => Goto::Run(0, at),
-                (None, _) => Goto::Needs,
+            title: format!("Stuck: {title}"),
+            text: more,
+            acts: Acts {
+                approve: Some("Try again"),
+                changes: Some("Send back"),
+                reject: Some("Cancel task"),
+            },
+            stuck: true,
+            approval: asked.map(|a| a.id.clone()),
+            to: node(&["failed", "timed_out"]).map_or(Goto::Needs, Goto::Step),
+        });
+    }
+    let waits = node(&["waiting"]);
+    if let Some(a) = pending(None) {
+        let b = buttons(&a.kind);
+        // An answer has to be written: Needs you has the room, and its options.
+        let write = matches!(a.kind.as_str(), "clarification" | "blocker");
+        return Some(Need {
+            status: "waiting",
+            title: a.title.clone(),
+            text: text(a.body.as_deref())
+                .map(|b| first_line(&b).to_owned())
+                .unwrap_or_default(),
+            acts: if write {
+                Acts::default()
+            } else {
+                Acts {
+                    approve: Some(b.primary),
+                    changes: b.secondary,
+                    reject: b.reject,
+                }
+            },
+            stuck: false,
+            approval: Some(a.id.clone()),
+            to: match (a.kind.as_str(), waits) {
+                ("work" | "merge" | "plan", Some(at)) => Goto::Step(at),
+                _ => Goto::Needs,
             },
         });
     }
-    asked.map(|a| Need {
+    waits.map(|at| Need {
         status: "waiting",
-        title: format!("{}: {}", approval_label(&a.kind), a.title),
-        text: String::new(),
-        label: "Review",
-        to: Goto::Needs,
+        title: format!("{} waits for you", work.graph.nodes[at].name),
+        text: "The task goes on once you decide.".into(),
+        acts: Acts::default(),
+        stuck: false,
+        approval: None,
+        to: Goto::Step(at),
+    })
+}
+
+/// Whether `a` says no more than `b`, whatever the marks between the words.
+fn same_words(a: &str, b: &str) -> bool {
+    let words = |s: &str| {
+        s.chars()
+            .filter(|c| c.is_alphanumeric())
+            .collect::<String>()
+            .to_lowercase()
+    };
+    words(b).contains(&words(a))
+}
+
+/// Where the task is, as the board says it.
+pub(crate) fn place(d: &Detail) -> Place {
+    let pending: Vec<&str> = d
+        .approvals
+        .iter()
+        .filter(|a| a.status == "pending")
+        .map(|a| a.kind.as_str())
+        .collect();
+    let working = d.runs.first().filter(|r| r.status == "running");
+    live::place(&SummaryTask {
+        lifecycle: d.task.status.clone(),
+        // The oldest is what the board shows.
+        asks: pending.last().map(|k| (*k).to_owned()),
+        pending: u32::try_from(pending.len()).unwrap_or(0),
+        tracks: working
+            .iter()
+            .flat_map(|r| &r.tracks)
+            .map(|t| SummaryTrack {
+                status: t.status.clone(),
+                ..SummaryTrack::default()
+            })
+            .collect(),
+        delivery: d.delivery.as_ref().map(|x| SummaryDelivery {
+            status: x.status.clone(),
+            ..SummaryDelivery::default()
+        }),
+        ..SummaryTask::default()
     })
 }
 
@@ -435,10 +502,22 @@ pub(crate) struct Progress {
     pub(crate) stage: String,
     /// The track's status.
     pub(crate) status: String,
-    /// Every stage's status, in order.
-    pub(crate) stages: Vec<String>,
-    /// The node its stage is in the Run tab.
+    /// Its stages, in order.
+    pub(crate) steps: Vec<SummaryStage>,
+    /// The node its stage is on the Progress tab.
     pub(crate) at: usize,
+}
+
+/// An attempt's status as a strip shows it.
+fn state(status: &str) -> &'static str {
+    match status {
+        "passed" => "done",
+        "running" => "running",
+        "waiting" => "waiting",
+        "skipped" => "skipped",
+        "failed" | "timed_out" => "failed",
+        _ => "todo",
+    }
 }
 
 fn progress(d: &Detail) -> Vec<Progress> {
@@ -469,7 +548,14 @@ fn progress(d: &Detail) -> Vec<Progress> {
                 } else {
                     t.status.clone()
                 },
-                stages: nodes.iter().map(|n| g.nodes[*n].status.clone()).collect(),
+                steps: nodes
+                    .iter()
+                    .map(|n| SummaryStage {
+                        key: t.stages[stops[*n].1].key.clone(),
+                        name: g.nodes[*n].name.clone(),
+                        state: state(&g.nodes[*n].status).to_owned(),
+                    })
+                    .collect(),
                 at: on.or_else(|| nodes.last().copied()).unwrap_or(0),
             }
         })
@@ -483,10 +569,14 @@ pub(crate) struct Model {
     pub(crate) key: String,
     /// Its title.
     pub(crate) title: String,
-    /// Its status, for the pill.
+    /// Its lifecycle state.
     pub(crate) status: String,
-    /// Its stage, as the pill says it.
-    pub(crate) stage: String,
+    /// Where it is, as the pill says it.
+    pub(crate) place: Place,
+    /// When Tako asks you about it, and whether that is set on the task itself.
+    pub(crate) autonomy: (String, bool),
+    /// What its delivery came to so far.
+    pub(crate) delivery: Vec<Check>,
     /// Its iteration.
     pub(crate) iteration: u32,
     /// P0 to P4.
@@ -507,8 +597,6 @@ pub(crate) struct Model {
     pub(crate) branch: String,
     /// The meta line after lead and branch: `Started 5h ago`, `Created by Atlas`.
     pub(crate) meta: Vec<String>,
-    /// Why it's blocked, as a banner.
-    pub(crate) blocked: Option<String>,
     /// The rest, as label and value pairs in the right column's Details.
     pub(crate) facts: Vec<(&'static str, String)>,
     /// Its goal.
@@ -601,7 +689,9 @@ pub(crate) fn build(d: &Detail) -> Model {
         key: t.key.clone(),
         title: t.title.clone(),
         status: t.status.clone(),
-        stage: status_label(&t.status),
+        place: place(d),
+        autonomy: (t.autonomy_effective.clone(), t.autonomy.is_some()),
+        delivery: super::stage::delivered(d),
         iteration: t.iteration,
         priority: u8::try_from(t.priority).unwrap_or(4),
         profile: t.profile_effective.clone(),
@@ -615,7 +705,6 @@ pub(crate) fn build(d: &Detail) -> Model {
         lead: t.lead.clone(),
         branch: t.branch_name.clone(),
         meta,
-        blocked: text(t.blocked_reason.as_deref()),
         facts: facts(d),
         goal: text(t.goal.as_deref()),
         description: text(t.description.as_deref()),
@@ -710,6 +799,8 @@ fn iterations(d: &Detail) -> Vec<Iteration> {
 fn approvals(d: &Detail) -> Vec<Line> {
     d.approvals
         .iter()
+        // What a stuck task asks is all in the banner on top.
+        .filter(|a| a.kind != "problem" || a.status != "pending")
         .map(|a| {
             let decided = a.decided_at.map(|at| format!("decided {}", ago(d.now, at)));
             let mut body: Vec<String> = Vec::new();
@@ -1135,18 +1226,18 @@ pub(crate) mod tests {
 
     fn everything(m: &Model) -> String {
         let mut all = format!(
-            "{:?} {} {} {} {} Iteration {} P{} {} {}\n",
+            "{:?} {} {} {} {:?} Iteration {} P{} {} {}\n",
             m.kind,
             m.key,
             m.title,
             m.status,
-            m.stage,
+            m.place,
             m.iteration,
             m.priority,
             m.lead.clone().unwrap_or_default(),
             m.branch
         );
-        all += &format!("{:?} {:?}\n", m.meta, m.blocked);
+        all += &format!("{:?} {:?}\n", m.meta, m.need);
         for (l, v) in &m.facts {
             all += &format!("{l}: {v}\n");
         }
@@ -1179,12 +1270,11 @@ pub(crate) mod tests {
             "Deployed behind a flag",
             "Payment provider limits",
             "in_progress",
-            "In progress",
+            "Running",
             "Iteration 2",
             "P1",
             "Nova",
             "tako/shop-42",
-            "Waiting on keys",
             "Project: Shop",
             "Parent: SHOP-40",
             "Created by Atlas",
@@ -1279,7 +1369,7 @@ pub(crate) mod tests {
         d.transitions.clear();
         d.decisions.clear();
         let m = build(&d);
-        assert_eq!(m.stage, "Backlog");
+        assert_eq!(m.place, Place::Backlog);
         assert_eq!(m.lead, None);
         assert!(m.meta.is_empty());
         assert!(!m.facts.iter().any(|(l, _)| *l == "Due"));

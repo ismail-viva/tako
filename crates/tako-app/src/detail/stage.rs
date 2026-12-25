@@ -4,7 +4,8 @@
 
 use serde_json::{Map, Value};
 use tako_proto::detail::{
-    Detail, DetailApproval, DetailAttempt, DetailDeliveryStep, DetailRun, DetailStage, DetailTrack,
+    Detail, DetailApproval, DetailAttempt, DetailDelivery, DetailDeliveryStep, DetailRun,
+    DetailStage, DetailTrack,
 };
 
 use super::graph::{ago, assigned, step_name, step_status, took, workspace_name};
@@ -534,6 +535,14 @@ fn blocks(d: &Detail, t: &DetailTrack, s: &DetailStage, a: &DetailAttempt) -> Ve
     out
 }
 
+/// The first line of `text` that says something.
+pub(super) fn first_line(text: &str) -> &str {
+    text.lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or_default()
+}
+
 /// A check run as a row.
 pub(super) fn check(c: &tako_proto::detail::DetailCheck) -> Check {
     Check {
@@ -660,11 +669,10 @@ fn facts(
     out
 }
 
-/// The details of delivery step `i`.
-pub(crate) fn step(d: &Detail, i: usize) -> Option<Panel> {
-    let run = d.delivery.as_ref()?;
+/// The details of step `i` of the delivery `run`.
+pub(crate) fn step(d: &Detail, run: &DetailDelivery, i: usize) -> Option<Panel> {
     let s = run.steps.get(i)?;
-    let status = step_status(d, s);
+    let status = step_status(run, s);
     let mut facts = Vec::new();
     let mut fact = |label, value: String, to| facts.push(Fact { label, value, to });
     if let Some(code) = &s.workspace
@@ -696,7 +704,8 @@ pub(crate) fn step(d: &Detail, i: usize) -> Option<Panel> {
 
 fn step_about(s: &DetailDeliveryStep) -> &'static str {
     match s.step.as_str() {
-        "changes_ready" => "Every track is done",
+        "changes_ready" => "Every workspace is done",
+        "trial" => "Merges on a copy and runs the check",
         "merge_approval" => "Your decision",
         "merge" => "Merge and health check",
         "deploy" => "Runs the deploy command",
@@ -705,6 +714,77 @@ fn step_about(s: &DetailDeliveryStep) -> &'static str {
         "complete" => "The task moves to Done",
         _ => "",
     }
+}
+
+/// What trying the merge found: the check, and how much there is to merge.
+fn trial(v: &Map<String, Value>) -> String {
+    let n = |k: &str| v.get(k).and_then(Value::as_i64);
+    let mut out = Vec::new();
+    let check = string(v.get("check"));
+    if !check.is_empty() {
+        out.push(match n("seconds") {
+            Some(s) => format!("`{check}` passed in {}.", took(0, s * 1000)),
+            None => format!("`{check}` passed."),
+        });
+    }
+    if let (Some(commits), Some(files)) = (n("commits"), n("files")) {
+        let many = |n: i64, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+        out.push(format!(
+            "{}, {}, +{} −{}.",
+            many(commits, "commit"),
+            many(files, "file"),
+            n("added").unwrap_or(0),
+            n("removed").unwrap_or(0)
+        ));
+    }
+    out.join(" ")
+}
+
+/// The delivery's telling steps so far, each with what it came to, for the Overview.
+pub(super) fn delivered(d: &Detail) -> Vec<Check> {
+    let Some(run) = d.delivery.as_ref() else {
+        return Vec::new();
+    };
+    run.steps
+        .iter()
+        .filter(|s| {
+            super::graph::telling_step(&s.step) || matches!(s.status.as_str(), "failed" | "running")
+        })
+        .map(|s| {
+            let status = step_status(run, s);
+            let v = object(&s.detail_json);
+            let commit = string(v.get("merge_commit"));
+            let note = match (status.as_str(), s.step.as_str()) {
+                ("passed", "trial") => trial(&v),
+                ("passed", "merge") => format!(
+                    "Into `{}`{}{}",
+                    s.target_branch.as_deref().unwrap_or("the target branch"),
+                    match commit.get(..8) {
+                        Some(c) => format!(" as `{c}`"),
+                        None => String::new(),
+                    },
+                    match s.finished_at {
+                        Some(at) => format!(", {}", ago(d.now, at)),
+                        None => String::new(),
+                    }
+                ),
+                ("passed", "merge_approval") => "You said yes".into(),
+                ("waiting", _) => "Waits for you".into(),
+                ("failed", _) => string(v.get("error"))
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+                    .to_owned(),
+                _ => String::new(),
+            };
+            Check {
+                name: step_name(d, s),
+                status,
+                note,
+                more: String::new(),
+            }
+        })
+        .collect()
 }
 
 fn step_blocks(d: &Detail, s: &DetailDeliveryStep, status: &str) -> Vec<Block> {
@@ -727,6 +807,7 @@ fn step_blocks(d: &Detail, s: &DetailDeliveryStep, status: &str) -> Vec<Block> {
             commit.get(..8).unwrap_or(&commit)
         ),
         "failed" => error.lines().next().unwrap_or_default().to_owned(),
+        "passed" if s.step == "trial" => trial(&v),
         _ => string(v.get("note")),
     };
     if out.is_empty() {
@@ -739,6 +820,8 @@ fn step_blocks(d: &Detail, s: &DetailDeliveryStep, status: &str) -> Vec<Block> {
                 status: other.to_owned(),
                 title: match (other, s.step.as_str()) {
                     ("passed", "merge") => "Merged".into(),
+                    ("passed", "trial") => "It merges cleanly".into(),
+                    ("failed", "trial") => "It doesn't merge".into(),
                     ("failed", "merge") => "Merge stopped".into(),
                     ("passed", _) => "Done".into(),
                     _ => status_label(other),

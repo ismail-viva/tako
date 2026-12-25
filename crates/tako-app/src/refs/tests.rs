@@ -136,8 +136,9 @@ fn an_agent_opens_its_session(cx: &mut TestAppContext) {
     let (view, cx, mut asked) = crate::tasks::tests::open(20, cx);
     let key = first_key(&view, cx);
     let id = view.update(cx, |app, _| {
-        let tasks = &mut app.store.board.as_mut().unwrap().tasks;
-        let t = tasks.iter_mut().find(|t| t.key == key).unwrap();
+        let board = app.store.board.as_mut().unwrap();
+        board.seq += 1;
+        let t = board.tasks.iter_mut().find(|t| t.key == key).unwrap();
         t.agents = vec!["Nova".into()];
         t.id.clone()
     });

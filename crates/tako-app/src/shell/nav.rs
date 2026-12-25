@@ -145,7 +145,7 @@ impl Destination {
     /// Whether the screen has a side panel (⌥⌘B), as in the design.
     #[must_use]
     pub(crate) fn has_side_panel(self) -> bool {
-        matches!(self, Self::Dashboard | Self::Sessions)
+        matches!(self, Self::Sessions)
     }
 
     /// The side panel's title.

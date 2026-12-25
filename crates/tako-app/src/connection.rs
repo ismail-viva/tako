@@ -34,12 +34,13 @@ use tako_proto::setup::{
     DataRestore, DeleteBackupParams, DisableParams, FeedParams, IdParams, KeybindingDisable,
     KeybindingPreset, KeybindingRebind, KeybindingReset, ListParams, PresetParams, ProjectCreate,
     ProjectUpdate, RebindParams, RestoreParams, RoleDefaultRemove, RoleDefaultSet, SettingGet,
-    SettingGetParams, SettingSet, SettingSetParams, SetupList, TaskBoard, TaskConfigure,
-    TaskConfigureParams, TaskCreate, TaskCreateParams, TaskDetail, TaskIntake, TaskMove,
-    TaskMoveParams, TaskPriorityParams, TaskQueueMove, TaskQueueMoveParams, TaskRewrite,
-    TaskRewriteParams, TaskSetPriority, TemplateCreate, TemplateDuplicate, TemplateDuplicateParams,
-    TemplatePreview, TemplatePreviewParams, TemplateReset, TemplateResetParams, TemplateUpdate,
-    UpdateParams, WorkspaceAdd, WorkspaceAddParams,
+    SettingGetParams, SettingSet, SettingSetParams, SetupList, TaskBoard, TaskCancel,
+    TaskConfigure, TaskConfigureParams, TaskCreate, TaskCreateParams, TaskDetail, TaskIntake,
+    TaskMove, TaskMoveParams, TaskPriorityParams, TaskQueueMove, TaskQueueMoveParams, TaskRetry,
+    TaskRewrite, TaskRewriteParams, TaskSendBack, TaskSendBackParams, TaskSetPriority,
+    TemplateCreate, TemplateDuplicate, TemplateDuplicateParams, TemplatePreview,
+    TemplatePreviewParams, TemplateReset, TemplateResetParams, TemplateUpdate, UpdateParams,
+    WorkspaceAdd, WorkspaceAddParams,
 };
 use tako_proto::transcript::{QueryParams as TranscriptParams, Stored, TranscriptQuery};
 use tako_proto::usage::{ReportParams, UsageReport};
@@ -81,6 +82,12 @@ pub(crate) enum Request {
     Configure(TaskConfigureParams),
     /// `task.move` (approve, backlog, reject); answered with [`Update::TaskChanged`].
     MoveTask(TaskMoveParams),
+    /// `task.retry` by key; answered with [`Update::TaskChanged`].
+    RetryTask(String),
+    /// `task.send_back`; answered with [`Update::TaskChanged`].
+    SendBack(TaskSendBackParams),
+    /// `task.cancel` by key; answered with [`Update::TaskChanged`].
+    CancelTask(String),
     /// `task.rewrite`; answered with [`Update::WriterOpened`].
     Rewrite(TaskRewriteParams),
     /// `workflow.get`; answered with [`Update::Workflow`].
@@ -719,6 +726,11 @@ impl Dirty {
     }
 }
 
+/// `text` for a call that went well, else why it didn't.
+fn said<E: std::fmt::Display>(out: Result<Value, E>, text: String) -> Result<String, String> {
+    out.map(|_| text).map_err(|e| e.to_string())
+}
+
 /// Sends `request` and its answer back; false once the window has gone. A refusal or a lost
 /// connection is the answer's error.
 async fn answer(client: &mut Client, request: Request, tx: &UnboundedSender<Update>) -> bool {
@@ -768,6 +780,10 @@ async fn answer(client: &mut Client, request: Request, tx: &UnboundedSender<Upda
             Update::TaskChanged(out.map_err(|e| e.to_string()).map(|row| {
                 let key = row.get("key").and_then(Value::as_str).unwrap_or_default();
                 let what = match (params.field.as_str(), params.value.is_null()) {
+                    ("autonomy", true) => "asks you as its project does".to_owned(),
+                    ("autonomy", false) => {
+                        crate::detail::act::says(params.value.as_str().unwrap_or_default())
+                    }
                     ("workflow", true) => "workflow reset to inherited".to_owned(),
                     (field, true) => format!("{} back to intake's", field.replace('_', " ")),
                     (field, false) => format!("{} saved", field.replace('_', " ")),
@@ -863,8 +879,22 @@ async fn answer(client: &mut Client, request: Request, tx: &UnboundedSender<Upda
                     .get("lifecycle")
                     .and_then(Value::as_str)
                     .unwrap_or_default();
-                format!("{key} moved to {}", crate::inbox::model::state_title(to))
+                format!("{key} moved to {}", crate::live::state_title(to))
             }))
+        }
+        Request::RetryTask(id) => {
+            let out = client.call::<TaskRetry>(&IdParams { id: id.clone() }).await;
+            Update::TaskChanged(said(out, format!("Trying {id} again")))
+        }
+        Request::SendBack(params) => {
+            let out = client.call::<TaskSendBack>(&params).await;
+            Update::TaskChanged(said(out, format!("Sent {} back to work", params.id)))
+        }
+        Request::CancelTask(id) => {
+            let out = client
+                .call::<TaskCancel>(&IdParams { id: id.clone() })
+                .await;
+            Update::TaskChanged(said(out, format!("Cancelled {id}: it is in Archived")))
         }
         Request::Rewrite(params) => {
             let out = client.call::<TaskRewrite>(&params).await;

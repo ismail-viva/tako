@@ -17,6 +17,7 @@ pub(crate) mod menu;
 pub(crate) mod origin;
 pub(crate) mod reveal;
 pub(crate) mod segmented;
+pub(crate) mod strip;
 pub(crate) mod toast;
 pub(crate) mod toggle;
 pub(crate) mod tooltip;

@@ -1,5 +1,5 @@
-//! Draws the task page's header, its Overview and Activity tabs, and the task's own details in
-//! the right panel.
+//! Draws the task page's header with what waits for you, its Overview tab, the task's activity
+//! and its own details in the right panel.
 
 use std::sync::Arc;
 
@@ -9,9 +9,10 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
 
+use super::act::LEVELS;
 use super::blocks::{TEXT, checks, decision, result, ticks};
 use super::model::{
-    Checklist, Dep, Event, Iteration, Kind, Line, Model, Need, Note, Person, Workspace,
+    Checklist, Dep, Event, Iteration, Kind, Line as Row, Model, Need, Note, Person, Workspace,
 };
 use super::runs::Tab;
 use super::stage::Check;
@@ -21,8 +22,11 @@ use crate::components::button::{Button, ButtonKind};
 use crate::components::icon::{Glyph, Icon, path};
 use crate::components::look::handle;
 use crate::components::segmented::Segmented;
+use crate::components::tooltip::Tooltip;
 use crate::components::{hsla, wash};
 use crate::flow::view::color;
+use crate::live::Line;
+use crate::needs::model::Act;
 use crate::prose::{boxed, line, mono, prose};
 use crate::refs::Ref;
 use crate::selection::SelectText as _;
@@ -174,7 +178,7 @@ impl TakoApp {
                     .text_color(hsla(t.c.fg2))
                     .child(m.key.clone()),
             )
-            .child(StatusBadge::new(&t, m.status.clone()).label(m.stage.clone()))
+            .child(StatusBadge::new(&t, m.place.state()).label(m.place.label()))
             .child(pill(
                 &t,
                 format!("P{}", m.priority),
@@ -185,7 +189,10 @@ impl TakoApp {
                     .as_ref()
                     .map(|(name, hex)| pill(&t, name.clone(), tint(&t, hex))),
             )
-            .child(pill(&t, format!("Iteration {}", m.iteration), t.c.gray))
+            .children(
+                (m.iteration > 1).then(|| pill(&t, format!("Iteration {}", m.iteration), t.c.gray)),
+            )
+            .child(self.level_pill(m, cx))
             .children((!m.profile.is_empty()).then(|| {
                 // The profile the next run starts on; a click moves it on: the project's,
                 // then Economy, Balanced and Performance set on this task.
@@ -219,19 +226,39 @@ impl TakoApp {
             }))
             .child(div().flex_1())
             .child(self.detail_buttons(m, cx));
+        // Who does what now says more than who leads it.
+        let now = self.page_line();
+        let (who, words) = match (&now, &m.lead) {
+            (Some(l), _) if l.doing.is_empty() => (
+                Some(l.agent.clone()),
+                format!("{} is at {}", l.agent, l.at()),
+            ),
+            (Some(l), _) => (Some(l.agent.clone()), format!("{}: {}", l.agent, l.doing)),
+            (None, Some(who)) => (Some(who.clone()), format!("{who} leads")),
+            (None, None) if m.branch.is_empty() => (None, "No lead yet".to_owned()),
+            (None, None)
+                if matches!(
+                    m.place,
+                    crate::live::Place::Done | crate::live::Place::Archived
+                ) =>
+            {
+                (None, String::new())
+            }
+            // It has run, and nobody works on it now.
+            (None, None) => (None, "No agent on it now".to_owned()),
+        };
+        let said = words.clone();
         let lead = div()
             .flex()
             .flex_row()
             .items_center()
+            .min_w_0()
             .gap(px(6.0))
-            .when_some(m.lead.as_deref(), |d, who| {
+            .when_some(who.as_deref(), |d, who| {
                 d.child(self.agent_avatar(who, 18.0))
             })
-            .child(match m.lead.as_deref() {
-                Some(who) => format!("{who} leads"),
-                None => "No lead yet".to_owned(),
-            });
-        let lead = match m.lead.as_deref() {
+            .child(div().min_w_0().truncate().child(words));
+        let lead = match who.as_deref() {
             Some(who) => self.agent_link("detail-lead", who, Some(&m.key), lead),
             None => lead.into_any_element(),
         };
@@ -244,7 +271,7 @@ impl TakoApp {
             .gap_y(px(4.0))
             .text_size(px(12.0))
             .text_color(hsla(t.c.fg2))
-            .child(lead)
+            .when(!said.is_empty(), |d| d.child(lead))
             .when(!m.branch.is_empty(), |d| {
                 d.child(
                     div()
@@ -346,60 +373,243 @@ impl TakoApp {
                     .when_some(hint("session.shell@task"), Button::shortcut)
                     .on_click(cx.listener(|app, _, _, cx| app.terminal_key_task(cx))),
             )
+            .when(!matches!(m.status.as_str(), "done" | "archived"), |d| {
+                d.child(
+                    Button::new(t, "detail-cancel", "Cancel task")
+                        .kind(ButtonKind::Danger)
+                        .when_some(hint("task.cancel@task"), Button::shortcut)
+                        .on_click(cx.listener(|app, _, _, cx| app.task_cancel(cx))),
+                )
+            })
     }
 
-    /// What waits for you, with the one button that takes you there.
+    /// The line of the task that has an agent at work, as the board has it.
+    fn page_line(&self) -> Option<Line> {
+        let id = &self.detail.as_ref()?.task;
+        let tasks = &self.store.board.as_ref()?.tasks;
+        let t = tasks.iter().find(|t| t.key == *id || t.id == *id)?;
+        crate::live::lines(t)
+            .into_iter()
+            .find(|l| !l.agent.is_empty())
+    }
+
+    /// When Tako asks you about the task; a click goes on to the next level.
+    fn level_pill(&self, m: &Model, cx: &mut Context<Self>) -> AnyElement {
+        let t = &self.theme;
+        let (level, own) = &m.autonomy;
+        let words = LEVELS
+            .iter()
+            .find(|(name, ..)| name == level)
+            .map_or("Asks before merge", |(_, words, _)| words);
+        pill(t, words, t.c.gray)
+            .id("detail-autonomy")
+            .cursor_pointer()
+            .hover(|d| d.text_color(hsla(t.c.fg)))
+            .tooltip(Tooltip::with_shortcut(
+                t,
+                if *own {
+                    "When Tako asks you, set for this task"
+                } else {
+                    "When Tako asks you, as the project does"
+                },
+                Some(self.keys_of("task.autonomy@task")),
+            ))
+            .on_click(cx.listener(|app, _, _, cx| app.task_autonomy_next(cx)))
+            .into_any_element()
+    }
+
+    /// What waits for you, with its answers, and the note while you write one.
     fn need_view(&self, n: &Need, cx: &mut Context<Self>) -> Div {
         let t = &self.theme;
         let c = color(t, n.status);
-        let icon = if n.status == "waiting" {
-            path::PAUSE
-        } else {
-            path::ALERT
+        let icon = if n.stuck { path::ALERT } else { path::PAUSE };
+        let note = self.detail.as_ref().and_then(|d| d.note.as_ref());
+        let button = |id: &'static str, label: &'static str, kind, command: &str| {
+            Button::new(t, id, label)
+                .kind(kind)
+                .shortcut(self.keys_of(command))
         };
+        let act = |id, label: Option<&'static str>, kind, command: &str, act: Act| {
+            label.map(|label| {
+                button(id, label, kind, command)
+                    .on_click(cx.listener(move |app, _, _, cx| app.need_decide(act, cx)))
+            })
+        };
+        let first = n.acts.approve.is_none();
+        let acts = [
+            act(
+                "need-approve",
+                n.acts.approve,
+                ButtonKind::Primary,
+                "approval.approve@task",
+                Act::Approve,
+            ),
+            act(
+                "need-changes",
+                n.acts.changes,
+                ButtonKind::Secondary,
+                "approval.request_changes@task",
+                Act::Changes,
+            ),
+            // Cancel task is in the header already.
+            act(
+                "need-reject",
+                n.acts.reject.filter(|_| !n.stuck),
+                ButtonKind::Plain,
+                "approval.deny@task",
+                Act::Reject,
+            ),
+            Some(
+                button(
+                    "detail-need",
+                    if first { "Answer" } else { "Show" },
+                    if first {
+                        ButtonKind::Primary
+                    } else {
+                        ButtonKind::Plain
+                    },
+                    "task.needs@task",
+                )
+                .on_click(cx.listener(|app, _, _, cx| app.detail_needs(cx))),
+            ),
+        ];
         div()
+            .debug_selector(|| "detail-banner".into())
             .flex()
-            .flex_row()
-            .items_center()
+            .flex_col()
             .gap(px(10.0))
-            .mt(px(5.0))
-            .pl(px(12.0))
-            .pr(px(8.0))
-            .py(px(7.0))
+            .my(px(6.0))
+            .px(px(12.0))
+            .py(px(10.0))
             .rounded(px(t.radii.panel + 1.0))
-            .bg(wash(c, 0.14))
+            .bg(wash(c, 0.12))
             .border_1()
             .border_color(wash(c, 0.42))
-            .text_size(px(TEXT))
-            .line_height(px(19.0))
-            .child(Icon::new(icon, c).size(15.0))
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
                     .flex()
                     .flex_row()
                     .flex_wrap()
-                    .gap_x(px(6.0))
+                    .items_center()
+                    .gap_x(px(12.0))
+                    .gap_y(px(8.0))
                     .child(
                         div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(n.title.clone()),
+                            .flex_1()
+                            .min_w(px(260.0))
+                            .flex()
+                            .flex_row()
+                            .items_start()
+                            .gap(px(9.0))
+                            .child(div().pt(px(2.0)).child(Icon::new(icon, c).size(15.0)))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(px(13.0))
+                                    .line_height(px(19.0))
+                                    .child(
+                                        div()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(n.title.clone()),
+                                    )
+                                    .when(!n.text.is_empty(), |d| {
+                                        d.child(
+                                            div()
+                                                .line_clamp(3)
+                                                .text_color(hsla(t.c.fg2))
+                                                .child(n.text.clone()),
+                                        )
+                                    }),
+                            ),
                     )
-                    .when(!n.text.is_empty(), |d| {
+                    .when(note.is_none(), |d| {
                         d.child(
                             div()
-                                .min_w_0()
-                                .text_color(hsla(t.c.fg2))
-                                .child(n.text.clone()),
+                                .flex()
+                                .flex_none()
+                                .flex_row()
+                                .flex_wrap()
+                                .gap(px(6.0))
+                                .children(acts.into_iter().flatten()),
                         )
                     }),
             )
+            .children(note.map(|x| self.note_box(x, cx)))
+    }
+
+    /// The note, with what sends it.
+    fn note_box(&self, n: &super::act::Note, cx: &mut Context<Self>) -> Div {
+        let t = &self.theme;
+        let inside = if n.text.is_empty() {
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .text_color(hsla(t.c.fg3))
+                .child(div().w(px(1.5)).h(px(15.0)).bg(hsla(t.c.accent_fg)))
+                .child("What must change? The agent reads this first.")
+                .into_any_element()
+        } else {
+            let edit = crate::new_task::Editing::of(
+                n.caret,
+                Some(cx.entity().downgrade()),
+                |app, at, extend| {
+                    if let Some(n) = app.detail.as_mut().and_then(|d| d.note.as_mut()) {
+                        n.caret.place(&n.text, at, extend);
+                    }
+                },
+            );
+            crate::new_task::edited_text(t, &n.text, edit)
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
             .child(
-                Button::new(t, "detail-need", n.label)
-                    .kind(ButtonKind::Primary)
-                    .shortcut(self.keys_of("task.needs@task"))
-                    .on_click(cx.listener(|app, _, _, cx| app.detail_needs(cx))),
+                div()
+                    .id("detail-note")
+                    .debug_selector(|| "detail-note".into())
+                    .w_full()
+                    .min_h(px(58.0))
+                    .max_h(px(160.0))
+                    .overflow_y_scroll()
+                    .px(px(10.0))
+                    .py(px(8.0))
+                    .rounded(px(7.0))
+                    .bg(hsla(t.c.content))
+                    .border_1()
+                    .border_color(hsla(if n.empty { t.c.red } else { t.c.accent }))
+                    .text_size(px(13.0))
+                    .child(inside),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(6.0))
+                    .when(n.empty, |d| {
+                        d.child(
+                            div()
+                                .text_size(px(12.0))
+                                .text_color(hsla(t.c.red))
+                                .child("Write what must change first"),
+                        )
+                    })
+                    .child(div().flex_1())
+                    .child(
+                        Button::new(t, "note-close", "Not now")
+                            .kind(ButtonKind::Plain)
+                            .shortcut("esc")
+                            .on_click(cx.listener(|app, _, _, cx| app.note_close(cx))),
+                    )
+                    .child(
+                        Button::new(t, "note-send", "Send back")
+                            .kind(ButtonKind::Primary)
+                            .shortcut(crate::shell::actions::key("⌘⏎", "⌃⏎"))
+                            .on_click(cx.listener(|app, _, _, cx| app.note_send(cx))),
+                    ),
             )
     }
 
@@ -418,7 +628,7 @@ impl TakoApp {
             .on_click(cx.listener(|app, _, _, cx| app.detail_source(cx)))
             .into_any_element()
         });
-        let goal = section(&t, "Goal", toggle);
+        let goal = section(&t, "The ask", toggle);
         let goal = if source && written {
             let text = [m.goal.clone(), m.description.clone()]
                 .into_iter()
@@ -456,6 +666,7 @@ impl TakoApp {
             .text_size(px(TEXT))
             .child(goal)
             .child(criteria(&t, "Acceptance criteria", &m.criteria))
+            .children((!m.delivery.is_empty()).then(|| checks(&t, "Delivery", &m.delivery)))
             .children(results(&t, &m.iterations))
             .child(pair(
                 text("Scope", &m.scope, "No scope written yet."),
@@ -493,8 +704,8 @@ impl TakoApp {
         }))
     }
 
-    /// The Activity tab: everything that happened, newest first, or one kind of it.
-    pub(super) fn detail_activity(&self, m: &Model, cx: &mut Context<Self>) -> AnyElement {
+    /// Everything that happened on the task, newest first, or one kind of it.
+    pub(super) fn task_activity(&self, m: &Model, cx: &mut Context<Self>) -> Div {
         let t = Arc::clone(&self.theme);
         let filter = self.detail.as_ref().map(|d| d.filter).unwrap_or_default();
         let rows: Vec<AnyElement> = m
@@ -508,8 +719,15 @@ impl TakoApp {
         let bar = div()
             .flex()
             .flex_row()
+            .flex_wrap()
             .items_center()
             .gap(px(8.0))
+            .child(super::line::heading(
+                &t,
+                "Whole task",
+                "everything that happened",
+            ))
+            .child(div().flex_1())
             .child(
                 Segmented::new(
                     &t,
@@ -527,17 +745,12 @@ impl TakoApp {
         div()
             .flex()
             .flex_col()
-            .gap(px(12.0))
-            .max_w(px(COLUMN))
-            .px(px(PAD))
-            .pt(px(14.0))
-            .pb(px(32.0))
+            .gap(px(8.0))
             .child(bar)
             .when(rows.is_empty(), |d| {
                 d.child(empty(&t, "Nothing here yet.").pt(px(8.0)))
             })
             .child(div().flex().flex_col().children(rows))
-            .into_any_element()
     }
 
     /// One thing that happened: an icon in its colour, who and what, and when.
@@ -631,7 +844,7 @@ impl TakoApp {
     }
 
     /// The task's own details: how far it is, its properties, workspaces, agents and links.
-    pub(super) fn detail_side(&self, m: &Model) -> Div {
+    pub(super) fn detail_side(&self, m: &Model, cx: &mut Context<Self>) -> Div {
         let t = &self.theme;
         div()
             .flex()
@@ -643,10 +856,88 @@ impl TakoApp {
             .when(!m.progress.is_empty(), |d| {
                 d.child(part(t, "Progress").children(self.progress_view(&m.progress)))
             })
+            .child(self.side_deps(&m.deps))
+            .child(self.side_level(m, cx))
             .child(self.side_facts(&m.facts))
             .child(self.side_workspaces(&m.workspaces))
             .child(self.side_people(&m.key, &m.people))
-            .child(self.side_deps(&m.deps))
+    }
+
+    /// When Tako asks you about the task: as its project does, or one of three levels.
+    fn side_level(&self, m: &Model, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = &self.theme;
+        let (level, own) = &m.autonomy;
+        let project = LEVELS
+            .iter()
+            .find(|(name, ..)| !*own && name == level)
+            .map(|(_, words, _)| words.to_lowercase());
+        let all = std::iter::once((
+            None,
+            "As the project does",
+            project.map_or_else(
+                || "Its setting in Settings".to_owned(),
+                |w| format!("It {w}"),
+            ),
+        ))
+        .chain(
+            LEVELS
+                .iter()
+                .map(|(name, words, about)| (Some(*name), *words, (*about).to_owned())),
+        );
+        let rows = all.enumerate().map(|(i, (name, words, about))| {
+            let on = match name {
+                None => !*own,
+                Some(name) => *own && name == level,
+            };
+            div()
+                .id(("level", i))
+                .debug_selector(move || format!("level-{i}"))
+                .role(gpui::Role::RadioButton)
+                .aria_label(SharedString::from(words))
+                .aria_selected(on)
+                .flex()
+                .flex_row()
+                .items_start()
+                .gap(px(9.0))
+                .mx(px(-8.0))
+                .px(px(8.0))
+                .py(px(5.0))
+                .rounded(px(6.0))
+                .cursor_pointer()
+                .hover(|d| d.bg(hsla(t.c.hover)))
+                .on_click(cx.listener(move |app, _, _, cx| app.task_autonomy(name, cx)))
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .mt(px(2.0))
+                        .size(px(14.0))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(hsla(if on { t.c.accent_fg } else { t.c.fg3 }))
+                        .when(on, |d| {
+                            d.child(div().size(px(7.0)).rounded_full().bg(hsla(t.c.accent_fg)))
+                        }),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(12.5))
+                        .line_height(px(18.0))
+                        .child(words)
+                        .child(
+                            div()
+                                .text_size(px(11.5))
+                                .line_height(px(16.0))
+                                .text_color(hsla(t.c.fg3))
+                                .child(about),
+                        ),
+                )
+        });
+        part(t, "When Tako asks you").child(div().flex().flex_col().children(rows))
     }
 
     fn side_workspaces(&self, list: &[Workspace]) -> impl IntoElement {
@@ -805,9 +1096,9 @@ impl TakoApp {
                 )
                 .child(status_pill(t, &d.status))
         });
-        part(t, "Linked tasks")
+        part(t, "Dependencies")
             .when(deps.is_empty(), |d| {
-                d.child(empty(t, "No task dependencies."))
+                d.child(empty(t, "It waits for no task, and none waits for it."))
             })
             .child(div().flex().flex_col().gap(px(4.0)).children(rows))
     }
@@ -923,7 +1214,7 @@ fn results(t: &Arc<Theme>, its: &[Iteration]) -> Option<Div> {
 }
 
 /// What was asked of you and what you said.
-fn approvals(t: &Arc<Theme>, list: &[Line]) -> Div {
+fn approvals(t: &Arc<Theme>, list: &[Row]) -> Div {
     section(t, "Approvals", None).children(list.iter().map(|l| {
         let status = match l.status.as_deref() {
             Some("approved") => "passed",

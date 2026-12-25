@@ -8,15 +8,6 @@ use tako_proto::setup::{Board, IntakeView, SummaryTask};
 
 use crate::components::origin::Origin;
 
-/// A lifecycle state's title (`ready` is `Ready`).
-#[must_use]
-pub(crate) fn state_title(state: &str) -> &'static str {
-    crate::tasks::model::COLUMNS
-        .iter()
-        .find(|(id, _)| *id == state)
-        .map_or("its next state", |(_, title)| title)
-}
-
 /// Where a task's intake stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Status {
@@ -472,6 +463,5 @@ pub(crate) mod tests {
             ]
         );
         assert!(items(&b, Some("P2")).is_empty());
-        assert_eq!(state_title("ready"), "Ready");
     }
 }

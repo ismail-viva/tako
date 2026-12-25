@@ -1,12 +1,14 @@
-//! The task page's tabs, selection and keys, and what you can do to a stage: Retry (r),
-//! Reassign (R), Skip (optional stages, >), Resume (u), Approve (a) and Send back (x). Retry and
-//! reassign ask first while an attempt is still going, since its work is lost.
+//! The task page's tabs, selection and keys, and what you can do to a stage: Retry (r), give it
+//! to another agent (R), Skip (optional stages, >), Resume (u), Approve (a) and Send back (x).
+//! Retry and another agent ask first while an attempt is still going, since its work is lost.
+//! What you do to the whole task is in [`super::act`].
 
 use gpui::{Context, Keystroke};
 use serde_json::Value;
 use tako_proto::detail::{Detail, StageActionParams};
 
 use super::graph;
+use super::moments::{self, Moment};
 use super::stage::{self, Panel};
 use crate::app::TakoApp;
 use crate::confirm::{Confirm, ConfirmAction};
@@ -18,55 +20,51 @@ use crate::keys::{FIRST, LAST, list_step};
 /// The page's tabs.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum Tab {
-    /// Goal, criteria, results, notes.
+    /// What was asked and what came of it.
     #[default]
     Overview,
-    /// The workflow's graph.
-    Run,
-    /// The delivery's graph.
-    Delivery,
+    /// The stages and the delivery, as a line or a graph, and what happened.
+    Progress,
     /// Every commit, per workspace.
-    Git,
-    /// What happened.
-    Activity,
+    Changes,
 }
 
 impl Tab {
     /// The tab bar's order.
-    pub(crate) const ALL: [Self; 5] = [
-        Self::Overview,
-        Self::Run,
-        Self::Delivery,
-        Self::Git,
-        Self::Activity,
-    ];
+    pub(crate) const ALL: [Self; 3] = [Self::Overview, Self::Progress, Self::Changes];
 
     /// Its label.
     pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::Overview => "Overview",
-            Self::Run => "Run",
-            Self::Delivery => "Delivery",
-            Self::Git => "Git",
-            Self::Activity => "Activity",
+            Self::Progress => "Progress",
+            Self::Changes => "Changes",
         }
-    }
-
-    /// Whether it shows a graph.
-    pub(crate) const fn graph(self) -> bool {
-        matches!(self, Self::Run | Self::Delivery)
     }
 }
 
-/// What a tab with a graph shows.
+/// One line of the Progress tab: a workspace's stages, or the delivery.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Row {
+    /// The lane of the graph whose heading it has.
+    pub(crate) head: usize,
+    /// Its nodes in the graph, in order.
+    pub(crate) nodes: Vec<usize>,
+}
+
+/// What the Progress tab shows.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Work {
-    /// The graph.
+    /// The stages and the delivery's steps as one graph.
     pub(crate) graph: Graph,
+    /// The same nodes as lines; the steps that say little are only in the graph.
+    pub(crate) rows: Vec<Row>,
     /// The selected node.
     pub(crate) at: usize,
     /// Its details.
     pub(crate) panel: Option<Panel>,
+    /// What happened in it, newest first.
+    pub(crate) moments: Vec<Moment>,
 }
 
 /// The node to look at first: one that waits for you, then one that failed or runs, then the
@@ -89,35 +87,106 @@ fn telling(g: &Graph) -> usize {
         .unwrap_or(0)
 }
 
-/// The Run tab for run `run` (0 the newest), on `focus` or the most telling stage.
-pub(crate) fn run_tab(
+/// The Progress tab for run `run` (0 the newest), on `focus` or the most telling step. Only the
+/// newest run is followed by a delivery.
+pub(crate) fn progress(
     d: &Detail,
     run: usize,
     focus: Option<usize>,
     attempt: Option<usize>,
 ) -> Work {
-    let Some(r) = d.runs.get(run.min(d.runs.len().saturating_sub(1))) else {
-        return Work::default();
+    let run = run.min(d.runs.len().saturating_sub(1));
+    let r = d.runs.get(run);
+    let (stages, stops) = r.map_or_else(Default::default, |r| graph::run(d, r));
+    let count = stages.nodes.len();
+    let mut rows: Vec<Row> = (0..stages.lanes.len())
+        .map(|lane| Row {
+            head: lane,
+            nodes: (0..count).filter(|n| stops[*n].0 == lane).collect(),
+        })
+        .collect();
+    // Before anything runs there is nothing to follow.
+    let delivery = (run == 0 && (count > 0 || d.delivery.is_some()))
+        .then(|| graph::delivery_of(d))
+        .flatten();
+    let graph = match &delivery {
+        Some(x) => {
+            let nodes: Vec<usize> = x
+                .steps
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| {
+                    graph::telling_step(&s.step)
+                        || matches!(s.status.as_str(), "failed" | "running")
+                })
+                .map(|(i, _)| count + i)
+                .collect();
+            match &mut rows[..] {
+                // One workspace: its delivery goes on on the same line.
+                [one] => one.nodes.extend(nodes),
+                _ => rows.push(Row {
+                    head: stages.lanes.len(),
+                    nodes,
+                }),
+            }
+            graph::joined(stages, graph::delivery(d, x))
+        }
+        None => stages,
     };
-    let (graph, stops) = graph::run(d, r);
     let at = focus
-        .unwrap_or_else(|| telling(&graph))
+        .unwrap_or_else(|| {
+            let at = telling(&graph);
+            // A finished task ends on a node only the graph shows.
+            let last = || rows.last().and_then(|r| r.nodes.last().copied());
+            match rows.iter().any(|r| r.nodes.contains(&at)) {
+                true => at,
+                false => last().unwrap_or(at),
+            }
+        })
         .min(graph.nodes.len().saturating_sub(1));
-    let panel = stops.get(at).and_then(|s| stage::stage(d, r, *s, attempt));
-    Work { graph, at, panel }
+    let (panel, moments) = match (stops.get(at), r, &delivery) {
+        (Some(s), Some(r), _) => {
+            let panel = stage::stage(d, r, *s, attempt);
+            let shown = panel.as_ref().map_or(0, |p| p.attempt);
+            let moments = moments::stage(d, &r.tracks[s.0], &r.tracks[s.0].stages[s.1], shown);
+            (panel, moments)
+        }
+        (_, _, Some(x)) if at >= count => (
+            stage::step(d, x, at - count),
+            moments::step(d, x, at - count),
+        ),
+        _ => (None, Vec::new()),
+    };
+    Work {
+        graph,
+        rows,
+        at,
+        panel,
+        moments,
+    }
 }
 
-/// The Delivery tab, on `focus` or the most telling step.
-pub(crate) fn delivery_tab(d: &Detail, focus: Option<usize>) -> Work {
-    let graph = graph::delivery(d);
-    let at = focus
-        .unwrap_or_else(|| telling(&graph))
-        .min(graph.nodes.len().saturating_sub(1));
-    Work {
-        panel: stage::step(d, at),
-        graph,
-        at,
-    }
+/// The node next to `at` on its line, or the one under or over it on the next.
+fn beside(rows: &[Row], at: usize, (x, y): (f32, f32)) -> Option<usize> {
+    let (row, i) = rows
+        .iter()
+        .enumerate()
+        .find_map(|(r, row)| Some((r, row.nodes.iter().position(|n| *n == at)?)))
+        // A step only the graph shows.
+        .unwrap_or((rows.len().checked_sub(1)?, usize::MAX));
+    let step = |v: usize, by: f32| {
+        if by > 0.0 {
+            v.saturating_add(1)
+        } else if by < 0.0 {
+            v.saturating_sub(1)
+        } else {
+            v
+        }
+    };
+    let nodes = &rows.get(step(row, y).min(rows.len() - 1))?.nodes;
+    nodes
+        .get(step(i.min(nodes.len()), x).min(nodes.len().checked_sub(1)?))
+        .copied()
 }
 
 impl TakoApp {
@@ -134,37 +203,29 @@ impl TakoApp {
         cx.notify();
     }
 
-    /// Shows node `at` of `tab`'s graph.
+    /// Shows node `at` of run `run`.
     pub(crate) fn detail_show(&mut self, tab: Tab, run: usize, at: usize, cx: &mut Context<Self>) {
         self.detail_tab(tab, cx);
         if let Some(d) = self.detail.as_mut()
-            && tab == Tab::Run
+            && tab == Tab::Progress
         {
             d.run = run;
         }
         self.detail_focus_at(at, cx);
     }
 
-    /// The graph tab on show, once read.
+    /// What the Progress tab shows, once read.
     pub(crate) fn detail_work(&self) -> Option<Work> {
         let d = self.detail.as_ref()?;
         let Some(Ok(detail)) = self.store.detail.as_ref() else {
             return None;
         };
-        match d.tab {
-            Tab::Run => Some(run_tab(detail, d.run, d.focus, d.attempt)),
-            Tab::Delivery => Some(delivery_tab(detail, d.step)),
-            Tab::Overview | Tab::Git | Tab::Activity => None,
-        }
+        (d.tab == Tab::Progress).then(|| progress(detail, d.run, d.focus, d.attempt))
     }
 
-    /// The selected stage on the Run tab.
+    /// The selected stage on the Progress tab; none on a step of the delivery.
     pub(crate) fn stage_panel(&self) -> Option<Panel> {
-        self.detail
-            .as_ref()
-            .filter(|d| d.tab == Tab::Run)
-            .and_then(|_| self.detail_work())?
-            .panel
+        self.detail_work()?.panel.filter(|p| !p.track.is_empty())
     }
 
     /// The direction the graph on show runs: yours, else across when it fits.
@@ -189,14 +250,18 @@ impl TakoApp {
         let Some(w) = self.detail_work().filter(|w| !w.graph.nodes.is_empty()) else {
             return;
         };
-        let last = w.graph.nodes.len() - 1;
+        let line = || w.rows.iter().find(|r| r.nodes.contains(&w.at));
         let to = match end {
-            Some(FIRST) => Some(0),
-            Some(_) => Some(last),
-            None => {
+            Some(FIRST) => Some(line().and_then(|r| r.nodes.first()).map_or(0, |n| *n)),
+            Some(_) => line()
+                .and_then(|r| r.nodes.last())
+                .copied()
+                .or_else(|| w.graph.nodes.len().checked_sub(1)),
+            None if self.detail.as_ref().is_some_and(|d| d.graph) => {
                 let p = plan(&w.graph.lanes, self.detail_direction(&w.graph));
                 toward(&p.nodes, w.at, dir)
             }
+            None => beside(&w.rows, w.at, dir),
         };
         self.detail_focus_at(to.unwrap_or(w.at), cx);
     }
@@ -204,10 +269,7 @@ impl TakoApp {
     /// Selects node `at` (a click on it).
     pub(crate) fn detail_focus_at(&mut self, at: usize, cx: &mut Context<Self>) {
         if let Some(d) = self.detail.as_mut() {
-            match d.tab {
-                Tab::Delivery => d.step = Some(at),
-                _ => d.focus = Some(at),
-            }
+            d.focus = Some(at);
             d.attempt = None;
             d.picker = None;
             d.view.follow(1);
@@ -283,6 +345,15 @@ impl TakoApp {
         cx.notify();
     }
 
+    /// Shows the steps as a graph, or as lines (v).
+    pub(crate) fn detail_view_as(&mut self, graph: bool, cx: &mut Context<Self>) {
+        if let Some(d) = self.detail.as_mut() {
+            d.graph = graph;
+            d.view.follow(1);
+        }
+        cx.notify();
+    }
+
     /// Unfolds or folds what the stage received.
     pub(crate) fn detail_brief(&mut self, cx: &mut Context<Self>) {
         if let Some(d) = self.detail.as_mut() {
@@ -331,16 +402,16 @@ impl TakoApp {
         let tab = state.tab;
         match (key, shift) {
             // J and K go over a commit's files; with one or none they scroll as elsewhere.
-            _ if tab == Tab::Git && self.git_key(ks, cx) => {}
+            _ if tab == Tab::Changes && self.git_key(ks, cx) => {}
             ("j", true) => self.detail_scroll(1, cx),
             ("k", true) => self.detail_scroll(-1, cx),
-            _ if tab.graph() => return self.work_key(ks, cx),
+            _ if tab == Tab::Progress => return self.work_key(ks, cx),
             _ => return false,
         }
         true
     }
 
-    /// A key on a tab with a graph: they move over its stages.
+    /// A key on the Progress tab: they move over its steps.
     fn work_key(&mut self, ks: &Keystroke, cx: &mut Context<Self>) -> bool {
         if let Some(by) = list_step(ks) {
             match by {
@@ -363,7 +434,8 @@ impl TakoApp {
         let Some(tab) = self.detail.as_ref().map(|d| d.tab) else {
             return false;
         };
-        let (run, git) = (tab == Tab::Run, tab == Tab::Git);
+        let (run, git) = (tab == Tab::Progress, tab == Tab::Changes);
+        let graph = run && self.detail.as_ref().is_some_and(|d| d.graph);
         let back = arg == "prev";
         match verb {
             "tab" => {
@@ -375,12 +447,15 @@ impl TakoApp {
             }
             "rewrite" => self.rewrite_open(cx),
             "needs" => self.detail_needs(cx),
+            "cancel" => self.task_cancel(cx),
+            "autonomy" => self.task_autonomy_next(cx),
             "source" if tab == Tab::Overview => self.detail_source(cx),
-            "filter" if tab == Tab::Activity => self.detail_filter(None, cx),
+            "filter" if run && !graph => self.detail_filter(None, cx),
             "copy" if git => self.git_copy(false, cx),
             "copy_branch" if git => self.git_copy(true, cx),
             "stage" if git => self.git_stage(cx),
-            "turn" if tab.graph() => {
+            "view" if run => self.detail_view_as(!graph, cx),
+            "turn" if graph => {
                 let to = self.detail_work().map(|w| self.detail_direction(&w.graph));
                 self.detail_turn(
                     match to {
@@ -390,9 +465,9 @@ impl TakoApp {
                     cx,
                 );
             }
-            "fit" if tab.graph() => self.detail_fit(cx),
-            "zoom_in" if tab.graph() => self.detail_zoom(true, cx),
-            "zoom_out" if tab.graph() => self.detail_zoom(false, cx),
+            "fit" if graph => self.detail_fit(cx),
+            "zoom_in" if graph => self.detail_zoom(true, cx),
+            "zoom_out" if graph => self.detail_zoom(false, cx),
             "attempt" if run => self.detail_attempt(if back { -1 } else { 1 }, cx),
             "run" if run => {
                 let at = self.detail.as_ref().map_or(0, |d| d.run);
@@ -407,16 +482,6 @@ impl TakoApp {
         true
     }
 
-    /// a and x on a task: its stage that waits for you, which only the Run tab shows.
-    pub(crate) fn detail_decide(&mut self, approve: bool, cx: &mut Context<Self>) {
-        let on_run = self.detail.as_ref().is_some_and(|d| d.tab == Tab::Run);
-        if on_run && self.stage_panel().is_some() {
-            self.stage_decide(approve, cx);
-        } else {
-            self.toast("Nothing here waits for your decision".into(), cx);
-        }
-    }
-
     /// n: the thing on this task that waits for you.
     pub(crate) fn detail_needs(&mut self, cx: &mut Context<Self>) {
         let Some(Ok(d)) = self.store.detail.as_ref() else {
@@ -424,10 +489,7 @@ impl TakoApp {
         };
         let (key, need) = (d.task.key.clone(), super::model::need(d));
         match need.map(|n| n.to) {
-            Some(super::model::Goto::Run(run, at)) => self.detail_show(Tab::Run, run, at, cx),
-            Some(super::model::Goto::Delivery(at)) => {
-                self.detail_show(Tab::Delivery, 0, at, cx);
-            }
+            Some(super::model::Goto::Step(at)) => self.detail_show(Tab::Progress, 0, at, cx),
             Some(super::model::Goto::Needs) => self.needs_open_from_detail(cx),
             None => self.toast(format!("{key} has nothing waiting for you"), cx),
         }
@@ -456,7 +518,10 @@ impl TakoApp {
             d.picker = if can { at } else { None };
         }
         if at.is_some() && !can {
-            self.toast("This run is over: nothing to reassign".into(), cx);
+            self.toast(
+                "This run is over: nothing to give to another agent".into(),
+                cx,
+            );
         }
         cx.notify();
     }
@@ -619,9 +684,9 @@ impl TakoApp {
         };
         self.ask(
             Confirm {
-                title: format!("Reassign {stage} to {name}?").into(),
+                title: format!("Give {stage} to {name}?").into(),
                 body: body.into(),
-                label: "Reassign".into(),
+                label: "Give it".into(),
                 danger: p.going,
                 action: ConfirmAction::Stage(params),
             },
@@ -766,7 +831,7 @@ pub(crate) mod tests {
     #[test]
     fn a_looping_run_is_a_graph_with_its_paths() {
         let d = looping();
-        let w = run_tab(&d, 0, None, None);
+        let w = progress(&d, 0, None, None);
         let g = &w.graph;
         assert_eq!(g.heads[0].note, "TDD v3 · Performance");
         assert_eq!(g.heads[0].name, "Backend");
@@ -794,8 +859,8 @@ pub(crate) mod tests {
             ]
         );
         // An old run without tracks, and a task without runs, have nothing to show.
-        assert!(run_tab(&d, 1, None, None).panel.is_none());
-        assert!(run_tab(&Detail::default(), 0, None, None).panel.is_none());
+        assert!(progress(&d, 1, None, None).panel.is_none());
+        assert!(progress(&Detail::default(), 0, None, None).panel.is_none());
     }
 
     #[test]
@@ -819,7 +884,7 @@ pub(crate) mod tests {
             ..DetailCheck::default()
         }];
 
-        let p = run_tab(&d, 0, Some(3), None).panel.unwrap();
+        let p = progress(&d, 0, Some(3), None).panel.unwrap();
         assert_eq!((p.key.as_str(), p.attempt), ("test", 1));
         assert_eq!(p.attempts, [(1, "failed".into()), (2, "running".into())]);
         assert!(p.going && p.can_retry && !p.can_resume && !p.can_skip);
@@ -845,7 +910,7 @@ pub(crate) mod tests {
         assert!(says(&p, &|b| *b == Block::Brief("Run the suite".into())));
 
         // The attempt before it: why it failed, its checks and what it changed.
-        let p = run_tab(&d, 0, Some(3), Some(0)).panel.unwrap();
+        let p = progress(&d, 0, Some(3), Some(0)).panel.unwrap();
         assert!(says(&p, &|b| matches!(b, Block::Result { title, text, .. }
             if title == "Failed" && text == "2 of 48 failed")));
         assert!(says(
@@ -863,7 +928,7 @@ pub(crate) mod tests {
 
         // The optional Fix passed and Docs was skipped, so neither can be skipped now.
         for at in [2, 4] {
-            assert!(!run_tab(&d, 0, Some(at), None).panel.unwrap().can_skip);
+            assert!(!progress(&d, 0, Some(at), None).panel.unwrap().can_skip);
         }
     }
 
@@ -886,10 +951,17 @@ pub(crate) mod tests {
         }];
         let n = need(&d).unwrap();
         assert_eq!(
-            (n.title.as_str(), n.to),
-            ("Test waits for you.", Goto::Run(0, 3))
+            (n.title.as_str(), n.approval.as_deref()),
+            ("Is the export right?", Some("A1"))
         );
-        let w = run_tab(&d, 0, None, None);
+        d.approvals[0].status = "withdrawn".into();
+        let n = need(&d).unwrap();
+        assert_eq!(
+            (n.title.as_str(), n.to),
+            ("Test waits for you", Goto::Step(3))
+        );
+        d.approvals[0].status = "pending".into();
+        let w = progress(&d, 0, None, None);
         let p = w.panel.unwrap();
         assert!(p.can_decide);
         let Block::Ask { options, .. } = &p.blocks[0] else {
@@ -912,7 +984,28 @@ pub(crate) mod tests {
     #[test]
     fn a_delivery_is_a_graph_with_its_merges_side_by_side() {
         let mut d = looping();
-        assert!(delivery_tab(&d, None).graph.nodes.is_empty(), "not begun");
+        assert_eq!(
+            progress(&d, 0, None, None).graph.nodes.len(),
+            5,
+            "no plan known"
+        );
+        // The steps to come show before anything is delivered; the ones that only tidy up don't.
+        let mut to_come = d.clone();
+        to_come.planned = ["trial", "merge_approval", "merge"].map(Into::into).into();
+        let w = progress(&to_come, 0, None, None);
+        let names: Vec<&str> = w.rows[0].nodes[5..]
+            .iter()
+            .map(|n| &*w.graph.nodes[*n].name)
+            .collect();
+        assert_eq!(names, ["Trial merge", "Your OK", "Merge"]);
+        let web = tako_proto::detail::DetailWorkspace {
+            code: "fe".into(),
+            name: "Web".into(),
+            ..d.workspaces[0].clone()
+        };
+        d.workspaces.push(web);
+        d.runs[0].status = "passed".into();
+        d.runs[0].tracks[0].attempts[5].status = "passed".into();
         let done = r#"{"health":"make smoke","merge_commit":"0123456789ab"}"#;
         d.delivery = Some(DetailDelivery {
             id: "D1".into(),
@@ -931,36 +1024,43 @@ pub(crate) mod tests {
             ],
             ..DetailDelivery::default()
         });
-        let w = delivery_tab(&d, None);
-        assert_eq!(w.graph.heads[0].note, "into main");
-        let sizes: Vec<usize> = w.graph.lanes[0]
+        let w = progress(&d, 0, None, None);
+        assert_eq!(w.graph.heads[1].note, "into main");
+        let sizes: Vec<usize> = w.graph.lanes[1]
             .units
             .iter()
             .map(|u| u.nodes.len())
             .collect();
         assert_eq!(sizes, [1, 2, 1]);
-        assert_eq!(w.graph.nodes[w.at].name, "Merge fe", "the one that failed");
+        assert_eq!(
+            w.graph.nodes[w.at].name, "Merge, Web",
+            "the one that failed"
+        );
         assert!(
             matches!(&w.panel.unwrap().blocks[0], Block::Result { title, text, .. }
             if title == "Merge stopped" && text == "conflict in a.ts")
         );
-        let be = delivery_tab(&d, Some(1)).panel.unwrap();
-        assert_eq!(be.name, "Merge Backend");
+        let be = progress(&d, 0, Some(6), None).panel.unwrap();
+        assert_eq!(be.name, "Merge, Backend");
         assert!(matches!(&be.blocks[0], Block::Result { text, .. }
             if text == "Went into `main` as `01234567`."));
         assert!(matches!(&be.blocks[1], Block::Command { text, .. } if text == "make smoke"));
 
         d.task.status = "blocked".into();
-        assert_eq!(need(&d).unwrap().to, Goto::Delivery(2));
+        assert_eq!(need(&d).unwrap().to, Goto::Step(7));
         let run = d.delivery.as_mut().unwrap();
         run.status = "awaiting_approval".into();
         run.steps = vec![step("merge_approval", None, "running", "{}")];
-        assert_eq!(need(&d).unwrap().title, "The merge waits for you.");
-        assert_eq!(delivery_tab(&d, None).graph.nodes[0].sub, "Waits for you");
+        d.task.status = "awaiting_approval".into();
+        assert_eq!(need(&d).unwrap().title, "Your OK waits for you");
+        assert_eq!(
+            progress(&d, 0, None, None).graph.nodes[5].sub,
+            "Waits for you"
+        );
     }
 
-    /// 2 opens Run on the stage that runs, h and l move along the graph, r on a running attempt asks first and Enter sends the
-    /// retry; Shift+R opens the agent picker; 3 opens Delivery.
+    /// 2 opens Progress on the stage that runs, h and l move along its steps, r on a running
+    /// attempt asks first and Enter sends the retry; Shift+R opens the agent picker.
     #[gpui::test]
     fn runs_tab_keys_retry_and_reassign(cx: &mut gpui::TestAppContext) {
         use crate::connection::Request;
@@ -982,22 +1082,27 @@ pub(crate) mod tests {
         cx.simulate_keystrokes("2");
         cx.update(|window, cx| window.draw(cx).clear(cx));
         view.read_with(cx, |app, _| {
-            assert_eq!(app.detail.as_ref().unwrap().tab, Tab::Run);
+            assert_eq!(app.detail.as_ref().unwrap().tab, Tab::Progress);
         });
         let on = |cx: &mut gpui::VisualTestContext| {
             view.read_with(cx, |app, _| app.stage_panel().unwrap().key)
         };
         assert_eq!(on(cx), "test", "it runs");
-        cx.simulate_keystrokes("v v 0");
+        cx.simulate_keystrokes("0");
         assert_eq!(on(cx), "build");
         cx.simulate_keystrokes("l");
         assert_eq!(on(cx), "lint");
         cx.simulate_keystrokes("l");
         assert_eq!(on(cx), "docs");
-        cx.simulate_keystrokes("l j");
+        // The graph moves by where its boxes are.
+        cx.simulate_keystrokes("l v");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        view.read_with(cx, |app, _| assert!(app.on_graph()));
+        cx.simulate_keystrokes("shift-v shift-v j");
         assert_eq!(on(cx), "fix");
-        cx.simulate_keystrokes("k");
+        cx.simulate_keystrokes("k v");
         assert_eq!(on(cx), "test");
+        view.read_with(cx, |app, _| assert!(!app.on_graph()));
         // { shows the attempt before, } the newest again.
         let shown = |cx: &mut gpui::VisualTestContext| {
             view.read_with(cx, |app, _| app.stage_panel().unwrap().attempt)
@@ -1005,7 +1110,7 @@ pub(crate) mod tests {
         assert_eq!(shown(cx), 1);
         cx.simulate_keystrokes("{");
         assert_eq!(shown(cx), 0);
-        cx.simulate_keystrokes("} i + f");
+        cx.simulate_keystrokes("} i");
         assert_eq!(shown(cx), 1);
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.simulate_keystrokes("r");
@@ -1031,7 +1136,7 @@ pub(crate) mod tests {
         view.read_with(cx, |app, _| {
             assert_eq!(
                 app.confirm.as_ref().unwrap().title.as_ref(),
-                "Reassign Test to Orion?"
+                "Give Test to Orion?"
             );
         });
         cx.simulate_keystrokes("enter");
@@ -1069,21 +1174,16 @@ pub(crate) mod tests {
         };
         assert_eq!((p.action.as_str(), p.stage.as_str()), ("skip", "test"));
 
-        cx.simulate_keystrokes("3");
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        view.read_with(cx, |app, _| {
-            assert_eq!(app.detail.as_ref().unwrap().tab, Tab::Delivery);
-        });
-        // Activity's f goes through its kinds; m shows Overview's Markdown.
-        cx.simulate_keystrokes("5 f 1 m");
+        // f goes through the activity's kinds; m shows Overview's Markdown.
+        cx.simulate_keystrokes("f 1 m");
         cx.update(|window, cx| window.draw(cx).clear(cx));
         view.read_with(cx, |app, _| {
             let d = app.detail.as_ref().unwrap();
             assert_eq!(d.filter, crate::detail::model::Kind::Work);
             assert!(d.source && d.tab == Tab::Overview);
         });
-        // Git: h and l pick a workspace, j a row.
-        cx.simulate_keystrokes("4 l j j j j j");
+        // Changes: h and l pick a workspace, j a row.
+        cx.simulate_keystrokes("3 l j j j j j");
         cx.update(|window, cx| window.draw(cx).clear(cx));
         view.read_with(cx, |app, _| {
             let g = app.git_tab().unwrap();

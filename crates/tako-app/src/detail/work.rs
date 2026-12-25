@@ -1,4 +1,4 @@
-//! Draws the Run and Delivery tabs: a toolbar, the graph on its canvas, and the details of the
+//! Draws the Progress tab's graph: a toolbar, the graph on its canvas, and the details of the
 //! selected stage or step beside it.
 
 use std::cell::Cell;
@@ -16,10 +16,10 @@ use super::stage::{Fact, Named, Panel};
 use crate::app::TakoApp;
 use crate::components::badge::{Kbd, status_label};
 use crate::components::button::{Button, ButtonKind};
-use crate::components::feedback::StateView;
 use crate::components::hsla;
 use crate::components::icon::path;
 use crate::components::segmented::Segmented;
+use crate::components::strip::Strip;
 use crate::flow::layout::{Direction, plan};
 use crate::flow::view::{Drawing, MARGIN, color, dots, draw, status_pill, status_sign};
 use crate::refs::{Ref, with_app};
@@ -47,24 +47,10 @@ pub(super) fn measure(to: &Rc<Cell<(f32, f32)>>) -> impl IntoElement + use<> {
 }
 
 impl TakoApp {
-    /// The graph of the tab on show, with its toolbar.
-    pub(super) fn work_view(&self, w: &Work, tab: Tab, cx: &mut Context<Self>) -> Div {
+    /// The graph with its toolbar.
+    pub(super) fn work_view(&self, w: &Work, cx: &mut Context<Self>) -> Div {
         let t = Arc::clone(&self.theme);
         let main = div().size_full().flex().flex_col();
-        if w.graph.nodes.is_empty() {
-            let (title, text) = if tab == Tab::Run {
-                (
-                    "No run yet",
-                    "A run starts when the scheduler picks the task up from Ready.",
-                )
-            } else {
-                (
-                    "Not delivering yet",
-                    "Delivery begins when every workspace's track is done.",
-                )
-            };
-            return main.child(StateView::empty(&t, title, text));
-        }
         let Some(state) = self.detail.as_ref() else {
             return main;
         };
@@ -97,7 +83,7 @@ impl TakoApp {
                 mark: state.view.mark(true).map(IntoElement::into_any_element),
             },
         );
-        main.child(self.work_bar(tab, dir, zoom, cx)).child(
+        main.child(self.work_bar(dir, zoom, cx)).child(
             div()
                 .relative()
                 .flex_1()
@@ -128,64 +114,52 @@ impl TakoApp {
         )
     }
 
-    fn work_bar(&self, tab: Tab, dir: Direction, zoom: f32, cx: &mut Context<Self>) -> Div {
+    /// The task's runs, when there is more than one.
+    pub(super) fn run_chips(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let t = &self.theme;
-        let detail = match self.store.detail.as_ref() {
-            Some(Ok(d)) => Some(d),
-            _ => None,
+        let Some(Ok(d)) = self.store.detail.as_ref() else {
+            return None;
         };
-        let left: Vec<AnyElement> = match (tab, detail) {
-            (Tab::Run, Some(d)) => {
-                let at = self
-                    .detail
-                    .as_ref()
-                    .map_or(0, |s| s.run)
-                    .min(d.runs.len().saturating_sub(1));
-                let runs = d.runs.iter().enumerate().map(|(i, r)| {
-                    chip(t, ("run", i), i == at)
-                        .child(dot(t, &r.status))
-                        .child(format!("Run {}", r.run_no))
-                        .child(
-                            div()
-                                .text_color(hsla(t.c.fg3))
-                                .child(status_label(&r.status)),
-                        )
-                        .on_click(cx.listener(move |app, _, _, cx| app.detail_run_at(i, cx)))
-                });
-                let many = d.runs.len() > 1;
-                vec![
-                    group(t).children(runs).into_any_element(),
+        if d.runs.len() < 2 {
+            return None;
+        }
+        let at = self
+            .detail
+            .as_ref()
+            .map_or(0, |s| s.run)
+            .min(d.runs.len() - 1);
+        let runs = d.runs.iter().enumerate().map(|(i, r)| {
+            chip(t, ("run", i), i == at)
+                .child(dot(t, &r.status))
+                .child(format!("Run {}", r.run_no))
+                .child(
+                    div()
+                        .text_color(hsla(t.c.fg3))
+                        .child(status_label(&r.status)),
+                )
+                .on_click(cx.listener(move |app, _, _, cx| app.detail_run_at(i, cx)))
+        });
+        Some(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .child(group(t).children(runs))
+                .child(
                     div()
                         .flex()
                         .flex_row()
                         .gap(px(4.0))
-                        .when(many, |d| {
-                            d.child(Kbd::new(t, self.keys_of("task.run:prev@task")))
-                                .child(Kbd::new(t, self.keys_of("task.run:next@task")))
-                        })
-                        .into_any_element(),
-                ]
-            }
-            (Tab::Delivery, Some(d)) => d
-                .delivery
-                .iter()
-                .flat_map(|r| {
-                    let when = r.started_at.map_or_else(
-                        || "Not started yet".to_owned(),
-                        |at| format!("Started {}", super::graph::ago(d.now, at)),
-                    );
-                    [
-                        status_pill(t, &r.status).into_any_element(),
-                        div()
-                            .text_size(px(12.0))
-                            .text_color(hsla(t.c.fg2))
-                            .child(when)
-                            .into_any_element(),
-                    ]
-                })
-                .collect(),
-            _ => Vec::new(),
-        };
+                        .child(Kbd::new(t, self.keys_of("task.run:prev@task")))
+                        .child(Kbd::new(t, self.keys_of("task.run:next@task"))),
+                )
+                .into_any_element(),
+        )
+    }
+
+    fn work_bar(&self, dir: Direction, zoom: f32, cx: &mut Context<Self>) -> Div {
+        let t = &self.theme;
         #[allow(clippy::cast_possible_truncation)] // A percentage.
         let percent = format!("{}%", (zoom * 100.0).round() as i32);
         let app = cx.entity().downgrade();
@@ -198,7 +172,7 @@ impl TakoApp {
             .gap(px(8.0))
             .px(px(16.0))
             .py(px(9.0))
-            .children(left)
+            .children(self.run_chips(cx))
             .child(div().flex_1())
             .child(
                 group(t)
@@ -236,10 +210,11 @@ impl TakoApp {
                 }),
             )
             .child(Kbd::new(t, self.keys_of("task.turn@task")))
+            .child(self.steps_switch(cx))
     }
 
     /// The details of the selected stage or step.
-    pub(super) fn stage_view(&self, p: &Panel, cx: &mut Context<Self>) -> Div {
+    pub(super) fn stage_view(&self, p: &Panel, whole: bool, cx: &mut Context<Self>) -> Div {
         let t = Arc::clone(&self.theme);
         let shown = p
             .attempts
@@ -304,6 +279,18 @@ impl TakoApp {
                     .map(|i| self.picker_view(&t, i, cx)),
             );
         let blocks: Vec<AnyElement> = p.blocks.iter().map(|b| self.block(b, cx)).collect();
+        let details = div()
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+            .px(px(16.0))
+            .pt(px(14.0))
+            .pb(px(24.0))
+            .when(!p.facts.is_empty(), |d| d.child(self.facts_view(&p.facts)))
+            .children(blocks);
+        if whole {
+            return div().w_full().flex().flex_col().child(head).child(details);
+        }
         div().size_full().flex().flex_col().child(head).child(
             div()
                 .id("stage-details")
@@ -311,17 +298,7 @@ impl TakoApp {
                 .min_h_0()
                 .overflow_y_scroll()
                 .track_scroll(self.parts.panel.handle())
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(14.0))
-                        .px(px(16.0))
-                        .pt(px(14.0))
-                        .pb(px(24.0))
-                        .when(!p.facts.is_empty(), |d| d.child(self.facts_view(&p.facts)))
-                        .children(blocks),
-                ),
+                .child(details),
         )
     }
 
@@ -372,7 +349,7 @@ impl TakoApp {
             }
             if p.can_retry && !p.can_decide {
                 row.push(
-                    act("stage-reassign", "Reassign", "task.reassign@task")
+                    act("stage-reassign", "Other agent", "task.reassign@task")
                         .icon(path::PERSON)
                         .on_click(cx.listener(|app, _, _, cx| app.set_picker(Some(0), cx))),
                 );
@@ -471,7 +448,7 @@ impl TakoApp {
                     .pb(px(2.0))
                     .text_size(px(t.sizes.small))
                     .text_color(hsla(t.c.fg3))
-                    .child("Reassign to… (j k, Enter, Esc)"),
+                    .child("Give it to… (j k, Enter, Esc)"),
             )
             .children(
                 self.active_agents()
@@ -523,7 +500,7 @@ impl TakoApp {
                     .cursor_pointer()
                     .hover(|s| s.bg(hsla(t.c.hover)))
                     .on_click(with_app(move |app, _, cx| {
-                        app.detail_show(Tab::Run, 0, at, cx);
+                        app.detail_show(Tab::Progress, 0, at, cx);
                     }))
                     .child(
                         div()
@@ -543,20 +520,11 @@ impl TakoApp {
                             )
                             .child(status_pill(t, &p.status)),
                     )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .gap(px(3.0))
-                            .children(p.stages.iter().map(|s| {
-                                let idle = matches!(s.as_str(), "not_started" | "pending");
-                                div().flex_1().h(px(5.0)).rounded(px(3.0)).bg(hsla(if idle {
-                                    t.c.raised2
-                                } else {
-                                    color(t, s)
-                                }))
-                            })),
-                    )
+                    .child(Strip::new(
+                        t,
+                        format!("progress-strip-{}", p.code),
+                        &p.steps,
+                    ))
                     .into_any_element()
             })
             .collect()

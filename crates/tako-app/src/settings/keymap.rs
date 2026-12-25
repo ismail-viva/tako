@@ -102,9 +102,11 @@ impl Purpose {
             | ("activity", "details" | "minimal")
             | ("usage", "measure" | "list" | "group")
             | ("settings", "accent" | "follow_system" | "patterns" | "transcript")
-            | ("task", "source" | "turn" | "fit" | "zoom_in" | "zoom_out" | "brief") => Self::View,
+            | ("task", "source" | "view" | "turn" | "fit" | "zoom_in" | "zoom_out" | "brief") => {
+                Self::View
+            }
             ("activity" | "task", "copy" | "copy_branch") | ("usage", "export") => Self::Files,
-            ("task", _) => Self::Tasks,
+            ("task", _) | ("board", "start" | "backlog") => Self::Tasks,
             ("approval" | "inbox", _) => Self::Approvals,
             ("session", _) | ("watch", "answer") => Self::Sessions,
             ("terminal", _) => Self::Terminal,

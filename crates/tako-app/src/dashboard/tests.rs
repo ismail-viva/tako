@@ -1,4 +1,4 @@
-//! The Dashboard in a window: its keys, clicks, charts and panel.
+//! The Dashboard in a window: its keys, clicks and charts.
 
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, size};
@@ -6,7 +6,6 @@ use tako_proto::approval::DecideParams;
 use tako_proto::usage::Totals;
 
 use super::*;
-use crate::shell::state::PanelMode;
 
 /// The Dashboard over the model's fixture, with its clock set and nothing asked yet.
 fn open(
@@ -62,11 +61,15 @@ fn question(view: &Entity<TakoApp>, cx: &mut VisualTestContext) {
 #[gpui::test]
 fn keys_move_filter_and_open(cx: &mut TestAppContext) {
     let (view, cx, _asked) = open(cx);
-    assert_eq!(selected(&view, cx), "SHOP-3", "it has waited longest");
-    cx.simulate_keystrokes("j j j");
+    assert_eq!(
+        selected(&view, cx),
+        "SHOP-3",
+        "what has waited for you longest"
+    );
+    cx.simulate_keystrokes("j j");
     assert_eq!(selected(&view, cx), "SHOP-4");
     cx.simulate_keystrokes("k k k");
-    assert_eq!(selected(&view, cx), "SHOP-3");
+    assert_eq!(selected(&view, cx), "SHOP-2", "what runs is on top");
     cx.simulate_keystrokes("k");
     assert_eq!(
         selected(&view, cx),
@@ -74,11 +77,11 @@ fn keys_move_filter_and_open(cx: &mut TestAppContext) {
         "before the first is the last"
     );
     cx.simulate_keystrokes("j");
-    assert_eq!(selected(&view, cx), "SHOP-3", "after the last is the first");
+    assert_eq!(selected(&view, cx), "SHOP-2", "after the last is the first");
     cx.simulate_keystrokes("$");
     assert_eq!(selected(&view, cx), "SHOP-7");
     cx.simulate_keystrokes("0");
-    assert_eq!(selected(&view, cx), "SHOP-3");
+    assert_eq!(selected(&view, cx), "SHOP-2");
 
     cx.simulate_keystrokes("shift-a");
     view.read_with(cx, |app, _| {
@@ -93,7 +96,7 @@ fn keys_move_filter_and_open(cx: &mut TestAppContext) {
     });
     // On the detail, j is not the Dashboard's key.
     cx.simulate_keystrokes("j");
-    view.read_with(cx, |app, _| assert_eq!(app.dash_sel, 1));
+    view.read_with(cx, |app, _| assert_eq!(app.dash_sel, 2));
 
     // A decision the app doesn't hold opens Needs you.
     view.update(cx, |app, cx| {
@@ -103,6 +106,63 @@ fn keys_move_filter_and_open(cx: &mut TestAppContext) {
     view.read_with(cx, |app, _| {
         assert_eq!(app.shell.destination, Destination::NeedsYou);
     });
+}
+
+/// Watch on a workspace's line opens the session at work there; w asks which when several are.
+#[gpui::test]
+fn watch_opens_the_session_at_work(cx: &mut TestAppContext) {
+    use crate::store::{Finder, SessionRow, Update};
+    let (view, cx, _asked) = open(cx);
+    let track = |ws: &str, agent: &str, session: &str| tako_proto::setup::SummaryTrack {
+        workspace: ws.into(),
+        stage: "build".into(),
+        status: "running".into(),
+        agent: agent.into(),
+        session: Some(session.into()),
+        doing: "Editing export.rs".into(),
+        ..Default::default()
+    };
+    view.update(cx, |app, cx| {
+        let mut s = model::tests::summary();
+        s.seq += 1;
+        s.tasks[1].tracks = vec![track("be", "Nova", "s1"), track("fe", "Orion", "s2")];
+        app.store.summary = Some(s);
+        let row = |id: &str, agent: &str| SessionRow {
+            id: id.into(),
+            handle: format!("{}@SHOP-2", agent.to_lowercase()),
+            status: "running".into(),
+            task_key: "SHOP-2".into(),
+            agent: agent.into(),
+            ..SessionRow::default()
+        };
+        app.store.apply(Update::Finder(Finder {
+            rows: vec![row("s1", "Nova"), row("s2", "Orion")],
+            ..Finder::default()
+        }));
+        app.sessions_sync(cx);
+        cx.notify();
+    });
+    draw(cx);
+    let on = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |app, _| {
+            assert!(app.on_terminal(), "Sessions is on show");
+            app.sessions.cur().unwrap().session.clone()
+        })
+    };
+    let second = cx.debug_bounds("dash-watch-SHOP-2-1").unwrap();
+    cx.simulate_click(second.center(), Modifiers::none());
+    draw(cx);
+    assert_eq!(on(cx), "s2");
+    view.update(cx, |app, cx| app.go(Destination::Dashboard, cx));
+    draw(cx);
+    cx.simulate_keystrokes("0 w");
+    draw(cx);
+    view.read_with(cx, |app, _| {
+        assert!(app.picker.is_some(), "two are at work: which one?");
+    });
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert_eq!(on(cx), "s1");
 }
 
 /// The selected row stays selected when others come before it, and the next takes over when
@@ -131,7 +191,7 @@ fn the_selection_follows_its_row(cx: &mut TestAppContext) {
     assert_eq!(selected(&view, cx), "SHOP-1");
     set(cx, None);
     set(cx, Some(false));
-    assert_eq!(selected(&view, cx), "SHOP-2", "the row now in its place");
+    assert_eq!(selected(&view, cx), "SHOP-4", "the row now in its place");
 }
 
 /// A question is answered with the option a digit or a click picked; what needs words opens
@@ -224,41 +284,6 @@ fn the_charts_read_the_weeks_usage(cx: &mut TestAppContext) {
     });
 }
 
-/// A window with less room folds the panel to its rail; its button and ⌥⌘B open it there.
-#[gpui::test]
-fn the_panel_folds_and_opens(cx: &mut TestAppContext) {
-    let (view, cx, _asked) = open(cx);
-    let full = |cx: &mut VisualTestContext| cx.debug_bounds("dash-panel-icons").is_some();
-    cx.simulate_resize(size(px(1600.0), px(900.0)));
-    draw(cx);
-    assert!(full(cx));
-    cx.simulate_resize(size(px(1200.0), px(900.0)));
-    draw(cx);
-    assert!(!full(cx));
-    let expand = cx.debug_bounds("rail-expand").unwrap();
-    cx.simulate_click(expand.center(), Modifiers::none());
-    draw(cx);
-    assert!(full(cx));
-    let fold = cx.debug_bounds("dash-panel-icons").unwrap();
-    cx.simulate_click(fold.center(), Modifiers::none());
-    draw(cx);
-    assert!(!full(cx));
-    view.update(cx, |app, cx| {
-        assert_eq!(
-            app.shell.side_panel,
-            PanelMode::Full,
-            "only this window folds it"
-        );
-        app.cycle_side_panel(cx);
-    });
-    draw(cx);
-    assert!(full(cx));
-    view.update(cx, |app, cx| app.cycle_side_panel(cx));
-    view.read_with(cx, |app, _| {
-        assert_eq!(app.shell.side_panel, PanelMode::Icons);
-    });
-}
-
 /// The columns stand side by side where they fit and one over the other where they don't, and
 /// nothing is wider than the page.
 #[gpui::test]
@@ -273,7 +298,7 @@ fn the_page_fits_its_width(cx: &mut TestAppContext) {
     ] {
         cx.simulate_resize(size(px(width), px(2400.0)));
         draw(cx);
-        let row = cx.debug_bounds("dash-row-2").unwrap();
+        let row = cx.debug_bounds("dash-row-0").unwrap();
         let day = cx.debug_bounds("dash-day-6").unwrap();
         assert_eq!(day.left() > row.right(), beside, "{width}");
         assert!(
