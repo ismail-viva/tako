@@ -490,6 +490,18 @@ pub struct CliFound {
     pub used: bool,
 }
 
+/// [`TaskRetry`]'s parameters.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskRetryParams {
+    /// The task, by id or key.
+    pub id: String,
+    /// The code name of the agent that takes over where the task is stuck; none keeps the one
+    /// it had.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+}
+
 /// [`TaskSendBack`]'s parameters.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1185,7 +1197,7 @@ methods! {
     /// branch, team and check command are picked for you, and each can be changed later.
     ProjectOpen = "project.open" (ProjectOpenParams) -> ProjectOpened;
     /// Tries a blocked task again where it stopped.
-    TaskRetry = "task.retry" (IdParams) -> Value;
+    TaskRetry = "task.retry" (TaskRetryParams) -> Value;
     /// Sends a blocked task's work back to its developer with your note.
     TaskSendBack = "task.send_back" (TaskSendBackParams) -> Value;
     /// Stops a task's agents and takes it off the board; its branches stay.

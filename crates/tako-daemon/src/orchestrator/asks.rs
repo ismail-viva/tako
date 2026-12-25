@@ -167,7 +167,7 @@ pub(crate) fn plan(
         c,
         (project.parse()?, task.parse()?),
         ApprovalType::Plan,
-        format!("Build {key} in {ws} by this plan?"),
+        format!("Approve the plan for {key} in {ws}?"),
         Some(summary.to_owned()),
         at,
     )?;
@@ -272,7 +272,7 @@ pub(crate) fn decided(
     let name = task.to_string();
     let note = a.decision_note.as_deref().unwrap_or_default();
     let changes = match (a.approval_type, a.status) {
-        (ApprovalType::Problem, S::Approved) => control::retry(c, &name, at)?.1,
+        (ApprovalType::Problem, S::Approved) => control::retry(c, &name, None, at)?.1,
         (ApprovalType::Problem, S::ChangesRequested) => control::send_back(c, &name, note, at)?.1,
         (ApprovalType::Problem, S::Rejected) => {
             let ((_, kill), changes) = control::cancel_named(c, &name, at)?;

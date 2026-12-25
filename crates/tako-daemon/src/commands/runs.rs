@@ -7,7 +7,7 @@ use anyhow::{Result, anyhow, bail};
 use rusqlite::{Connection, OptionalExtension as _, ToSql, params};
 use serde_json::{Value, json};
 use tako_core::UnixMs;
-use tako_core::ids::{AssignmentId, StageExecutionId, TaskId, WorkspaceExecutionId};
+use tako_core::ids::{StageExecutionId, TaskId, WorkspaceExecutionId};
 use tako_core::machine::lifecycle::LifecycleState;
 use tako_core::status::{EntityType, StageStatus};
 use tako_core::workflow::handoff::START;
@@ -21,8 +21,8 @@ use tako_proto::detail::{
 
 use super::detail::rows;
 use crate::command::Change;
-use crate::lifecycle::{now, random_u128};
-use crate::orchestrator::executor;
+use crate::lifecycle::now;
+use crate::orchestrator::{executor, team};
 
 /// What the detail adds for a workflow task.
 pub(crate) struct Flow {
@@ -323,43 +323,18 @@ fn reassign(
     open: Vec<repo::Record<StageExecution>>,
     at: UnixMs,
 ) -> Result<(Value, Vec<Change>)> {
-    let (agent, name): (String, String) = c
-        .query_row(
-            "SELECT id, name FROM agent WHERE code_name = ?1 AND status = 'active'",
-            [code],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?
-        .ok_or_else(|| anyhow!("no active agent {code:?}"))?;
+    let (agent, name) = team::active(c, code)?;
     let tw: String = c.query_row(
         "SELECT task_workspace_id FROM workspace_execution WHERE id = ?1",
         [track.to_string()],
         |r| r.get(0),
     )?;
-    let role = crate::orchestrator::team::assignment_role(graph.role_of(stage));
-    c.execute(
-        "UPDATE task_workspace_agent SET unassigned_at = ?3, unassigned_reason = 'reassigned'
-         WHERE task_workspace_id = ?1 AND role = ?2 AND unassigned_at IS NULL AND agent_id <> ?4",
-        params![tw, role, i64::from(at), agent],
-    )?;
-    c.execute(
-        "INSERT INTO task_workspace_agent (id, task_workspace_id, agent_id, role, is_lead)
-         VALUES (?1, ?2, ?3, ?4, ?5)
-         ON CONFLICT (task_workspace_id, agent_id) DO UPDATE SET role = excluded.role,
-           unassigned_at = NULL, unassigned_reason = NULL",
-        params![
-            AssignmentId::from_parts(at, random_u128()).to_string(),
-            tw,
-            agent,
-            role,
-            role == tako_core::role::LEAD
-        ],
-    )?;
+    let role = team::assignment_role(graph.role_of(stage));
+    team::hand_over(c, &tw, role, agent, at)?;
     let mut changes = Vec::new();
-    let agent_id = agent.parse()?;
     for a in open {
         let id: StageExecutionId = a.id;
-        let (_, mut ch) = executor::reassign(c, id, agent_id, at)?;
+        let (_, mut ch) = executor::reassign(c, id, agent, at)?;
         changes.append(&mut ch);
     }
     c.execute(

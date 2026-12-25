@@ -10,7 +10,8 @@ use rusqlite::{Connection, OptionalExtension as _, params};
 use serde_json::{Value, json};
 use tako_core::UnixMs;
 use tako_core::ids::{
-    ApprovalId, DeliveryRunId, ProjectId, SessionId, TaskId, TaskWorkspaceId, WorkspaceExecutionId,
+    AgentId, ApprovalId, DeliveryRunId, ProjectId, SessionId, TaskId, TaskWorkspaceId,
+    WorkspaceExecutionId,
 };
 use tako_core::machine::approval::{self as machine, ApprovalEvent};
 use tako_core::machine::lifecycle::{LifecycleEvent, LifecycleState, unblock_event};
@@ -21,7 +22,7 @@ use tako_db::repo::task::Task;
 use tako_db::repo::{self, task_flow};
 
 use super::parent::move_task;
-use super::{delivery, executor, pipeline, queue, scheduler};
+use super::{delivery, executor, pipeline, queue, scheduler, team};
 use crate::command::Change;
 
 const YOU: TransitionActor = TransitionActor::Human;
@@ -52,6 +53,16 @@ fn running_run(c: &Connection, task: TaskId) -> Result<Option<String>> {
     Ok(c.query_row(
         "SELECT id FROM execution_run WHERE task_id = ?1 AND status = 'running'
          ORDER BY rowid DESC LIMIT 1",
+        [task.to_string()],
+        |r| r.get(0),
+    )
+    .optional()?)
+}
+
+/// The task's newest run, over or not.
+fn newest_run(c: &Connection, task: TaskId) -> Result<Option<String>> {
+    Ok(c.query_row(
+        "SELECT id FROM execution_run WHERE task_id = ?1 ORDER BY rowid DESC LIMIT 1",
         [task.to_string()],
         |r| r.get(0),
     )
@@ -133,14 +144,7 @@ pub(crate) fn rework(c: &Connection, task: TaskId, note: &str, at: UnixMs) -> Re
         [task.to_string()],
         |r| r.get(0),
     )?;
-    let run: Option<String> = c
-        .query_row(
-            "SELECT id FROM execution_run WHERE task_id = ?1 ORDER BY rowid DESC LIMIT 1",
-            [task.to_string()],
-            |r| r.get(0),
-        )
-        .optional()?;
-    let mut changes: Vec<Change> = match run {
+    let mut changes: Vec<Change> = match newest_run(c, task)? {
         Some(run) => reopen_run(c, &run, &tracks(c, &run, false)?, note, true, at)?,
         // A delivery with no run of its own: a new run does the work.
         None => vec![scheduler::open_run(
@@ -277,21 +281,41 @@ fn blocked(key: &str, state: LifecycleState) -> Result<()> {
 }
 
 /// Tries a blocked task again where it stopped: its blocked stages get their tries back, a
-/// failed delivery goes on from the step that failed.
+/// failed delivery goes on from the step that failed. With `other`, an agent's code name, that
+/// agent takes the stages over; after a failed delivery it gets the work back to fix it.
 ///
 /// # Errors
 ///
-/// When the task isn't blocked, or a write fails.
-pub(crate) fn retry(c: &Connection, name: &str, at: UnixMs) -> Result<(Value, Vec<Change>)> {
+/// When the task isn't blocked, the agent isn't there, or a write fails.
+pub(crate) fn retry(
+    c: &Connection,
+    name: &str,
+    other: Option<&str>,
+    at: UnixMs,
+) -> Result<(Value, Vec<Change>)> {
     let (task, key, project, state) = find(c, name)?;
     blocked(&key, state)?;
+    let other = other.map(|code| team::active(c, code)).transpose()?;
+    let mut changes = Vec::new();
     if let Some(run) = running_run(c, task)? {
         for track in tracks(c, &run, true)? {
             let (_, graph) = executor::track_graph(c, track)?;
             let stage = executor::on_stage(c, track, &graph)?
                 .ok_or_else(|| anyhow!("{key}'s workflow has no stage to start"))?;
+            if let Some((agent, _)) = &other {
+                hand_over(c, track, &graph, &stage.key, *agent, at)?;
+            }
             executor::reopen(c, track, &stage.key, "", at)?;
         }
+    } else if let (Some((agent, _)), Some(run)) = (&other, newest_run(c, task)?) {
+        let why = why_blocked(c, task)?;
+        for track in tracks(c, &run, false)? {
+            let (_, graph) = executor::track_graph(c, track)?;
+            if let Some(stage) = back_to(c, track, &graph)? {
+                hand_over(c, track, &graph, &stage, *agent, at)?;
+            }
+        }
+        changes = rework(c, task, &why, at)?;
     } else if let Some((id, DeliveryRunStatus::Failed)) = newest_delivery(c, task)? {
         pipeline::retry(c, id)?;
         c.execute(
@@ -300,15 +324,53 @@ pub(crate) fn retry(c: &Connection, name: &str, at: UnixMs) -> Result<(Value, Ve
             [id.to_string()],
         )?;
     }
-    let mut changes = unblock(c, task, "you tried again", at)?;
+    changes.extend(unblock(c, task, "you tried again", at)?);
+    let mut data = json!({ "key": key });
+    if let Some((_, name)) = &other {
+        data["agent"] = json!(name);
+    }
     changes.push(Change {
         project_id: Some(project),
         entity_type: EntityType::Task,
         entity_id: task.to_string(),
         action: "task.retried",
-        data: Some(json!({ "key": key })),
+        data: Some(data.clone()),
     });
-    Ok((json!({ "key": key, "action": "retry" }), changes))
+    data["action"] = json!("retry");
+    Ok((data, changes))
+}
+
+/// Gives the role that runs `stage` on `track`'s workspace to `agent`.
+fn hand_over(
+    c: &Connection,
+    track: WorkspaceExecutionId,
+    graph: &Graph,
+    stage: &str,
+    agent: AgentId,
+    at: UnixMs,
+) -> Result<()> {
+    let tw: String = c.query_row(
+        "SELECT task_workspace_id FROM workspace_execution WHERE id = ?1",
+        [track.to_string()],
+        |r| r.get(0),
+    )?;
+    let role = team::assignment_role(graph.role_of(stage));
+    team::hand_over(c, &tw, role, agent, at)
+}
+
+/// Why the task was blocked last.
+fn why_blocked(c: &Connection, task: TaskId) -> Result<String> {
+    let why: Option<Option<String>> = c
+        .query_row(
+            "SELECT reason FROM task_transition WHERE task_id = ?1 AND to_state = 'blocked'
+             ORDER BY created_at DESC, rowid DESC LIMIT 1",
+            [task.to_string()],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(why
+        .flatten()
+        .unwrap_or_else(|| "The delivery failed.".to_owned()))
 }
 
 /// Sends a blocked task's work back to its developer with your note: the workspaces that are

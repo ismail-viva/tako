@@ -210,7 +210,10 @@ fn run_method(
         }),
         m::TaskMove::NAME => run(|c, p| inbox::move_to(c, &parse::<m::TaskMove>(p)?)),
         m::TaskConfigure::NAME => run(|c, p| inbox::configure(c, &parse::<m::TaskConfigure>(p)?)),
-        m::TaskRetry::NAME => run(|c, p| control::retry(c, &parse::<m::TaskRetry>(p)?.id, now())),
+        m::TaskRetry::NAME => run(|c, p| {
+            let p = parse::<m::TaskRetry>(p)?;
+            control::retry(c, &p.id, p.agent.as_deref(), now())
+        }),
         m::TaskSendBack::NAME => run(|c, p| {
             let p = parse::<m::TaskSendBack>(p)?;
             control::send_back(c, &p.id, &p.note, now())

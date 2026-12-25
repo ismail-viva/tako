@@ -83,6 +83,57 @@ pub(crate) fn agent_for(
     .transpose()
 }
 
+/// Gives `role` on `tw` to `agent`, in place of whoever had it.
+///
+/// # Errors
+///
+/// A database error.
+pub(crate) fn hand_over(
+    c: &Connection,
+    tw: &str,
+    role: &str,
+    agent: AgentId,
+    at: UnixMs,
+) -> Result<()> {
+    let agent = agent.to_string();
+    c.execute(
+        "UPDATE task_workspace_agent SET unassigned_at = ?3, unassigned_reason = 'reassigned'
+         WHERE task_workspace_id = ?1 AND role = ?2 AND unassigned_at IS NULL AND agent_id <> ?4",
+        params![tw, role, i64::from(at), agent],
+    )?;
+    c.execute(
+        "INSERT INTO task_workspace_agent (id, task_workspace_id, agent_id, role, is_lead)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT (task_workspace_id, agent_id) DO UPDATE SET role = excluded.role,
+           unassigned_at = NULL, unassigned_reason = NULL",
+        params![
+            AssignmentId::from_parts(at, random_u128()).to_string(),
+            tw,
+            agent,
+            role,
+            role == LEAD
+        ],
+    )?;
+    Ok(())
+}
+
+/// The active agent `code` names: its id and name.
+///
+/// # Errors
+///
+/// A database error, or no such agent.
+pub(crate) fn active(c: &Connection, code: &str) -> Result<(AgentId, String)> {
+    let (id, name): (String, String) = c
+        .query_row(
+            "SELECT id, name FROM agent WHERE code_name = ?1 AND status = 'active'",
+            [code],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?
+        .ok_or_else(|| anyhow::anyhow!("no active agent {code:?}"))?;
+    Ok((id.parse()?, name))
+}
+
 /// The agent `role` gets on `tw` when nobody picked one (see the module docs).
 fn default_agent(c: &Connection, tw: &str, role: &str) -> Result<Option<String>> {
     // The lead is the project's own, then its lead defaults, then an agent that plans.

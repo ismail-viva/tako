@@ -144,7 +144,87 @@ fn a_stuck_task_asks_and_a_retry_gives_the_stage_its_tries_back() {
     play(&r, true, "built");
     assert_eq!(on(&r), "running test 75");
     // Trying again what isn't stuck is refused.
-    assert!(write(&r, |c| control::retry(c, "shop-1", now())).is_err());
+    assert!(write(&r, |c| control::retry(c, "shop-1", None, now())).is_err());
+}
+
+/// Another active agent, `iris`.
+fn iris(r: &Run) {
+    r.f.db
+        .lock()
+        .unwrap()
+        .execute(
+            "INSERT INTO agent (id, name, code_name, role, rank, cli_adapter_id,
+                                default_worktree_mode)
+             SELECT ?1, 'Iris', 'iris', 'developer', 9, cli_adapter_id, 'shared'
+             FROM agent WHERE id = ?2",
+            params![
+                AgentId::from_parts(now(), random_u128()).to_string(),
+                r.f.agent.to_string()
+            ],
+        )
+        .unwrap();
+}
+
+/// Who has the lead's part of the work now: these stages name no role.
+fn lead(r: &Run) -> String {
+    one(
+        r,
+        "SELECT a.code_name FROM task_workspace_agent x JOIN agent a ON a.id = x.agent_id
+         WHERE x.role = 'lead' AND x.unassigned_at IS NULL",
+    )
+}
+
+#[test]
+fn another_agent_takes_over_where_a_task_is_stuck() {
+    let r = four();
+    iris(&r);
+    play(&r, true, "read it");
+    play(&r, true, "the plan");
+    play(&r, false, "it doesn't build");
+    asks_now(&r);
+    let to = |code: &'static str| write(&r, |c| control::retry(c, "SHOP-1", Some(code), now()));
+    assert!(to("nobody").is_err(), "an agent that is there");
+    assert_eq!(state(&r), "blocked");
+    let done = to("iris").unwrap();
+    assert_eq!(
+        (&done["agent"], &done["action"]),
+        (&"Iris".into(), &"retry".into())
+    );
+    assert_eq!(
+        (on(&r), state(&r)),
+        ("running build 50".into(), "in_progress".into())
+    );
+    assert_eq!(lead(&r), "iris");
+    assert!(asks_now(&r).is_empty(), "the question is withdrawn");
+
+    // After a failed delivery the new agent gets the work back, with why it failed.
+    play(&r, true, "built");
+    play(&r, true, "tested");
+    let d = delivered(&r);
+    write(&r, |c| {
+        pipeline::end_run(c, d, tako_core::status::DeliveryRunStatus::Failed, now())?;
+        let change = parent::move_task(
+            c,
+            r.f.task,
+            tako_core::machine::lifecycle::LifecycleEvent::Block,
+            tako_core::status::TransitionActor::Scheduler,
+            "main moved and the merge conflicts",
+            now(),
+        )?;
+        Ok(((), change.into_iter().collect()))
+    })
+    .unwrap();
+    assert_eq!(state(&r), "blocked");
+    to("nova").unwrap();
+    assert_eq!(
+        (on(&r), state(&r), lead(&r)),
+        (
+            "running build 50".into(),
+            "in_progress".into(),
+            "nova".into()
+        )
+    );
+    assert!(play(&r, true, "merged").contains("main moved and the merge conflicts"));
 }
 
 #[test]
@@ -290,7 +370,7 @@ fn a_plan_waits_for_you_at_every_step_and_goes_back_with_your_note() {
     assert_eq!(on(&r), "waiting build 50");
     assert_eq!(
         asks_now(&r),
-        ["plan: Build SHOP-1 in Backend by this plan?"]
+        ["plan: Approve the plan for SHOP-1 in Backend?"]
     );
     let (strip, t) = shown(&r);
     assert_eq!(strip, "analyze:done plan:done build:waiting test:todo");

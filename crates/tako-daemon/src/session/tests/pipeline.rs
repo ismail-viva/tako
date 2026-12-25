@@ -516,7 +516,7 @@ fn a_branch_nobody_can_read_stops_the_delivery_and_a_retry_picks_it_up() {
 fn retry(t: &Two) {
     let bus = crate::bus::new(64);
     crate::command::run(&t.f.db, &bus, &crate::command::tests::USER, |c| {
-        control::retry(c, "SHOP-1", now())
+        control::retry(c, "SHOP-1", None, now())
     })
     .unwrap();
 }

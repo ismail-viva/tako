@@ -5,7 +5,7 @@ use clap::Args;
 use serde_json::json;
 use tako_client::Client;
 use tako_proto::approval::{ApprovalRow, Decide, DecideParams, List, ListParams};
-use tako_proto::setup::{IdParams, TaskCancel, TaskRetry};
+use tako_proto::setup::{IdParams, TaskCancel, TaskRetry, TaskRetryParams};
 
 /// A task by its key.
 #[derive(Debug, Args)]
@@ -129,8 +129,11 @@ pub(crate) fn approve(a: &Approve, json: bool) -> Result<()> {
 pub(crate) fn retry(a: &Key, json: bool) -> Result<()> {
     block(async {
         let mut c = super::connect().await?;
-        let id = IdParams { id: a.key.clone() };
-        let out = c.call::<TaskRetry>(&id).await?;
+        let p = TaskRetryParams {
+            id: a.key.clone(),
+            ..TaskRetryParams::default()
+        };
+        let out = c.call::<TaskRetry>(&p).await?;
         say(&out, "tried again", json);
         Ok(())
     })

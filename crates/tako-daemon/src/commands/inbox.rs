@@ -1,6 +1,6 @@
-//! The Inbox screen's read and moves (step 11.2): one workflow task's intake decisions and
-//! workspaces for the review card, and your decision on it (approve to Ready, send to Backlog,
-//! reject to Archived), each through the lifecycle table with a transition row.
+//! A task that hasn't started: its intake decisions and workspaces for the card you review it
+//! on, and what you do with it (approve to Ready, put in Backlog, reject to Archived), each
+//! through the lifecycle table with a transition row.
 
 use anyhow::{Result, anyhow, bail};
 use rusqlite::{Connection, OptionalExtension as _, params};
@@ -137,6 +137,11 @@ pub(crate) fn move_to(c: &Connection, p: &TaskMoveParams) -> Result<(Value, Vec<
     let Some(change) = move_task(c, task, event, TransitionActor::Human, &reason, now())? else {
         bail!("{key} can't {} from {}", p.action, from.replace('_', " "));
     };
+    let mut changes = vec![change];
+    if p.action == "backlog" {
+        // Put away until you want it: nothing about it waits for you any more.
+        changes.extend(crate::orchestrator::asks::forget_task(c, task, now())?);
+    }
     if event == LifecycleEvent::Approve {
         // Your approval answers the open questions.
         c.execute(
@@ -149,7 +154,7 @@ pub(crate) fn move_to(c: &Connection, p: &TaskMoveParams) -> Result<(Value, Vec<
         [&id],
         |r| r.get(0),
     )?;
-    Ok((json!({ "key": key, "lifecycle": to }), vec![change]))
+    Ok((json!({ "key": key, "lifecycle": to }), changes))
 }
 
 /// The task workspace of `task` on workspace `code`.
@@ -481,9 +486,19 @@ mod tests {
                 },
             )
         };
+        let asked = || -> i64 {
+            c.query_row(
+                "SELECT count(*) FROM approval WHERE type = 'task' AND status = 'pending'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        crate::orchestrator::asks::task(&c, f.project, f.task, &[], now()).unwrap();
+        assert_eq!(asked(), 1);
         let (v, ch) = mv("backlog").unwrap();
         assert_eq!(v["lifecycle"], "backlog");
-        assert_eq!(ch.len(), 1);
+        assert_eq!((ch.len(), asked()), (2, 0), "it doesn't wait for you there");
         c.execute("UPDATE task SET needs_answer = 1", []).unwrap();
         assert_eq!(mv("approve").unwrap().0["lifecycle"], "ready");
         let needs: bool = c
