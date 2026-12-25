@@ -10,7 +10,6 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tako_core::ids::SessionId;
 use tako_core::status::SessionStatus;
-use tako_proto::detail::{LaunchResult, Launched};
 use tako_proto::methods::{EVENT, EventParams, Method as _, SubscriptionId};
 use tako_proto::rpc::{Request, Version};
 use tako_proto::session::{
@@ -103,12 +102,6 @@ pub(crate) fn call(
             let to = registry.stop(session(&p.session)?)?;
             Ok(Answer::plain(json!(to.to_string())))
         }
-        m::SessionLaunch::NAME => {
-            let p: tako_proto::detail::TaskRef = parse(params)?;
-            Ok(Answer::plain(serde_json::to_value(launch(
-                registry, &p.task,
-            )?)?))
-        }
         m::ShellList::NAME => {
             let p: tako_proto::detail::TaskRef = parse(params)?;
             let shells = registry.shells().list(registry.db(), &p.task)?;
@@ -171,73 +164,6 @@ fn shell_call(
         }
         other => anyhow::bail!("no terminal method {other}"),
     }
-}
-
-/// The task detail's launch agents action (step 7.4): every open session of the task (named
-/// by id or key) is left running, or resumed the way an attach resumes it. Assignments with
-/// no open session are listed as waiting: the orchestrator opens theirs once the task starts.
-fn launch(registry: &Arc<Registry>, task: &str) -> Result<LaunchResult> {
-    let (key, open, waiting) = {
-        let c = crate::command::lock(registry.db());
-        let (id, key): (String, String) = c
-            .query_row(
-                "SELECT id, key FROM task WHERE id = ?1 OR key = ?1",
-                [task],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .with_context(|| format!("no task {task}"))?;
-        let mut stmt = c.prepare(
-            "SELECT id, handle FROM agent_session
-             WHERE task_id = ?1 AND closed_at IS NULL ORDER BY rowid",
-        )?;
-        let open = stmt
-            .query_map([&id], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        let mut stmt = c.prepare(
-            "SELECT ag.name || '@' || w.short_code FROM task_workspace_agent a
-             JOIN task_workspace tw ON tw.id = a.task_workspace_id
-             JOIN workspace w ON w.id = tw.workspace_id JOIN agent ag ON ag.id = a.agent_id
-             WHERE tw.task_id = ?1 AND a.unassigned_at IS NULL
-               AND NOT EXISTS (SELECT 1 FROM agent_session s
-                               WHERE s.assignment_id = a.id AND s.closed_at IS NULL)
-             ORDER BY a.is_lead DESC, a.rowid",
-        )?;
-        let waiting = stmt
-            .query_map([&id], |r| r.get::<_, String>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        (key, open, waiting)
-    };
-    let recap = recovery::Policy::read(&crate::command::lock(registry.db())).recap;
-    let mut sessions = Vec::new();
-    for (sid, handle) in open {
-        let id = session(&sid)?;
-        let status = registry.status(id)?;
-        let outcome = if registry.has_process(id) {
-            "running".to_owned()
-        } else if recovery::event_for(status).is_some() {
-            match recovery::resume(registry, id, recap) {
-                Ok(recovery::Resumed::WatchOnly) => "watch_only".to_owned(),
-                Ok(_) => "resumed".to_owned(),
-                // Auto-resume got there first.
-                Err(_) if registry.has_process(id) => "running".to_owned(),
-                Err(e) => return Err(e),
-            }
-        } else {
-            status.to_string()
-        };
-        sessions.push(Launched {
-            session: sid,
-            handle,
-            outcome,
-        });
-    }
-    Ok(LaunchResult {
-        key,
-        sessions,
-        waiting,
-    })
 }
 
 fn attach(registry: &Arc<Registry>, id: SessionId, subscription: SubscriptionId) -> Result<Answer> {

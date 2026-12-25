@@ -112,28 +112,5 @@ impl Method for TranscriptQuery {
     type Result = QueryResult;
 }
 
-/// Entry and token totals per session, for Usage.
-#[derive(Debug, Clone, Copy)]
-pub struct TranscriptUsage;
-
-/// One session's totals.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct UsageItem {
-    /// The session.
-    pub session: String,
-    /// Its handle.
-    pub handle: String,
-    /// Entries stored.
-    pub entries: i64,
-    /// Tokens the CLI reported, summed.
-    pub tokens: i64,
-}
-
-impl Method for TranscriptUsage {
-    const NAME: &'static str = "transcript.usage";
-    type Params = QueryParams;
-    type Result = Vec<UsageItem>;
-}
-
 /// Every transcript method.
-pub const ALL: &[&str] = &[TranscriptQuery::NAME, TranscriptUsage::NAME];
+pub const ALL: &[&str] = &[TranscriptQuery::NAME];

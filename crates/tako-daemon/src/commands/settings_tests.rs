@@ -480,10 +480,15 @@ fn flow_setup_types_sources_mappings_and_workspaces() {
         .into_iter()
         .find(|r| r["is_builtin"] == 1)
         .unwrap();
-    let err = call(&s, "task_type.archive", json!({"id": builtin["id"]})).unwrap_err();
+    let archive = |id: &serde_json::Value| {
+        let p = json!({"table": "task_type", "id": id, "archived": true});
+        call(&s, "archive.set", p)
+    };
+    let err = archive(&builtin["id"]).unwrap_err();
     assert!(err.contains("built in"), "{err}");
-    let archived = call(&s, "task_type.archive", json!({"id": tid})).unwrap();
-    assert!(archived["archived_at"].is_i64());
+    archive(&json!(tid)).unwrap();
+    let archived = rows(&s, "task_type").into_iter().find(|r| r["id"] == tid);
+    assert!(archived.unwrap()["archived_at"].is_i64());
 
     // Sources: GitHub needs an owner/name repo; the manual one can't go.
     let manual = rows(&s, "task_source")

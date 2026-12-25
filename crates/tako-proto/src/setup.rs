@@ -41,8 +41,8 @@ pub struct IdParams {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ArchiveSetParams {
-    /// `project`, `agent`, `task`, `task_type`, `workflow_definition`, `cli_adapter` or
-    /// `prompt_template`.
+    /// `project`, `workspace`, `agent`, `task`, `task_type`, `workflow_definition`,
+    /// `cli_adapter` or `prompt_template`.
     pub table: String,
     /// The row's id (a task's key works too).
     pub id: String,
@@ -1042,8 +1042,6 @@ methods! {
     TaskTypeCreate = "task_type.create" (CreateParams) -> Value;
     /// Changes a task type; `code` and `project_id` never change.
     TaskTypeUpdate = "task_type.update" (UpdateParams) -> Value;
-    /// Archives a custom task type; built-ins can't be archived.
-    TaskTypeArchive = "task_type.archive" (IdParams) -> Value;
     /// Creates a task source (`project_id`, `kind`, `name`, `config_json`, `filters_json`,
     /// `initial_state`, `default_type_id`, `default_workflow_id`, `default_priority`,
     /// `policies_json`). Each project has one manual source already.

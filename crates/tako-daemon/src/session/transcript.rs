@@ -35,8 +35,7 @@ use tako_db::repo::{self, Record, session::AgentSession, transcript};
 use tako_proto::methods::Method as _;
 use tako_proto::rpc::{ErrorCode, ErrorObject};
 use tako_proto::transcript::{
-    Item, QueryParams, QueryResult, SessionInfo, Stored, TranscriptQuery, TranscriptUsage,
-    UsageItem,
+    Item, QueryParams, QueryResult, SessionInfo, Stored, TranscriptQuery,
 };
 use tracing::{debug, warn};
 
@@ -426,7 +425,7 @@ fn taken(conn: &Connection, id: SessionId) -> Result<Vec<PathBuf>> {
         .collect())
 }
 
-/// Answers `transcript.query` and `transcript.usage`.
+/// Answers `transcript.query`.
 pub(crate) fn call(
     db: &Mutex<Connection>,
     method: &str,
@@ -435,27 +434,7 @@ pub(crate) fn call(
     let conn = command::lock(db);
     let internal = |e: &dyn std::fmt::Display| ErrorObject::new(ErrorCode::Internal, e.to_string());
     let sessions = sessions(&conn, params)?;
-    let value = if method == TranscriptUsage::NAME {
-        let ids: Vec<SessionId> = match &sessions {
-            Some(s) => s.iter().map(|r| r.id).collect(),
-            None => all_sessions(&conn).map_err(|e| internal(&e))?,
-        };
-        let usage = transcript::usage(&conn, &ids).map_err(|e| internal(&e))?;
-        let items: Vec<UsageItem> = usage
-            .into_iter()
-            .map(|u| UsageItem {
-                session: u.session_id.to_string(),
-                handle: repo::get::<AgentSession>(&conn, u.session_id)
-                    .ok()
-                    .flatten()
-                    .map(|r| r.data.handle)
-                    .unwrap_or_default(),
-                entries: u.entries,
-                tokens: u.tokens,
-            })
-            .collect();
-        serde_json::to_value(items)
-    } else if method == TranscriptQuery::NAME {
+    let value = if method == TranscriptQuery::NAME {
         let filter = filter(params, sessions.as_deref())?;
         let rows = transcript::query(&conn, &filter).map_err(|e| {
             if filter.search.is_some() {
@@ -554,12 +533,6 @@ fn sessions(
         }
     }
     Ok(Some(rows))
-}
-
-fn all_sessions(conn: &Connection) -> Result<Vec<SessionId>> {
-    let mut stmt = conn.prepare("SELECT id FROM agent_session ORDER BY created_at")?;
-    let ids = stmt.query_map([], |r| r.get::<_, String>(0))?;
-    ids.map(|id| Ok(id?.parse::<SessionId>()?)).collect()
 }
 
 fn filter(

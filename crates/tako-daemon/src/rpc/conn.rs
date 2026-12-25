@@ -10,9 +10,8 @@ use tako_core::status::EntityType;
 use tako_proto::agent::{Who, WhoParams, Whoami};
 use tako_proto::frame::{self, Decoder};
 use tako_proto::methods::{
-    ActivityReaders, ActivitySince, ActivitySinceParams, AgentProof, Caller, Hello, HelloParams,
-    HelloResult, Method, Ping, Subscribe, SubscribeParams, SubscriptionId, Unsubscribe,
-    UnsubscribeParams, topics,
+    ActivitySince, ActivitySinceParams, AgentProof, Caller, Hello, HelloParams, HelloResult,
+    Method, Ping, Subscribe, SubscribeParams, SubscriptionId, topics,
 };
 use tako_proto::rpc::{ErrorCode, ErrorObject, Id, Request, Response};
 use tako_proto::{PROTOCOL_VERSION, token};
@@ -175,13 +174,11 @@ impl Conn {
             )),
             Ping::NAME => Ok(json!("pong")),
             Subscribe::NAME => self.subscribe(request.params),
-            Unsubscribe::NAME => self.unsubscribe(request.params),
             ActivitySince::NAME => self.since(request.params, me.as_ref()),
             method if tako_proto::agent::ALL.contains(&method) => match me {
                 Some(me) => self.agent(method, request.params, me).await,
                 None => Err(not_permitted(method)),
             },
-            ActivityReaders::NAME => self.readers(),
             tako_proto::usage::UsageReport::NAME => self.usage(request.params).await,
             method if tako_proto::transcript::ALL.contains(&method) => {
                 self.transcript(method, request.params).await
@@ -437,15 +434,6 @@ impl Conn {
         serde_json::to_value(result).map_err(|e| internal(e.to_string()))
     }
 
-    fn readers(&self) -> Result<Value, ErrorObject> {
-        let internal = |e: String| ErrorObject::new(ErrorCode::Internal, e);
-        let lag = {
-            crate::reactor::readers(&crate::command::lock(&self.shared.db))
-                .map_err(|e| internal(e.to_string()))?
-        };
-        serde_json::to_value(lag).map_err(|e| internal(e.to_string()))
-    }
-
     /// Attach, detach, input, resize and stop: the user's, run off the async thread (they lock
     /// the database), with an attach's grid stream kept as one of this connection's
     /// subscriptions.
@@ -500,7 +488,7 @@ impl Conn {
             .map_err(|e| ErrorObject::new(ErrorCode::Internal, e.to_string()))?
     }
 
-    /// Watch mode's queries and Usage's totals: the user's, run off the async thread.
+    /// Watch mode's queries: the user's, run off the async thread.
     async fn transcript(&self, method: &str, params: Option<Value>) -> Result<Value, ErrorObject> {
         if !matches!(self.caller, Some(Caller::User)) {
             return Err(not_permitted(method));
@@ -523,16 +511,6 @@ impl Conn {
         tokio::task::spawn_blocking(move || crate::session::usage::report(&db, params))
             .await
             .map_err(|e| ErrorObject::new(ErrorCode::Internal, e.to_string()))?
-    }
-
-    fn unsubscribe(&mut self, params: Option<Value>) -> Result<Value, ErrorObject> {
-        let params: UnsubscribeParams = parse(params)?;
-        let existed = self
-            .subs
-            .remove(&params.subscription)
-            .map(|t| t.abort())
-            .is_some();
-        Ok(json!(existed))
     }
 
     async fn reply<T: Serialize>(&self, response: Response<T>) {
@@ -600,7 +578,6 @@ fn gate(agent: bool, method: &str) -> Result<(), ErrorObject> {
         Hello::NAME,
         Ping::NAME,
         Subscribe::NAME,
-        Unsubscribe::NAME,
         ActivitySince::NAME,
     ]
     .contains(&method);

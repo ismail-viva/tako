@@ -10,7 +10,7 @@ use tako_adapters::Adapter;
 use tako_core::status::TranscriptKind;
 use tako_db::repo::cli_adapter::CliAdapter;
 use tako_db::repo::transcript::{self as entries, Filter};
-use tako_proto::transcript::{QueryParams, QueryResult, UsageItem};
+use tako_proto::transcript::{QueryParams, QueryResult};
 
 use super::*;
 use crate::session::transcript::{self, Tail};
@@ -200,17 +200,7 @@ async fn claude_transcript_is_copied_as_it_grows() {
         },
     );
     assert!(bad.is_err());
-    let usage: Vec<UsageItem> = serde_json::from_value(live.ask(
-        "transcript.usage",
-        &QueryParams {
-            session,
-            ..QueryParams::default()
-        },
-    ))
-    .unwrap();
-    assert_eq!(usage.len(), 1);
-    assert_eq!((usage[0].entries, usage[0].tokens), (4, 42));
-    // usage.report (step 7.14) counts the same tokens, and refuses a bad range.
+    // usage.report (step 7.14) counts the tokens stored, and refuses a bad range.
     let report = |from: i64, to: i64, bucket_ms: i64| {
         crate::session::usage::report(
             &live.db,

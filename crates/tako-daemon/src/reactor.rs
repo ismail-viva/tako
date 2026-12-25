@@ -11,7 +11,7 @@ use tako_core::UnixMs;
 use tako_core::ids::EventConsumerId;
 use tako_core::status::ActivityActor;
 use tako_db::repo::activity;
-use tako_proto::methods::{ActivityEntry, ReaderLag};
+use tako_proto::methods::ActivityEntry;
 use tracing::warn;
 
 use crate::bus::{self, Bus, Event};
@@ -244,26 +244,6 @@ fn save(conn: &Connection, name: &str, seq: i64) -> Result<()> {
     Ok(())
 }
 
-/// Every reader and how far behind the newest event it is, for `activity.readers`.
-///
-/// # Errors
-///
-/// When the query fails.
-pub(crate) fn readers(conn: &Connection) -> rusqlite::Result<Vec<ReaderLag>> {
-    let mut stmt = conn.prepare(
-        "SELECT name, last_seq, (SELECT ifnull(max(seq), 0) FROM activity_log) - last_seq \
-         FROM event_consumer ORDER BY name",
-    )?;
-    let rows = stmt.query_map([], |r| {
-        Ok(ReaderLag {
-            name: r.get(0)?,
-            last_seq: r.get(1)?,
-            lag: r.get(2)?,
-        })
-    })?;
-    rows.collect()
-}
-
 fn actor(name: &str) -> Actor {
     Actor {
         kind: ActivityActor::Daemon,
@@ -279,6 +259,12 @@ mod tests {
 
     use super::*;
     use crate::command::tests::{USER, fx, note};
+
+    /// The last seq the reader `name` handled.
+    fn handled(db: &Mutex<Connection>, name: &str) -> i64 {
+        let sql = format!("SELECT last_seq FROM event_consumer WHERE name = '{name}'");
+        scalar(db, &sql)
+    }
 
     /// Bumps the task's priority once per `task.noted` (a write that must not repeat) and
     /// records `test.effect`; can fail after its write, like a crash before commit.
@@ -506,11 +492,7 @@ mod tests {
             3
         );
         let max = scalar(&f.db, "SELECT max(seq) FROM activity_log");
-        let lag = readers(&f.db.lock().unwrap()).unwrap();
-        assert_eq!(
-            (lag[0].name.as_str(), lag[0].last_seq, lag[0].lag),
-            ("test.bumper", max, 0)
-        );
+        assert_eq!(handled(&f.db, "test.bumper"), max);
     }
 
     #[test]
@@ -548,10 +530,6 @@ mod tests {
         runner(crate::notifier::Notifier)
             .pump_at(&f.db, &bus, UnixMs::from_millis(0))
             .unwrap();
-        let lag = readers(&f.db.lock().unwrap()).unwrap();
-        assert_eq!(
-            (lag[0].name.as_str(), lag[0].last_seq, lag[0].lag),
-            ("notifier", 1, 0)
-        );
+        assert_eq!(handled(&f.db, "notifier"), 1);
     }
 }

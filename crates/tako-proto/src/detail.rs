@@ -1,6 +1,5 @@
 //! The task detail screen's data (step 7.4): one task with everything the task tables hold
-//! about it, read by [`crate::setup::TaskDetail`], and the launch of its agents' sessions by
-//! [`crate::session::SessionLaunch`].
+//! about it, read by [`crate::setup::TaskDetail`].
 //!
 //! Rows come from the database with SQLite's 0 and 1 for flags, which [`flag`] reads as bools.
 
@@ -659,26 +658,4 @@ pub struct StageActionParams {
     /// Your note, for approve or reject: the stage's summary or the reason it failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
-}
-
-/// One session [`crate::session::SessionLaunch`] dealt with.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Launched {
-    /// The session.
-    pub session: String,
-    /// `nova@SHOP-42`.
-    pub handle: String,
-    /// `running` (it was live), `resumed`, or `watch_only` (its worktree is gone).
-    pub outcome: String,
-}
-
-/// [`crate::session::SessionLaunch`]'s answer.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LaunchResult {
-    /// The task's key.
-    pub key: String,
-    /// Its open sessions.
-    pub sessions: Vec<Launched>,
-    /// Agents on the task with no session yet (one starts once the task starts).
-    pub waiting: Vec<String>,
 }

@@ -142,18 +142,6 @@ impl Method for SessionStop {
     type Result = String;
 }
 
-/// Starts a task's agents again: each open session with no program (stopped, completed,
-/// failed or interrupted) resumes; live ones are left running. Agents with no session yet
-/// are named as waiting (their sessions start with the task).
-#[derive(Debug, Clone, Copy)]
-pub struct SessionLaunch;
-
-impl Method for SessionLaunch {
-    const NAME: &'static str = "session.launch";
-    type Params = crate::detail::TaskRef;
-    type Result = crate::detail::LaunchResult;
-}
-
 /// How the id of one of your own shells starts: `shell:<task key>:<workspace code>`. Attach,
 /// input, resize, screen, detach and stop take such an id like a session's.
 pub const SHELL_PREFIX: &str = "shell:";
@@ -189,7 +177,6 @@ impl Method for ShellList {
 pub const ALL: &[&str] = &[
     SessionAttach::NAME,
     SessionScreen::NAME,
-    SessionLaunch::NAME,
     SessionDetach::NAME,
     SessionInput::NAME,
     SessionResize::NAME,

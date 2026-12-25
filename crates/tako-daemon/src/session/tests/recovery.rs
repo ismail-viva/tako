@@ -473,47 +473,6 @@ fn the_resume_settings_are_read() {
     assert_eq!(Policy::read(&conn).max_parallel, 1);
 }
 
-/// Step 7.4: the task detail's launch agents action leaves a live session running and resumes
-/// a stopped one with its token, as an attach would.
-#[tokio::test]
-async fn launch_resumes_the_tasks_stopped_sessions() {
-    let l = live();
-    l.fake_adapter(FLAG, FIRST, AGAIN);
-    let running = l.open_idle("nova@SHOP-1", &l.worktree("a")).await;
-    let stopped = l.open_idle("nova@SHOP-1/b", &l.worktree("b")).await;
-    l.registry.stop(stopped).unwrap();
-    {
-        let c = command::lock(&l.db);
-        c.execute(
-            "UPDATE agent_session SET task_id = ?1",
-            [l.f.task.to_string()],
-        )
-        .unwrap();
-    }
-    let token = l.row(stopped).resume_token.unwrap();
-
-    let answer = attach::call(
-        &l.registry,
-        tako_proto::session::SessionLaunch::NAME,
-        Some(serde_json::json!({ "task": l.f.task.to_string() })),
-        SubscriptionId(1),
-    )
-    .unwrap();
-    let got: tako_proto::detail::LaunchResult = serde_json::from_value(answer.value).unwrap();
-    let outcomes: Vec<_> = got
-        .sessions
-        .iter()
-        .map(|s| (s.handle.as_str(), s.outcome.as_str()))
-        .collect();
-    assert_eq!(
-        outcomes,
-        [("nova@SHOP-1", "running"), ("nova@SHOP-1/b", "resumed")]
-    );
-    wait_live_screen(&l.registry, stopped, &format!("resumed {token}")).await;
-    assert!(l.registry.has_process(running));
-    l.registry.shutdown().await.unwrap();
-}
-
 /// Rewrite opens the writer once per task: again while it runs, then with the same conversation
 /// after it ended. It is only prompted when it has something new to go on.
 #[tokio::test]

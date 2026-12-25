@@ -97,7 +97,7 @@ summary and body indexed in `transcript_fts`) and reports each batch on the `tra
   `token_count` event as a `system` entry; gemini, each message's total.
   The model and the split into input, cache write, cache read and output are stored with them when
   the CLI gives them; Usage prices them from there.
-- `transcript.query` (Watch mode, `tako log`) and `transcript.usage` (Usage) are user-only; to
+- `transcript.query` (Watch mode, `tako log`) and `usage.report` (Usage) are user-only; to
   follow, subscribe to `transcript` and query again with `after`.
 
 The transcript fixtures in `tests/fixtures/transcripts/` are reproductions of each format, not

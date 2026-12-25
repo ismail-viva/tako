@@ -19,8 +19,8 @@ use tako_db::repo::{
     self, agent::Agent, cli_adapter::CliAdapter, project::Project, session::AgentSession,
 };
 use tako_proto::methods::{
-    ActivityFilter, ActivityReaders, ActivitySince, ActivitySinceParams, AgentProof, Caller,
-    HelloParams, Ping, Subscribe, SubscribeParams, Unsubscribe, UnsubscribeParams, topics,
+    ActivityFilter, ActivitySince, ActivitySinceParams, AgentProof, Caller, HelloParams, Ping,
+    Subscribe, SubscribeParams, topics,
 };
 use tako_proto::rpc::{ErrorCode, Response};
 use tako_proto::{PROTOCOL_VERSION, frame, token};
@@ -264,7 +264,6 @@ fn a_user_client_round_trips_and_gets_events() {
         assert_eq!(event.subscription, sub);
         assert_eq!(event.topic, topics::DAEMON_HEARTBEAT);
         assert!(event.data["at"].as_i64().unwrap() > 0);
-        assert!(timeout(c.call::<Unsubscribe>(&UnsubscribeParams { subscription: sub })).await.unwrap());
         let unknown = timeout(c.call::<Subscribe>(&SubscribeParams { topic: "nope".into(), ..Default::default() })).await;
         assert!(matches!(unknown, Err(ClientError::Rpc(e)) if e.kind() == Some(ErrorCode::InvalidParams)));
         // Still usable after a refused call.
@@ -452,32 +451,6 @@ fn activity_since_and_filtered_subscribe_work_over_the_socket() {
 }
 
 #[test]
-fn the_notifier_reader_registers_and_has_no_lag() {
-    let d = Daemon::start();
-    rt().block_on(async {
-        let (mut c, _) = timeout(Client::connect(&d.socket, &d.user()))
-            .await
-            .unwrap();
-        // It registers when the reactor loop starts, which can be just after the ready line.
-        let readers = timeout(async {
-            loop {
-                let r = c.call::<ActivityReaders>(&()).await.unwrap();
-                if !r.is_empty() {
-                    break r;
-                }
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await;
-        let notifier = readers
-            .iter()
-            .find(|r| r.name == "notifier")
-            .expect("notifier reader");
-        assert_eq!(notifier.lag, 0);
-    });
-}
-
-#[test]
 fn the_hello_handshake_is_enforced_and_unknown_methods_refused() {
     let d = Daemon::start();
     rt().block_on(async {
@@ -618,11 +591,6 @@ fn agent_mode_is_the_agents_and_scoped_to_its_session() {
                 .iter()
                 .all(|e| e.project_id.as_deref() != Some(other_id.as_str())),
             "an agent read another project's activity"
-        );
-        // Reader lag is the user's.
-        let lag = timeout(a.call::<ActivityReaders>(&())).await;
-        assert!(
-            matches!(lag, Err(ClientError::Rpc(e)) if e.kind() == Some(ErrorCode::NotPermitted))
         );
     });
 }

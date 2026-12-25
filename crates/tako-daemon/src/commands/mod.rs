@@ -246,9 +246,6 @@ fn run_method(
         }
         m::TaskTypeCreate::NAME => run(|c, p| flow::type_create(c, parse::<m::TaskTypeCreate>(p)?)),
         m::TaskTypeUpdate::NAME => run(|c, p| flow::type_update(c, parse::<m::TaskTypeUpdate>(p)?)),
-        m::TaskTypeArchive::NAME => {
-            run(|c, p| flow::type_archive(c, &parse::<m::TaskTypeArchive>(p)?))
-        }
         m::SourceCreate::NAME => run(|c, p| flow::source_create(c, parse::<m::SourceCreate>(p)?)),
         m::SourceUpdate::NAME => run(|c, p| flow::source_update(c, parse::<m::SourceUpdate>(p)?)),
         m::SourceArchive::NAME => {
