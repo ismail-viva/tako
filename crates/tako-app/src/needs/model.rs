@@ -34,18 +34,6 @@ pub(crate) struct Buttons {
 #[must_use]
 pub(crate) fn buttons(kind: &str) -> Buttons {
     match kind {
-        "plan" => Buttons {
-            primary: "Approve plan",
-            secondary: Some("Ask for changes"),
-            reject: Some("Reject"),
-            note_hint: "Feedback for the planner (needed to ask for changes)",
-        },
-        "work" => Buttons {
-            primary: "Approve",
-            secondary: Some("Ask for changes"),
-            reject: Some("Reject"),
-            note_hint: "Your note on the stage (needed to ask for changes)",
-        },
         "merge" => Buttons {
             primary: "Approve merge",
             secondary: Some("Ask for changes"),
@@ -70,11 +58,12 @@ pub(crate) fn buttons(kind: &str) -> Buttons {
             reject: None,
             note_hint: "Guidance for the agent",
         },
+        // `work`: a stage of the workflow.
         _ => Buttons {
-            primary: "Acknowledge",
-            secondary: None,
-            reject: None,
-            note_hint: "A note for the task (optional)",
+            primary: "Approve",
+            secondary: Some("Ask for changes"),
+            reject: Some("Reject"),
+            note_hint: "Your note on the stage (needed to ask for changes)",
         },
     }
 }
@@ -114,12 +103,12 @@ pub(crate) fn decision(row: &ApprovalRow, act: Act, note: &str) -> Result<Decide
     };
     let what = label(&row.approval_type).to_lowercase();
     match (row.approval_type.as_str(), act) {
-        ("plan" | "work" | "merge", Act::Approve) => Ok(params("approve", None, note)),
-        ("plan" | "work" | "merge", Act::Changes) => match note {
+        ("work" | "merge", Act::Approve) => Ok(params("approve", None, note)),
+        ("work" | "merge", Act::Changes) => match note {
             Some(n) => Ok(params("request_changes", None, Some(n))),
             None => Err("Write what should change first".into()),
         },
-        ("plan" | "work" | "merge", Act::Reject) => Ok(params("reject", None, note)),
+        ("work" | "merge", Act::Reject) => Ok(params("reject", None, note)),
         ("permission", Act::Approve) => Ok(params("approve", None, note)),
         ("permission", Act::Reject) => Ok(params("reject", None, note)),
         ("clarification", Act::Approve) => match note {
@@ -131,7 +120,6 @@ pub(crate) fn decision(row: &ApprovalRow, act: Act, note: &str) -> Result<Decide
             None => Err("Type your guidance first, or acknowledge it".into()),
         },
         ("blocker", Act::Changes) => Ok(params("acknowledge", None, None)),
-        ("failure" | "delivered", Act::Approve) => Ok(params("acknowledge", None, note)),
         (_, Act::Changes) => Err(format!("A {what} has no changes to ask for")),
         (_, Act::Reject) => Err(format!("A {what} can't be rejected")),
         (_, Act::Approve) => Err(format!("A {what} can't be decided here")),
@@ -144,13 +132,13 @@ pub(crate) fn option(row: &ApprovalRow, n: usize) -> Option<String> {
     n.checked_sub(1).and_then(|i| row.options.get(i)).cloned()
 }
 
-/// What a decision did, as one line for a toast (`SHOP-42 · Plan approved`).
+/// What a decision did, as one line for a toast (`SHOP-42 · Merge approved`).
 #[must_use]
 pub(crate) fn decided_text(row: &ApprovalRow) -> String {
     let what = match (row.approval_type.as_str(), row.status.as_str()) {
         ("permission", "approved") => "Allowed once",
         ("permission", "rejected") => "Denied",
-        ("plan", "approved") => "Plan approved",
+        ("merge", "approved") => "Merge approved",
         (_, "approved") => "Approved",
         (_, "changes_requested") => "Changes requested",
         (_, "rejected") => "Rejected",
@@ -195,28 +183,28 @@ pub(crate) mod tests {
 
     #[test]
     fn pending_rows_of_every_project_oldest_first() {
-        let mut other = row("o", "plan", 1);
+        let mut other = row("o", "merge", 1);
         other.project_id = "p2".into();
-        let mut done = row("d", "plan", 2);
+        let mut done = row("d", "merge", 2);
         done.status = "approved".into();
-        let list = vec![row("b", "work", 30), row("a", "plan", 10), other, done];
+        let list = vec![row("b", "work", 30), row("a", "merge", 10), other, done];
         let ids: Vec<_> = rows(&list).iter().map(|r| r.id.as_str()).collect();
         assert_eq!(ids, ["o", "a", "b"]);
     }
 
     #[test]
     fn each_type_takes_its_decisions() {
-        let plan = row("1", "plan", 1);
+        let merge = row("1", "merge", 1);
         assert_eq!(
-            sent(&plan, Act::Approve, ""),
+            sent(&merge, Act::Approve, ""),
             ("approve".into(), None, None)
         );
-        assert!(decision(&plan, Act::Changes, "  ").is_err());
+        assert!(decision(&merge, Act::Changes, "  ").is_err());
         assert_eq!(
-            sent(&plan, Act::Changes, " split it "),
+            sent(&merge, Act::Changes, " split it "),
             ("request_changes".into(), None, Some("split it".into()))
         );
-        assert_eq!(sent(&plan, Act::Reject, ""), ("reject".into(), None, None));
+        assert_eq!(sent(&merge, Act::Reject, ""), ("reject".into(), None, None));
 
         let work = row("2", "work", 1);
         assert_eq!(
@@ -250,13 +238,6 @@ pub(crate) mod tests {
             sent(&blocker, Act::Changes, ""),
             ("acknowledge".into(), None, None)
         );
-
-        let failure = row("6", "failure", 1);
-        assert_eq!(
-            sent(&failure, Act::Approve, ""),
-            ("acknowledge".into(), None, None)
-        );
-        assert!(decision(&failure, Act::Reject, "").is_err());
     }
 
     #[test]
@@ -269,9 +250,9 @@ pub(crate) mod tests {
         assert_eq!(buttons("clarification").reject, None);
         assert_eq!(buttons("work").secondary, Some("Ask for changes"));
         assert_eq!(label("work"), "Stage");
-        let mut done = row("1", "plan", 1);
+        let mut done = row("1", "merge", 1);
         done.status = "approved".into();
-        assert_eq!(decided_text(&done), "SHOP-1 · Plan approved");
+        assert_eq!(decided_text(&done), "SHOP-1 · Merge approved");
         done.approval_type = "permission".into();
         done.status = "rejected".into();
         done.task = None;

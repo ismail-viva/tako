@@ -5,9 +5,7 @@
 //! the database and returns an [`ImportPlan`] (its [`ImportPlan::diff`] is the dry run); nothing
 //! is written until [`apply`], which writes the plan in one transaction. Import adds and updates
 //! by natural key and never deletes. Only global templates are exported; project ones belong to
-//! their project. Older files may still hold `[[work_mode]]` entries, and settings, template
-//! kinds, keybinding commands and agent fields Tako no longer has ([`RETIRED_SETTINGS`] and the
-//! lists after it); import reads and ignores them, and templates that name the old work mode variables get their text instead.
+//! their project.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -35,80 +33,6 @@ use crate::{ConfigError, schema, template};
 /// The file format version this build writes and reads.
 pub const VERSION: u32 = 1;
 
-/// Settings Tako no longer has; an older file may still hold them, and import skips them.
-const RETIRED_SETTINGS: &[&str] = &[
-    "task.default_work_mode",
-    "template.message_header",
-    "delivery.expire_minutes",
-    "delivery.merge_strategy",
-    "delivery.ci_checks",
-    "workspace.branch_pattern",
-    "workspace.agents_available",
-    "workspace.agents_preferred",
-    "delivery.max_attempts",
-    "sessions.default_mode",
-    "sessions.launch_picker",
-    "task.default_priority",
-    "template.clarification",
-    "template.definition_of_done",
-    "template.intake",
-    "template.review_summary",
-    "terminal.bell",
-    "terminal.copy_on_select",
-    "terminal.cursor",
-    "terminal.font",
-    "terminal.font_size",
-    "terminal.scrollback",
-    "transcript.retention_days",
-    "transcript.search",
-    "ui.agent_click",
-    "ui.avatar_photos",
-    "ui.avatar_ring",
-    "ui.avatar_role_icon",
-    "ui.density",
-    "ui.inspector",
-    "ui.sidebar",
-    "ui.sound",
-    "usage.currency",
-    "usage.monthly_budget",
-    "usage.price_table",
-    "usage.track_cache",
-    "watch.default_view",
-    "watch.dim_thinking",
-    "watch.fold_lines",
-    "watch.follow_live",
-    "watch.tabs_position",
-];
-
-/// Template kinds older files may hold that Tako no longer has.
-const RETIRED_TEMPLATE_KINDS: &[&str] = &[
-    "message_header",
-    "intake",
-    "review_summary",
-    "clarification",
-    "definition_of_done",
-];
-
-/// Keybinding commands older files may hold that never did anything.
-const RETIRED_COMMANDS: &[&str] = &[
-    "approval.undo",
-    "focus.next",
-    "layout.equalize",
-    "task.move_stage",
-    "theme.twin",
-    "usage.open_task",
-];
-
-/// Agent permissions older files may hold that takod never checked.
-const RETIRED_PERMISSIONS: &[&str] = &[
-    "may_merge",
-    "may_approve",
-    "may_assign",
-    "may_spawn_agents",
-    "may_create_task",
-    "allowed_tools",
-];
-
 /// A config file. Sections are optional; a missing section changes nothing.
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -121,9 +45,6 @@ pub struct ConfigFile {
     /// CLI adapters.
     #[serde(default, rename = "cli_adapter", skip_serializing_if = "Vec::is_empty")]
     pub cli_adapters: Vec<AdapterEntry>,
-    /// Work modes from a file written before Tako dropped them; read and ignored.
-    #[serde(default, rename = "work_mode", skip_serializing)]
-    pub work_modes: Vec<toml::Value>,
     /// Global prompt templates.
     #[serde(default, rename = "template", skip_serializing_if = "Vec::is_empty")]
     pub templates: Vec<TemplateEntry>,
@@ -213,9 +134,6 @@ pub struct AgentEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
     pub rank: i64,
-    /// From a file written before Tako dropped it; read and ignored.
-    #[serde(default, skip_serializing)]
-    pub reports_to: Option<String>,
     pub cli_adapter: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
@@ -231,9 +149,6 @@ pub struct AgentEntry {
     pub max_concurrent_sessions: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instructions: Option<String>,
-    /// From a file written before Tako dropped them; read and ignored.
-    #[serde(default, skip_serializing)]
-    pub capabilities: Option<toml::Value>,
     pub permissions: toml::Value,
 }
 
@@ -404,8 +319,6 @@ pub fn export_file(conn: &Connection) -> Result<ConfigFile, ConfigError> {
                 .get(&a.cli_adapter_id)
                 .map(|c| (*c).to_owned())
                 .unwrap_or_default(),
-            reports_to: None,
-            capabilities: None,
             permissions: to_toml(&a.permissions_json, &at)?,
             code_name: a.code_name.to_string(),
             name: a.name,
@@ -464,14 +377,7 @@ pub fn plan_file(
 
     let settings = repo::list::<Setting>(conn)?;
     for (key, value) in &file.settings {
-        if RETIRED_SETTINGS.contains(&key.as_str()) {
-            continue;
-        }
         let json = to_json(value);
-        // Files from before delivery moved into projects carry its empty defaults.
-        if json == "" && schema::find(key).is_some_and(|d| !d.scopes.allows(SettingScope::Global)) {
-            continue;
-        }
         schema::validate(key, SettingScope::Global, &json)?;
         let existing = settings
             .iter()
@@ -531,15 +437,11 @@ pub fn plan_file(
     let templates = repo::list::<PromptTemplate>(conn)?;
     seen.clear();
     for e in &file.templates {
-        if RETIRED_TEMPLATE_KINDS.contains(&e.kind.as_str()) {
-            continue;
-        }
         let at = format!("template {} {}", e.kind, e.name);
         once(&mut seen, &at)?;
         let kind = parse_enum::<PromptTemplateKind>(&at, "kind", &e.kind)?;
         nonempty(&at, "name", &e.name)?;
-        let body = template::without_retired(&e.body);
-        template::check(&body).map_err(|err| invalid(&format!("{at}: body"), err.to_string()))?;
+        template::check(&e.body).map_err(|err| invalid(&format!("{at}: body"), err.to_string()))?;
         let existing = templates
             .iter()
             .find(|r| r.data.project_id.is_none() && r.data.kind == kind && r.data.name == e.name);
@@ -547,7 +449,7 @@ pub fn plan_file(
             project_id: None,
             kind,
             name: e.name.clone(),
-            body,
+            body: e.body.clone(),
             is_builtin: existing.is_some_and(|r| r.data.is_builtin),
         };
         let key = format!("{kind} {}", e.name);
@@ -583,9 +485,6 @@ pub fn plan_file(
     let keys = repo::list::<Keybinding>(conn)?;
     seen.clear();
     for e in &file.keybindings {
-        if RETIRED_COMMANDS.contains(&e.command.as_str()) {
-            continue;
-        }
         let at = format!("keybinding {} {}", e.context, e.keys);
         once(&mut seen, &at)?;
         let context = parse_enum::<KeyContext>(&at, "context", &e.context)?;
@@ -647,7 +546,7 @@ pub fn plan_file(
             instructions: e.instructions.clone(),
             permissions_json: keep_json(
                 old.map(|o| o.permissions_json.as_str()),
-                &live_permissions(&e.permissions),
+                &to_json(&e.permissions),
             ),
             cli_adapter_id,
             model: e.model.clone(),
@@ -783,15 +682,6 @@ fn to_toml(json: &str, at: &str) -> Result<toml::Value, ConfigError> {
         .map_err(|e| invalid(at, format!("holds a value that is not JSON: {e}")))?;
     toml::Value::try_from(value)
         .map_err(|e| invalid(at, format!("holds a value TOML can't write: {e}")))
-}
-
-/// The permissions without the flags Tako dropped.
-fn live_permissions(value: &toml::Value) -> Json {
-    let mut json = to_json(value);
-    if let Json::Object(flags) = &mut json {
-        flags.retain(|k, _| !RETIRED_PERMISSIONS.contains(&k.as_str()));
-    }
-    json
 }
 
 fn to_json(value: &toml::Value) -> Json {

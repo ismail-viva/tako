@@ -1,7 +1,7 @@
 //! `task_source`: where a project's tasks come from (manual, GitHub...), step 9.4.
 //!
-//! Every project has one manual source, made by a trigger when the project is inserted (and by
-//! migration 0007 for older projects) with the project's own id.
+//! Every project has one manual source, made by a trigger when the project is inserted, with
+//! the project's own id.
 
 use rusqlite::{Connection, OptionalExtension};
 use tako_core::UnixMs;

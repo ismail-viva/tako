@@ -1,6 +1,6 @@
 //! `tako check pass|fail` (step 4.5): a tester or reviewer records a result on its task, in the
-//! task's current iteration, with the acceptance criteria it checked. Turning a failure into fix
-//! work items is the QA reactor's (phase 5); final verification is the daemon's own check.
+//! task's current iteration, with the acceptance criteria it checked. Final verification is the
+//! daemon's own check.
 
 use anyhow::{Result, anyhow};
 use rusqlite::Connection;
@@ -69,7 +69,6 @@ pub(crate) fn check(
         &CheckRun {
             task_id,
             iteration: task.iteration,
-            work_item_id: None,
             kind,
             status,
             summary: summary.to_owned(),

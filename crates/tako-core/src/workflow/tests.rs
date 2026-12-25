@@ -1,9 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
-use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use super::format1::Format1;
 use super::handoff::{self, START};
 use super::templates;
 use super::*;
@@ -71,7 +69,7 @@ fn the_built_in_workflows_are_the_approved_drawings() {
 #[test]
 fn every_built_in_workflow_can_be_published_and_round_trips() {
     assert_eq!(templates::ALL.len(), 8);
-    for t in templates::ALL.iter().chain([&templates::LEGACY]) {
+    for t in templates::ALL {
         let doc = t.doc();
         assert_eq!(doc.problems(), [], "{}", t.code);
         assert_eq!(
@@ -98,12 +96,6 @@ fn every_built_in_workflow_can_be_published_and_round_trips() {
         }
     }
     assert!(templates::by_code("nope").is_none());
-    let legacy = templates::LEGACY.doc();
-    assert!(legacy.own(Profile::Economy).is_none());
-    assert!(
-        !templates::ALL.iter().any(|t| t.code == "legacy"),
-        "not in the gallery"
-    );
 }
 
 #[test]
@@ -168,52 +160,4 @@ fn rendering_never_expands_values() {
         out,
         "Hello.\n\nFrom Build:\nsee {{task.brief}}\n\nBuild is done"
     );
-}
-
-/// The built-in workflows as they were stored before graphs per profile.
-fn stored() -> BTreeMap<String, serde_json::Value> {
-    serde_json::from_str(include_str!("testdata/format1.json")).unwrap()
-}
-
-#[test]
-fn a_workflow_stored_in_format_1_reads_as_a_graph_that_runs_the_same() {
-    let all = stored();
-    assert_eq!(all.len(), 9);
-    for (code, json) in all {
-        let old: Format1 = serde_json::from_value(json.clone()).unwrap();
-        let doc = WorkflowDoc::from_json(&json.to_string()).unwrap();
-        assert_eq!(doc.format, DOC_FORMAT);
-        assert_eq!(doc.problems(), [], "{code}");
-        assert!(doc.own(Profile::Economy).is_none() && doc.own(Profile::Performance).is_none());
-        let g = &doc.balanced;
-        assert_eq!(g.stages.len(), old.stages.len());
-        assert!(g.groups.is_empty());
-        assert_eq!(g.start(), Some(old.stages[0].key.as_str()));
-        // On pass each stage goes to the next one, unless a transition says otherwise.
-        for (i, s) in old.stages.iter().enumerate() {
-            let next = old.stages.get(i + 1).map_or(END, |n| n.key.as_str());
-            let own = old
-                .transitions
-                .iter()
-                .find(|t| t.from == s.key && t.on == Condition::Pass);
-            let e = g.next(&s.key, &Condition::Pass).unwrap();
-            assert_eq!(
-                e.to,
-                own.map_or(next, |t| t.to.as_str()),
-                "{code} {}",
-                s.key
-            );
-        }
-        for t in &old.transitions {
-            let e = g.next(&t.from, &t.on).unwrap();
-            assert_eq!((&e.to, e.max_tries), (&t.to, t.max_attempts), "{code}");
-        }
-        let fails = g.flow().filter(|e| e.on == Condition::Fail).count();
-        let had = old
-            .transitions
-            .iter()
-            .filter(|t| t.on == Condition::Fail)
-            .count();
-        assert_eq!(fails, had, "{code}");
-    }
 }

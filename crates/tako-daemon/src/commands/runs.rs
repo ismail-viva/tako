@@ -238,9 +238,7 @@ pub(crate) fn action(c: &Connection, p: &StageActionParams) -> Result<(Value, Ve
     } else {
         p.stage.clone()
     };
-    // A group of the old format may be separate stages now; the track can still wait on it.
-    let is_group =
-        graph.group(&stage).is_some() || !executor::old_group(c, track, &stage)?.is_empty();
+    let is_group = graph.group(&stage).is_some();
     if !is_group && !graph.stages.iter().any(|s| s.key == stage) {
         bail!("the workflow has no stage {stage:?}");
     }

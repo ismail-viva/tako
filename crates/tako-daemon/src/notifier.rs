@@ -1,5 +1,5 @@
 //! The notifier reactor (step 4.5): a new approval reaches you only when its kind is in the
-//! project's `automation.notify_on` (approval, blocker, clarification, failure). Notifying
+//! project's `automation.notify_on` (approval, blocker, clarification). Notifying
 //! stamps `notified_at` and records `approval.notified`, which the app turns into a system
 //! notification; an approval left out still waits in the list.
 
@@ -22,12 +22,7 @@ pub(crate) const fn notify_kind(ty: ApprovalType) -> &'static str {
     match ty {
         ApprovalType::Clarification => "clarification",
         ApprovalType::Blocker => "blocker",
-        ApprovalType::Failure => "failure",
-        ApprovalType::Plan
-        | ApprovalType::Work
-        | ApprovalType::Merge
-        | ApprovalType::Permission
-        | ApprovalType::Delivered => "approval",
+        ApprovalType::Work | ApprovalType::Merge | ApprovalType::Permission => "approval",
     }
 }
 
@@ -91,7 +86,7 @@ mod tests {
     #[test]
     fn only_kinds_in_notify_on_reach_you() {
         let on = |kinds: &[&str]| -> Vec<String> { kinds.iter().map(|k| (*k).into()).collect() };
-        let all = on(&["approval", "blocker", "clarification", "failure"]);
+        let all = on(&["approval", "blocker", "clarification"]);
         for &ty in ApprovalType::ALL {
             assert!(should_notify(ty, &all), "{ty}");
             assert!(!should_notify(ty, &[]), "{ty}");
@@ -102,15 +97,13 @@ mod tests {
         assert!(!should_notify(ApprovalType::Clarification, &blockers));
         let approvals = on(&["approval"]);
         for ty in [
-            ApprovalType::Plan,
             ApprovalType::Work,
             ApprovalType::Merge,
             ApprovalType::Permission,
-            ApprovalType::Delivered,
         ] {
             assert!(should_notify(ty, &approvals), "{ty}");
         }
-        assert!(!should_notify(ApprovalType::Failure, &approvals));
+        assert!(!should_notify(ApprovalType::Blocker, &approvals));
     }
 
     fn approval(c: &Connection, f: &crate::command::tests::Fx, ty: ApprovalType) -> ApprovalId {

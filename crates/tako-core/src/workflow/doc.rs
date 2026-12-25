@@ -1,4 +1,4 @@
-//! Workflow documents, format 2: what `workflow_version.graph_json` holds from now on.
+//! Workflow documents: what `workflow_version.graph_json` holds.
 //!
 //! A [`WorkflowDoc`] has up to three [`Graph`]s, one per [`Profile`]; a task's profile picks the
 //! graph, and a profile without a graph of its own uses the Balanced one. A graph is stages,
@@ -13,9 +13,7 @@
 //! - An Open stage may ask anyone on the task ([`talk`](super::talk)) and has a template for
 //!   those questions.
 //!
-//! [`Graph::problems`] is what publishing checks. Format 1 ([`format1`]) is still read:
-//! [`WorkflowDoc::from_json`] upgrades it in memory, because published versions are never
-//! rewritten.
+//! [`Graph::problems`] is what publishing checks.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -27,15 +25,11 @@ use super::edge::{self, TemplateKind};
 use super::handoff::{RESERVED, START};
 use super::{
     Condition, END, ExecutionMode, FailureAction, MAX_LOOP_ATTEMPTS, MAX_STAGE_RETRIES, Stage,
-    StageType, format1, is_key,
+    StageType, is_key,
 };
 
-/// The document format this code writes.
-pub const DOC_FORMAT: u32 = 2;
-
-/// The role a stage without one gets when a format 1 graph is upgraded: such stages went to the
-/// workspace's lead.
-pub const LEAD: &str = "lead";
+/// The document format this code reads and writes.
+pub const DOC_FORMAT: u32 = 1;
 
 /// How much a task spends: which graph of its workflow runs, and which model each agent uses.
 #[derive(
@@ -972,23 +966,13 @@ impl WorkflowDoc {
         serde_json::to_string(self)
     }
 
-    /// Reads stored JSON without validating it. A format 1 graph is upgraded
-    /// ([`format1::upgrade`]).
+    /// Reads stored JSON without validating it.
     ///
     /// # Errors
     ///
     /// When the JSON is malformed or has unknown fields.
     pub fn from_json(json: &str) -> Result<Self, serde_json::Error> {
-        #[derive(Deserialize)]
-        struct Probe {
-            format: u32,
-        }
-        let probe: Probe = serde_json::from_str(json)?;
-        if probe.format == format1::FORMAT {
-            Ok(Self::new(format1::upgrade(&serde_json::from_str(json)?)))
-        } else {
-            serde_json::from_str(json)
-        }
+        serde_json::from_str(json)
     }
 
     /// Every problem in every graph the document holds, Balanced first; empty when it can be

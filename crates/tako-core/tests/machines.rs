@@ -1,5 +1,5 @@
 //! Step 1.2: the session transition table (step 4.2 adds delivery, 4.5 approvals, step 9.1 the
-//! task lifecycle). The legacy task status and work item tables left with the old engine.
+//! task lifecycle).
 //!
 //! The expected edges below are written out by hand from the data model ("Workflow" text and the
 //! "Session lifecycle and resume" diagram), separately from the tables in `tako_core::machine`.
@@ -346,10 +346,6 @@ fn approval_table_is_exactly_the_list() {
     };
     assert_eq!(takes(AT::Clarification), [AE::Answer]);
     assert_eq!(
-        takes(AT::Plan),
-        [AE::Approve, AE::RequestChanges, AE::Reject]
-    );
-    assert_eq!(
         takes(AT::Work),
         [AE::Approve, AE::RequestChanges, AE::Reject]
     );
@@ -359,10 +355,8 @@ fn approval_table_is_exactly_the_list() {
     );
     assert_eq!(takes(AT::Permission), [AE::Approve, AE::Reject, AE::Answer]);
     assert_eq!(takes(AT::Blocker), [AE::Answer, AE::Acknowledge]);
-    assert_eq!(takes(AT::Failure), [AE::Acknowledge]);
-    assert_eq!(takes(AT::Delivered), [AE::Acknowledge]);
     assert_eq!(
-        approval::transition(AT::Plan, A::Pending, AE::Approve),
+        approval::transition(AT::Merge, A::Pending, AE::Approve),
         Ok(A::Approved)
     );
     assert!(approval::transition(AT::Clarification, A::Pending, AE::Approve).is_err());

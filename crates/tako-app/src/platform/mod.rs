@@ -439,8 +439,8 @@ mod tests {
         let old = vec![told("a1", "blocker")];
         assert!(fresh(&mut seen, &old).is_empty(), "opening replays nothing");
         let mut now = old.clone();
-        now.push(row("a2", "failure", 2));
-        now.push(told("a3", "plan"));
+        now.push(row("a2", "work", 2));
+        now.push(told("a3", "merge"));
         let mut decided = told("a4", "blocker");
         decided.status = "approved".into();
         now.push(decided);

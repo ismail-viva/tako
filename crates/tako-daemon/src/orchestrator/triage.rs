@@ -137,7 +137,7 @@ pub(crate) fn prompt_with(
     let workflows = rows(
         c,
         "SELECT name, description FROM workflow_definition WHERE current_version_id IS NOT NULL
-           AND archived_at IS NULL AND ifnull(template_code, '') <> 'legacy'
+           AND archived_at IS NULL
            AND (scope = 'global' OR (scope = 'project' AND scope_id = ?1)) ORDER BY name",
         [&project],
     )?;

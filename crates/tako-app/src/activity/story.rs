@@ -379,7 +379,6 @@ fn kind_of(e: &FeedEntry) -> &'static str {
         "check_run" => "check_run",
         "approval" => "approval",
         "session" => "session",
-        "work_item" => "work_item",
         "agent" => "agent",
         "project" | "workspace" => "project",
         // Workflows, templates and the like are set up as settings are.
@@ -748,9 +747,7 @@ fn approval(r: &mut Row, e: &FeedEntry, a: &FeedApproval) {
         "approval.created" => {
             about(r, e.agent.as_ref());
             let how = match a.kind.as_str() {
-                "failure" => "ran into a problem",
                 "blocker" => "is blocked",
-                "delivered" => "finished",
                 _ => "asked you",
             };
             r.text = format!("{how}: {title}");
@@ -878,21 +875,13 @@ fn other(r: &mut Row, e: &FeedEntry, d: &Value) {
         }
         return;
     }
-    if e.entity_type == "work_item" {
-        let of = format!("a work item of {}", named(e));
-        r.text = match e.action.as_str() {
-            "work_item.created" => format!("added a work item to {}", named(e)),
-            action => generic(action, &of),
-        };
+    let thing = e.entity_type.replace('_', " ");
+    let a = if thing.starts_with(['a', 'e', 'i', 'o']) {
+        "an"
     } else {
-        let thing = e.entity_type.replace('_', " ");
-        let a = if thing.starts_with(['a', 'e', 'i', 'o']) {
-            "an"
-        } else {
-            "a"
-        };
-        r.text = generic(&e.action, &format!("{a} {thing}"));
-    }
+        "a"
+    };
+    r.text = generic(&e.action, &format!("{a} {thing}"));
     if let (Some(from), Some(to)) = (d["from"].as_str(), d["to"].as_str()) {
         r.moved = Some((status_label(from), status_label(to)));
     }
@@ -1176,10 +1165,6 @@ mod tests {
             "You logged “due” about “Cart total”"
         );
         assert_eq!(
-            said("work_item", "work_item.created"),
-            "You added a work item to “Cart total”"
-        );
-        assert_eq!(
             one(entry(1, "workflow", "workflow.saved", "")).kind,
             "setting"
         );
@@ -1340,14 +1325,11 @@ mod tests {
         // A notice asks nothing.
         let mut e = approval_entry(1, "approval.created", "pending");
         if let Some(FeedDetail::Approval(a)) = &mut e.detail {
-            a.kind = "failure".into();
+            a.kind = "blocker".into();
             a.title = "nova@SHOP-2.be stopped".into();
         }
         let r = one(e);
-        assert_eq!(
-            r.sentence(),
-            "Nova ran into a problem: nova@SHOP-2.be stopped"
-        );
+        assert_eq!(r.sentence(), "Nova is blocked: nova@SHOP-2.be stopped");
         assert_eq!(r.outcome, Some(Outcome::Needs));
         let r = one(approval_entry(1, "approval.created", "answered"));
         assert_eq!((r.outcome, r.pill.as_deref()), (None, Some("Answered")));

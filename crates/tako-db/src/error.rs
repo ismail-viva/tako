@@ -18,6 +18,13 @@ pub enum DbError {
         /// What SQLite said.
         source: rusqlite::Error,
     },
+    /// A build from before the current schema's first version (0.1.0-rc.1 and earlier) made the
+    /// database. Tako never changes or deletes it: that is the user's to do.
+    #[error("{path} was made by an earlier build of Tako, which this one can't open")]
+    EarlierBuild {
+        /// The database file.
+        path: String,
+    },
     /// The database was written by a newer Tako than this one.
     #[error("database schema version {found} is newer than this Tako knows ({known})")]
     NewerSchema {
@@ -46,7 +53,7 @@ pub enum DbError {
         /// The migration's number.
         version: u32,
     },
-    /// A dependency that would make a task or work item wait on itself, directly or through
+    /// A dependency that would make a task wait on itself, directly or through
     /// other dependencies.
     #[error("{table}: {from} depending on {to} would close a cycle")]
     DependencyCycle {

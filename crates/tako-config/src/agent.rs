@@ -2,7 +2,7 @@
 //! config import.
 
 use serde_json::Value;
-use tako_core::status::{AgentStatus, WorktreeMode};
+use tako_core::status::AgentStatus;
 use tako_db::repo::agent::Agent;
 
 use crate::ConfigError;
@@ -21,13 +21,6 @@ pub fn check(at: &str, row: &Agent, old: Option<&Agent>) -> Result<(), ConfigErr
             at,
             "status",
             "is retired: un-archive it first".into(),
-        ));
-    }
-    if row.default_worktree_mode == WorktreeMode::Own {
-        return Err(invalid(
-            at,
-            "default_worktree_mode",
-            "own is gone: agents work in the task's worktree; use shared or shared_aware".into(),
         ));
     }
     let perms: Value = serde_json::from_str(&row.permissions_json)

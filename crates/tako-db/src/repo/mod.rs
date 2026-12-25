@@ -42,7 +42,6 @@ pub mod task_type;
 pub mod theme;
 pub mod transcript;
 pub mod usage;
-pub mod work_item;
 pub mod workflow;
 pub mod workspace;
 
@@ -311,8 +310,6 @@ text_columns!(
     ids::TaskNoteId,
     ids::TaskWorkspaceId,
     ids::AssignmentId,
-    ids::WorkItemId,
-    ids::WorkItemDependencyId,
     ids::CheckRunId,
     ids::ApprovalId,
     ids::SessionId,
@@ -370,8 +367,6 @@ text_columns!(
     status::TaskNoteKind,
     status::TaskWorkspaceStatus,
     status::UnassignedReason,
-    status::WorkItemKind,
-    status::WorkItemStatus,
     status::CheckKind,
     status::CheckStatus,
     status::ApprovalType,

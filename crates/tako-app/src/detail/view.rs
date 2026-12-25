@@ -11,7 +11,7 @@ use gpui::{
 
 use super::blocks::{TEXT, checks, decision, result, ticks};
 use super::model::{
-    Checklist, Dep, Event, Item, Iteration, Kind, Line, Model, Need, Note, Person, Workspace,
+    Checklist, Dep, Event, Iteration, Kind, Line, Model, Need, Note, Person, Workspace,
 };
 use super::runs::Tab;
 use super::stage::Check;
@@ -466,18 +466,6 @@ impl TakoApp {
                     .is_some()
                     .then(|| text("Risks", &m.risks, "No risks written yet.")),
             )
-            .children((!m.items.is_empty()).then(|| {
-                section(
-                    &t,
-                    "Work items",
-                    Some(dim(&t, m.items_tally()).into_any_element()),
-                )
-                .child(
-                    boxed(&t)
-                        .py(px(4.0))
-                        .children(m.items.iter().map(|i| self.item_row(&m.key, i))),
-                )
-            }))
             .children((!m.approvals.is_empty()).then(|| approvals(&t, &m.approvals)))
             .children((!m.notes.is_empty()).then(|| self.notes_view(&m.notes)))
             .into_any_element()
@@ -503,106 +491,6 @@ impl TakoApp {
                 self.message(&n.who, &format!("{what}{pinned}"), &n.age, &n.body)
             }
         }))
-    }
-
-    fn item_row(&self, task: &str, i: &Item) -> AnyElement {
-        let t = &self.theme;
-        let kind = div().w(px(72.0)).flex_none().flex().justify_center().child(
-            div()
-                .h(px(18.0))
-                .px(px(6.0))
-                .rounded(px(4.0))
-                .flex()
-                .items_center()
-                .bg(wash(t.c.gray, 0.14))
-                .text_size(px(10.5))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(hsla(t.c.fg2))
-                .child(i.kind.clone()),
-        );
-        let sub: Vec<String> = [Some(i.note.clone()), i.body.clone()]
-            .into_iter()
-            .flatten()
-            .filter(|s| !s.is_empty())
-            .collect();
-        let title = div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .truncate()
-                    .text_color(hsla(t.c.fg))
-                    .child(i.title.clone()),
-            )
-            .children(sub.into_iter().map(|s| {
-                div()
-                    .text_size(px(11.5))
-                    .text_color(hsla(t.c.fg3))
-                    .whitespace_normal()
-                    .child(s)
-            }));
-        let agent = div()
-            .w(px(96.0))
-            .flex_none()
-            .flex()
-            .children(i.agent.as_deref().map(|who| {
-                let face = div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(6.0))
-                    .child(self.agent_avatar(who, 18.0))
-                    .child(div().truncate().text_size(px(12.0)).child(who.to_owned()));
-                self.agent_link(format!("item-agent-{}", i.n), who, Some(task), face)
-            }));
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(10.0))
-            .px(px(8.0))
-            .py(px(6.0))
-            .rounded(px(6.0))
-            .text_size(px(12.5))
-            .child(
-                div()
-                    .w(px(26.0))
-                    .flex_none()
-                    .font(t.fonts.mono.clone())
-                    .text_size(px(12.0))
-                    .text_color(hsla(t.c.fg3))
-                    .child(i.n.clone()),
-            )
-            .child(kind)
-            .child(title)
-            .child(
-                div()
-                    .w(px(120.0))
-                    .flex_none()
-                    .truncate()
-                    .text_size(px(12.0))
-                    .text_color(hsla(t.c.fg3))
-                    .child(i.dep.clone()),
-            )
-            .child(
-                div()
-                    .w(px(62.0))
-                    .flex_none()
-                    .flex()
-                    .children(i.workspace.as_deref().map(|c| wchip(self, c))),
-            )
-            .child(agent)
-            .child(
-                div()
-                    .w(px(92.0))
-                    .flex_none()
-                    .flex()
-                    .justify_end()
-                    .child(status_pill(t, &i.status)),
-            )
-            .into_any_element()
     }
 
     /// The Activity tab: everything that happened, newest first, or one kind of it.

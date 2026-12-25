@@ -1,6 +1,6 @@
-//! Step 1.5: the last 10 tables, so all 29 from the data model exist with their indexes; a
+//! Every table of the data model exists with its indexes; a
 //! closed session frees its assignment and handle; transcript search; the activity log's seq
-//! always increases; blob columns round-trip through zstd; the session_id columns 0002 left out.
+//! always increases; blob columns round-trip through zstd.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, missing_docs, dead_code)]
 
@@ -35,7 +35,7 @@ use tako_db::repo::session::{AgentSession, SessionStatusChange, TerminalSnapshot
 use tako_db::repo::task::{self, Assignment, Task, TaskNote, TaskWorkspace};
 use tako_db::repo::transcript::{self, NewEntry};
 use tako_db::repo::workspace::Workspace;
-use tako_db::{Constraint, DbError, blob, migrate};
+use tako_db::{Constraint, DbError, blob};
 
 // ---------- helpers (as in work.rs) ----------
 
@@ -127,29 +127,7 @@ fn fixture(conn: &Connection) -> Fixture {
     }
 }
 
-/// An agent on a schema from before migration 31, which has no per-profile models.
-fn old_agent(conn: &Connection, code_name: &str, cli: CliAdapterId) -> AgentId {
-    let id = new_id!(AgentId);
-    conn.execute(
-        "INSERT INTO agent (id, name, code_name, role, rank, cli_adapter_id, \
-         default_worktree_mode) VALUES (?1, 'Nova', ?2, 'developer', 1, ?3, 'own')",
-        [id.to_string(), code_name.to_owned(), cli.to_string()],
-    )
-    .unwrap();
-    id
-}
-
 fn agent(conn: &Connection, code_name: &str, cli: CliAdapterId) -> AgentId {
-    let current: bool = conn
-        .query_row(
-            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('agent') WHERE name = 'model_economy')",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    if !current {
-        return old_agent(conn, code_name, cli);
-    }
     repo::insert(
         conn,
         new_id!(AgentId),
@@ -169,7 +147,7 @@ fn agent(conn: &Connection, code_name: &str, cli: CliAdapterId) -> AgentId {
             model_economy: None,
             model_performance: None,
             extra_args: None,
-            default_worktree_mode: WorktreeMode::Own,
+            default_worktree_mode: WorktreeMode::Shared,
             max_concurrent_sessions: 3,
         },
     )
@@ -244,30 +222,7 @@ fn new_task(conn: &Connection, f: &Fixture) -> Record {
 
 type Record = tako_db::Record<Task>;
 
-/// A task in a database from before 0015, whose tasks need a work mode (`standard`, or `mode`).
-fn old_task(conn: &Connection, project: ProjectId, mode: &str) -> TaskId {
-    let id = new_id!(TaskId);
-    conn.execute(
-        "INSERT INTO work_mode (id, code, name, instructions) SELECT ?1, ?1, ?1, 'x'
-         WHERE NOT EXISTS (SELECT 1 FROM work_mode WHERE id = ?1)",
-        [mode],
-    )
-    .unwrap();
-    conn.execute(
-        "INSERT INTO task (id, project_id, key, title, work_mode_id, branch_name)
-         SELECT ?1, id, key_prefix || '-' || next_task_no, 'Auth', ?3, 'tako/auth'
-         FROM project WHERE id = ?2",
-        [id.to_string(), project.to_string(), mode.to_owned()],
-    )
-    .unwrap();
-    id
-}
-
 fn new_task_in(conn: &Connection, project: ProjectId) -> Record {
-    if migrate::current_version(conn).unwrap() < 15 {
-        let id = old_task(conn, project, "standard");
-        return repo::get(conn, id).unwrap().unwrap();
-    }
     task::insert(conn, new_id!(TaskId), project, |key| {
         task_data(project, key)
     })
@@ -279,7 +234,7 @@ fn task_workspace_data(task_id: TaskId, workspace_id: WorkspaceId) -> TaskWorksp
         workspace_id,
         branch: "tako/SHOP-1-csv-export".to_owned(),
         base_commit: "0c8e191".to_owned(),
-        worktree_mode: WorktreeMode::Own,
+        worktree_mode: WorktreeMode::Shared,
         shared_worktree_path: None,
         status: TaskWorkspaceStatus::Pending,
         merged_at: None,
@@ -342,7 +297,6 @@ fn check_run_data(task_id: TaskId) -> CheckRun {
     CheckRun {
         task_id,
         iteration: 1,
-        work_item_id: None,
         kind: CheckKind::Test,
         status: CheckStatus::Failed,
         summary: "2 of 40 tests failed".to_owned(),
@@ -377,7 +331,7 @@ fn approval_data(project_id: ProjectId, task_id: Option<TaskId>) -> Approval {
     }
 }
 
-const TABLES: [&str; 47] = [
+const TABLES: [&str; 45] = [
     "role",
     "stage_type",
     "project",
@@ -394,8 +348,6 @@ const TABLES: [&str; 47] = [
     "task_commit",
     "commit_file",
     "uncommitted_file",
-    "work_item",
-    "work_item_dependency",
     "agent_session",
     "session_status_change",
     "transcript_entry",
@@ -471,7 +423,7 @@ fn session_data(w: &Work, seq: u32, handle: &str) -> AgentSession {
         handle: handle.to_owned(),
         status: SessionStatus::Starting,
         stop_reason: None,
-        worktree_mode: WorktreeMode::Own,
+        worktree_mode: WorktreeMode::Shared,
         worktree_path: "/tmp/wt/SHOP-1".to_owned(),
         branch: "tako/SHOP-1-csv-export".to_owned(),
         pid: Some(4242),
@@ -560,11 +512,9 @@ fn activity_entry(seq: i64) -> ActivityLog {
 // ---------- schema ----------
 
 #[test]
-fn all_47_tables_exist_strict_with_their_triggers() {
+fn all_45_tables_exist_strict_with_their_triggers() {
     let db = db();
     let c = &db.conn;
-    assert_eq!(migrate::latest_version(), 33);
-    assert_eq!(migrate::current_version(c).unwrap(), 33);
     let mut stmt = c
         .prepare(
             "SELECT name FROM pragma_table_list \
@@ -578,10 +528,8 @@ fn all_47_tables_exist_strict_with_their_triggers() {
         .unwrap();
     let expected: BTreeSet<String> = TABLES.iter().map(|t| (*t).to_owned()).collect();
     assert_eq!(found, expected);
-    assert_eq!(found.len(), 47);
-    // tako-core has one id type per table, for the same 47 (role and stage_type from migration 31; 29 from the data model less
-    // work_mode and file_claim, then 4, 4 and 6 from steps 9.3, 9.4 and 9.5, stage_file and the three
-    // commit tables).
+    assert_eq!(found.len(), 45);
+    // tako-core has one id type per table.
     let core: BTreeSet<String> = ids::TABLES.iter().map(|t| (*t).to_owned()).collect();
     assert_eq!(core, expected);
     for table in NEW_TABLES {
@@ -602,7 +550,7 @@ fn all_47_tables_exist_strict_with_their_triggers() {
             .unwrap();
         assert_eq!(trigger, 1, "{table} has its updated_at trigger");
     }
-    // The transcript index is a virtual FTS5 table, not one of the 29.
+    // The transcript index is a virtual FTS5 table, not one of the 45.
     let fts: String = c
         .query_row(
             "SELECT sql FROM sqlite_schema WHERE name = 'transcript_fts'",
@@ -1324,67 +1272,31 @@ fn daemon_instances_and_event_consumers_round_trip() {
     );
 }
 
-// ---------- upgrade ----------
+// ---------- roles, stage types and profiles ----------
 
-/// 0031: agents, assignments, role defaults and runs made before it are all still there, with
-/// their roles now rows of `role`, an empty model per extra profile and the Balanced profile.
+/// Roles and stage types are rows that agents, assignments and workflows name; a profile is one
+/// of three.
 #[test]
-fn migration_31_keeps_agents_assignments_and_runs() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("tako.db");
-    let (w, run) = {
-        let mut conn = Connection::open(&path).unwrap();
-        tako_db::conn::configure(&conn).unwrap();
-        for m in &migrate::MIGRATIONS[..30] {
-            let tx = conn.transaction().unwrap();
-            tx.execute_batch(&migrate::expand(m).unwrap()).unwrap();
-            tx.pragma_update(None, "user_version", m.version).unwrap();
-            tx.commit().unwrap();
-        }
-        let w = work(&conn);
-        let run = new_id!(SessionId).to_string();
-        conn.execute_batch(&format!(
-            "UPDATE agent SET role = 'custom', model = 'opus', builtin = 'writer';
-             UPDATE task_workspace_agent SET role = 'lead', is_lead = 1;
-             INSERT INTO project_role_default (id, project_id, role, agent_id)
-                 VALUES ('{run}', '{}', 'reviewer', '{}');
-             INSERT INTO execution_run (id, task_id, run_no) VALUES ('{run}', '{}', 1);",
-            w.f.project, w.f.agent, w.task
-        ))
-        .unwrap();
-        (w, run)
-    };
-    let c = tako_db::open(&path).unwrap();
-    assert_eq!(
-        migrate::current_version(&c).unwrap(),
-        migrate::latest_version()
-    );
-    let agent = repo::get::<Agent>(&c, w.f.agent).unwrap().unwrap().data;
-    assert_eq!(agent.role.as_str(), "custom");
-    assert_eq!(agent.model.as_deref(), Some("opus"));
-    assert_eq!((agent.model_economy, agent.model_performance), (None, None));
-    let builtin: String = c
-        .query_row("SELECT builtin FROM agent", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(builtin, "writer");
-    let a = repo::get::<Assignment>(&c, w.assignment)
-        .unwrap()
-        .unwrap()
-        .data;
-    assert_eq!((a.role.as_str(), a.is_lead), ("lead", true));
-    let (default_role, profile, task_profile): (String, String, Option<String>) = c
+fn roles_and_stage_types_are_rows_and_profiles_are_checked() {
+    let db = db();
+    let c = &db.conn;
+    let w = work(c);
+    c.execute(
+        "INSERT INTO execution_run (id, task_id, run_no) VALUES (?1, ?2, 1)",
+        [new_id!(SessionId).to_string(), w.task.to_string()],
+    )
+    .unwrap();
+    let (profile, task_profile): (String, Option<String>) = c
         .query_row(
-            "SELECT (SELECT role FROM project_role_default), (SELECT profile FROM execution_run \
-             WHERE id = ?1), (SELECT profile FROM task)",
-            [&run],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            "SELECT (SELECT profile FROM execution_run), (SELECT profile FROM task)",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .unwrap();
-    assert_eq!(default_role, "reviewer");
     assert_eq!((profile.as_str(), task_profile), ("balanced", None));
 
     // The built-in roles are tako-core's, in its order.
-    let roles = repo::list::<Role>(&c).unwrap();
+    let roles = repo::list::<Role>(c).unwrap();
     let mut listed: Vec<_> = roles.iter().map(|r| &r.data).collect();
     listed.sort_by_key(|r| r.sort);
     assert_eq!(listed.len(), tako_core::role::BUILT_IN.len());
@@ -1404,7 +1316,7 @@ fn migration_31_keeps_agents_assignments_and_runs() {
     // follows through.
     let fk = |sql: &str| constraint(c.execute(sql, []).map_err(DbError::from));
     assert_eq!(
-        fk("DELETE FROM role WHERE code = 'custom'"),
+        fk("DELETE FROM role WHERE code = 'developer'"),
         Constraint::ForeignKey
     );
     assert_eq!(fk("UPDATE agent SET role = 'boss'"), Constraint::ForeignKey);
@@ -1414,7 +1326,7 @@ fn migration_31_keeps_agents_assignments_and_runs() {
         Constraint::Check
     );
     let own = repo::insert(
-        &c,
+        c,
         new_id!(RoleId),
         &Role {
             code: "security".parse().unwrap(),
@@ -1427,19 +1339,19 @@ fn migration_31_keeps_agents_assignments_and_runs() {
     )
     .unwrap();
     c.execute("UPDATE agent SET role = 'security'", []).unwrap();
-    assert_eq!(repo::role::uses(&c, "security").unwrap(), 1);
-    assert!(repo::role::is_live(&c, "security").unwrap());
+    assert_eq!(repo::role::uses(c, "security").unwrap(), 1);
+    assert!(repo::role::is_live(c, "security").unwrap());
     c.execute(
         "UPDATE role SET code = 'sec' WHERE id = ?1",
         [own.id.to_string()],
     )
     .unwrap();
-    let agent = repo::get::<Agent>(&c, w.f.agent).unwrap().unwrap().data;
+    let agent = repo::get::<Agent>(c, w.f.agent).unwrap().unwrap().data;
     assert_eq!(agent.role.as_str(), "sec");
-    assert!(!repo::role::is_live(&c, "security").unwrap());
+    assert!(!repo::role::is_live(c, "security").unwrap());
 
     let kind = repo::insert(
-        &c,
+        c,
         new_id!(StageTypeId),
         &StageType {
             code: "spike".parse().unwrap(),
@@ -1450,59 +1362,16 @@ fn migration_31_keeps_agents_assignments_and_runs() {
         },
     )
     .unwrap();
-    assert!(repo::role::stage_type_is_live(&c, "spike").unwrap());
+    assert!(repo::role::stage_type_is_live(c, "spike").unwrap());
     assert_eq!(
         fk("UPDATE stage_type SET passes_json = '{}'"),
         Constraint::Check
     );
     c.execute("UPDATE stage_type SET archived_at = 1", [])
         .unwrap();
-    assert!(!repo::role::stage_type_is_live(&c, "spike").unwrap());
-    let after = repo::get::<StageType>(&c, kind.id).unwrap().unwrap();
+    assert!(!repo::role::stage_type_is_live(c, "spike").unwrap());
+    let after = repo::get::<StageType>(c, kind.id).unwrap().unwrap();
     assert!(after.updated_at > kind.updated_at, "the trigger is there");
-}
-
-#[test]
-fn a_version_2_database_upgrades() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("tako.db");
-    {
-        let mut conn = Connection::open(&path).unwrap();
-        tako_db::conn::configure(&conn).unwrap();
-        for m in &migrate::MIGRATIONS[..2] {
-            let tx = conn.transaction().unwrap();
-            tx.execute_batch(&migrate::expand(m).unwrap()).unwrap();
-            tx.pragma_update(None, "user_version", m.version).unwrap();
-            tx.commit().unwrap();
-        }
-        let w = work(&conn);
-        conn.execute(
-            "INSERT INTO task_note (id, task_id, kind, body) VALUES (?1, ?2, 'decision', 'x')",
-            [new_id!(TaskNoteId).to_string(), w.task.to_string()],
-        )
-        .unwrap();
-    }
-    let conn = tako_db::open(&path).unwrap();
-    assert_eq!(
-        migrate::current_version(&conn).unwrap(),
-        migrate::latest_version()
-    );
-    let notes = repo::list::<TaskNote>(&conn).unwrap();
-    assert_eq!(notes.len(), 1);
-    assert_eq!(notes[0].data.session_id, None);
-    // Version 5 rebuilt workspace: its rows and the task links to them survive.
-    let linked: i64 = conn
-        .query_row(
-            "SELECT count(*) FROM task_workspace tw JOIN workspace w ON w.id = tw.workspace_id",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert!(linked >= 1);
-    let fk_on: bool = conn
-        .pragma_query_value(None, "foreign_keys", |r| r.get(0))
-        .unwrap();
-    assert!(fk_on, "foreign keys are back on after migrating");
 }
 
 /// Step 7.14: usage sums the transcript's tokens by bucket and splits status time across the
@@ -1652,55 +1521,4 @@ fn usage_sums_tokens_by_model_and_prompt_length() {
         transcript::last_model(c, s).unwrap().as_deref(),
         Some("haiku")
     );
-}
-
-/// 0033: a database made before the workflow editor's keys refuses a `workflow` keybinding;
-/// after the upgrade it takes one, and the rows it had are all still there.
-#[test]
-fn migration_33_lets_keybindings_name_the_workflow_editor() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("tako.db");
-    let insert = "INSERT INTO keybinding (id, context, keys, command, is_builtin)
-                  VALUES ('k-new', 'workflow', 'a', 'workflow.add_stage', 1)";
-    {
-        let mut conn = Connection::open(&path).unwrap();
-        tako_db::conn::configure(&conn).unwrap();
-        for m in &migrate::MIGRATIONS[..32] {
-            // As the list of places was before this migration.
-            let sql = migrate::expand(m).unwrap().replace(", 'workflow'", "");
-            let tx = conn.transaction().unwrap();
-            tx.execute_batch(&sql).unwrap();
-            tx.pragma_update(None, "user_version", m.version).unwrap();
-            tx.commit().unwrap();
-        }
-        conn.execute_batch(
-            "INSERT INTO keybinding (id, context, keys, command, is_builtin, disabled)
-             VALUES ('k-old', 'watch', 'f', 'watch.follow_live', 0, 1)",
-        )
-        .unwrap();
-        assert!(conn.execute_batch(insert).is_err());
-    }
-    let c = tako_db::open(&path).unwrap();
-    assert_eq!(
-        migrate::current_version(&c).unwrap(),
-        migrate::latest_version()
-    );
-    c.execute_batch(insert).unwrap();
-    let kept: (String, String, bool) = c
-        .query_row(
-            "SELECT context, command, disabled FROM keybinding WHERE id = 'k-old'",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .unwrap();
-    assert_eq!(kept, ("watch".into(), "watch.follow_live".into(), true));
-    // The trigger came back with the table.
-    let triggers: i64 = c
-        .query_row(
-            "SELECT count(*) FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'keybinding'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(triggers, 1);
 }

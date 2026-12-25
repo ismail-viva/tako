@@ -158,8 +158,6 @@ string_enums! {
         "task_workspace_agent.worktree_mode",
         "agent_session.worktree_mode",
     ] {
-        /// The agent gets its own worktree and branch.
-        Own => "own",
         /// Agents share one worktree on the task branch.
         Shared => "shared",
         /// Shared, with file claims to avoid clashes.
@@ -229,8 +227,6 @@ string_enums! {
         Scheduler => "scheduler",
         /// A source sync.
         Source => "source",
-        /// The migration backfill.
-        Migration => "migration",
     }
 
     /// Who made an intake decision.
@@ -294,8 +290,6 @@ string_enums! {
         Global => "global",
         /// The generic fallback.
         Fallback => "fallback",
-        /// The old pipeline, for tasks running when the flow changed.
-        Legacy => "legacy",
     }
 
     /// Where one attempt of a stage stands.
@@ -370,25 +364,6 @@ string_enums! {
         Removed => "removed",
         Reassigned => "reassigned",
         Failed => "failed",
-    }
-
-    /// What a work item asks for.
-    WorkItemKind ("work item kind") ["work_item.kind"] {
-        Implement => "implement",
-        Test => "test",
-        Review => "review",
-        Fix => "fix",
-        Verify => "verify",
-    }
-
-    /// Where a work item stands.
-    WorkItemStatus ("work item status") ["work_item.status"] {
-        Todo => "todo",
-        InProgress => "in_progress",
-        Done => "done",
-        Failed => "failed",
-        Blocked => "blocked",
-        Cancelled => "cancelled",
     }
 
     /// The runtime state of an agent session.
@@ -510,13 +485,10 @@ string_enums! {
     /// What an approval asks you about.
     ApprovalType ("approval type") ["approval.type"] {
         Clarification => "clarification",
-        Plan => "plan",
         Work => "work",
         Merge => "merge",
         Permission => "permission",
         Blocker => "blocker",
-        Failure => "failure",
-        Delivered => "delivered",
     }
 
     /// Where an approval stands.
@@ -537,7 +509,6 @@ string_enums! {
         Workspace => "workspace",
         Agent => "agent",
         Task => "task",
-        WorkItem => "work_item",
         Session => "session",
         Message => "message",
         CheckRun => "check_run",
@@ -623,7 +594,7 @@ mod tests {
     const DOC: &[(&str, &str)] = &[
         ("workspace.status", "active, missing, archived"),
         ("agent.status", "active, inactive, retired"),
-        ("agent.default_worktree_mode", "own, shared, shared_aware"),
+        ("agent.default_worktree_mode", "shared, shared_aware"),
         ("cli_adapter.resume_strategy", "flag, capture, none"),
         (
             "cli_adapter.transcript_format",
@@ -631,23 +602,15 @@ mod tests {
         ),
         ("prompt_template.kind", "launch, recap, collaboration"),
         ("task_note.kind", "note, decision, feedback"),
-        ("task_workspace.worktree_mode", "own, shared, shared_aware"),
+        ("task_workspace.worktree_mode", "shared, shared_aware"),
         (
             "task_workspace.status",
             "pending, active, ready, merged, abandoned",
         ),
-        (
-            "task_workspace_agent.worktree_mode",
-            "own, shared, shared_aware",
-        ),
+        ("task_workspace_agent.worktree_mode", "shared, shared_aware"),
         (
             "task_workspace_agent.unassigned_reason",
             "finished, removed, reassigned, failed",
-        ),
-        ("work_item.kind", "implement, test, review, fix, verify"),
-        (
-            "work_item.status",
-            "todo, in_progress, done, failed, blocked, cancelled",
         ),
         (
             "agent_session.status",
@@ -657,7 +620,7 @@ mod tests {
             "agent_session.stop_reason",
             "user, shutdown, crash, exited, error",
         ),
-        ("agent_session.worktree_mode", "own, shared, shared_aware"),
+        ("agent_session.worktree_mode", "shared, shared_aware"),
         (
             "agent_session.closed_reason",
             "cleared, new_session, task_finished, unassigned",
@@ -690,7 +653,7 @@ mod tests {
         ),
         (
             "approval.type",
-            "clarification, plan, work, merge, permission, blocker, failure, delivered",
+            "clarification, work, merge, permission, blocker",
         ),
         (
             "approval.status",
@@ -698,7 +661,7 @@ mod tests {
         ),
         (
             "activity_log.entity_type",
-            "project, workspace, agent, task, work_item, session, message, check_run, approval, setting",
+            "project, workspace, agent, task, session, message, check_run, approval, setting",
         ),
         ("activity_log.actor_type", "user, agent, daemon, cli"),
         (
@@ -723,7 +686,7 @@ mod tests {
         ),
         (
             "task_transition.actor_kind",
-            "human, agent, rule, scheduler, source, migration",
+            "human, agent, rule, scheduler, source",
         ),
         ("intake_decision.decided_by", "agent, rule, human"),
         ("task_workspace.recommended_by", "ai, human"),
@@ -738,7 +701,7 @@ mod tests {
         ),
         (
             "workspace_execution.resolved_from",
-            "task, source, project_workspace, workspace, project, global, fallback, legacy",
+            "task, source, project_workspace, workspace, project, global, fallback",
         ),
         (
             "stage_execution.status",
@@ -869,6 +832,5 @@ mod tests {
     #[test]
     fn counts_match_the_plan() {
         assert_eq!(SessionStatus::ALL.len(), 9);
-        assert_eq!(WorkItemStatus::ALL.len(), 6);
     }
 }

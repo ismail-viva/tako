@@ -137,10 +137,6 @@ id_types! {
     TaskWorkspaceId => "task_workspace";
     /// Id of a `task_workspace_agent` row (an assignment; foreign keys call it `assignment_id`).
     AssignmentId => "task_workspace_agent";
-    /// Id of a `work_item` row.
-    WorkItemId => "work_item";
-    /// Id of a `work_item_dependency` row.
-    WorkItemDependencyId => "work_item_dependency";
     /// Id of an `agent_session` row (foreign keys call it `session_id`).
     SessionId => "agent_session";
     /// Id of a `session_status_change` row.
@@ -215,10 +211,7 @@ mod tests {
 
     #[test]
     fn one_id_type_per_table() {
-        // The data model doc's heading says "Tables (29)"; work_mode and file_claim are gone, and steps 9.3, 9.4 and
-        // 9.5 add 4, 4 and 6. Migration 26 adds stage_file and 27 adds the three
-        // commit tables.
-        assert_eq!(TABLES.len(), 47);
+        assert_eq!(TABLES.len(), 45);
         let unique: HashSet<_> = TABLES.iter().collect();
         assert_eq!(unique.len(), TABLES.len());
     }
@@ -269,10 +262,10 @@ mod tests {
     proptest! {
         #[test]
         fn any_id_round_trips(millis in 0..=(MAX_ULID_MILLIS as i64), random: u128) {
-            let id = WorkItemId::from_parts(UnixMs::from_millis(millis), random);
+            let id = CheckRunId::from_parts(UnixMs::from_millis(millis), random);
             let text = id.to_string();
             prop_assert_eq!(text.len(), 26);
-            prop_assert_eq!(text.parse::<WorkItemId>(), Ok(id));
+            prop_assert_eq!(text.parse::<CheckRunId>(), Ok(id));
             prop_assert_eq!(id.timestamp().as_millis(), millis);
         }
 

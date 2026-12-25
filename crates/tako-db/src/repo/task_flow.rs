@@ -1,9 +1,6 @@
 //! The multi-workspace flow's per-task rows (step 9.4): lifecycle transitions, intake decisions
-//! and links to external items, plus the flow columns migration 0007 added to `task` and
-//! `task_workspace`.
-//!
-//! The flow columns are read and written here, not through [`super::task::Task`], so the old
-//! pipeline's code keeps working unchanged while both exist.
+//! and links to external items, plus the flow columns of `task` and
+//! `task_workspace`, which are read and written here, not through [`super::task::Task`].
 
 use rusqlite::{Connection, OptionalExtension, params};
 use tako_core::UnixMs;
@@ -25,7 +22,7 @@ table_row! {
         from_state: Option<LifecycleState>,
         /// Where it went.
         to_state: LifecycleState,
-        /// The lifecycle event (or `migrate`).
+        /// The lifecycle event.
         event: String,
         /// Who moved it.
         actor_kind: TransitionActor,

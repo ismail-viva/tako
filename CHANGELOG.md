@@ -16,8 +16,13 @@ What changed in each version of Tako. The newest comes first.
 - **Agents ask who they work with.** An agent may message the agents its workflow connects it to, and its
   Lead. A reply is always allowed.
 - **Your own roles and stage types,** listed under the workflows.
-- **One way:** the database moves up at the first start (migrations 31 to 33), so an older Tako can't
-  open it afterwards.
+
+### Start with a new database
+
+- **This version can't open a database or a backup from 0.1.0-rc.1 or earlier.** Tako says so, names
+  the file and leaves it as it is. [How to start again](docs/development.md#starting-with-a-new-database).
+- **Nothing from before is carried along:** the history of the first pipeline, workflow graphs in the
+  earlier format and settings files with entries Tako no longer has.
 
 ### Watch mode
 

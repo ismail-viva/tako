@@ -6,8 +6,7 @@
 //! [`templates`] holds the built-in workflows.
 //!
 //! [`WorkflowDoc::problems`] is the one checker the editor and the daemon share; it is pure and
-//! returns every problem as a named [`Problem`]. Versions published before this format are
-//! never rewritten: [`format1`] reads them.
+//! returns every problem as a named [`Problem`].
 
 use std::fmt;
 
@@ -166,13 +165,13 @@ pub struct Stage {
     /// ([`handoff::passes`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub passes: Option<Vec<Output>>,
-    /// Format 2: your own stage type's code, on a [`StageType::Custom`] stage.
+    /// Your own stage type's code, on a [`StageType::Custom`] stage.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
-    /// Format 2: an Open stage may ask anyone on the task ([`talk`]).
+    /// An Open stage may ask anyone on the task ([`talk`]).
     #[serde(default, skip_serializing_if = "is_default")]
     pub open: bool,
-    /// Format 2: what wraps a question an Open stage sends; required when `open`.
+    /// What wraps a question an Open stage sends; required when `open`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub open_template: String,
 }
@@ -243,7 +242,6 @@ fn is_key(key: &str) -> bool {
 
 pub mod doc;
 pub mod edge;
-pub mod format1;
 pub mod handoff;
 pub mod talk;
 pub mod templates;

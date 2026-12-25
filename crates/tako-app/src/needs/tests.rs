@@ -96,15 +96,7 @@ fn sent(
 #[gpui::test]
 fn the_status_bar_hints_follow_the_approval(cx: &mut TestAppContext) {
     let (view, cx, _asked) = open(&[], cx);
-    for kind in [
-        "plan",
-        "work",
-        "merge",
-        "permission",
-        "clarification",
-        "blocker",
-        "failure",
-    ] {
+    for kind in ["work", "merge", "permission", "clarification", "blocker"] {
         set(&view, cx, vec![row("a1", kind, 1)]);
         let hints = view.read_with(cx, |app, _| crate::shell::status_bar::hints(app));
         let hint = |key: &str| hints.iter().find(|(k, _)| *k == key).map(|(_, what)| *what);
@@ -123,8 +115,8 @@ fn each_type_is_decided_here(cx: &mut TestAppContext) {
     let mut clar = row("a2", "clarification", 2);
     clar.options = vec!["Use Stripe".into(), "Use PayPal".into()];
     let mut all = vec![
-        row("a6", "failure", 6),
-        row("a1", "plan", 1),
+        row("a6", "blocker", 6),
+        row("a1", "merge", 1),
         clar,
         row("a3", "permission", 3),
         row("a4", "work", 4),
@@ -142,8 +134,8 @@ fn each_type_is_decided_here(cx: &mut TestAppContext) {
     sent(&mut asked, "a5", "answer", Some("go on"), None);
     answered(&view, cx, &mut all, "a5", "answered");
 
-    // Failure: a acknowledges.
-    cx.simulate_keystrokes("a");
+    // Another blocker: c says you saw it, without an answer.
+    cx.simulate_keystrokes("c");
     cx.run_until_parked();
     sent(&mut asked, "a6", "acknowledge", None, None);
     answered(&view, cx, &mut all, "a6", "acknowledged");
@@ -160,7 +152,7 @@ fn each_type_is_decided_here(cx: &mut TestAppContext) {
     sent(&mut asked, "a2", "answer", Some("Use PayPal"), None);
     answered(&view, cx, &mut all, "a2", "answered");
 
-    // Plan: c needs a note first, then n, typing, and c sends the change request.
+    // Merge: c needs a note first, then n, typing, and c sends the change request.
     cx.simulate_keystrokes("c");
     cx.run_until_parked();
     assert!(asked.try_recv().is_err(), "no note, nothing sent");
@@ -456,9 +448,9 @@ fn dashboard_a_approves(cx: &mut TestAppContext) {
     });
     draw(cx);
     let key = view.read_with(cx, |app, _| app.dashboard_selected_key().unwrap());
-    let mut plan = row("b1", "plan", 1);
-    plan.task = Some(key);
-    set(&view, cx, vec![plan]);
+    let mut merge = row("b1", "merge", 1);
+    merge.task = Some(key);
+    set(&view, cx, vec![merge]);
     // The Dashboard asked for its charts.
     while asked.try_recv().is_ok() {}
     cx.simulate_keystrokes("a");

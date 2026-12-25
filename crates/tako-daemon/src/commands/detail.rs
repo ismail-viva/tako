@@ -9,9 +9,7 @@ use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OptionalExtension as _, ToSql};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Number, Value};
-use tako_proto::detail::{
-    CommitDiff, CommitDiffParams, Detail, DetailItem, DetailWorkspace, TaskRef,
-};
+use tako_proto::detail::{CommitDiff, CommitDiffParams, Detail, DetailWorkspace, TaskRef};
 
 use super::dashboard::seq;
 use super::runs::FileRow;
@@ -122,32 +120,6 @@ pub(crate) fn detail(c: &Connection, p: &TaskRef) -> Result<Detail> {
          WHERE s.task_id = ?1 ORDER BY s.closed_at IS NOT NULL, s.rowid DESC",
         &[id],
     )?;
-    let mut items: Vec<DetailItem> = rows(
-        c,
-        "SELECT wi.id, wi.kind, wi.title, wi.description, wi.status, wi.attempt,
-           (SELECT w.short_code FROM task_workspace tw JOIN workspace w ON w.id = tw.workspace_id
-             WHERE tw.id = wi.task_workspace_id) AS workspace,
-           (SELECT ag.name FROM task_workspace_agent a JOIN agent ag ON ag.id = a.agent_id
-             WHERE a.id = wi.assignment_id) AS agent,
-           wi.result, wi.started_at, wi.finished_at
-         FROM work_item wi WHERE wi.task_id = ?1 ORDER BY wi.rowid",
-        &[id],
-    )?;
-    let mut stmt = c.prepare(
-        "SELECT d.work_item_id, o.title FROM work_item_dependency d
-         JOIN work_item o ON o.id = d.depends_on_work_item_id
-         JOIN work_item w ON w.id = d.work_item_id WHERE w.task_id = ?1 ORDER BY o.rowid",
-    )?;
-    let deps = stmt
-        .query_map([id], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    for (item, title) in deps {
-        if let Some(i) = items.iter_mut().find(|i| i.id == item) {
-            i.depends_on.push(title);
-        }
-    }
     let notes = rows(
         c,
         "SELECT n.id, n.kind, (SELECT name FROM agent WHERE id = n.author_agent_id) AS author,
@@ -180,8 +152,7 @@ pub(crate) fn detail(c: &Connection, p: &TaskRef) -> Result<Detail> {
          FROM activity_log l
          WHERE l.action NOT IN ('stage.files_changed', 'task.git_changed') AND ((l.entity_type = 'task' AND l.entity_id = ?1)
             OR l.entity_id IN (
-              SELECT id FROM work_item WHERE task_id = ?1
-              UNION ALL SELECT id FROM approval WHERE task_id = ?1
+              SELECT id FROM approval WHERE task_id = ?1
               UNION ALL SELECT id FROM agent_session WHERE task_id = ?1
               UNION ALL SELECT id FROM check_run WHERE task_id = ?1
               UNION ALL SELECT id FROM task_note WHERE task_id = ?1))
@@ -202,7 +173,6 @@ pub(crate) fn detail(c: &Connection, p: &TaskRef) -> Result<Detail> {
         workspaces,
         agents,
         sessions,
-        items,
         notes,
         checks,
         approvals,
@@ -333,11 +303,6 @@ mod tests {
                VALUES ('TW1', '{t}', 'W1', 'tako/shop-1', 'c0', 'shared');
              INSERT INTO task_workspace_agent (id, task_workspace_id, agent_id, role, is_lead)
                VALUES ('X1', 'TW1', 'A1', 'developer', 1);
-             INSERT INTO work_item (id, task_id, task_workspace_id, assignment_id, kind, title, status)
-               VALUES ('I1', '{t}', 'TW1', 'X1', 'implement', 'API', 'done'),
-                      ('I2', '{t}', 'TW1', 'X1', 'implement', 'UI', 'todo');
-             INSERT INTO work_item_dependency (id, work_item_id, depends_on_work_item_id)
-               VALUES ('D1', 'I2', 'I1');
              INSERT INTO task (id, project_id, key, title, lifecycle_state, priority, branch_name)
                VALUES ('T2', '{p}', 'SHOP-2', 'Before', 'done', 2, 'b2'),
                       ('T3', '{p}', 'SHOP-3', 'After', 'ready', 2, 'b3');
@@ -350,12 +315,12 @@ mod tests {
                VALUES ('C1', '{t}', 1, 'test', 'failed', '2 failed'),
                       ('C2', '{t}', 2, 'test', 'passed', 'all green');
              INSERT INTO approval (id, project_id, task_id, requested_by_agent_id, type, title, created_at)
-               VALUES ('P1', '{p}', '{t}', 'A1', 'plan', 'Approve the plan', 7);
+               VALUES ('P1', '{p}', '{t}', 'A1', 'merge', 'Merge it', 7);
              INSERT INTO agent_session (id, project_id, agent_id, task_id, seq, handle, worktree_mode,
                                         worktree_path, branch, token_hash, status)
                VALUES ('S1', '{p}', 'A1', '{t}', 1, 'nova@SHOP-1.be', 'shared', '/w', 'b', 'h', 'running');
              INSERT INTO activity_log (id, seq, project_id, entity_type, entity_id, actor_type, actor_id, action)
-               VALUES ('L1', 900, '{p}', 'work_item', 'I1', 'agent', 'A1', 'work_item.done'),
+               VALUES ('L1', 900, '{p}', 'check_run', 'C1', 'agent', 'A1', 'check_run.passed'),
                       ('L2', 901, '{p}', 'task', 'T2', 'user', NULL, 'task.created');"
         ))
         .unwrap();
@@ -375,17 +340,15 @@ mod tests {
         assert_eq!(d.workspaces[0].code, "be");
         assert!(d.agents[0].is_lead);
         assert_eq!(d.sessions[0].handle, "nova@SHOP-1.be");
-        assert_eq!(d.items[1].depends_on, ["API"]);
-        assert_eq!(d.items[0].agent.as_deref(), Some("Nova"));
         assert_eq!(
             d.notes.iter().map(|n| n.body.as_str()).collect::<Vec<_>>(),
             ["Read me first", "Use REST"],
             "pinned first"
         );
         assert_eq!(d.checks[0].iteration, 2, "newest iteration first");
-        assert_eq!(d.approvals[0].kind, "plan");
+        assert_eq!(d.approvals[0].kind, "merge");
         let actions: Vec<_> = d.timeline.iter().map(|e| e.action.as_str()).collect();
-        assert!(actions.contains(&"work_item.done"));
+        assert!(actions.contains(&"check_run.passed"));
         assert!(!actions.contains(&"task.created"), "another task's entry");
         assert_eq!(detail(&c, &TaskRef { task: t }).unwrap().task.key, "SHOP-1");
         assert!(

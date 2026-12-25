@@ -130,6 +130,9 @@ pub(super) fn restore(shared: &Shared, p: &RestoreParams) -> Result<Backup> {
     if ok != "ok" {
         bail!("the backup is damaged: {ok}");
     }
+    if tako_db::migrate::check(&check)? == 0 {
+        bail!("{} isn't a Tako database", source.display());
+    }
     drop(check);
     copy_out(&conn, "-before-restore")?;
     conn.restore(MAIN_DB, &source, None::<fn(rusqlite::backup::Progress)>)

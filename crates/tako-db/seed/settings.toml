@@ -7,7 +7,7 @@
 "automation.max_parallel_tasks" = 2
 "automation.max_active_stages" = 8
 "automation.profile" = "balanced"
-"automation.notify_on" = ["approval", "blocker", "clarification", "failure"]
+"automation.notify_on" = ["approval", "blocker", "clarification"]
 
 "verify.command" = "make test"
 "task.writer" = ""

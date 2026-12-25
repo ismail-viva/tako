@@ -101,34 +101,12 @@ fn agent_data(code_name: &str, cli: CliAdapterId) -> Agent {
         model_economy: None,
         model_performance: None,
         extra_args: None,
-        default_worktree_mode: WorktreeMode::Own,
+        default_worktree_mode: WorktreeMode::Shared,
         max_concurrent_sessions: 3,
     }
 }
 
-/// An agent on a schema from before migration 31, which has no per-profile models.
-fn old_agent(conn: &Connection, code_name: &str, cli: CliAdapterId) -> AgentId {
-    let id = new_id!(AgentId);
-    conn.execute(
-        "INSERT INTO agent (id, name, code_name, role, rank, cli_adapter_id, \
-         default_worktree_mode) VALUES (?1, 'Nova', ?2, 'developer', 1, ?3, 'own')",
-        [id.to_string(), code_name.to_owned(), cli.to_string()],
-    )
-    .unwrap();
-    id
-}
-
 fn agent(conn: &Connection, code_name: &str, cli: CliAdapterId) -> AgentId {
-    let current: bool = conn
-        .query_row(
-            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('agent') WHERE name = 'model_economy')",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    if !current {
-        return old_agent(conn, code_name, cli);
-    }
     repo::insert(conn, new_id!(AgentId), &agent_data(code_name, cli))
         .unwrap()
         .id
@@ -309,12 +287,57 @@ fn a_newer_schema_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("tako.db");
     let conn = Connection::open(&path).unwrap();
+    conn.pragma_update(None, "application_id", migrate::APPLICATION_ID)
+        .unwrap();
     conn.pragma_update(None, "user_version", 99).unwrap();
     drop(conn);
     match tako_db::open(&path) {
         Err(DbError::NewerSchema { found: 99, known }) if known == migrate::latest_version() => {}
         other => panic!("expected NewerSchema, got {other:?}"),
     }
+}
+
+/// A database from a build before these migrations, whatever its version, is refused by name and
+/// left exactly as it was.
+#[test]
+fn a_database_from_an_earlier_build_is_refused_and_not_touched() {
+    for version in [1, 33] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tako.db");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch("CREATE TABLE task (id TEXT); INSERT INTO task VALUES ('mine')")
+            .unwrap();
+        conn.pragma_update(None, "user_version", version).unwrap();
+        drop(conn);
+        let before = std::fs::read(&path).unwrap();
+        match tako_db::open(&path) {
+            Err(e @ DbError::EarlierBuild { .. }) => {
+                assert!(e.to_string().contains("tako.db"), "{e}");
+            }
+            other => panic!("expected EarlierBuild, got {other:?}"),
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), before, "version {version}");
+        let files = std::fs::read_dir(dir.path()).unwrap().count();
+        assert_eq!(files, 1, "nothing was put beside it");
+    }
+}
+
+/// A copy, as a backup makes one, still says which application made it.
+#[test]
+fn a_copy_opens_like_the_database_it_came_from() {
+    let db = db();
+    let id: i32 = db
+        .conn
+        .pragma_query_value(None, "application_id", |r| r.get(0))
+        .unwrap();
+    assert_eq!(id, migrate::APPLICATION_ID);
+    let dir = tempfile::tempdir().unwrap();
+    let copy = dir.path().join("copy.db");
+    db.conn
+        .execute("VACUUM INTO ?1", [copy.to_str().unwrap()])
+        .unwrap();
+    let copy = tako_db::open(&copy).unwrap();
+    assert_eq!(migrate::check(&copy).unwrap(), migrate::latest_version());
 }
 
 #[test]
@@ -539,7 +562,7 @@ fn defaults_apply_when_a_column_is_left_out() {
     let cli = adapter(c, "claude");
     c.execute(
         "INSERT INTO agent (id, name, code_name, role, rank, cli_adapter_id, default_worktree_mode)
-         VALUES (?1, 'A', 'a', 'developer', 1, ?2, 'own')",
+         VALUES (?1, 'A', 'a', 'developer', 1, ?2, 'shared')",
         [new_id!(AgentId).to_string(), cli.to_string()],
     )
     .unwrap();
@@ -996,320 +1019,4 @@ fn every_table_has_the_trigger() {
             .unwrap();
         assert!(at > 1, "{table}'s trigger moved updated_at");
     }
-}
-
-#[test]
-fn migration_10_drops_the_default_work_mode_setting() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("tako.db");
-    {
-        let mut conn = Connection::open(&path).unwrap();
-        tako_db::conn::configure(&conn).unwrap();
-        for m in &migrate::MIGRATIONS[..9] {
-            let tx = conn.transaction().unwrap();
-            tx.execute_batch(&migrate::expand(m).unwrap()).unwrap();
-            tx.pragma_update(None, "user_version", m.version).unwrap();
-            tx.commit().unwrap();
-        }
-        conn.execute(
-            "INSERT INTO setting (id, scope, scope_id, key, value_json)
-             VALUES ('01HZZZZZZZZZZZZZZZZZZZZZ01', 'global', '', 'task.default_work_mode',
-                     '\"standard\"')",
-            [],
-        )
-        .unwrap();
-    }
-    let c = tako_db::open(&path).unwrap();
-    let left: i64 = c
-        .query_row(
-            "SELECT count(*) FROM setting WHERE key = 'task.default_work_mode'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(left, 0);
-}
-
-#[test]
-fn migration_11_drops_unread_settings_and_message_header_templates() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("tako.db");
-    {
-        let mut conn = Connection::open(&path).unwrap();
-        tako_db::conn::configure(&conn).unwrap();
-        for m in &migrate::MIGRATIONS[..10] {
-            let tx = conn.transaction().unwrap();
-            tx.execute_batch(&migrate::expand(m).unwrap()).unwrap();
-            tx.pragma_update(None, "user_version", m.version).unwrap();
-            tx.commit().unwrap();
-        }
-        conn.execute_batch(
-            "INSERT INTO setting (id, scope, scope_id, key, value_json) VALUES
-                 ('01HZZZZZZZZZZZZZZZZZZZZZ01', 'global', '', 'delivery.merge_strategy', '\"squash\"'),
-                 ('01HZZZZZZZZZZZZZZZZZZZZZ02', 'global', '', 'template.message_header', '\"default\"'),
-                 ('01HZZZZZZZZZZZZZZZZZZZZZ03', 'global', '', 'verify.command', '\"just check\"');
-             -- Today's schema no longer lists message_header; older databases' CHECK did.
-             PRAGMA ignore_check_constraints = ON;
-             INSERT INTO prompt_template (id, kind, name, body, is_builtin) VALUES
-                 ('01HZZZZZZZZZZZZZZZZZZZZZ04', 'message_header', 'default', 'x', 1),
-                 ('01HZZZZZZZZZZZZZZZZZZZZZ05', 'message_header', 'mine', 'y', 0);
-             PRAGMA ignore_check_constraints = OFF;",
-        )
-        .unwrap();
-    }
-    let c = tako_db::open(&path).unwrap();
-    let count = |sql: &str| -> i64 { c.query_row(sql, [], |r| r.get(0)).unwrap() };
-    assert_eq!(
-        count(
-            "SELECT count(*) FROM setting WHERE key IN ('delivery.merge_strategy', 'template.message_header')"
-        ),
-        0
-    );
-    assert_eq!(
-        count(
-            "SELECT count(*) FROM setting WHERE key = 'verify.command' AND scope = 'global' AND value_json = '\"just check\"'"
-        ),
-        1,
-        "other settings stay"
-    );
-    assert_eq!(
-        count("SELECT count(*) FROM prompt_template WHERE kind = 'message_header'"),
-        0
-    );
-}
-
-/// 0017: a delivery setting made for all projects becomes each project's own, a project's own
-/// value wins, and nothing global is left.
-#[test]
-fn migration_17_gives_every_project_its_own_delivery_settings() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("tako.db");
-    {
-        let mut conn = Connection::open(&path).unwrap();
-        tako_db::conn::configure(&conn).unwrap();
-        for m in &migrate::MIGRATIONS[..16] {
-            let tx = conn.transaction().unwrap();
-            tx.execute_batch(&migrate::expand(m).unwrap()).unwrap();
-            tx.pragma_update(None, "user_version", m.version).unwrap();
-            tx.commit().unwrap();
-        }
-        conn.execute_batch(
-            "INSERT INTO project (id, name, key_prefix) VALUES
-                 ('01HZZZZZZZZZZZZZZZZZZZZZP1', 'Shop', 'SHOP'),
-                 ('01HZZZZZZZZZZZZZZZZZZZZZP2', 'Blog', 'BLOG');
-             INSERT INTO setting (id, scope, scope_id, key, value_json) VALUES
-                 ('01HZZZZZZZZZZZZZZZZZZZZZ01', 'global', '', 'delivery.release_tag', '\"v{key}\"'),
-                 ('01HZZZZZZZZZZZZZZZZZZZZZ02', 'global', '', 'delivery.deploy_env', '\"\"'),
-                 ('01HZZZZZZZZZZZZZZZZZZZZZ03', 'global', '', 'keys.preset', '\"mac\"'),
-                 ('01HZZZZZZZZZZZZZZZZZZZZZ04', 'project', '01HZZZZZZZZZZZZZZZZZZZZZP2',
-                  'delivery.release_tag', '\"blog-{key}\"');",
-        )
-        .unwrap();
-    }
-    let c = tako_db::open(&path).unwrap();
-    let left: Vec<String> = c
-        .prepare(
-            "SELECT s.scope || ' ' || ifnull(p.key_prefix, '-') || ' ' || s.key || ' ' || s.value_json
-             FROM setting s LEFT JOIN project p ON p.id = s.scope_id ORDER BY 1",
-        )
-        .unwrap()
-        .query_map([], |r| r.get(0))
-        .unwrap()
-        .map(Result::unwrap)
-        .collect();
-    assert_eq!(
-        left,
-        [
-            "global - keys.preset \"mac\"",
-            "project BLOG delivery.release_tag \"blog-{key}\"",
-            "project SHOP delivery.release_tag \"v{key}\"",
-        ]
-    );
-    // The new rows' ids are real ids.
-    repo::list::<Setting>(&c).unwrap();
-}
-
-/// 0018: the unused fields go, a project led by its planner default gets it as lead, a set lead
-/// stays, and only the workspace's own deploy environment goes.
-#[test]
-fn migration_18_drops_the_unused_fields_and_keeps_who_leads() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("tako.db");
-    let (p1, p2) = ("01HZZZZZZZZZZZZZZZZZZZZZP1", "01HZZZZZZZZZZZZZZZZZZZZZP2");
-    let (atlas, nova) = {
-        let mut conn = Connection::open(&path).unwrap();
-        tako_db::conn::configure(&conn).unwrap();
-        for m in &migrate::MIGRATIONS[..17] {
-            let tx = conn.transaction().unwrap();
-            tx.execute_batch(&migrate::expand(m).unwrap()).unwrap();
-            tx.pragma_update(None, "user_version", m.version).unwrap();
-            tx.commit().unwrap();
-        }
-        let cli = adapter(&conn, "claude");
-        let (atlas, nova) = (agent(&conn, "atlas", cli), agent(&conn, "nova", cli));
-        conn.execute_batch(&format!(
-            "INSERT INTO project (id, name, key_prefix, status, lead_agent_id) VALUES
-                 ('{p1}', 'Shop', 'SHOP', 'planned', NULL),
-                 ('{p2}', 'Blog', 'BLOG', 'backlog', '{nova}');
-             INSERT INTO workspace (id, project_id, name, short_code, color, description, path,
-                 default_branch, remote_url)
-                 VALUES ('01HZZZZZZZZZZZZZZZZZZZZZW1', '{p1}', 'Backend', 'be', '#3fcad8', '',
-                         '/r/be', 'main', 'git@example.com:be.git');
-             INSERT INTO project_role_default (id, project_id, role, agent_id, sort) VALUES
-                 ('01HZZZZZZZZZZZZZZZZZZZZZR1', '{p1}', 'planner', '{nova}', 1),
-                 ('01HZZZZZZZZZZZZZZZZZZZZZR2', '{p1}', 'planner', '{atlas}', 0),
-                 ('01HZZZZZZZZZZZZZZZZZZZZZR3', '{p1}', 'developer', '{nova}', 0),
-                 ('01HZZZZZZZZZZZZZZZZZZZZZR4', '{p2}', 'planner', '{atlas}', 0);
-             INSERT INTO setting (id, scope, scope_id, key, value_json) VALUES
-                 ('01HZZZZZZZZZZZZZZZZZZZZZ01', 'project', '{p1}', 'delivery.deploy_env', '\"a\"'),
-                 ('01HZZZZZZZZZZZZZZZZZZZZZ02', 'workspace', '01HZZZZZZZZZZZZZZZZZZZZZW1',
-                  'delivery.deploy_env', '\"b\"'),
-                 ('01HZZZZZZZZZZZZZZZZZZZZZ03', 'workspace', '01HZZZZZZZZZZZZZZZZZZZZZW1',
-                  'delivery.deploy_command', '\"./ship\"');"
-        ))
-        .unwrap();
-        (atlas, nova)
-    };
-    let c = tako_db::open(&path).unwrap();
-    let leads: Vec<_> = repo::list::<Project>(&c)
-        .unwrap()
-        .into_iter()
-        .map(|p| p.data.lead_agent_id)
-        .collect();
-    assert_eq!(leads, [Some(atlas), Some(nova)]);
-    let roles = repo::list::<ProjectRoleDefault>(&c).unwrap();
-    assert_eq!(roles.len(), 1);
-    assert_eq!(
-        roles[0].data.role,
-        tako_core::role::DEVELOPER.parse().unwrap()
-    );
-    assert_eq!(repo::list::<Workspace>(&c).unwrap().len(), 1);
-    let settings: Vec<_> = repo::list::<Setting>(&c)
-        .unwrap()
-        .into_iter()
-        .map(|s| s.data.value_json)
-        .collect();
-    assert_eq!(settings, ["\"a\"", "\"./ship\""]);
-}
-
-/// 0025: the rebuilt template table keeps your rows, takes the collaboration kind, and still
-/// has its unique key and its `updated_at` trigger.
-#[test]
-fn migration_25_keeps_templates_and_takes_the_collaboration_kind() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("tako.db");
-    {
-        let mut conn = Connection::open(&path).unwrap();
-        tako_db::conn::configure(&conn).unwrap();
-        for m in &migrate::MIGRATIONS[..24] {
-            let tx = conn.transaction().unwrap();
-            tx.execute_batch(&migrate::expand(m).unwrap()).unwrap();
-            tx.pragma_update(None, "user_version", m.version).unwrap();
-            tx.commit().unwrap();
-        }
-        conn.execute_batch(
-            "INSERT INTO prompt_template (id, kind, name, body, is_builtin, archived_at) VALUES
-                 ('01HZZZZZZZZZZZZZZZZZZZZZT1', 'launch', 'mine', 'Hi {{agent.name}}', 0, 7),
-                 ('01HZZZZZZZZZZZZZZZZZZZZZT2', 'recap', 'default', 'Back', 1, NULL);",
-        )
-        .unwrap();
-    }
-    let c = tako_db::open(&path).unwrap();
-    let kept: Vec<(String, String, Option<i64>)> = c
-        .prepare("SELECT kind, body, archived_at FROM prompt_template ORDER BY rowid")
-        .unwrap()
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-        .unwrap()
-        .map(Result::unwrap)
-        .collect();
-    assert_eq!(
-        kept,
-        [
-            ("launch".to_owned(), "Hi {{agent.name}}".to_owned(), Some(7)),
-            ("recap".to_owned(), "Back".to_owned(), None),
-        ]
-    );
-    let mut own = template_data(None, "mine");
-    own.kind = PromptTemplateKind::Collaboration;
-    let row = repo::insert(&c, new_id!(PromptTemplateId), &own).unwrap();
-    assert_eq!(
-        constraint(repo::insert(&c, new_id!(PromptTemplateId), &own)),
-        Constraint::Unique
-    );
-    c.execute(
-        "UPDATE prompt_template SET body = 'x' WHERE kind = 'collaboration'",
-        [],
-    )
-    .unwrap();
-    let after = repo::get::<PromptTemplate>(&c, row.id).unwrap().unwrap();
-    assert!(after.updated_at > row.updated_at, "the trigger is back");
-}
-
-/// 0019: what nothing read goes from an existing database, and everything else stays.
-#[test]
-fn migration_19_drops_what_nothing_read_and_keeps_the_rest() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("tako.db");
-    {
-        let mut conn = Connection::open(&path).unwrap();
-        tako_db::conn::configure(&conn).unwrap();
-        for m in &migrate::MIGRATIONS[..18] {
-            let tx = conn.transaction().unwrap();
-            tx.execute_batch(&migrate::expand(m).unwrap()).unwrap();
-            tx.pragma_update(None, "user_version", m.version).unwrap();
-            tx.commit().unwrap();
-        }
-        let cli = adapter(&conn, "claude");
-        let (atlas, nova) = (agent(&conn, "atlas", cli), agent(&conn, "nova", cli));
-        conn.execute_batch(&format!(
-            "UPDATE agent SET reports_to_agent_id = '{atlas}', capabilities_json = '[\"rust\"]',
-                 permissions_json = '{{\"may_merge\":true,\"may_message_user\":true,\"allowed_tools\":[\"Read\"]}}'
-                 WHERE id = '{nova}';
-             INSERT INTO setting (id, scope, scope_id, key, value_json) VALUES
-                 ('01HZZZZZZZZZZZZZZZZZZZZZ01', 'global', '', 'terminal.font_size', '14'),
-                 ('01HZZZZZZZZZZZZZZZZZZZZZ02', 'agent', '{nova}', 'template.intake', '\"mine\"'),
-                 ('01HZZZZZZZZZZZZZZZZZZZZZ03', 'global', '', 'ui.font_size', '15'),
-                 ('01HZZZZZZZZZZZZZZZZZZZZZ04', 'global', '', 'template.launch', '\"mine\"');
-             INSERT INTO keybinding (id, context, keys, command, is_builtin) VALUES
-                 ('01HZZZZZZZZZZZZZZZZZZZZZ05', 'approval', 'u', 'approval.undo', 1),
-                 ('01HZZZZZZZZZZZZZZZZZZZZZ06', 'approval', 'a', 'approval.approve', 1);
-             -- Today's schema no longer lists intake; older databases' CHECK did.
-             PRAGMA ignore_check_constraints = ON;
-             INSERT INTO prompt_template (id, kind, name, body, is_builtin) VALUES
-                 ('01HZZZZZZZZZZZZZZZZZZZZZ07', 'intake', 'mine', 'x', 0),
-                 ('01HZZZZZZZZZZZZZZZZZZZZZ08', 'launch', 'mine', 'y', 0);
-             PRAGMA ignore_check_constraints = OFF;"
-        ))
-        .unwrap();
-    }
-    let c = tako_db::open(&path).unwrap();
-    let agents = repo::list::<Agent>(&c).unwrap();
-    let perms: Vec<_> = agents
-        .iter()
-        .map(|a| a.data.permissions_json.as_str())
-        .collect();
-    assert_eq!(perms, ["{}", r#"{"may_message_user":true}"#]);
-    let texts = |sql: &str| -> Vec<String> {
-        c.prepare(sql)
-            .unwrap()
-            .query_map([], |r| r.get(0))
-            .unwrap()
-            .map(Result::unwrap)
-            .collect()
-    };
-    assert_eq!(
-        texts("SELECT key FROM setting ORDER BY key"),
-        ["template.launch", "ui.font_size"]
-    );
-    assert_eq!(
-        texts("SELECT command FROM keybinding"),
-        ["approval.approve"]
-    );
-    assert_eq!(texts("SELECT kind FROM prompt_template"), ["launch"]);
-    assert!(texts("SELECT name FROM sqlite_schema WHERE name LIKE 'file_claim%'").is_empty());
-    assert!(
-        texts("SELECT name FROM pragma_table_info('agent')")
-            .iter()
-            .all(|n| n != "reports_to_agent_id" && n != "capabilities_json")
-    );
 }

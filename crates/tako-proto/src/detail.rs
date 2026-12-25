@@ -251,36 +251,6 @@ pub struct DetailSession {
     pub started_at: Option<i64>,
 }
 
-/// A work item, with what it waits on.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DetailItem {
-    /// Id.
-    pub id: String,
-    /// `code`, `test`, `review`, `fix` and so on.
-    pub kind: String,
-    /// Title.
-    pub title: String,
-    /// More words.
-    pub description: Option<String>,
-    /// Status (`todo`, `in_progress`, `done`).
-    pub status: String,
-    /// Attempt, from 1.
-    pub attempt: u32,
-    /// The workspace's short code.
-    pub workspace: Option<String>,
-    /// The agent it is assigned to.
-    pub agent: Option<String>,
-    /// What came of it.
-    pub result: Option<String>,
-    /// Titles of the items it waits on.
-    #[serde(default)]
-    pub depends_on: Vec<String>,
-    /// Unix ms it started.
-    pub started_at: Option<i64>,
-    /// Unix ms it finished.
-    pub finished_at: Option<i64>,
-}
-
 /// A task note.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DetailNote {
@@ -373,8 +343,6 @@ pub struct Detail {
     pub agents: Vec<DetailAgent>,
     /// Its sessions, open ones first.
     pub sessions: Vec<DetailSession>,
-    /// Its work items, in order.
-    pub items: Vec<DetailItem>,
     /// Its notes, pinned first, then newest first.
     pub notes: Vec<DetailNote>,
     /// Its check runs, newest iteration first.

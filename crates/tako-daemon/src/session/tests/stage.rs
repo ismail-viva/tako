@@ -15,7 +15,7 @@ use tako_db::repo::{self, execution::StageExecution, execution::WorkspaceExecuti
 
 use super::super::lifecycle::NewSession;
 use super::super::scope::Scoped;
-use super::format1::{Format1, built_in, t};
+use super::flow::{Flow, six_stages, t};
 use super::{fx, new_session};
 use crate::lifecycle::{now, random_u128};
 use crate::orchestrator::executor::{self, Finish};
@@ -29,11 +29,11 @@ pub(super) struct Run {
 }
 
 /// A Build → Test workflow (Test takes Build's output).
-fn build_test() -> Format1 {
+fn build_test() -> Flow {
     let mut test = Stage::new("test", "Test", StageType::Test);
     test.inputs = vec!["build".into()];
     test.success_criteria = vec!["the suite passes".into()];
-    Format1::sequential(vec![Stage::new("build", "Build", StageType::Build), test])
+    Flow::sequential(vec![Stage::new("build", "Build", StageType::Build), test])
 }
 
 /// A task with one workspace, running a Build → Test workflow.
@@ -42,7 +42,7 @@ fn setup() -> Run {
 }
 
 /// A task (in progress) with one workspace, running `graph`.
-fn setup_with(graph: &Format1) -> Run {
+fn setup_with(graph: &Flow) -> Run {
     setup_json(&graph.json())
 }
 
@@ -342,7 +342,7 @@ fn describe(conn: &Connection, r: &Run) {
 
 #[test]
 fn each_stage_receives_only_what_its_route_hands_over() {
-    let r = setup_json(&built_in("standard"));
+    let r = setup_with(&six_stages());
     let mut conn = r.f.db.lock().unwrap();
     describe(&conn, &r);
     let mut got = Vec::new();
@@ -431,12 +431,12 @@ fn your_own_handoff_is_all_a_stage_gets_and_required_fields_hold_the_stage() {
         about: "How to check it".into(),
         required: true,
     }]);
-    g.handoffs = vec![json!({
-        "from": "build",
-        "to": "test",
-        "template": "Check {{task.key}} on {{workspace.branch}}:\n{{from.how_to_test}}\n\n\
-                   Links: {{from.artifacts}}",
-    })];
+    g.templates = vec![(
+        "build",
+        "test",
+        "Check {{task.key}} on {{workspace.branch}}:\n{{prev.how_to_test}}\n\n\
+         Links: {{prev.artifacts}}",
+    )];
     let r = setup_with(&g);
     let mut conn = r.f.db.lock().unwrap();
     describe(&conn, &r);
@@ -502,16 +502,16 @@ fn the_fail_path_and_a_retry_say_why() {
 // ---------- step 10.4: transitions, retries, loops, timeouts, reassign, skip ----------
 
 /// Build → Test, a failed Test goes to Fix, Fix goes back to Test (at most `loops` times).
-fn fix_loop(loops: u32) -> Format1 {
+fn fix_loop(loops: u32) -> Flow {
     let mut fix = Stage::new("fix", "Fix", StageType::Fix);
     fix.optional = true;
     fix.inputs = vec!["test".into()];
-    let mut g = Format1::sequential(vec![
+    let mut g = Flow::sequential(vec![
         Stage::new("build", "Build", StageType::Build),
         Stage::new("test", "Test", StageType::Test),
         fix,
     ]);
-    g.transitions = vec![
+    g.moves = vec![
         t("test", Condition::Pass, END, None),
         t("test", Condition::Fail, "fix", None),
         t("fix", Condition::Pass, "test", Some(loops)),
@@ -696,12 +696,12 @@ fn reassign_and_skip_move_the_stage_on() {
 
 #[test]
 fn a_named_result_takes_its_branch() {
-    let mut g = Format1::sequential(vec![
+    let mut g = Flow::sequential(vec![
         Stage::new("review", "Review", StageType::Review),
         Stage::new("hotfix", "Hotfix", StageType::Fix),
         Stage::new("ship", "Ship", StageType::Validate),
     ]);
-    g.transitions = vec![
+    g.moves = vec![
         t(
             "review",
             Condition::Result("needs_fix".into()),
@@ -1256,7 +1256,7 @@ fn a_tasks_commits_are_tracked_per_workspace() {
     commits::refresh(db, &bus).unwrap();
     assert!(read().workspaces[0].commits[0].dropped_at.is_none());
 
-    // A task from before Tako read commits gets them from its merge.
+    // A task whose commits were never read gets them from its merge.
     db.lock()
         .unwrap()
         .execute_batch(&format!(

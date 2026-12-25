@@ -104,7 +104,7 @@ fn fixture() -> F {
     for (tw, ws) in tws.iter().zip(workspaces) {
         c.execute(
             "INSERT INTO task_workspace (id, task_id, workspace_id, branch, base_commit, \
-             worktree_mode) VALUES (?1, ?2, ?3, 'b', 'abc', 'own')",
+             worktree_mode) VALUES (?1, ?2, ?3, 'b', 'abc', 'shared')",
             params![tw.to_string(), task.to_string(), ws.to_string()],
         )
         .unwrap();

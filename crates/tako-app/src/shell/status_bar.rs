@@ -163,12 +163,6 @@ pub(crate) fn hints(app: &TakoApp) -> &'static [(&'static str, &'static str)] {
                     ("n", "write"),
                     ("⏎", "open task"),
                 ],
-                Some("failure" | "delivered") => &[
-                    ("j k", "move"),
-                    ("a", "acknowledge"),
-                    ("n", "write"),
-                    ("⏎", "open task"),
-                ],
                 Some("permission") => &[
                     ("j k", "move"),
                     ("a", "allow once"),

@@ -1,8 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
-use super::doc::{DocProblem, LEAD};
+use super::doc::DocProblem;
 use super::edge::{self, TemplateKind};
-use super::format1::{self, Format1, Handoff, Together, Transition};
 use super::handoff::{Output, START};
 use super::talk::{self, Allowed, Party, Refused};
 use super::*;
@@ -98,7 +97,7 @@ fn a_document_round_trips_and_falls_back_to_balanced() {
     assert_eq!(doc.graph_for(Profile::Economy).stages.len(), 1);
     assert_eq!(doc.graph_for(Profile::Performance).stages.len(), 4);
     let json = doc.to_json().unwrap();
-    assert!(json.starts_with("{\"format\":2,"), "{json}");
+    assert!(json.starts_with("{\"format\":1,"), "{json}");
     assert!(!json.contains("performance"), "{json}");
     assert_eq!(WorkflowDoc::from_json(&json).unwrap(), doc);
     doc.set(Profile::Economy, None);
@@ -627,131 +626,6 @@ fn rendering_leaves_out_what_has_nothing_to_say() {
         "SHOP-1: Export\n\nFrom Build (Nova):\nDone.\n\nAsk Vega (tester)"
     );
     assert!(edge::render("{{open", |_| None).is_err());
-}
-
-/// A format 1 graph that is only a list of stages.
-fn format_1(stages: Vec<Stage>) -> Format1 {
-    Format1 {
-        format: format1::FORMAT,
-        stages,
-        transitions: Vec::new(),
-        parallel: Vec::new(),
-        handoffs: Vec::new(),
-    }
-}
-
-#[test]
-fn upgrading_keeps_your_templates_and_gives_roleless_stages_to_the_lead() {
-    let mut old = format_1(vec![bare("a"), s("b", "tester"), gate("ok")]);
-    old.handoffs = vec![
-        Handoff {
-            from: "a".into(),
-            to: "b".into(),
-            template: "{{ from.name }} said {{from.summary}} and {{from.changes}}, {{task.key}}"
-                .into(),
-        },
-        Handoff {
-            from: "b".into(),
-            to: "a".into(),
-            template: "left over".into(),
-        },
-    ];
-    let new = format1::upgrade(&old);
-    assert_eq!(new.problems(), []);
-    assert_eq!(new.role_of("a"), Some(LEAD));
-    assert_eq!(new.role_of("b"), Some("tester"));
-    assert_eq!(new.role_of("ok"), None);
-    assert_eq!(
-        new.next("a", &Condition::Pass).unwrap().template,
-        "{{prev.stage}} said {{prev.summary}} and {{prev.changes}}, {{task.key}}"
-    );
-    assert!(!new.edges.iter().any(|e| e.template == "left over"));
-    assert_eq!(new.edges.len(), 4);
-}
-
-#[test]
-fn upgrading_a_run_together_group() {
-    // One role: it becomes a group, entered and left by its key.
-    let mut old = format_1(vec![
-        s("a", "planner"),
-        s("x", "developer"),
-        s("y", "developer"),
-        s("z", "tester"),
-    ]);
-    old.parallel = vec![Together {
-        key: "both".into(),
-        name: "Both".into(),
-        stages: vec!["y".into(), "x".into()],
-    }];
-    old.transitions = vec![Transition {
-        from: "z".into(),
-        to: "both".into(),
-        on: Condition::Fail,
-        max_attempts: Some(2),
-    }];
-    let new = format1::upgrade(&old);
-    assert_eq!(new.problems(), []);
-    assert_eq!(new.groups.len(), 1);
-    assert_eq!(new.groups[0].stages, ["x", "y"]);
-    assert_eq!(new.groups[0].role, "developer");
-    assert_eq!(new.nodes(), ["a", "both", "z"]);
-    assert_eq!(new.continues("x").unwrap().to, "y");
-    assert_eq!(new.next("a", &Condition::Pass).unwrap().to, "both");
-    assert_eq!(new.next("both", &Condition::Pass).unwrap().to, "z");
-    let back = new.next("z", &Condition::Fail).unwrap();
-    assert_eq!((back.to.as_str(), back.max_tries), ("both", Some(2)));
-
-    // Two roles: the stages stay separate and run in order, as they did. Any of them could send
-    // the group back, so each of them still does.
-    old.stages[2].role = Some("tester".into());
-    old.transitions.push(Transition {
-        from: "both".into(),
-        to: "a".into(),
-        on: Condition::Fail,
-        max_attempts: Some(3),
-    });
-    let new = format1::upgrade(&old);
-    assert_eq!(new.problems(), []);
-    for stage in ["x", "y"] {
-        let back = new.next(stage, &Condition::Fail).unwrap();
-        assert_eq!((back.to.as_str(), back.max_tries), ("a", Some(3)));
-    }
-    let json = r#"{"format":1,"stages":[
-        {"key":"x","name":"X","type":"build"},{"key":"y","name":"Y","type":"test"}],
-        "parallel":[{"key":"both","name":"Both","stages":["y","x"]}]}"#;
-    assert_eq!(format1::group_stages(json, "both"), ["x", "y"]);
-    assert!(format1::group_stages(json, "x").is_empty());
-    assert!(new.groups.is_empty());
-    assert_eq!(new.nodes(), ["a", "x", "y", "z"]);
-    assert_eq!(new.next("a", &Condition::Pass).unwrap().to, "x");
-    assert_eq!(new.next("x", &Condition::Pass).unwrap().to, "y");
-    assert_eq!(new.next("y", &Condition::Pass).unwrap().to, "z");
-    assert_eq!(new.next("z", &Condition::Fail).unwrap().to, "x");
-}
-
-#[test]
-fn upgrading_a_stage_that_sends_itself_round_again() {
-    let mut old = format_1(vec![s("a", "developer")]);
-    old.transitions = vec![
-        Transition {
-            from: "a".into(),
-            to: "a".into(),
-            on: Condition::Result("again".into()),
-            max_attempts: Some(2),
-        },
-        Transition {
-            from: "a".into(),
-            to: END.into(),
-            on: Condition::Fail,
-            max_attempts: None,
-        },
-    ];
-    let new = format1::upgrade(&old);
-    assert_eq!(new.problems(), []);
-    let again = new.next("a", &Condition::Result("again".into())).unwrap();
-    assert_eq!((again.to.as_str(), again.max_tries), ("a", Some(2)));
-    assert_eq!(new.next("a", &Condition::Fail).unwrap().to, END);
-    assert_eq!(new.next("a", &Condition::Pass).unwrap().to, END);
 }
 
 fn party<'a>(task: &'a str, workspace: &'a str, stages: &'a [&'a str], lead: bool) -> Party<'a> {

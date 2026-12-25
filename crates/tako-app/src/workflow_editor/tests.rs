@@ -150,7 +150,7 @@ fn the_editor_edits_saves_and_publishes(cx: &mut TestAppContext) {
     cx.simulate_input("Scope");
     cx.simulate_keystrokes("enter");
     let graph = saved(&mut asked);
-    assert_eq!(graph["format"], 2);
+    assert_eq!(graph["format"], 1);
     assert_eq!(graph["balanced"]["stages"][0]["name"], "Scope");
     view.read_with(cx, |app, _| {
         assert!(app.workflows.open.as_ref().unwrap().is_draft);

@@ -10,6 +10,12 @@ use tako_proto::methods::{HelloParams, HelloResult};
 use crate::Client;
 use crate::paths::Paths;
 
+/// takod's exit code when another takod holds the lock.
+pub const EXIT_LOCKED: u8 = 3;
+
+/// takod's exit code when an earlier build of Tako made the database.
+pub const EXIT_EARLIER_DATABASE: u8 = 4;
+
 /// How long a starting daemon gets to answer.
 pub const START_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -27,6 +33,13 @@ pub enum LaunchError {
     /// It started, then exited.
     #[error("takod exited with {0}; see `tako daemon logs`")]
     Exited(ExitStatus),
+    /// It started, then exited because the database is from a build it can't read.
+    #[error(
+        "{} was made by an earlier build of Tako, which this one can't open. Quit Tako, move or \
+         delete that file, then start Tako again: it makes a new one",
+        .0.display()
+    )]
+    EarlierDatabase(PathBuf),
     /// It never answered.
     #[error("takod didn't answer at {0} in time")]
     Timeout(String),
@@ -84,7 +97,7 @@ impl Launcher {
 
     /// Starts takod and waits until it answers a hello built by `hello` (called before each
     /// try, since the user token appears only once takod has run). A daemon still shutting down
-    /// holds the lock (exit 3), so that start is retried.
+    /// holds the lock ([`EXIT_LOCKED`]), so that start is retried.
     ///
     /// # Errors
     ///
@@ -101,7 +114,11 @@ impl Launcher {
                 return Ok(ok);
             }
             if let Some(status) = child.try_wait().map_err(LaunchError::Wait)? {
-                if status.code() != Some(3) {
+                let code = status.code();
+                if code == Some(i32::from(EXIT_EARLIER_DATABASE)) {
+                    return Err(LaunchError::EarlierDatabase(paths.db()));
+                }
+                if code != Some(i32::from(EXIT_LOCKED)) {
                     return Err(LaunchError::Exited(status));
                 }
                 child = self.spawn()?;

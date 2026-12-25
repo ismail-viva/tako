@@ -117,8 +117,6 @@ fn task_rows(c: &Connection, filter: &str, arg: i64) -> Result<Vec<SummaryTask>>
             iteration: r.get(6)?,
             workspaces: Vec::new(),
             agents: Vec::new(),
-            items_done: 0,
-            items_total: 0,
             pending: 0,
             queued_at: r.get(7)?,
             completed_at: r.get(8)?,
@@ -156,15 +154,6 @@ fn task_rows(c: &Connection, filter: &str, arg: i64) -> Result<Vec<SummaryTask>>
             None => Ok(()),
         })
     };
-    mark(
-        "SELECT task_id, sum(status = 'done'), sum(status <> 'cancelled')
-         FROM work_item GROUP BY task_id",
-        &|t, r| {
-            t.items_done = u32_of(r.get(1)?);
-            t.items_total = u32_of(r.get(2)?);
-            Ok(())
-        },
-    )?;
     mark(
         "SELECT task_id, count(*) FROM approval
          WHERE status = 'pending' AND task_id IS NOT NULL GROUP BY task_id",
@@ -356,8 +345,6 @@ fn activity(c: &Connection) -> Result<Vec<SummaryActivity>> {
                                           JOIN task t ON t.id = s.task_id WHERE s.id = l.entity_id)
              WHEN 'approval' THEN (SELECT t.key FROM approval ap
                                      JOIN task t ON t.id = ap.task_id WHERE ap.id = l.entity_id)
-             WHEN 'work_item' THEN (SELECT t.key FROM work_item wi
-                                      JOIN task t ON t.id = wi.task_id WHERE wi.id = l.entity_id)
            END,
            l.data_json, l.created_at
          FROM activity_log l
@@ -437,11 +424,8 @@ mod tests {
                       ('X3', 'TW2', '01ARZ3NDEKTSV4RRFFQ69G5FAA', 'developer', 0);
              INSERT INTO task_workspace_agent (id, task_workspace_id, agent_id, role, unassigned_at, unassigned_reason)
                VALUES ('X4', 'TW1', 'A2', 'tester', 9, 'removed');
-             INSERT INTO work_item (id, task_id, kind, title, status)
-               VALUES ('I1', '{t}', 'implement', 'a', 'done'), ('I2', '{t}', 'implement', 'b', 'todo'),
-                      ('I3', '{t}', 'implement', 'c', 'in_progress'), ('I4', '{t}', 'implement', 'd', 'cancelled');
              INSERT INTO approval (id, project_id, task_id, requested_by_agent_id, type, title, created_at)
-               VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FAP', '{p}', '{t}', '01ARZ3NDEKTSV4RRFFQ69G5FAA', 'plan', 'Approve the plan', 7);
+               VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FAP', '{p}', '{t}', '01ARZ3NDEKTSV4RRFFQ69G5FAA', 'merge', 'Merge it', 7);
              INSERT INTO approval (id, project_id, type, title, status)
                VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FAQ', '{p}', 'permission', 'Old', 'approved');
              INSERT INTO agent_session (id, project_id, agent_id, task_id, seq, handle, worktree_mode,
@@ -474,11 +458,10 @@ mod tests {
             ["Nova", "Orion"],
             "lead first, unassigned left out"
         );
-        assert_eq!((run.items_done, run.items_total), (1, 3));
         assert_eq!(run.pending, 1);
 
         assert_eq!(s.approvals.len(), 1);
-        assert_eq!(s.approvals[0].approval_type, "plan");
+        assert_eq!(s.approvals[0].approval_type, "merge");
         assert_eq!(s.approvals[0].task_key.as_deref(), Some("SHOP-1"));
         assert_eq!(s.approvals[0].from.as_deref(), Some("Nova"));
 

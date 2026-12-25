@@ -2,9 +2,9 @@
 //!
 //! An approval is asked once (`pending`) and decided once. Which decisions an approval takes
 //! depends on its type ([`allows`]): you answer a clarification, approve, request changes on or
-//! reject a plan, a review summary or a merge, allow or deny a permission, answer or acknowledge
-//! a blocker, and acknowledge a failure or a delivery. The daemon cancels an approval nobody
-//! needs any more and marks a permission prompt stale when its session was cut off.
+//! reject a stage or a merge, allow or deny a permission, and answer or acknowledge a blocker.
+//! The daemon cancels an approval nobody needs any more and marks a permission prompt stale when
+//! its session was cut off.
 
 use super::{Basis, Edge, Guards, Table, TransitionError, events};
 use crate::status::ApprovalStatus::{
@@ -86,10 +86,10 @@ pub const fn allows(ty: ApprovalType, event: ApprovalEvent) -> bool {
     use ApprovalType as T;
     match event {
         E::Cancel | E::Stale => true,
-        E::Approve | E::Reject => matches!(ty, T::Plan | T::Work | T::Merge | T::Permission),
-        E::RequestChanges => matches!(ty, T::Plan | T::Work | T::Merge),
+        E::Approve | E::Reject => matches!(ty, T::Work | T::Merge | T::Permission),
+        E::RequestChanges => matches!(ty, T::Work | T::Merge),
         E::Answer => matches!(ty, T::Clarification | T::Blocker | T::Permission),
-        E::Acknowledge => matches!(ty, T::Blocker | T::Failure | T::Delivered),
+        E::Acknowledge => matches!(ty, T::Blocker),
     }
 }
 

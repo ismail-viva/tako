@@ -499,7 +499,7 @@ impl Theme {
         c.into()
     }
 
-    /// The colour of a status (task, work item, session, check, message), as the design's
+    /// The colour of a status (task, session, check, message), as the design's
     /// `.s-*` classes give it; unknown statuses are gray.
     #[must_use]
     pub(crate) fn status_color(&self, status: &str) -> Rgba {

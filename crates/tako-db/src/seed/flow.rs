@@ -5,7 +5,7 @@
 //! A new built-in workflow gets version 1, published at the seed time, as its current version.
 //! When Tako ships it drawn anew, the drawing becomes its next version and the one before
 //! retires (published versions never change), so running tasks finish on the version they
-//! started with. Your own copies are left alone. Seeding also makes typeless tasks Features.
+//! started with. Your own copies are left alone.
 
 use rusqlite::{Connection, OptionalExtension as _};
 use tako_core::ids::{WorkflowDefinitionId, WorkflowVersionId};
@@ -122,30 +122,12 @@ fn publish(conn: &Connection, template: &Template) -> Result<bool, DbError> {
 /// returns how many rows it added.
 pub(super) fn seed(conn: &Connection, superseded: &[Shipped]) -> Result<usize, DbError> {
     let mut added = 0;
-    // The legacy pipeline is inserted by migration 0008 with these same ids; this keeps a
-    // database that lost it whole.
-    for template in templates::ALL.iter().chain([&templates::LEGACY]) {
-        let new = ensure(conn, &definition_row(template), false, superseded)?;
-        added += usize::from(new);
-        // Tasks from before workflows finish on the legacy pipeline as it is.
-        if new || template.code != templates::LEGACY.code {
-            added += usize::from(publish(conn, template)?);
-        }
+    for template in templates::ALL {
+        added += usize::from(ensure(conn, &definition_row(template), false, superseded)?);
+        added += usize::from(publish(conn, template)?);
     }
     for builtin in task_type::BUILTIN {
         added += usize::from(ensure(conn, &task_type_row(builtin), false, superseded)?);
     }
-    backfill_task_types(conn)?;
     Ok(added)
-}
-
-/// Makes every task without a type a Feature. Not counted as seeded rows.
-fn backfill_task_types(conn: &Connection) -> Result<(), DbError> {
-    conn.execute(
-        "UPDATE task SET task_type_id = \
-             (SELECT id FROM task_type WHERE project_id IS NULL AND code = 'feature') \
-         WHERE task_type_id IS NULL",
-        [],
-    )?;
-    Ok(())
 }

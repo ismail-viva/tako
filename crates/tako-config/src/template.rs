@@ -111,44 +111,6 @@ fn parse(body: &str) -> Result<Vec<Piece<'_>>, ConfigError> {
     Ok(pieces)
 }
 
-/// Variables Tako no longer has, with the text they stood for: the built-in Standard work mode's
-/// (migration 0015 rewrote stored templates the same way).
-const RETIRED: &[(&str, &str)] = &[
-    (
-        "work_mode.instructions",
-        "Work in small, tested steps. Commit when a work item is done and message the lead when \
-         you finish or get stuck.",
-    ),
-    ("work_mode.name", "Standard"),
-];
-
-/// `body` with every retired variable replaced by the text it stood for, for templates from an
-/// older config file.
-#[must_use]
-pub fn without_retired(body: &str) -> String {
-    let mut out = String::with_capacity(body.len());
-    let mut rest = body;
-    while let Some(open) = rest.find("{{") {
-        let (before, after) = rest.split_at(open);
-        out.push_str(before);
-        let Some(close) = after.find("}}") else {
-            rest = after;
-            break;
-        };
-        let (var, tail) = after.split_at(close + 2);
-        let name = var[2..close].trim();
-        out.push_str(
-            RETIRED
-                .iter()
-                .find(|(retired, _)| *retired == name)
-                .map_or(var, |(_, text)| text),
-        );
-        rest = tail;
-    }
-    out.push_str(rest);
-    out
-}
-
 /// Checks a template body and returns the variables it uses, in order of first use.
 ///
 /// # Errors

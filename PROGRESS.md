@@ -22,6 +22,10 @@ Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
 
+### One schema, no old versions - 2026-12-25 - see the step report for the commit - no tag
+Verified: cargo xtask ci on Linux; CI on Linux, Windows and macOS on the branch; the steps in docs/development.md for starting again, by hand, with a database, worktree and branch the previous build made; the app's message for such a database under Xvfb, and that it carries on once the file is gone. New tests: an earlier database, or a backup of one, is refused and left as it was (tako-db, takod, tako).
+Notes: Ismail: "consider this is the first version, so clean up based on this and remove old legacy version support". The 33 migrations are one, `0001_initial.sql`, with the same tables but `work_item` and `work_item_dependency`; compared with the old chain column by column. Gone with them: workflow format 1, the `legacy` workflow, the plan, failure and delivered approvals, the `own` worktree mode, retired entries in settings files. An earlier database is known by its missing `application_id` and refused, never touched. Kept on purpose: the migration runner, workflow versions, backups, and the list of built-in rows a later release may update (`SUPERSEDED`, empty now).
+
 ### Workflow graphs per profile - 2026-12-25 - see the step report for the commit - no tag
 Verified: cargo xtask ci and the benchmarks on Linux; CI on Linux, Windows and macOS; /security-review of everything before the built-in workflows were redrawn, and a second read of the whole branch by another reviewer whose eight findings are fixed; the editor, agents and new task pages used under Xvfb. New tests: the graph rules and the built-ins against their approved drawings (tako-core), graphs, groups, retries and messaging (takod), the editor's rules; e2e workflow_profiles, workflow_groups, workflow_messaging.
 Notes: decisions are in docs/adr/0004-workflow-graphs-per-profile.md, use in docs/workflows.md. Migrations 0031 to 0033 (one-way). Ismail approved the drawings of the eight built-in workflows first. Format 1 is only read (`workflow/format1.rs`). Not there yet: un-archiving a role or stage type, roles and stage types in the settings export. Not tested: real agent CLIs, macOS and Windows windows.
@@ -160,7 +164,6 @@ Older entries (0.1 to 13.2 and the clean-ups before these) are in git: `git show
 
 ## Follow-ups and known issues
 
-- The `work_item` tables hold only the history of tasks from the old engine (the task detail still lists them); nothing writes them.
 - 8.3: CI holds the budgets times 3 on shared runners, not the plan's 10% regression guard (needs a dedicated machine with stored baselines). Prefix transcript searches are the slowest (about 30 ms, up to 50 ms): a prefix index needs the FTS index rebuilt from the compressed bodies. Board and dashboard send every task in one answer (about 70 ms for 5,000). Metal frame times, nine panes at 60 fps, app idle CPU and macOS daemon numbers still need Ismail's Mac (docs/perf.md).
 - 8.1: no real menu bar or tray item (GPUI 0.3 has no API); no Windows taskbar badge; macOS login item and URL scheme move to SMAppService and Info.plist with the bundle in 8.5; reduced motion is read but unused until something animates; the Linux single-instance mailbox is polled every 400 ms.
 

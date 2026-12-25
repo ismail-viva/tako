@@ -463,7 +463,6 @@ impl Run {
              WHERE (l.entity_type = 'task' AND l.entity_id = '{task}')
                 OR (l.entity_type = 'session' AND l.entity_id IN (SELECT id FROM agent_session WHERE task_id = '{task}'))
                 OR (l.entity_type = 'approval' AND l.entity_id IN (SELECT id FROM approval WHERE task_id = '{task}'))
-                OR (l.entity_type = 'work_item' AND l.entity_id IN (SELECT id FROM work_item WHERE task_id = '{task}'))
                 OR (l.entity_type = 'check_run' AND l.entity_id IN (SELECT id FROM check_run WHERE task_id = '{task}'))
                 OR (l.entity_type = 'message' AND l.entity_id IN (SELECT id FROM message WHERE task_id = '{task}'))
              ORDER BY l.seq DESC"
@@ -651,10 +650,6 @@ impl Run {
             (
                 "tasks",
                 "SELECT key, lifecycle_state, blocked_from_state, blocked_reason FROM task",
-            ),
-            (
-                "work items",
-                "SELECT title, kind, status FROM work_item ORDER BY rowid",
             ),
             (
                 "sessions",

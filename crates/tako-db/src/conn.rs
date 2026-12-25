@@ -17,9 +17,12 @@ pub const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 ///
 /// # Errors
 ///
-/// [`DbError`] when the file can't be opened, a pragma fails, or a migration fails.
+/// [`DbError`] when the file can't be opened, another build made it ([`migrate::check`]), a
+/// pragma fails, or a migration fails.
 pub fn open(path: &Path) -> Result<Connection, DbError> {
     let mut conn = Connection::open(path)?;
+    // Before anything is written: a database this build can't open stays as it is.
+    migrate::check(&conn)?;
     configure(&conn)?;
     migrate::migrate(&mut conn)?;
     Ok(conn)

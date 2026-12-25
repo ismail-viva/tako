@@ -1,19 +1,17 @@
 //! `check_run`: one test, review or verification result.
 
-use tako_core::ids::{CheckRunId, SessionId, StageExecutionId, TaskId, WorkItemId};
+use tako_core::ids::{CheckRunId, SessionId, StageExecutionId, TaskId};
 use tako_core::status::{CheckKind, CheckStatus};
 
 use super::table_row;
 
 table_row! {
-    /// One check result (deleted with its task). A failure creates fix work items.
+    /// One check result (deleted with its task).
     CheckRun = "check_run", id CheckRunId {
         /// The task.
         task_id: TaskId,
         /// The task's iteration when it ran, from 1.
         iteration: u32,
-        /// The work item it checked (set null).
-        work_item_id: Option<WorkItemId>,
         /// What kind of check.
         kind: CheckKind,
         /// Its result.

@@ -207,7 +207,7 @@ shared workflow.
 ![Task detail](screenshots/task-detail.png)
 
 Enter opens a task: its goal, scope, acceptance criteria, definition of done and dependencies,
-with who is doing what (tasks from before workflows also list their work items). a attaches to its running agents
+with who is doing what. a attaches to its running agents
 (see Sessions), s opens terminals
 in its workspaces, o shows that worktree in Finder (File Explorer, or your file manager), e opens it
 in your editor and Esc goes back. The editor is `$TAKO_EDITOR` if you set it (for example
@@ -790,7 +790,7 @@ name.
 | Shift+R, r, / | On Data and daemon: restart takod, ask it again, find a table |
 
 In a form, Tab moves between fields, ← and → pick an option, Shift+Enter starts a new line in a
-long field, Enter saves and Esc closes. Work item and check lists are comma separated; empty CLI
+long field, Enter saves and Esc closes. Check lists are comma separated; empty CLI
 fields are left out.
 
 ### Workflows

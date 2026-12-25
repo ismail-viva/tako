@@ -83,7 +83,7 @@ Set `TAKO_E2E_KEEP=<dir>` to copy a failed run's folder (with `tako.db` and tako
 log) there.
 
 Placeholders: `$TAKO`, `$FAKE`, `$DIR`, `$AGENTS`, `$GATES` and
-`$REPO_<name>`. When a step fails the runner prints the tasks, work items,
+`$REPO_<name>`. When a step fails the runner prints the tasks,
 sessions, checks, approvals, recent activity, each repo's history and takod's
 log. Fake agent scripts can branch with `label` and `goto`
 (`if_input_contains`), and use `wait_file` and `write_file`.

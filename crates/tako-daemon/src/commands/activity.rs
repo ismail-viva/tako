@@ -15,7 +15,6 @@ const TASK_OF: &str = "CASE l.entity_type
     WHEN 'task' THEN l.entity_id
     WHEN 'session' THEN (SELECT task_id FROM agent_session WHERE id = l.entity_id)
     WHEN 'approval' THEN (SELECT task_id FROM approval WHERE id = l.entity_id)
-    WHEN 'work_item' THEN (SELECT task_id FROM work_item WHERE id = l.entity_id)
     WHEN 'check_run' THEN (SELECT task_id FROM check_run WHERE id = l.entity_id)
     WHEN 'message' THEN (SELECT task_id FROM message WHERE id = l.entity_id)
   END";
@@ -118,7 +117,7 @@ mod tests {
         feed(c, p).unwrap().entries.iter().map(|e| e.seq).collect()
     }
 
-    /// Two projects' entries: about a task, its session, approval, work item and check run,
+    /// Two projects' entries: about a task, its session, approval and check run,
     /// another task, an agent and a setting, made by Nova, Orion, you and takod.
     #[test]
     fn filters_by_project_task_agent_and_kind_and_pages() {
@@ -139,9 +138,7 @@ mod tests {
                                         worktree_path, branch, token_hash, status)
                VALUES ('S1', '{p}', 'A1', '{t}', 1, 'nova@SHOP-1.be', 'shared', '/w', 'b', 'h', 'running');
              INSERT INTO approval (id, project_id, task_id, type, title)
-               VALUES ('AP', '{p}', '{t}', 'plan', 'Plan');
-             INSERT INTO work_item (id, task_id, kind, title, status)
-               VALUES ('I1', '{t}', 'implement', 'a', 'todo');
+               VALUES ('AP', '{p}', '{t}', 'merge', 'Merge');
              INSERT INTO check_run (id, task_id, kind, status, iteration, summary)
                VALUES ('C1', '{t}', 'test', 'passed', 1, 'ok');"
         ))
@@ -150,7 +147,7 @@ mod tests {
             ("{p}", "task", "{t}", "user", "NULL"),
             ("{p}", "session", "S1", "daemon", "NULL"),
             ("{p}", "approval", "AP", "agent", "'A1'"),
-            ("{p}", "work_item", "I1", "agent", "'A1'"),
+            ("{p}", "session", "S1", "agent", "'A1'"),
             ("{p}", "check_run", "C1", "agent", "'A2'"),
             ("{p}", "task", "T2", "agent", "'A2'"),
             ("P2", "project", "P2", "user", "NULL"),

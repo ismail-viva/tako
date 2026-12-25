@@ -159,8 +159,8 @@ fn agent_script() -> String {
     )
 }
 
-/// What a task has around it, for every task: one or two workspaces with an agent each, three
-/// work items, two of the agent's intake decisions, a pending approval while it waits for one,
+/// What a task has around it, for every task: one or two workspaces with an agent each, two of
+/// the agent's intake decisions, a pending approval while it waits for one,
 /// and, once started, two runs of four stages (ended, so the scheduler has nothing to do).
 /// Every fifth waits for another task.
 const AROUND_TASKS: &str = r#"
@@ -169,13 +169,10 @@ INSERT INTO workspace (id, project_id, name, short_code, color, description, pat
   SELECT printf('%026d', row_number() OVER ()), p.id, w.name, w.name, '#3B82F6', 'bench', '/nowhere/' || p.key_prefix || '/' || w.name, 'main'
   FROM project p, (SELECT 'api' AS name UNION ALL SELECT 'web') w;
 INSERT INTO task_workspace (id, task_id, workspace_id, branch, base_commit, worktree_mode, commits_read_at)
-  SELECT printf('%026d', row_number() OVER ()), p.task, w.id, 'tako/bench', '0', 'own', 1
+  SELECT printf('%026d', row_number() OVER ()), p.task, w.id, 'tako/bench', '0', 'shared', 1
   FROM pick p JOIN workspace w ON w.project_id = p.project AND (w.short_code = 'api' OR p.n % 2 = 0);
 INSERT INTO task_workspace_agent (id, task_workspace_id, agent_id, role, is_lead)
   SELECT printf('%026d', row_number() OVER ()), tw.id, t.lead_agent_id, 'developer', 1 FROM task_workspace tw JOIN task t ON t.id = tw.task_id;
-INSERT INTO work_item (id, task_id, kind, title, status)
-  SELECT printf('%026d', row_number() OVER ()), p.task, 'implement', 'bench', s.status
-  FROM pick p, (SELECT 'done' AS status UNION ALL SELECT 'done' UNION ALL SELECT 'cancelled') s;
 INSERT INTO approval (id, project_id, task_id, type, title)
   SELECT printf('%026d', row_number() OVER ()), p.project, p.task, 'work', 'Ready to deliver?' FROM pick p WHERE p.state = 'awaiting_approval';
 INSERT INTO intake_decision (id, task_id, field, value_json, decided_by)

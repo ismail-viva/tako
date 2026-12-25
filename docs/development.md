@@ -56,6 +56,31 @@ files aren't signed yet.
 the old takod has stopped. The Windows installer and `install.sh` stop it. After a new `.deb` or
 `.dmg`, run `tako daemon restart`. The database moves forward only: an older Tako can't open it.
 
+## Starting with a new database
+
+Tako makes its database at the first start, with the built-in agents, workflows and settings. A
+database from 0.1.0-rc.1 or any build before the single schema can't be opened; Tako says so, names
+the file and leaves it alone. To start again with an empty one (Linux, default folders):
+
+```sh
+tako daemon stop
+ls ~/.tako/wt                                  # agents' worktrees: is there work you want?
+mv ~/.local/share/tako ~/tako-old              # the database and its backups; delete it once sure
+rm -rf ~/.tako/wt                              # their folders; task numbers start again at 1
+```
+
+Then, in each repo you had in Tako, drop what git remembers of those worktrees and the branches you
+don't need, because a new task with an old task's name would take up its branch:
+
+```sh
+git worktree prune
+git branch --list 'tako/*'                     # then: git branch -D <branch>
+```
+
+Start Tako and add your project and its repos again. Quit the app before the first step, or it
+starts takod again. On a Mac the folder is `~/Library/Application Support/Tako`, on Windows
+`%LOCALAPPDATA%\Tako`; with `TAKO_HOME` set, everything is in that folder.
+
 **Releasing.** Set the version in `Cargo.toml` (`[workspace.package]`), write its entry in
 [CHANGELOG.md](../CHANGELOG.md), run the CI workflow with **installers** and **keep** on, and
 attach those files to the GitHub release.

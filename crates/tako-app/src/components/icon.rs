@@ -141,7 +141,7 @@ pub(crate) mod path {
     pub(crate) const SCOPE: Glyph = g('\u{f0832}', "[]");
     /// Criteria (format-list-checks).
     pub(crate) const CRITERIA: Glyph = g('\u{f0756}', "v");
-    /// Work items (format-list-checkbox).
+    /// A list of things to do (format-list-checkbox).
     pub(crate) const ITEMS: Glyph = g('\u{f096a}', "-");
     /// Checks (progress-check).
     pub(crate) const CHECKS: Glyph = g('\u{f0995}', "v");

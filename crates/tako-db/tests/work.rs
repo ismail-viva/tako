@@ -1,4 +1,4 @@
-//! Step 1.4: the 9 work tables exist with every constraint the data model gives them; task keys
+//! Step 1.4: the 7 work tables exist with every constraint the data model gives them; task keys
 //! are unique and gap-free per project, also with several writers; dependency cycles are refused.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, missing_docs)]
@@ -11,12 +11,12 @@ use std::sync::{Arc, Barrier};
 use rusqlite::Connection;
 use tako_core::ids::{
     AgentId, ApprovalId, AssignmentId, CheckRunId, CliAdapterId, ProjectId, TaskDependencyId,
-    TaskId, TaskNoteId, TaskWorkspaceId, WorkItemDependencyId, WorkItemId, WorkspaceId,
+    TaskId, TaskNoteId, TaskWorkspaceId, WorkspaceId,
 };
 use tako_core::status::{
     AgentStatus, ApprovalStatus, ApprovalType, CheckKind, CheckStatus, ResumeStrategy,
-    TaskNoteKind, TaskWorkspaceStatus, TranscriptFormat, UnassignedReason, WorkItemKind,
-    WorkItemStatus, WorkspaceStatus, WorktreeMode,
+    TaskNoteKind, TaskWorkspaceStatus, TranscriptFormat, UnassignedReason, WorkspaceStatus,
+    WorktreeMode,
 };
 use tako_core::{TaskKey, UnixMs, status};
 use tako_db::repo::agent::Agent;
@@ -25,7 +25,6 @@ use tako_db::repo::check_run::CheckRun;
 use tako_db::repo::cli_adapter::CliAdapter;
 use tako_db::repo::project::Project;
 use tako_db::repo::task::{self, Assignment, Task, TaskDependency, TaskNote, TaskWorkspace};
-use tako_db::repo::work_item::{self, WorkItem, WorkItemDependency};
 use tako_db::repo::workspace::Workspace;
 use tako_db::repo::{self, Row};
 use tako_db::{Constraint, DbError, migrate};
@@ -44,14 +43,12 @@ macro_rules! new_id {
     };
 }
 
-const TABLES: [&str; 9] = [
+const TABLES: [&str; 7] = [
     "task",
     "task_dependency",
     "task_note",
     "task_workspace",
     "task_workspace_agent",
-    "work_item",
-    "work_item_dependency",
     "check_run",
     "approval",
 ];
@@ -152,7 +149,7 @@ fn agent(conn: &Connection, code_name: &str, cli: CliAdapterId) -> AgentId {
             model_economy: None,
             model_performance: None,
             extra_args: None,
-            default_worktree_mode: WorktreeMode::Own,
+            default_worktree_mode: WorktreeMode::Shared,
             max_concurrent_sessions: 3,
         },
     )
@@ -253,7 +250,7 @@ fn task_workspace_data(task_id: TaskId, workspace_id: WorkspaceId) -> TaskWorksp
         workspace_id,
         branch: "tako/SHOP-1-csv-export".to_owned(),
         base_commit: "0c8e191".to_owned(),
-        worktree_mode: WorktreeMode::Own,
+        worktree_mode: WorktreeMode::Shared,
         shared_worktree_path: None,
         status: TaskWorkspaceStatus::Pending,
         merged_at: None,
@@ -313,35 +310,10 @@ fn note_data(task_id: TaskId) -> TaskNote {
     }
 }
 
-fn work_item_data(task_id: TaskId, title: &str) -> WorkItem {
-    WorkItem {
-        task_id,
-        task_workspace_id: None,
-        assignment_id: None,
-        kind: WorkItemKind::Implement,
-        title: title.to_owned(),
-        description: None,
-        status: WorkItemStatus::Todo,
-        attempt: 1,
-        source_check_run_id: None,
-        created_by_agent_id: None,
-        result: None,
-        started_at: None,
-        finished_at: None,
-    }
-}
-
-fn work_item(conn: &Connection, task_id: TaskId, title: &str) -> WorkItemId {
-    repo::insert(conn, new_id!(WorkItemId), &work_item_data(task_id, title))
-        .unwrap()
-        .id
-}
-
 fn check_run_data(task_id: TaskId) -> CheckRun {
     CheckRun {
         task_id,
         iteration: 1,
-        work_item_id: None,
         kind: CheckKind::Test,
         status: CheckStatus::Failed,
         summary: "2 of 40 tests failed".to_owned(),
@@ -416,7 +388,6 @@ fn column<T: rusqlite::types::FromSql>(
 fn the_work_tables_migrate_with_their_triggers_and_indexes() {
     let db = db();
     let c = &db.conn;
-    assert!(migrate::latest_version() >= 2);
     assert_eq!(
         migrate::current_version(c).unwrap(),
         migrate::latest_version()
@@ -439,7 +410,7 @@ fn the_work_tables_migrate_with_their_triggers_and_indexes() {
             .unwrap();
         assert_eq!(trigger, 1, "{table} has its updated_at trigger");
     }
-    // The two indexes the data model names, with their columns in order.
+    // The index the data model names, with its columns in order.
     let columns = |index: &str| -> Vec<String> {
         let mut stmt = c
             .prepare("SELECT name FROM pragma_index_info(?1) ORDER BY seqno")
@@ -449,35 +420,10 @@ fn the_work_tables_migrate_with_their_triggers_and_indexes() {
             .collect::<rusqlite::Result<_>>()
             .unwrap()
     };
-    assert_eq!(columns("work_item_task_status"), ["task_id", "status"]);
     assert_eq!(
         columns("check_run_task_iteration_kind"),
         ["task_id", "iteration", "kind"]
     );
-}
-
-#[test]
-fn a_config_only_database_upgrades() {
-    // A file at version 1 (step 1.3) gains the work tables and keeps its rows.
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("tako.db");
-    {
-        let mut conn = Connection::open(&path).unwrap();
-        tako_db::conn::configure(&conn).unwrap();
-        let tx = conn.transaction().unwrap();
-        tx.execute_batch(&migrate::expand(&migrate::MIGRATIONS[0]).unwrap())
-            .unwrap();
-        tx.pragma_update(None, "user_version", 1).unwrap();
-        tx.commit().unwrap();
-        project(&conn, "SHOP");
-    }
-    let conn = tako_db::open(&path).unwrap();
-    assert_eq!(
-        migrate::current_version(&conn).unwrap(),
-        migrate::latest_version()
-    );
-    assert_eq!(count(&conn, "project"), 1);
-    assert_eq!(count(&conn, "task"), 0);
 }
 
 #[test]
@@ -506,10 +452,10 @@ fn enum_checks_come_from_tako_core() {
         }
     }
     // task_note.kind, task_workspace.status and worktree_mode,
-    // task_workspace_agent.worktree_mode and unassigned_reason (its role refers to `role`), work_item.kind and status,
-    // check_run.kind and status, approval.type and status; step 9.4 adds task.lifecycle_state,
+    // task_workspace_agent.worktree_mode and unassigned_reason (its role refers to `role`),
+    // check_run.kind and status, approval.type and status, task.lifecycle_state,
     // task.blocked_from_state and task_workspace.recommended_by.
-    assert_eq!(checked, 15);
+    assert_eq!(checked, 13);
 }
 
 // ---------- round trips ----------
@@ -582,26 +528,9 @@ fn every_table_round_trips() {
     closed.unassigned_reason = Some(UnassignedReason::Finished);
     round_trip(c, a.clone(), closed);
 
-    let item = repo::insert(c, new_id!(WorkItemId), &work_item_data(t.id, "Writer")).unwrap();
-    let mut started = item.data.clone();
-    started.task_workspace_id = Some(tw.id);
-    started.assignment_id = Some(a.id);
-    started.status = WorkItemStatus::InProgress;
-    started.attempt = 2;
-    round_trip(c, item.clone(), started);
-
-    let second = work_item(c, t.id, "Endpoint");
-    let wdep =
-        work_item::add_dependency(c, new_id!(WorkItemDependencyId), second, item.id).unwrap();
-    let mut flipped = wdep.data.clone();
-    flipped.work_item_id = item.id;
-    flipped.depends_on_work_item_id = second;
-    round_trip(c, wdep, flipped);
-
     let run = repo::insert(c, new_id!(CheckRunId), &check_run_data(t.id)).unwrap();
     let mut passed = run.data.clone();
     passed.status = CheckStatus::Passed;
-    passed.work_item_id = Some(item.id);
     passed.criteria_json = None;
     round_trip(c, run, passed);
 
@@ -640,20 +569,10 @@ fn defaults_apply_when_a_column_is_left_out() {
     assert_eq!(t.data.priority, 2);
     assert_eq!(t.data.iteration, 1);
 
-    let item = new_id!(WorkItemId);
-    c.execute(
-        "INSERT INTO work_item (id, task_id, kind, title) VALUES (?1, ?2, 'implement', 'W')",
-        [item.to_string(), t.id.to_string()],
-    )
-    .unwrap();
-    let item = repo::get::<WorkItem>(c, item).unwrap().unwrap();
-    assert_eq!(item.data.status, WorkItemStatus::Todo);
-    assert_eq!(item.data.attempt, 1);
-
     let tw = new_id!(TaskWorkspaceId);
     c.execute(
         "INSERT INTO task_workspace (id, task_id, workspace_id, branch, base_commit, worktree_mode) \
-         VALUES (?1, ?2, ?3, 'b', 'c', 'own')",
+         VALUES (?1, ?2, ?3, 'b', 'c', 'shared')",
         [tw.to_string(), t.id.to_string(), f.workspace.to_string()],
     )
     .unwrap();
@@ -695,7 +614,7 @@ fn defaults_apply_when_a_column_is_left_out() {
     );
     let ap = new_id!(ApprovalId);
     c.execute(
-        "INSERT INTO approval (id, project_id, type, title) VALUES (?1, ?2, 'plan', 'p')",
+        "INSERT INTO approval (id, project_id, type, title) VALUES (?1, ?2, 'merge', 'p')",
         [ap.to_string(), f.project.to_string()],
     )
     .unwrap();
@@ -951,46 +870,6 @@ fn task_dependencies_refuse_duplicates_self_and_cycles() {
     assert!(c.is_autocommit());
 }
 
-#[test]
-fn work_item_dependencies_refuse_duplicates_self_and_cycles() {
-    let db = db();
-    let c = &db.conn;
-    let f = fixture(c);
-    let t = new_task(c, &f).id;
-    let [a, b, cc] = ["a", "b", "c"].map(|n| work_item(c, t, n));
-    let dep = |x, y| work_item::add_dependency(c, new_id!(WorkItemDependencyId), x, y);
-
-    dep(a, b).unwrap();
-    dep(b, cc).unwrap();
-    assert_eq!(constraint(dep(b, cc)), Constraint::Unique);
-    assert!(matches!(dep(b, b), Err(DbError::DependencyCycle { .. })));
-    let raw = repo::insert(
-        c,
-        new_id!(WorkItemDependencyId),
-        &WorkItemDependency {
-            work_item_id: b,
-            depends_on_work_item_id: b,
-        },
-    );
-    assert_eq!(constraint(raw), Constraint::Check);
-    for (x, y) in [(b, a), (cc, a), (cc, b)] {
-        assert!(work_item::would_close_cycle(c, x, y).unwrap());
-        assert!(matches!(
-            dep(x, y),
-            Err(DbError::DependencyCycle {
-                table: "work_item_dependency",
-                ..
-            })
-        ));
-    }
-    dep(a, cc).unwrap();
-    assert_eq!(
-        constraint(dep(a, new_id!(WorkItemId))),
-        Constraint::ForeignKey
-    );
-    assert_eq!(count(c, "work_item_dependency"), 3);
-}
-
 // ---------- foreign keys ----------
 
 /// A task with one of everything that hangs off it.
@@ -998,8 +877,6 @@ struct Full {
     task: TaskId,
     tw: TaskWorkspaceId,
     assignment: AssignmentId,
-    item: WorkItemId,
-    run: CheckRunId,
 }
 
 fn full_task(c: &Connection, f: &Fixture) -> Full {
@@ -1010,25 +887,12 @@ fn full_task(c: &Connection, f: &Fixture) -> Full {
     repo::insert(c, new_id!(TaskNoteId), &note_data(task)).unwrap();
     let tw = task_workspace(c, task, f.workspace);
     let assignment = assignment(c, tw, f.agent);
-    let run = check_run(c, task);
-    let mut fix = work_item_data(task, "Fix the header");
-    fix.kind = WorkItemKind::Fix;
-    fix.task_workspace_id = Some(tw);
-    fix.assignment_id = Some(assignment);
-    fix.source_check_run_id = Some(run);
-    let item = repo::insert(c, new_id!(WorkItemId), &fix).unwrap().id;
-    let next = work_item(c, task, "Retest");
-    work_item::add_dependency(c, new_id!(WorkItemDependencyId), next, item).unwrap();
-    let mut verify = check_run_data(task);
-    verify.work_item_id = Some(item);
-    repo::insert(c, new_id!(CheckRunId), &verify).unwrap();
+    check_run(c, task);
     approval(c, f.project, Some(task));
     Full {
         task,
         tw,
         assignment,
-        item,
-        run,
     }
 }
 
@@ -1047,14 +911,11 @@ fn deleting_a_task_cascades_to_its_work() {
         "task_note",
         "task_workspace",
         "task_workspace_agent",
-        "work_item",
-        "work_item_dependency",
         "check_run",
     ] {
         assert_eq!(count(c, table), 0, "{table} rows went with the task");
     }
     assert!(!exists(c, "task_workspace_agent", full.assignment));
-    assert!(!exists(c, "work_item", full.item));
     assert!(!exists(c, "task_workspace", full.tw));
     // Only the dependency between the two other tasks is left.
     assert_eq!(count(c, "task_dependency"), 1);
@@ -1101,16 +962,6 @@ fn foreign_keys_restrict() {
         sql_constraint(c, "DELETE FROM agent WHERE id = ?1", f.agent),
         fk
     );
-    // A task workspace that work items point at.
-    assert_eq!(
-        sql_constraint(c, "DELETE FROM task_workspace WHERE id = ?1", full.tw),
-        fk
-    );
-    // A check run a fix item came from.
-    assert_eq!(
-        sql_constraint(c, "DELETE FROM check_run WHERE id = ?1", full.run),
-        fk
-    );
     // A project with an approval that isn't about a task.
     let lone = project(c, "LONE");
     approval(c, lone, None);
@@ -1118,17 +969,6 @@ fn foreign_keys_restrict() {
         sql_constraint(c, "DELETE FROM project WHERE id = ?1", lone),
         fk
     );
-    // An agent that created a work item.
-    let planner = agent(c, "planner", f.cli);
-    let mut planned = work_item_data(full.task, "Planned");
-    planned.created_by_agent_id = Some(planner);
-    repo::insert(c, new_id!(WorkItemId), &planned).unwrap();
-    assert_eq!(
-        sql_constraint(c, "DELETE FROM agent WHERE id = ?1", planner),
-        fk
-    );
-    assert!(exists(c, "agent", planner));
-
     // References to rows that don't exist.
     let ghost_task = new_id!(TaskId);
     assert_eq!(
@@ -1151,9 +991,6 @@ fn foreign_keys_restrict() {
         )),
         fk
     );
-    let mut stray = work_item_data(full.task, "Stray");
-    stray.source_check_run_id = Some(new_id!(CheckRunId));
-    assert_eq!(constraint(repo::insert(c, new_id!(WorkItemId), &stray)), fk);
     assert_eq!(
         constraint(repo::insert(
             c,
@@ -1239,35 +1076,6 @@ fn foreign_keys_set_null() {
         column::<Option<String>>(c, "task", "parent_task_id", child),
         None
     );
-
-    // Deleting a work item clears the check runs that checked it; deleting an assignment clears
-    // the work items it was doing.
-    let mut item = work_item_data(child, "Writer");
-    item.assignment_id = Some(a);
-    let item = repo::insert(c, new_id!(WorkItemId), &item).unwrap().id;
-    let mut run = check_run_data(child);
-    run.work_item_id = Some(item);
-    let run = repo::insert(c, new_id!(CheckRunId), &run).unwrap().id;
-    let other = work_item(c, child, "Other");
-    c.execute("DELETE FROM work_item WHERE id = ?1", [item.to_string()])
-        .unwrap();
-    assert_eq!(
-        column::<Option<String>>(c, "check_run", "work_item_id", run),
-        None
-    );
-    let mut doing = work_item_data(child, "Doing");
-    doing.assignment_id = Some(a);
-    let doing = repo::insert(c, new_id!(WorkItemId), &doing).unwrap().id;
-    c.execute(
-        "DELETE FROM task_workspace_agent WHERE id = ?1",
-        [a.to_string()],
-    )
-    .unwrap();
-    assert_eq!(
-        column::<Option<String>>(c, "work_item", "assignment_id", doing),
-        None
-    );
-    assert!(exists(c, "work_item", other));
 }
 
 // ---------- unique keys and checks ----------
@@ -1384,14 +1192,6 @@ fn checks_reject_bad_values() {
         ),
         Constraint::ForeignKey
     );
-    let item = work_item(c, t.id, "W").to_string();
-    for bad in ["kind = 'design'", "status = 'review'", "attempt = 0"] {
-        assert_eq!(
-            set("work_item", bad, item.clone()),
-            check,
-            "work_item: {bad}"
-        );
-    }
     let run = check_run(c, t.id).to_string();
     for bad in [
         "kind = 'fuzz'",

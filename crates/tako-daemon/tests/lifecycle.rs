@@ -158,3 +158,35 @@ fn a_second_instance_refuses_to_start() {
     first.stop();
     assert_eq!(instances(home.path()).len(), 1);
 }
+
+/// A database an earlier build made stops takod with a code of its own and a message that names
+/// the file, which stays as it was.
+#[test]
+fn a_database_from_an_earlier_build_stops_the_start() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("tako.db");
+    let old = rusqlite::Connection::open(&path).unwrap();
+    old.execute_batch("CREATE TABLE task (id TEXT)").unwrap();
+    old.pragma_update(None, "user_version", 33).unwrap();
+    drop(old);
+    let before = std::fs::read(&path).unwrap();
+
+    let mut child = spawn(home.path());
+    assert_eq!(wait(&mut child).code(), Some(4));
+    let mut said = String::new();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut said)
+        .unwrap();
+    assert!(
+        said.contains("tako.db was made by an earlier build"),
+        "{said}"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+
+    // With the file out of the way it starts fresh.
+    std::fs::remove_file(&path).unwrap();
+    Daemon::start(home.path()).stop();
+}

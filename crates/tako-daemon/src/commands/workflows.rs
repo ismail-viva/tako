@@ -203,7 +203,6 @@ pub(crate) fn save(c: &Connection, p: &WorkflowSaveParams) -> Result<(Value, Vec
     if builtin {
         bail!("{name} is a built-in template; use it to make your own copy");
     }
-    // Always stored as a document; a format 1 graph (one graph for every profile) is upgraded.
     let json = WorkflowDoc::from_json(&p.graph.to_string())
         .map_err(|e| anyhow!("that isn't a workflow: {e}"))?
         .to_json()?;
@@ -264,10 +263,8 @@ pub(crate) fn publish(c: &Connection, p: &IdParams) -> Result<(Value, Vec<Change
     }
     let at = i64::from(now());
     c.execute(
-        "UPDATE workflow_version SET status = 'published', published_at = ?2, graph_json = ?3
-         WHERE id = ?1",
-        // A draft from before graphs per profile is stored as what it was checked as.
-        params![vid, at, doc.to_json()?],
+        "UPDATE workflow_version SET status = 'published', published_at = ?2 WHERE id = ?1",
+        params![vid, at],
     )?;
     if let Some(old) = current {
         c.execute(

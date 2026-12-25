@@ -1,5 +1,5 @@
-//! Step 9.3: migration 0006 (task types, versioned workflows, workflow mappings, two more setting
-//! scopes), the built-in task types and workflow templates, and an upgrade from version 5.
+//! Task types, versioned workflows, workflow mappings, and the built-in task types and workflow
+//! templates.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, missing_docs)]
 
@@ -173,23 +173,6 @@ fn new_tables_are_strict_with_triggers_and_enum_checks() {
     }
     // workflow_definition.scope, workflow_version.status, workflow_mapping.level, setting.scope.
     assert_eq!(checked, 4);
-    // The rebuilt setting table has exactly one trigger, and no leftover setting_new.
-    let setting_triggers: i64 = c
-        .query_row(
-            "SELECT count(*) FROM sqlite_schema WHERE type = 'trigger' AND tbl_name = 'setting'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(setting_triggers, 1);
-    let leftovers: i64 = c
-        .query_row(
-            "SELECT count(*) FROM sqlite_schema WHERE name LIKE 'setting_new%'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(leftovers, 0);
 }
 
 #[test]
@@ -353,8 +336,8 @@ fn builtins_seed_every_template_and_task_type() {
     let db = seeded();
     let c = &db.conn;
     let defs: Vec<Record<WorkflowDefinition>> = repo::list(c).unwrap();
-    assert_eq!(defs.len(), templates::ALL.len() + 1);
-    for template in templates::ALL.iter().chain([&templates::LEGACY]) {
+    assert_eq!(defs.len(), templates::ALL.len());
+    for template in templates::ALL {
         let def = defs
             .iter()
             .find(|d| d.data.template_code.as_deref() == Some(template.code))
@@ -369,10 +352,7 @@ fn builtins_seed_every_template_and_task_type() {
         assert_eq!(version.data.version, 1);
         let doc = WorkflowDoc::from_json(&version.data.graph_json).unwrap();
         assert_eq!(doc.validate(), Ok(()));
-        // Migration 0008 inserted the legacy pipeline, in the format of its time.
-        if template.code != templates::LEGACY.code {
-            assert_eq!(doc, template.doc());
-        }
+        assert_eq!(doc, template.doc());
     }
     let types: Vec<Record<TaskType>> = repo::list(c).unwrap();
     assert_eq!(types.len(), 10);
@@ -391,26 +371,28 @@ fn builtins_seed_every_template_and_task_type() {
     assert_eq!(seed::seed_builtins(c).unwrap(), 1);
 }
 
-/// A database seeded before graphs per profile gets each built-in workflow drawn anew as its
-/// next version; the version tasks run on, the legacy pipeline and your own copies stay.
+/// A built-in workflow whose graph a later build redraws gets it as its next version; the version
+/// tasks run on and your own copies stay.
 #[test]
 fn a_built_in_workflow_drawn_anew_becomes_its_next_version() {
     let db = seeded();
     let c = &db.conn;
-    let old: std::collections::BTreeMap<String, serde_json::Value> = serde_json::from_str(
-        include_str!("../../tako-core/src/workflow/testdata/format1.json"),
-    )
-    .unwrap();
-    // As the release before stored them: version 1 of each, in format 1.
+    // As an earlier build could have stored them: each with another name for its first stage.
+    let older = |t: &templates::Template| {
+        let mut doc = t.doc();
+        doc.balanced.stages[0].name = "Older".to_owned();
+        doc.to_json().unwrap()
+    };
     c.execute_batch("DROP TRIGGER workflow_version_immutable")
         .unwrap();
-    for (code, graph) in &old {
+    for t in templates::ALL {
         c.execute(
             "UPDATE workflow_version SET graph_json = ?1 WHERE id = ?2",
-            params![graph.to_string(), flow::version_id(code).to_string()],
+            params![older(t), flow::version_id(t.code).to_string()],
         )
         .unwrap();
     }
+    let mine = older(&templates::ALL[0]);
     let (copy, draft) = (new_id!(WorkflowDefinitionId), new_id!(WorkflowVersionId));
     c.execute(
         "INSERT INTO workflow_definition (id, scope, scope_id, name, template_code)
@@ -421,7 +403,7 @@ fn a_built_in_workflow_drawn_anew_becomes_its_next_version() {
     c.execute(
         "INSERT INTO workflow_version (id, definition_id, version, status, graph_json)
          VALUES (?1, ?2, 1, 'draft', ?3)",
-        params![draft.to_string(), copy.to_string(), old["tdd"].to_string()],
+        params![draft.to_string(), copy.to_string(), mine],
     )
     .unwrap();
 
@@ -443,76 +425,11 @@ fn a_built_in_workflow_drawn_anew_becomes_its_next_version() {
         let before: Record<WorkflowVersion> =
             repo::get(c, flow::version_id(t.code)).unwrap().unwrap();
         assert_eq!(before.data.status, WorkflowVersionStatus::Retired);
-        assert_eq!(before.data.graph_json, old[t.code].to_string());
+        assert_eq!(before.data.graph_json, older(t));
     }
     let kept =
         |id: WorkflowVersionId| -> Record<WorkflowVersion> { repo::get(c, id).unwrap().unwrap() };
-    let legacy = kept(flow::version_id("legacy"));
-    assert_eq!(legacy.data.status, WorkflowVersionStatus::Published);
-    assert_eq!(kept(draft).data.graph_json, old["tdd"].to_string());
+    assert_eq!(kept(draft).data.graph_json, mine);
     // And running again changes nothing.
     assert_eq!(seed::seed_builtins(c).unwrap(), 0);
-}
-
-#[test]
-fn a_version_5_database_with_data_upgrades() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("tako.db");
-    let (p, setting_id) = {
-        let mut conn = Connection::open(&path).unwrap();
-        tako_db::conn::configure(&conn).unwrap();
-        for m in &migrate::MIGRATIONS[..5] {
-            let tx = conn.transaction().unwrap();
-            tx.execute_batch(&migrate::expand(m).unwrap()).unwrap();
-            tx.pragma_update(None, "user_version", m.version).unwrap();
-            tx.commit().unwrap();
-        }
-        assert_eq!(migrate::current_version(&conn).unwrap(), 5);
-        let p = project(&conn, "SHOP");
-        let setting_id = new_id!(SettingId);
-        conn.execute(
-            "INSERT INTO setting (id, scope, scope_id, key, value_json, created_at, updated_at) \
-             VALUES (?1, 'project', ?2, 'automation.max_parallel_tasks', '4', 5, 6)",
-            params![setting_id.to_string(), p.to_string()],
-        )
-        .unwrap();
-        (p, setting_id)
-    };
-    let conn = tako_db::open(&path).unwrap();
-    assert_eq!(
-        migrate::current_version(&conn).unwrap(),
-        migrate::latest_version()
-    );
-    let kept: Record<Setting> = repo::get(&conn, setting_id).unwrap().unwrap();
-    assert_eq!(kept.data.scope, SettingScope::Project);
-    assert_eq!(kept.data.scope_id, p.to_string());
-    assert_eq!(kept.data.value_json, "4");
-    assert_eq!(
-        (kept.created_at.as_millis(), kept.updated_at.as_millis()),
-        (5, 6)
-    );
-    // The rebuilt table still keeps updated_at current.
-    conn.execute(
-        "UPDATE setting SET value_json = '5' WHERE id = ?1",
-        [setting_id.to_string()],
-    )
-    .unwrap();
-    let moved: Record<Setting> = repo::get(&conn, setting_id).unwrap().unwrap();
-    assert!(moved.updated_at.as_millis() > 6);
-    // Seeding after the upgrade brings the task types and workflows in.
-    assert!(seed::seed_builtins(&conn).unwrap() >= 10 + 2 * templates::ALL.len());
-    // Migration 0008 inserted the legacy pipeline with the seed's own ids, so it is not added
-    // twice.
-    let legacy: i64 = conn
-        .query_row(
-            "SELECT count(*) FROM workflow_definition WHERE template_code = 'legacy'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(legacy, 1);
-    let fk_on: bool = conn
-        .pragma_query_value(None, "foreign_keys", |r| r.get(0))
-        .unwrap();
-    assert!(fk_on);
 }

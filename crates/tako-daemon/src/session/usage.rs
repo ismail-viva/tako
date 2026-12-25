@@ -23,7 +23,7 @@ struct Prices(BTreeMap<String, Price>);
 impl Prices {
     fn read(conn: &Connection) -> anyhow::Result<Self> {
         let value = lookup::get(conn, prices::SETTING, lookup::Context::default())?.value;
-        // Checked when it was set; one an older Tako can't read counts as none.
+        // Checked when it was set.
         Ok(Self(prices::yours(&value).unwrap_or_default()))
     }
 

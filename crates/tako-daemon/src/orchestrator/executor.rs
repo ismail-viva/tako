@@ -31,10 +31,10 @@ use tako_core::ids::{
 use tako_core::machine::Guards;
 use tako_core::machine::lifecycle::{self, LifecycleEvent};
 use tako_core::status::{EntityType, MessageKind, StageStatus, TrackStatus, TransitionActor};
+use tako_core::workflow::handoff;
 use tako_core::workflow::{
     Condition, END, FailureAction, Graph, Group, Profile, Stage, WorkflowDoc,
 };
-use tako_core::workflow::{format1, handoff};
 use tako_db::repo::execution::{AgentHandoff, StageExecution, WorkspaceExecution};
 use tako_db::repo::task_flow::{self, TaskTransition};
 use tako_db::repo::workflow::WorkflowVersion;
@@ -97,8 +97,7 @@ pub(crate) fn run_profile(c: &Connection, run: &str) -> Result<Profile> {
 }
 
 /// The track's row and the graph it runs: the one its run's profile picks from the workflow
-/// version it snapshotted. A version stored in the old one-graph format is read as that graph
-/// for every profile.
+/// version it snapshotted.
 pub(crate) fn track_graph(
     c: &Connection,
     track: WorkspaceExecutionId,
@@ -111,26 +110,6 @@ pub(crate) fn track_graph(
     let doc = WorkflowDoc::from_json(&version.data.graph_json)?;
     let graph = doc.graph_for(profile).clone();
     Ok((row, graph))
-}
-
-/// The stages of the old format's group `node` in the workflow version `track` runs, in order;
-/// empty when it has no such group.
-///
-/// # Errors
-///
-/// A database error.
-pub(crate) fn old_group(
-    c: &Connection,
-    track: WorkspaceExecutionId,
-    node: &str,
-) -> Result<Vec<String>> {
-    let json: String = c.query_row(
-        "SELECT v.graph_json FROM workspace_execution x
-         JOIN workflow_version v ON v.id = x.workflow_version_id WHERE x.id = ?1",
-        [track.to_string()],
-        |r| r.get(0),
-    )?;
-    Ok(format1::group_stages(&json, node))
 }
 
 pub(crate) fn stage_of<'g>(graph: &'g Graph, key: &str) -> Result<&'g Stage> {

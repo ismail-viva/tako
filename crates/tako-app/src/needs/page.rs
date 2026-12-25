@@ -23,13 +23,13 @@ const DECIDED_SHOWN: usize = 200;
 /// A section of the list, in the order they show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Section {
-    /// Blockers (and failures of older versions).
+    /// Blockers.
     Blockers,
     /// Permission prompts.
     Permissions,
     /// Agents' questions.
     Questions,
-    /// Stages and merges to approve (and plans and deliveries of older versions).
+    /// Stages and merges to approve.
     Approvals,
     /// Tasks that can't go on though no agent asked.
     Stuck,
@@ -49,7 +49,7 @@ impl Section {
     #[must_use]
     pub(crate) fn of(kind: &str) -> Self {
         match kind {
-            "blocker" | "failure" => Self::Blockers,
+            "blocker" => Self::Blockers,
             "permission" => Self::Permissions,
             "clarification" => Self::Questions,
             _ => Self::Approvals,
@@ -128,12 +128,9 @@ impl Item {
         match self.row.as_ref().map(|r| r.approval_type.as_str()) {
             Some("work") => "Stage approval",
             Some("merge") => "Merge approval",
-            Some("plan") => "Plan approval",
             Some("clarification") => "Question",
             Some("permission") => "Permission",
             Some("blocker") => "Blocker",
-            Some("failure") => "Failure",
-            Some("delivered") => "Delivered",
             Some(_) => "Approval",
             None => "Stuck task",
         }
@@ -667,7 +664,6 @@ mod tests {
         );
         assert_eq!(labels("merge", &[]), ["Approve merge", "Ask for changes"]);
         assert_eq!(labels("blocker", &[]), ["Reply", "Acknowledge"]);
-        assert_eq!(labels("failure", &[]), ["Acknowledge"]);
         assert_eq!(labels("clarification", &[]), ["Write an answer"]);
         assert_eq!(
             labels("clarification", &["CSV", "JSON"]),

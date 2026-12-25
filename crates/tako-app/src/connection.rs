@@ -1353,8 +1353,8 @@ async fn read_look(client: &mut Client) -> Result<Look, ClientError> {
     })
 }
 
-/// A setting's value; null (the caller's default) when takod refuses the key, as an older
-/// takod does for settings added after it was built, so one key can't block the rest.
+/// A setting's value; null (the caller's default) when takod refuses the key, so
+/// one key can't block the rest.
 async fn setting(client: &mut Client, key: &str) -> Result<Value, ClientError> {
     match client
         .call::<SettingGet>(&SettingGetParams {
@@ -1403,31 +1403,14 @@ async fn read_projects(client: &mut Client) -> Result<(Vec<ProjectInfo>, Setup),
         settings: client.call::<SetupList>(&list("setting")).await?,
         cli_adapters: client.call::<SetupList>(&list("cli_adapter")).await?,
         keybindings: client.call::<SetupList>(&list("keybinding")).await?,
-        // An older takod has no such tables: the pickers stay empty.
-        task_types: client
-            .call::<SetupList>(&list("task_type"))
-            .await
-            .unwrap_or_default(),
+        task_types: client.call::<SetupList>(&list("task_type")).await?,
         workflows: client
             .call::<SetupList>(&list("workflow_definition"))
-            .await
-            .unwrap_or_default(),
-        sources: client
-            .call::<SetupList>(&list("task_source"))
-            .await
-            .unwrap_or_default(),
-        mappings: client
-            .call::<SetupList>(&list("workflow_mapping"))
-            .await
-            .unwrap_or_default(),
-        roles: client
-            .call::<SetupList>(&list("role"))
-            .await
-            .unwrap_or_default(),
-        stage_types: client
-            .call::<SetupList>(&list("stage_type"))
-            .await
-            .unwrap_or_default(),
+            .await?,
+        sources: client.call::<SetupList>(&list("task_source")).await?,
+        mappings: client.call::<SetupList>(&list("workflow_mapping")).await?,
+        roles: client.call::<SetupList>(&list("role")).await?,
+        stage_types: client.call::<SetupList>(&list("stage_type")).await?,
         projects,
         workspaces,
     };
@@ -2216,7 +2199,7 @@ mod tests {
         stop(&paths);
     }
 
-    /// A key takod refuses (an older takod doesn't know a newer setting) reads as null, so the
+    /// A key takod refuses reads as null, so the
     /// theme and the other look settings still arrive.
     #[test]
     fn a_refused_setting_reads_as_its_default() {

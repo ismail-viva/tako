@@ -389,6 +389,32 @@ fn daemon_status_restart_and_logs() {
     assert!(env.ok(&["daemon", "stop"]).contains("wasn't running"));
 }
 
+/// A database an earlier build made is named, with what to do about it, and left alone.
+#[test]
+fn a_database_from_an_earlier_build_says_what_to_do() {
+    let env = Env::new();
+    env.ok(&["project", "list"]);
+    env.ok(&["daemon", "stop"]);
+    // Such a database has no application id (four bytes at offset 68 of an SQLite file).
+    let db = env.home.path().join("tako.db");
+    let mut bytes = std::fs::read(&db).unwrap();
+    bytes[68..72].fill(0);
+    std::fs::write(&db, &bytes).unwrap();
+
+    let out = env
+        .tako(&["project", "list"])
+        .assert()
+        .failure()
+        .get_output()
+        .clone();
+    let said = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        said.contains("tako.db was made by an earlier build of Tako") && said.contains("delete"),
+        "{said}"
+    );
+    assert_eq!(std::fs::read(&db).unwrap(), bytes);
+}
+
 #[test]
 fn agent_mode_needs_a_real_token() {
     let env = Env::new();

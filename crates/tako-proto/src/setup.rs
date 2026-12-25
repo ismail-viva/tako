@@ -521,10 +521,6 @@ pub struct SummaryTask {
     pub workspaces: Vec<String>,
     /// The names of the agents assigned now (lead first).
     pub agents: Vec<String>,
-    /// Work items done, and in all (cancelled left out).
-    pub items_done: u32,
-    /// Work items in all.
-    pub items_total: u32,
     /// Approvals on it waiting for you.
     pub pending: u32,
     /// When it was queued, Unix ms.
@@ -704,8 +700,7 @@ pub struct WorkflowVersionView {
 pub struct WorkflowSaveParams {
     /// The definition's id.
     pub id: String,
-    /// The tako-core `WorkflowDoc`, a graph per profile. A format 1 graph is taken too and
-    /// stored as a document.
+    /// The tako-core `WorkflowDoc`, a graph per profile.
     pub graph: Value,
 }
 
@@ -869,8 +864,7 @@ pub struct SummaryActivity {
     pub action: String,
     /// e.g. `task`.
     pub entity_type: String,
-    /// The task's key when the entry is about a task, or a session, approval or work item of
-    /// one.
+    /// The task's key when the entry is about a task, or a session or approval of one.
     pub task_key: Option<String>,
     /// JSON text: before and after values.
     pub data_json: Option<String>,
@@ -885,7 +879,7 @@ pub struct FeedParams {
     /// Only this project's entries.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_id: Option<String>,
-    /// Only entries about this task, or a session, approval, work item or check run of it.
+    /// Only entries about this task, or a session, approval or check run of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_id: Option<String>,
     /// Only entries this agent made.
@@ -930,7 +924,7 @@ pub struct FeedEntry {
     pub entity_type: String,
     /// The entity's id.
     pub entity_id: String,
-    /// The task it is about (itself, or the task of a session, approval, work item or check
+    /// The task it is about (itself, or the task of a session, approval or check
     /// run).
     pub task_id: Option<String>,
     /// That task's key.

@@ -22,174 +22,18 @@ pub struct Migration {
     pub sql: &'static str,
 }
 
-/// Every migration, oldest first.
-pub const MIGRATIONS: &[Migration] = &[
-    Migration {
-        version: 1,
-        name: "config",
-        sql: include_str!("../migrations/0001_config.sql"),
-    },
-    Migration {
-        version: 2,
-        name: "work",
-        sql: include_str!("../migrations/0002_work.sql"),
-    },
-    Migration {
-        version: 3,
-        name: "sessions",
-        sql: include_str!("../migrations/0003_sessions.sql"),
-    },
-    Migration {
-        version: 4,
-        name: "task_plan_approval",
-        sql: include_str!("../migrations/0004_task_plan_approval.sql"),
-    },
-    Migration {
-        version: 5,
-        name: "workspace_path_per_project",
-        sql: include_str!("../migrations/0005_workspace_path_per_project.sql"),
-    },
-    Migration {
-        version: 6,
-        name: "workflow_config",
-        sql: include_str!("../migrations/0006_workflow_config.sql"),
-    },
-    Migration {
-        version: 7,
-        name: "task_flow",
-        sql: include_str!("../migrations/0007_task_flow.sql"),
-    },
-    Migration {
-        version: 8,
-        name: "execution",
-        sql: include_str!("../migrations/0008_execution.sql"),
-    },
-    Migration {
-        version: 9,
-        name: "task_engine",
-        sql: include_str!("../migrations/0009_task_engine.sql"),
-    },
-    Migration {
-        version: 10,
-        name: "drop_default_work_mode",
-        sql: include_str!("../migrations/0010_drop_default_work_mode.sql"),
-    },
-    Migration {
-        version: 11,
-        name: "drop_unused_settings",
-        sql: include_str!("../migrations/0011_drop_unused_settings.sql"),
-    },
-    Migration {
-        version: 12,
-        name: "retire_legacy_engine",
-        sql: include_str!("../migrations/0012_retire_legacy_engine.sql"),
-    },
-    Migration {
-        version: 13,
-        name: "stage_approvals",
-        sql: include_str!("../migrations/0013_stage_approvals.sql"),
-    },
-    Migration {
-        version: 14,
-        name: "drop_own_worktrees",
-        sql: include_str!("../migrations/0014_drop_own_worktrees.sql"),
-    },
-    Migration {
-        version: 15,
-        name: "drop_status_and_work_modes",
-        sql: include_str!("../migrations/0015_drop_status_and_work_modes.sql"),
-    },
-    Migration {
-        version: 16,
-        name: "message_kind",
-        sql: include_str!("../migrations/0016_message_kind.sql"),
-    },
-    Migration {
-        version: 17,
-        name: "builtin_agents_and_project_delivery",
-        sql: include_str!("../migrations/0017_builtin_agents_and_project_delivery.sql"),
-    },
-    Migration {
-        version: 18,
-        name: "drop_unused_fields",
-        sql: include_str!("../migrations/0018_drop_unused_fields.sql"),
-    },
-    Migration {
-        version: 19,
-        name: "drop_what_nothing_read",
-        sql: include_str!("../migrations/0019_drop_what_nothing_read.sql"),
-    },
-    Migration {
-        version: 20,
-        name: "archive_clis_and_templates",
-        sql: include_str!("../migrations/0020_archive_clis_and_templates.sql"),
-    },
-    Migration {
-        version: 21,
-        name: "move_archive_leader_key",
-        sql: include_str!("../migrations/0021_move_archive_leader_key.sql"),
-    },
-    Migration {
-        version: 22,
-        name: "builtin_agent_colors",
-        sql: include_str!("../migrations/0022_builtin_agent_colors.sql"),
-    },
-    Migration {
-        version: 23,
-        name: "stage_received",
-        sql: include_str!("../migrations/0023_stage_received.sql"),
-    },
-    Migration {
-        version: 24,
-        name: "cli_logo",
-        sql: include_str!("../migrations/0024_cli_logo.sql"),
-    },
-    Migration {
-        version: 25,
-        name: "collaboration_template",
-        sql: include_str!("../migrations/0025_collaboration_template.sql"),
-    },
-    Migration {
-        version: 26,
-        name: "stage_files",
-        sql: include_str!("../migrations/0026_stage_files.sql"),
-    },
-    Migration {
-        version: 27,
-        name: "commits",
-        sql: include_str!("../migrations/0027_commits.sql"),
-    },
-    Migration {
-        version: 28,
-        name: "keybinding_keys_per_owner",
-        sql: include_str!("../migrations/0028_keybinding_keys_per_owner.sql"),
-    },
-    Migration {
-        version: 29,
-        name: "token_split",
-        sql: include_str!("../migrations/0029_token_split.sql"),
-    },
-    Migration {
-        version: 30,
-        name: "watch_keys",
-        sql: include_str!("../migrations/0030_watch_keys.sql"),
-    },
-    Migration {
-        version: 31,
-        name: "roles_profiles_stage_types",
-        sql: include_str!("../migrations/0031_roles_profiles_stage_types.sql"),
-    },
-    Migration {
-        version: 32,
-        name: "session_model",
-        sql: include_str!("../migrations/0032_session_model.sql"),
-    },
-    Migration {
-        version: 33,
-        name: "workflow_key_context",
-        sql: include_str!("../migrations/0033_workflow_key_context.sql"),
-    },
-];
+/// Every migration, oldest first. The first is the whole schema of a new database; a later
+/// change to the schema is a new migration at the end.
+pub const MIGRATIONS: &[Migration] = &[Migration {
+    version: 1,
+    name: "initial",
+    sql: include_str!("../migrations/0001_initial.sql"),
+}];
+
+/// SQLite's `application_id` in every database these migrations made ("TAKO" in ASCII). Builds
+/// up to 0.1.0-rc.1 numbered their migrations from 1 too and left it 0, so it tells their
+/// databases, which this build can't read, from ours.
+pub const APPLICATION_ID: i32 = 0x5441_4B4F;
 
 /// The current time in unix ms, as SQL.
 const NOW_SQL: &str = "CAST(unixepoch('subsec') * 1000 AS INTEGER)";
@@ -209,18 +53,36 @@ pub fn current_version(conn: &Connection) -> Result<u32, DbError> {
     Ok(conn.pragma_query_value(None, "user_version", |row| row.get(0))?)
 }
 
-/// Applies every migration newer than the database's version, each in its own transaction.
+/// Checks that this build can open the database: that it is new, or was made by these migrations
+/// and none it doesn't know. Changes nothing. Returns its schema version.
 ///
 /// # Errors
 ///
-/// [`DbError::NewerSchema`] when the file is newer than this build; [`DbError::Migration`] or
-/// [`DbError::UnknownEnumColumn`] when a migration fails (its changes are rolled back).
-pub fn migrate(conn: &mut Connection) -> Result<(), DbError> {
+/// [`DbError::EarlierBuild`] when a build from before these migrations made the file;
+/// [`DbError::NewerSchema`] when the file is newer than this build.
+pub fn check(conn: &Connection) -> Result<u32, DbError> {
     let found = current_version(conn)?;
+    let made_by: i32 = conn.pragma_query_value(None, "application_id", |row| row.get(0))?;
+    if found > 0 && made_by != APPLICATION_ID {
+        return Err(DbError::EarlierBuild {
+            path: conn.path().unwrap_or_default().to_owned(),
+        });
+    }
     let known = latest_version();
     if found > known {
         return Err(DbError::NewerSchema { found, known });
     }
+    Ok(found)
+}
+
+/// Applies every migration newer than the database's version, each in its own transaction.
+///
+/// # Errors
+///
+/// As [`check`]; [`DbError::Migration`] or [`DbError::UnknownEnumColumn`] when a migration fails
+/// (its changes are rolled back).
+pub fn migrate(conn: &mut Connection) -> Result<(), DbError> {
+    let found = check(conn)?;
     // Foreign keys go off while migrating, as SQLite's table rebuild needs (a dropped table
     // would otherwise cascade its deletes); each migration checks them before it commits.
     let keys: bool = conn.pragma_query_value(None, "foreign_keys", |row| row.get(0))?;
@@ -250,6 +112,8 @@ fn apply(conn: &mut Connection, found: u32) -> Result<(), DbError> {
                 Some(format!("a foreign key in {table} breaks")),
             )));
         }
+        tx.pragma_update(None, "application_id", APPLICATION_ID)
+            .map_err(fail)?;
         tx.pragma_update(None, "user_version", migration.version)
             .map_err(fail)?;
         tx.commit().map_err(fail)?;

@@ -97,53 +97,11 @@ pub fn seed_builtins(conn: &Connection) -> Result<usize, DbError> {
 /// and [`shipped_hash`].
 type Shipped = (&'static str, &'static str, u64);
 
-/// Every built-in row an earlier release shipped and a later seed file changed. When you change
-/// a seeded row, add the old row's entry here, so installs that never edited it get the new
-/// version at their next start; a row the user edited matches no shipped version and is kept.
-const SUPERSEDED: &[Shipped] = &[
-    // Step 6.2: text colours raised to WCAG AA contrast (the app's contrast check).
-    ("theme", "tako-dark", 7300177041877345172),
-    ("theme", "tako-light", 7543190704146637298),
-    ("theme", "tokyo-night", 12689715809325023719),
-    ("theme", "tokyo-storm", 15321848276021889861),
-    ("theme", "tokyo-day", 11100829949489995900),
-    ("theme", "catppuccin-mocha", 16172092203852233456),
-    ("theme", "catppuccin-macchiato", 18202323532321339216),
-    ("theme", "catppuccin-latte", 11964981685441450299),
-    ("theme", "dracula", 4722020976025275930),
-    ("theme", "nord", 2152014363773811609),
-    ("theme", "gruvbox-dark", 10574252510819556224),
-    ("theme", "gruvbox-light", 17593848005196715808),
-    ("theme", "one-dark", 15226217722756443385),
-    ("theme", "rose-pine", 3319085449012675118),
-    ("theme", "kanagawa", 5716491981993267563),
-    ("theme", "solarized-dark", 9900609946757859047),
-    ("theme", "solarized-light", 5785452501287297470),
-    ("theme", "github-dark", 16054277751769766427),
-    ("theme", "github-light", 12939683336706996660),
-    // Work modes left the launch prompt; task types and workflows cover them. This is the shipped
-    // body after migration 0015 replaced its work mode lines.
-    ("prompt_template", "launch/default", 6311682600730588242),
-    // Agents get their whole job typed for them: the launch and recap prompts lost what the
-    // stage part of the prompt now says, and the idle patterns match the CLIs' newer input boxes
-    // and first-start questions.
-    ("prompt_template", "launch/default", 7683351229730962470),
-    ("prompt_template", "recap/default", 7495025469339881579),
-    // The task left the launch prompt: each stage gets it through its workflow's handoff.
-    ("prompt_template", "launch/default", 4084755645944264010),
-    // Shorter prompts: every word of them is in every agent's context.
-    ("prompt_template", "launch/default", 11949364899642465206),
-    ("prompt_template", "recap/default", 16343843144871635064),
-    // The workflow decides whom an agent may ask; it used to be anyone on the task.
-    (
-        "prompt_template",
-        "collaboration/default",
-        139153053184894646,
-    ),
-    ("cli_adapter", "claude", 9948504719771329083),
-    ("cli_adapter", "codex", 5831082322099122304),
-    ("cli_adapter", "gemini", 6638669106119831127),
-];
+/// Every built-in row a release shipped and a later seed file changed. When you change a seeded
+/// row after a release, add the old row's entry here, so installs that never edited it get the
+/// new version at their next start; a row the user edited matches no shipped version and is kept.
+/// Empty until then.
+const SUPERSEDED: &[Shipped] = &[];
 
 /// A stable hash of a row's column values (FNV-1a over a tagged encoding).
 fn shipped_hash<T: repo::Row>(row: &T) -> u64 {
@@ -553,40 +511,5 @@ mod tests {
         assert_eq!(get("dracula").data.tokens_json, r#"{"mine":1}"#);
         // And running again changes nothing.
         assert_eq!(seed_with(&conn, &shipped).unwrap(), 0);
-    }
-
-    /// An install that never edited the collaboration prompt gets the one that says the
-    /// workflow decides whom an agent may ask.
-    #[test]
-    fn an_unedited_collaboration_prompt_is_brought_up_to_date() {
-        let new = data::prompt_templates()
-            .unwrap()
-            .into_iter()
-            .find(|t| t.kind == PromptTemplateKind::Collaboration)
-            .unwrap();
-        let old: String = new
-            .body
-            .replace(
-                " and can always be asked.\n- The workflow decides who else you may ask: `tako who` lists everyone on the task and marks them `can ask` or `reply only`. A refused message names who you may ask instead.\n",
-                "; `tako who` lists everyone.\n",
-            )
-            .replace(
-                " A reply is always allowed, and whoever is asked must answer.",
-                "",
-            );
-        let dir = tempfile::tempdir().unwrap();
-        let conn = crate::open(&dir.path().join("t.db")).unwrap();
-        seed_builtins(&conn).unwrap();
-        let set = |body: &str| {
-            conn.execute(
-                "UPDATE prompt_template SET body = ?1 WHERE kind = 'collaboration'",
-                [body],
-            )
-            .unwrap();
-            seed_builtins(&conn).unwrap()
-        };
-        assert_eq!(set(&old), 1);
-        assert_eq!(set("mine"), 0);
-        assert_eq!(set(&new.body), 0);
     }
 }

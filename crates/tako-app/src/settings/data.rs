@@ -89,14 +89,13 @@ impl Area {
         match table {
             "activity_log" | "event_consumer" | "daemon_instance" => Self::Daemon,
             "setting" | "keybinding" | "theme" | "prompt_template" | "cli_adapter"
-            | "task_type" | "work_mode" => Self::Settings,
+            | "task_type" => Self::Settings,
             "project" | "workspace" | "project_role_default" => Self::Projects,
             "message" | "message_delivery" => Self::Messages,
-            "terminal_snapshot" | "transcript_entry" | "file_claim" => Self::Agents,
+            "terminal_snapshot" | "transcript_entry" => Self::Agents,
             t if t.starts_with("workflow_") => Self::Settings,
             t if t.starts_with("agent") || t.starts_with("session") => Self::Agents,
             t if t.starts_with("task")
-                || t.starts_with("work_item")
                 || t.starts_with("delivery")
                 || t.starts_with("stage_")
                 || t.ends_with("_file")
@@ -121,7 +120,6 @@ pub(crate) fn table_label(name: &str) -> String {
         "daemon_instance" => "Daemon starts",
         "cli_adapter" => "Agent CLIs",
         "check_run" => "Checks",
-        "work_item" => "Work items",
         "task" => "Tasks",
         "task_type" => "Task types",
         "agent" => "Agents",

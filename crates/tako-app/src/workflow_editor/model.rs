@@ -917,7 +917,7 @@ mod tests {
         assert!(e.dirty());
         let sent = e.save().unwrap();
         assert_eq!(sent.id, "wf1");
-        assert_eq!(sent.graph["format"], 2);
+        assert_eq!(sent.graph["format"], 1);
         // A change made while the save is on its way is kept when takod's read of the first
         // one comes back, and is still unsaved.
         let first = view(&e.doc, false);

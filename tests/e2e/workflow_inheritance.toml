@@ -146,7 +146,7 @@ params = { id = "SELECT id FROM workflow_definition WHERE name = 'Quick Task'", 
 
 [[step]]
 rpc = "workflow.save"
-params = { id = "SELECT id FROM workflow_definition WHERE name = 'Sign-off'", graph = { format = 1, stages = [{ key = "approval", name = "Sign-off", type = "human_approval", mode = "manual", instructions = "Read the change log" }] } }
+params = { id = "SELECT id FROM workflow_definition WHERE name = 'Sign-off'", graph = { format = 1, balanced = { stages = [ { key = "approval", name = "Sign-off", type = "human_approval", instructions = "Read the change log", mode = "manual" } ], edges = [ { from = "@start", to = "approval", template = "{{task.key}}: {{task.title}}" }, { from = "approval", to = "end" } ] } } }
 
 [[step]]
 rpc = "workflow.publish"

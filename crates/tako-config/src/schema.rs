@@ -191,7 +191,7 @@ pub fn validate(key: &str, scope: SettingScope, value: &Value) -> Result<(), Con
         .validate(scope, value)
 }
 
-const NOTIFY: &[&str] = &["approval", "blocker", "clarification", "failure"];
+const NOTIFY: &[&str] = &["approval", "blocker", "clarification"];
 const ANY_NAME: &[&str] = &[];
 
 macro_rules! defs {
@@ -214,7 +214,7 @@ defs! {
     "automation.max_parallel_tasks", Int { min: 1, max: 50 }, "2", Project, "Tasks running at once per project";
     "automation.max_active_stages", Int { min: 1, max: 100 }, "8", Global, "Workflow stages running at once across all projects";
     "automation.profile", Choice(&["economy", "balanced", "performance"]), r#""balanced""#, Project, "Profile new tasks run on: it picks each workflow's graph and each agent's model";
-    "automation.notify_on", List(NOTIFY), r#"["approval","blocker","clarification","failure"]"#, Project, "What reaches you";
+    "automation.notify_on", List(NOTIFY), r#"["approval","blocker","clarification"]"#, Project, "What reaches you";
     "verify.command", Text { multiline: false }, r#""make test""#, Workspace, "Final verification per workspace, e.g. cargo test";
     "delivery.health_command", Text { multiline: false }, r#""""#, Delivery, "Health check after a workflow task merges (empty: none)";
     "delivery.release_tag", Text { multiline: false }, r#""""#, OneProject, "Release tag for a delivered workflow task, {key} is the task key (empty: none)";

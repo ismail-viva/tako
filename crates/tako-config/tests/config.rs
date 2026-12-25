@@ -13,9 +13,7 @@ use tako_config::{ConfigError, template};
 use tako_core::UnixMs;
 use tako_core::ids::{AgentId, ProjectId, TaskId, TaskSourceId, WorkspaceId};
 use tako_core::status::SettingScope;
-use tako_db::repo::{
-    self, agent::Agent, prompt_template::PromptTemplate, setting::Setting, theme::Theme,
-};
+use tako_db::repo::{self, prompt_template::PromptTemplate, setting::Setting, theme::Theme};
 
 struct Db {
     _dir: tempfile::TempDir,
@@ -226,7 +224,7 @@ fn bad_values_come_back_readable() {
             "automation.notify_on",
             SettingScope::Global,
             json!(["blocker", "blocker"]),
-            "automation.notify_on must be a list of distinct values from approval, blocker, clarification, failure, got [\"blocker\",\"blocker\"]",
+            "automation.notify_on must be a list of distinct values from approval, blocker, clarification, got [\"blocker\",\"blocker\"]",
         ),
         (
             "ui.theme",
@@ -486,99 +484,11 @@ fn imported_agents_follow_the_agent_rules() {
                 "default_worktree_mode = \"shared\"",
                 "default_worktree_mode = \"own\"",
             ),
-            "agent a: default_worktree_mode own is gone: agents work in the task's worktree; use shared or shared_aware",
+            "agent a: default_worktree_mode must be one of shared, shared_aware, got \"own\"",
         ),
     ];
     for (text, message) in cases {
         let err = toml_io::plan_import(&db.conn, &text, NOW).unwrap_err();
         assert_eq!(err.to_string(), message);
     }
-}
-
-#[test]
-fn an_older_file_with_retired_entries_still_imports() {
-    let db = seeded();
-    let text = r#"version = 1
-
-[settings]
-"task.default_work_mode" = "tdd"
-"delivery.merge_strategy" = "squash"
-"terminal.font_size" = 14
-"template.intake" = "mine"
-
-[[keybinding]]
-context = "approval"
-keys = "u"
-command = "approval.undo"
-
-[[template]]
-kind = "clarification"
-name = "mine"
-body = "{{approval.question}}"
-
-[[template]]
-kind = "message_header"
-name = "default"
-body = "[tako] {{message.priority}} message from {{message.from}} on {{task.key}}:"
-
-[[work_mode]]
-code = "tdd"
-name = "Test first"
-instructions = "Tests first."
-allow_code_changes = true
-"#;
-    let plan = toml_io::plan_import(&db.conn, text, NOW).unwrap();
-    assert!(plan.is_noop(), "{}", plan.diff());
-    assert!(!toml_io::export(&db.conn).unwrap().contains("work_mode"));
-
-    // An agent's dropped fields and flags are left out; the live flag stays.
-    let old = format!(
-        "version = 1\n{}",
-        agent(
-            "nova",
-            "claude",
-            "status = \"active\"\nreports_to = \"chief\"\ncapabilities = [\"rust\"]"
-        )
-    )
-    .replace(
-        "permissions = {}",
-        "permissions = { may_merge = true, may_message_user = true, allowed_tools = [\"Read\"] }",
-    );
-    let plan = toml_io::plan_import(&db.conn, &old, NOW).unwrap();
-    assert_eq!(toml_io::apply(&db.conn, &plan).unwrap(), 1);
-    let agents = repo::list::<Agent>(&db.conn).unwrap();
-    let nova = agents
-        .iter()
-        .find(|a| a.data.code_name.as_str() == "nova")
-        .unwrap();
-    assert_eq!(nova.data.permissions_json, r#"{"may_message_user":true}"#);
-}
-
-#[test]
-fn an_older_files_template_gets_the_work_mode_text() {
-    let db = seeded();
-    let text = r#"version = 1
-
-[[template]]
-kind = "launch"
-name = "mine"
-body = "{{task.key}} ({{ work_mode.name }}): {{work_mode.instructions}} {{agent.name}}"
-"#;
-    let plan = toml_io::plan_import(&db.conn, text, NOW).unwrap();
-    toml_io::apply(&db.conn, &plan).unwrap();
-    let body: String = db
-        .conn
-        .query_row(
-            "SELECT body FROM prompt_template WHERE name = 'mine'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(
-        body,
-        "{{task.key}} (Standard): Work in small, tested steps. Commit when a work item is done \
-         and message the lead when you finish or get stuck. {{agent.name}}"
-    );
-    // An unclosed variable is still an error, not swallowed.
-    assert!(template::check(&template::without_retired("a {{work_mode.name")).is_err());
 }

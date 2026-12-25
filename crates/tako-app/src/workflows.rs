@@ -162,7 +162,6 @@ pub(crate) fn entries(rows: &[Value], archived: bool) -> Vec<Entry> {
                 Some("task" | "source" | "workspace")
             )
         })
-        .filter(|r| r.get("template_code").and_then(Value::as_str) != Some("legacy"))
         .filter_map(|r| {
             Some(Entry {
                 id: r.get("id")?.as_str()?.to_owned(),
@@ -1176,7 +1175,6 @@ mod tests {
             json!({"id": "1", "name": "Zed", "scope": "global", "is_builtin": 0, "current_version_id": null}),
             json!({"id": "2", "name": "TDD", "scope": "global", "is_builtin": 1, "current_version_id": "v"}),
             json!({"id": "3", "name": "Mine", "scope": "task", "is_builtin": 0}),
-            json!({"id": "4", "name": "Legacy pipeline", "scope": "global", "is_builtin": 1, "template_code": "legacy"}),
             json!({"id": "5", "name": "Old", "scope": "global", "is_builtin": 0, "archived_at": 5}),
         ];
         assert!(

@@ -1,6 +1,6 @@
 //! `role` and `stage_type`: the roles agents and workflow stages name, and your own stage types.
 //!
-//! The built-in roles are rows here (`is_builtin`), added by the migration from tako-core's
+//! The built-in roles are rows here (`is_builtin`), added with the schema from tako-core's
 //! [`tako_core::role::BUILT_IN`]; the built-in stage types stay in tako-core.
 
 use rusqlite::Connection;

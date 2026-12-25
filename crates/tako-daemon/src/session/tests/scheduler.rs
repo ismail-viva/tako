@@ -9,10 +9,10 @@ use tako_core::ids::{
     WorkspaceId,
 };
 use tako_core::status::{LifecycleState, StageStatus, WorktreeMode};
-use tako_core::workflow::{ExecutionMode, Stage, StageType};
+use tako_core::workflow::{ExecutionMode, Group, Stage, StageType};
 use tako_db::repo::{self, execution::StageExecution, task::Task, task_flow};
 
-use super::format1::Format1;
+use super::flow::Flow;
 use super::fx;
 use crate::lifecycle::{now, random_u128};
 use crate::orchestrator::executor::{self, Finish};
@@ -28,12 +28,12 @@ struct Two {
 }
 
 /// Build (nova) then Test (rex).
-fn build_test() -> Format1 {
+fn build_test() -> Flow {
     let mut test = Stage::new("test", "Test", StageType::Test);
     test.role = Some("tester".into());
     let mut build = Stage::new("build", "Build", StageType::Build);
     build.role = Some("developer".into());
-    Format1::sequential(vec![build, test])
+    Flow::sequential(vec![build, test])
 }
 
 /// Two Ready workflow tasks, each on Backend and Frontend, Build (nova) then Test (rex).
@@ -42,7 +42,7 @@ fn setup() -> Two {
 }
 
 /// Two Ready workflow tasks, each on Backend and Frontend, running `graph`.
-fn setup_with(graph: &Format1) -> Two {
+fn setup_with(graph: &Flow) -> Two {
     setup_json(&graph.json())
 }
 
@@ -467,7 +467,7 @@ fn the_integration_stage_waits_for_every_workspace() {
     build.role = Some("developer".into());
     let mut test = Stage::new("test", "Test", StageType::Test);
     test.role = Some("tester".into());
-    let t = setup_with(&Format1::sequential(vec![build, test, validate]));
+    let t = setup_with(&Flow::sequential(vec![build, test, validate]));
     let mut conn = t.f.db.lock().unwrap();
     set(
         &conn,
@@ -498,14 +498,17 @@ fn the_integration_stage_waits_for_every_workspace() {
 }
 
 #[test]
-fn a_parallel_group_moves_on_only_when_every_member_passed() {
+fn a_group_moves_on_only_when_every_member_passed() {
     let mut graph = build_test();
     let mut docs = Stage::new("docs", "Docs", StageType::Build);
     docs.role = Some("developer".into());
     graph.stages.insert(1, docs);
-    graph.parallel.push(serde_json::json!({
-        "key": "work", "name": "Work", "stages": ["build", "docs"],
-    }));
+    graph.groups.push(Group {
+        key: "work".into(),
+        name: "Work".into(),
+        role: "developer".into(),
+        stages: vec!["build".into(), "docs".into()],
+    });
     let t = setup_with(&graph);
     let mut conn = t.f.db.lock().unwrap();
     set(
@@ -671,38 +674,8 @@ fn last_stages_that_fail_together_are_both_tried_again() {
     assert!(both.iter().all(|p| p.stage == "validate"));
 }
 
-#[test]
-fn a_track_that_waited_on_an_old_group_goes_on_with_its_stages() {
-    let mut graph = Format1::sequential(
-        ["build", "fix", "test", "review"]
-            .map(|k| Stage::new(k, k, StageType::Custom))
-            .to_vec(),
-    );
-    for (s, role) in graph
-        .stages
-        .iter_mut()
-        .zip(["developer", "developer", "tester", "developer"])
-    {
-        s.role = Some(role.into());
-    }
-    graph.parallel.push(serde_json::json!({
-        "key": "checks", "name": "Checks", "stages": ["test", "review"],
-    }));
-    let t = setup_with(&graph);
-    let mut conn = t.f.db.lock().unwrap();
-    pass(&mut conn);
-    pass_running(&mut conn);
-    set(
-        &conn,
-        "UPDATE workspace_execution SET current_stage_key = 'checks'",
-    );
-    let picks = pass(&mut conn);
-    assert!(!picks.is_empty());
-    assert!(picks.iter().all(|p| p.stage == "test"), "not fix");
-}
-
 /// Build, then a Human Approval stage, then Test.
-fn build_approve_test() -> Format1 {
+fn build_approve_test() -> Flow {
     let mut build = Stage::new("build", "Build", StageType::Build);
     build.role = Some("developer".into());
     let mut gate = Stage::new("approval", "Human Approval", StageType::HumanApproval);
@@ -710,7 +683,7 @@ fn build_approve_test() -> Format1 {
     gate.instructions = "Check the screenshots".into();
     let mut test = Stage::new("test", "Test", StageType::Test);
     test.role = Some("tester".into());
-    Format1::sequential(vec![build, gate, test])
+    Flow::sequential(vec![build, gate, test])
 }
 
 fn gates(conn: &mut Connection) -> usize {
@@ -886,7 +859,7 @@ fn the_projects_lead_starts_a_task_nobody_staffed() {
     analyze.role = Some("planner".into());
     let mut graph = build_test();
     graph.stages.insert(0, analyze);
-    let t = setup_with(&Format1::sequential(graph.stages));
+    let t = setup_with(&Flow::sequential(graph.stages));
     let mut conn = t.f.db.lock().unwrap();
     let boss = AgentId::from_parts(now(), random_u128());
     conn.execute(

@@ -205,8 +205,7 @@ pub(crate) struct Card {
     pub(crate) meta: String,
     /// Since the last change: `4m`.
     pub(crate) age: String,
-    /// Overall progress in percent: the workflow's, or work items done while some but not all
-    /// are.
+    /// Overall progress in percent: the workflow's.
     pub(crate) progress: Option<u32>,
     /// In its project's queue (Ready), so it can be moved there.
     pub(crate) queued: bool,
@@ -289,9 +288,6 @@ fn line(t: &SummaryTask, queued: bool) -> String {
         } else {
             format!("{} waiting on you", t.pending)
         };
-    }
-    if t.items_total > 0 {
-        return format!("{} of {} items done", t.items_done, t.items_total);
     }
     let kind = t.task_type.as_ref().map_or("Task", |ty| ty.name.as_str());
     if queued {

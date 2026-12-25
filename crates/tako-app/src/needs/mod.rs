@@ -585,13 +585,10 @@ impl TakoApp {
 pub(crate) fn type_icon(kind: &str) -> Glyph {
     match kind {
         "clarification" => path::MESSAGE,
-        "plan" => path::PLAN,
         "work" => path::CHECKS,
         "merge" => path::MERGE,
         "permission" => path::SHIELD,
         "blocker" => path::ALERT,
-        "failure" => path::RISK,
-        "delivered" => path::ROCKET,
         _ => path::INBOX,
     }
 }

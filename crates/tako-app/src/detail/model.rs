@@ -162,29 +162,6 @@ impl Checklist {
     }
 }
 
-/// One work item, as a row of the table.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Item {
-    /// `w1`, by plan order.
-    pub(crate) n: String,
-    /// implement, test, fix, review…
-    pub(crate) kind: String,
-    /// Its title.
-    pub(crate) title: String,
-    /// Attempt, start and finish, dimmer under the title.
-    pub(crate) note: String,
-    /// Its description and result.
-    pub(crate) body: Option<String>,
-    /// `After w1` (what it waits on).
-    pub(crate) dep: String,
-    /// The workspace's short code.
-    pub(crate) workspace: Option<String>,
-    /// Who works on it.
-    pub(crate) agent: Option<String>,
-    /// Its status.
-    pub(crate) status: String,
-}
-
 /// One check run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Run {
@@ -279,7 +256,7 @@ pub(crate) enum Kind {
     /// Everything.
     #[default]
     All,
-    /// Stages, sessions, deliveries and work items.
+    /// Stages, sessions and deliveries.
     Work,
     /// Check runs.
     Checks,
@@ -324,7 +301,7 @@ pub(crate) struct Event {
     pub(crate) text: String,
     /// `3h ago`.
     pub(crate) age: String,
-    /// The raw action (`work_item.done`), in mono.
+    /// The raw action (`check_run.passed`), in mono.
     pub(crate) action: String,
 }
 
@@ -546,8 +523,6 @@ pub(crate) struct Model {
     pub(crate) done: Checklist,
     /// Its risks.
     pub(crate) risks: Option<String>,
-    /// Its work items, in plan order.
-    pub(crate) items: Vec<Item>,
     /// Its check runs by iteration, newest first.
     pub(crate) iterations: Vec<Iteration>,
     /// Its approvals.
@@ -562,18 +537,6 @@ pub(crate) struct Model {
     pub(crate) notes: Vec<Note>,
     /// What happened, newest first as takod sends it.
     pub(crate) timeline: Vec<Event>,
-}
-
-impl Model {
-    /// The Work items title's count: `5 · 3 done`.
-    pub(crate) fn items_tally(&self) -> String {
-        let done = self.items.iter().filter(|i| i.status == "done").count();
-        match (self.items.len(), done) {
-            (0, _) => String::new(),
-            (n, d) if d == n => format!("{n} · all done"),
-            (n, d) => format!("{n} · {d} done"),
-        }
-    }
 }
 
 fn join(parts: &[Option<String>]) -> String {
@@ -660,7 +623,6 @@ pub(crate) fn build(d: &Detail) -> Model {
         criteria: Checklist::parse(t.acceptance_criteria.as_deref()).checked(d),
         done: Checklist::parse(t.definition_of_done.as_deref()),
         risks: text(t.risks.as_deref()),
-        items: items(d),
         iterations: iterations(d),
         approvals: approvals(d),
         workspaces: workspaces(d),
@@ -708,41 +670,6 @@ fn facts(d: &Detail) -> Vec<(&'static str, String)> {
     .into_iter()
     .filter_map(|(l, v)| v.map(|v| (l, v)))
     .collect()
-}
-
-fn items(d: &Detail) -> Vec<Item> {
-    let now = d.now;
-    d.items
-        .iter()
-        .enumerate()
-        .map(|(n, i)| {
-            let body = match (text(i.description.as_deref()), text(i.result.as_deref())) {
-                (Some(d), Some(r)) => Some(format!("{d}\nResult: {r}")),
-                (Some(d), None) => Some(d),
-                (None, Some(r)) => Some(format!("Result: {r}")),
-                (None, None) => None,
-            };
-            Item {
-                n: format!("w{}", n + 1),
-                kind: i.kind.clone(),
-                title: i.title.clone(),
-                note: join(&[
-                    (i.attempt > 1).then(|| format!("attempt {}", i.attempt)),
-                    i.started_at.map(|at| format!("started {}", ago(now, at))),
-                    i.finished_at.map(|at| format!("finished {}", ago(now, at))),
-                ]),
-                body,
-                dep: if i.depends_on.is_empty() {
-                    String::new()
-                } else {
-                    format!("After {}", i.depends_on.join(", "))
-                },
-                workspace: i.workspace.clone(),
-                agent: i.agent.clone(),
-                status: i.status.clone(),
-            }
-        })
-        .collect()
 }
 
 fn iterations(d: &Detail) -> Vec<Iteration> {
@@ -1019,8 +946,8 @@ pub(crate) mod tests {
     #![allow(clippy::unwrap_used)]
 
     use tako_proto::detail::{
-        DetailApproval, DetailCheck, DetailItem, DetailLink, DetailNote, DetailRun, DetailSession,
-        DetailStage, DetailTask, DetailTrack, DetailWorkspace,
+        DetailApproval, DetailCheck, DetailLink, DetailNote, DetailRun, DetailSession, DetailStage,
+        DetailTask, DetailTrack, DetailWorkspace,
     };
     use tako_proto::setup::SummaryActivity;
 
@@ -1095,7 +1022,7 @@ pub(crate) mod tests {
                 role: "developer".into(),
                 is_lead: true,
                 workspace: "be".into(),
-                worktree_mode: Some("own".into()),
+                worktree_mode: Some("shared_aware".into()),
                 unassigned_reason: Some("swapped".into()),
             }],
             sessions: vec![DetailSession {
@@ -1107,20 +1034,6 @@ pub(crate) mod tests {
                 branch: "tako/shop-42-nova".into(),
                 last_output_at: Some(99 * H),
                 started_at: Some(96 * H),
-            }],
-            items: vec![DetailItem {
-                id: "I1".into(),
-                kind: "implement".into(),
-                title: "Pay endpoint".into(),
-                description: Some("POST /pay".into()),
-                status: "done".into(),
-                attempt: 3,
-                workspace: Some("be".into()),
-                agent: Some("Nova".into()),
-                result: Some("Merged".into()),
-                depends_on: vec!["Card model".into()],
-                started_at: Some(96 * H),
-                finished_at: Some(97 * H),
             }],
             notes: vec![DetailNote {
                 id: "N1".into(),
@@ -1143,8 +1056,8 @@ pub(crate) mod tests {
             }],
             approvals: vec![DetailApproval {
                 id: "A1".into(),
-                kind: "plan".into(),
-                title: "Approve the plan".into(),
+                kind: "merge".into(),
+                title: "Merge it".into(),
                 body: Some("Three items".into()),
                 options_json: None,
                 stage: None,
@@ -1190,8 +1103,8 @@ pub(crate) mod tests {
                     seq: 9,
                     actor_type: "agent".into(),
                     actor: Some("Nova".into()),
-                    action: "work_item.done".into(),
-                    entity_type: "work_item".into(),
+                    action: "check_run.passed".into(),
+                    entity_type: "check_run".into(),
                     created_at: 97 * H,
                     ..SummaryActivity::default()
                 },
@@ -1240,8 +1153,8 @@ pub(crate) mod tests {
             m.goal, m.description, m.scope, m.criteria, m.done, m.risks
         );
         all += &format!(
-            "{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n",
-            m.items, m.iterations, m.approvals, m.workspaces, m.people, m.deps, m.notes, m.timeline
+            "{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n",
+            m.iterations, m.approvals, m.workspaces, m.people, m.deps, m.notes, m.timeline
         );
         all
     }
@@ -1300,7 +1213,7 @@ pub(crate) mod tests {
             "Nova (nova)",
             "developer",
             "lead",
-            "own worktree",
+            "shared_aware worktree",
             "removed: swapped",
             // sessions
             "nova@SHOP-42.be",
@@ -1309,15 +1222,6 @@ pub(crate) mod tests {
             "tako/shop-42-nova",
             "started 4h ago",
             "output 1h ago",
-            // items
-            "w1",
-            "Pay endpoint",
-            "implement",
-            "attempt 3",
-            "After Card model",
-            "POST /pay",
-            "Result: Merged",
-            "finished 3h ago",
             // notes
             "Decision",
             "pinned: true",
@@ -1330,7 +1234,7 @@ pub(crate) mod tests {
             "1 failed",
             "pay_test timed out",
             // approvals
-            "Plan: Approve the plan",
+            "Merge: Merge it",
             "approved",
             "Three items",
             "Answer: Yes",
@@ -1341,14 +1245,13 @@ pub(crate) mod tests {
             // timeline, with lifecycle moves and decisions mixed in
             "moved it Ready → In progress: first track started",
             "overrode workflow in be: TDD",
-            "work_item.done",
+            "check_run.passed",
         ] {
             assert!(all.contains(want), "{want:?} is missing from:\n{all}");
         }
         assert_eq!(m.priority, 1);
         // No profile of its own: it runs on the project's.
         assert_eq!((m.profile.as_str(), m.profile_own), ("balanced", false));
-        assert_eq!(m.items_tally(), "1 · all done");
     }
 
     /// A new task has nothing in its lists, and only the facts it has.
@@ -1366,7 +1269,6 @@ pub(crate) mod tests {
         d.workspaces.clear();
         d.agents.clear();
         d.sessions.clear();
-        d.items.clear();
         d.notes.clear();
         d.checks.clear();
         d.approvals.clear();
@@ -1381,9 +1283,8 @@ pub(crate) mod tests {
         assert!(!m.facts.iter().any(|(l, _)| *l == "Due"));
         assert!(m.goal.is_none() && m.scope.is_none() && m.risks.is_none());
         assert!(m.criteria.ticks.is_empty() && m.done.ticks.is_empty());
-        assert!(m.items.is_empty() && m.iterations.is_empty() && m.people.is_empty());
+        assert!(m.iterations.is_empty() && m.people.is_empty());
         assert!(m.deps.is_empty() && m.notes.is_empty() && m.timeline.is_empty());
-        assert_eq!(m.items_tally(), "");
     }
 
     /// Criteria read bullets, numbers and boxes; the pill counts what's ticked.

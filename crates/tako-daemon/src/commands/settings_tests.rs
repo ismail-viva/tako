@@ -274,6 +274,21 @@ fn a_backup_restores() {
             .iter()
             .any(|b| b["name"].as_str().unwrap().contains("before-restore"))
     );
+    // Nor a backup an earlier build made, or one that isn't Tako's: the database stays.
+    let folder = std::path::Path::new(&path).parent().unwrap();
+    for (name, version, why) in [
+        ("older.db", 33, "earlier build of Tako"),
+        ("other.db", 0, "isn't a Tako database"),
+    ] {
+        let file = folder.join(name);
+        let old = rusqlite::Connection::open(&file).unwrap();
+        old.execute_batch("CREATE TABLE task (id TEXT)").unwrap();
+        old.pragma_update(None, "user_version", version).unwrap();
+        drop(old);
+        let e = call(&s, "data.restore", json!({"path": file})).unwrap_err();
+        assert!(format!("{e:?}").contains(why), "{e:?}");
+        assert!(call(&s, "daemon.status", json!(null)).is_ok());
+    }
     // Only files in the backups folder can be restored.
     let outside = dir.path().join("other.db");
     std::fs::copy(&path, &outside).unwrap();
@@ -878,8 +893,9 @@ fn roles_stage_types_and_three_graph_workflows() {
     .unwrap();
     let wid = copy["id"].as_str().unwrap();
     let view = call(&s, "workflow.get", json!({"id": wid})).unwrap();
-    let mut doc = view["doc"].clone();
-    assert_eq!(doc["format"], 2);
+    let shipped = view["doc"].clone();
+    let mut doc = shipped.clone();
+    assert_eq!(doc["format"], 1);
     assert!(doc["economy"].is_object() && doc["performance"].is_object());
 
     // A document names a role and a stage type of yours, and has its own Economy graph.
@@ -949,15 +965,7 @@ fn roles_stage_types_and_three_graph_workflows() {
     let published = call(&s, "workflow.publish", json!({"id": wid})).unwrap();
     assert_eq!(published["status"], "published");
 
-    // A graph in the format from before is taken, and stored as a document.
-    let old = json!({"format": 1, "stages": [
-        {"key": "build", "name": "Build", "type": "build", "role": "developer"},
-        {"key": "test", "name": "Test", "type": "test", "role": "tester"},
-    ]});
-    call(&s, "workflow.save", json!({"id": wid, "graph": old})).unwrap();
-    let doc = &call(&s, "workflow.get", json!({"id": wid})).unwrap()["doc"];
-    assert_eq!(doc["format"], 2);
-    assert_eq!(doc["balanced"]["edges"].as_array().unwrap().len(), 3);
+    // Only a workflow document is taken.
     let err = call(
         &s,
         "workflow.save",
@@ -965,6 +973,9 @@ fn roles_stage_types_and_three_graph_workflows() {
     )
     .unwrap_err();
     assert!(err.contains("isn't a workflow"), "{err}");
+
+    // With a graph that names neither, both can be archived.
+    call(&s, "workflow.save", json!({"id": wid, "graph": shipped})).unwrap();
     let published = call(&s, "workflow.publish", json!({"id": wid})).unwrap();
     assert_eq!(published["status"], "published");
     assert!(call(&s, "role.archive", json!({"id": sid})).unwrap()["archived_at"].is_i64());

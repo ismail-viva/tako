@@ -14,7 +14,7 @@ Step 8.3 checks the testing budgets under a realistic load and keeps them in CI.
    no display; run it under `xvfb-run`), and ten task changes at once on a 5,000-task home,
    through the app's real connection to a real takod;
 4. the daemon under load (`tako-daemon/tests/load_bench.rs`): 50 projects, 5,000 tasks with
-   what a task has around it (workspaces, agents, work items, two runs, approvals),
+   what a task has around it (workspaces, agents, two runs, approvals),
    1,050 sessions (20 resumed live with the fake agent printing 10,000 lines each) and
    1 million transcript entries.
 

@@ -351,17 +351,8 @@ fn next_stage(c: &Connection, w: &Waiting) -> Result<Option<(Graph, Stage)>> {
     };
     let key = if let Some(group) = graph.group(&node) {
         first_left(group)
-    } else if graph.stage(&node).is_some() {
-        Some(node)
     } else {
-        // The track waits on a node this graph doesn't have: a "run together" group of the
-        // old format whose stages had different roles, and now run one after the other.
-        first_left(&Group {
-            stages: executor::old_group(c, w.track, &node)?,
-            key: node,
-            name: String::new(),
-            role: String::new(),
-        })
+        Some(node)
     };
     let stage = key.and_then(|k| graph.stage(&k).cloned());
     Ok(stage.map(|s| (graph, s)))

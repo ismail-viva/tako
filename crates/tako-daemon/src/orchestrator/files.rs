@@ -38,8 +38,8 @@ pub(crate) struct Work {
     pub(crate) files: Vec<changes::Change>,
 }
 
-/// Reads what the running stage of `session` changed so far. Empty without a running stage, for
-/// an attempt from before Tako kept its start, or when git fails.
+/// Reads what the running stage of `session` changed so far. Empty without a running stage, or
+/// when git fails.
 pub(crate) fn work(db: &Mutex<Connection>, session: SessionId) -> Work {
     let found: rusqlite::Result<Option<(Option<String>, String)>> = command::lock(db)
         .query_row(

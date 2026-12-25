@@ -35,21 +35,13 @@ pub(crate) const KINDS: &[Kind] = &[
     kind("check_run", "Checks", path::TEST),
     kind("approval", "Approvals", path::QUESTION),
     kind("session", "Sessions", path::SESSIONS),
-    kind("work_item", "Work items", path::ITEMS),
     kind("setting", "Settings", path::SETTINGS),
     kind("agent", "Agents", path::AGENTS),
     kind("project", "Projects", path::PROJECTS),
 ];
 
 /// The kinds Minimal leaves out, unless something went wrong.
-const QUIET: &[&str] = &[
-    "tool",
-    "session",
-    "work_item",
-    "setting",
-    "agent",
-    "project",
-];
+const QUIET: &[&str] = &["tool", "session", "setting", "agent", "project"];
 
 /// The icon of the kind `key`.
 #[must_use]

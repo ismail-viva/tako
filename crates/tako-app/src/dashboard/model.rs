@@ -20,7 +20,7 @@ pub(crate) const AGENTS_SHOWN: usize = 8;
 pub(crate) struct NeedRow {
     /// The approval's id, or the task's when no approval asks.
     pub(crate) id: String,
-    /// The approval type as stored (`plan`, `work`, `permission`...), for its buttons; empty
+    /// The approval type as stored (`work`, `merge`, `permission`...), for its buttons; empty
     /// when no approval asks.
     pub(crate) approval_type: String,
     /// Its colour, by status name.
@@ -421,13 +421,10 @@ pub(crate) fn age(now: i64, at: i64) -> String {
 pub(crate) fn approval_label(kind: &str) -> &'static str {
     match kind {
         "work" => "Stage",
-        "plan" => "Plan",
         "clarification" => "Question",
         "blocker" => "Blocker",
         "permission" => "Permission",
         "merge" => "Merge",
-        "failure" => "Failure",
-        "delivered" => "Delivered",
         _ => "Approval",
     }
 }
@@ -435,9 +432,7 @@ pub(crate) fn approval_label(kind: &str) -> &'static str {
 /// A pill colour for an approval type.
 pub(crate) fn approval_status(kind: &str) -> &'static str {
     match kind {
-        "blocker" | "failure" => "blocked",
-        "plan" => "planned",
-        "delivered" => "done",
+        "blocker" => "blocked",
         _ => "awaiting_approval",
     }
 }
@@ -500,7 +495,6 @@ pub(crate) fn describe(action: &str, task: Option<&str>, data: Option<&str>) -> 
                 format!(" on{on}")
             }
         ),
-        ("work_item.created", _) => format!("added a work item to{on}"),
         ("message.sent", _) => "sent a message".into(),
         // A message's way into an agent's terminal, in words that need no glossary.
         ("message.pasting", _) => "is typing a message to an agent".into(),
@@ -788,8 +782,8 @@ pub(crate) mod tests {
             approvals: vec![SummaryApproval {
                 id: "a1".into(),
                 project_id: "p1".into(),
-                approval_type: "plan".into(),
-                title: "Plan for SHOP-1".into(),
+                approval_type: "merge".into(),
+                title: "Merge SHOP-1".into(),
                 task_key: Some("SHOP-1".into()),
                 from: Some("Nova".into()),
                 created_at: 100 * MIN - 2 * MIN,
@@ -934,7 +928,7 @@ pub(crate) mod tests {
                 n.age.as_str(),
                 n.late
             ),
-            ("Plan", "SHOP-1", "Nova", "2m", false)
+            ("Merge", "SHOP-1", "Nova", "2m", false)
         );
     }
 

@@ -42,10 +42,8 @@ impl Template {
     #[must_use]
     pub fn doc(&self) -> WorkflowDoc {
         let mut doc = WorkflowDoc::new((self.graph)(Profile::Balanced));
-        if self.code != LEGACY.code {
-            for profile in [Profile::Economy, Profile::Performance] {
-                doc.set(profile, Some((self.graph)(profile)));
-            }
+        for profile in [Profile::Economy, Profile::Performance] {
+            doc.set(profile, Some((self.graph)(profile)));
         }
         doc
     }
@@ -106,22 +104,10 @@ pub const ALL: &[Template] = &[
     },
 ];
 
-/// The old fixed pipeline (implement, test, review, fix, verify) as a workflow: tasks that were
-/// already running when the flow changed finish on it (migration 0008). Not in the gallery, and
-/// one graph serves every profile.
-pub const LEGACY: Template = Template {
-    code: "legacy",
-    name: "Legacy pipeline",
-    description: "The fixed flow before workflows: implement, test, review, fix, verify",
-    graph: legacy,
-};
-
-/// The template with `code`, the legacy pipeline included.
+/// The template with `code`.
 #[must_use]
 pub fn by_code(code: &str) -> Option<&'static Template> {
-    ALL.iter()
-        .chain(std::iter::once(&LEGACY))
-        .find(|t| t.code == code)
+    ALL.iter().find(|t| t.code == code)
 }
 
 /// A hand-off to the next node.
@@ -742,31 +728,4 @@ fn generic(p: Profile) -> Graph {
         Profile::Performance => return thorough(),
     }
     .done()
-}
-
-/// Implement, Test, Review, Verify; a failed test or review goes to Fix, then back to Test.
-fn legacy(_: Profile) -> Graph {
-    let mut drawing = draw(
-        Profile::Balanced,
-        vec![
-            one(
-                DEVELOPER,
-                Stage::new("implement", "Implement", StageType::Build),
-            ),
-            one(TESTER, test()),
-            one(REVIEWER, review()),
-            one(TESTER, Stage::new("verify", "Verify", StageType::Validate)),
-        ],
-        &[ASK, ASK, ASK],
-    )
-    .fix(&["test", "review"], "test");
-    for edge in &mut drawing.graph.edges {
-        // As it always was: the limit is on the fixes.
-        if edge.on == Condition::Fail {
-            edge.max_tries = None;
-        } else if edge.from == FIX {
-            edge.max_tries = Some(3);
-        }
-    }
-    drawing.done()
 }

@@ -1,5 +1,4 @@
-//! Step 9.4: migration 0007 (task sources, lifecycle columns, transitions, intake decisions,
-//! external refs), its backfill from version 6, and 0015, which drops the old status and work modes.
+//! Task sources, lifecycle columns, transitions, intake decisions and external refs.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, missing_docs)]
 
@@ -7,8 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use rusqlite::Connection;
 use tako_core::ids::{
-    IntakeDecisionId, ProjectId, PromptTemplateId, TaskExternalRefId, TaskId, TaskSourceId,
-    TaskTransitionId, TaskTypeId,
+    IntakeDecisionId, ProjectId, TaskExternalRefId, TaskId, TaskSourceId, TaskTransitionId,
 };
 use tako_core::status::{DecisionMaker, LifecycleState, TaskSourceKind, TransitionActor};
 use tako_core::{TaskKey, UnixMs};
@@ -17,24 +15,7 @@ use tako_db::repo::task::{self, Task};
 use tako_db::repo::task_flow::{self, IntakeDecision, TaskExternalRef, TaskTransition};
 use tako_db::repo::task_source::{self, TaskSource};
 use tako_db::repo::{self, Record};
-use tako_db::{Constraint, DbError, migrate, seed};
-
-/// The 13 statuses tasks had before the lifecycle, and the state 0007 maps each to.
-const OLD_STATUSES: [(&str, LifecycleState); 13] = [
-    ("backlog", LifecycleState::Inbox),
-    ("clarifying", LifecycleState::Backlog),
-    ("todo", LifecycleState::Ready),
-    ("planned", LifecycleState::Ready),
-    ("in_progress", LifecycleState::InProgress),
-    ("testing", LifecycleState::InProgress),
-    ("in_review", LifecycleState::InProgress),
-    ("awaiting_approval", LifecycleState::AwaitingApproval),
-    ("merging", LifecycleState::InProgress),
-    ("blocked", LifecycleState::Blocked),
-    ("done", LifecycleState::Done),
-    ("cancelled", LifecycleState::Archived),
-    ("archived", LifecycleState::Archived),
-];
+use tako_db::{Constraint, DbError, seed};
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
@@ -93,25 +74,6 @@ fn task_data(project_id: ProjectId, key: TaskKey) -> Task {
     }
 }
 
-/// A task in a database from before 0015, whose tasks need a work mode (`standard`, or `mode`).
-fn old_task(conn: &Connection, project: ProjectId, mode: &str) -> TaskId {
-    let id = new_id!(TaskId);
-    conn.execute(
-        "INSERT INTO work_mode (id, code, name, instructions) SELECT ?1, ?1, ?1, 'x'
-         WHERE NOT EXISTS (SELECT 1 FROM work_mode WHERE id = ?1)",
-        [mode],
-    )
-    .unwrap();
-    conn.execute(
-        "INSERT INTO task (id, project_id, key, title, work_mode_id, branch_name)
-         SELECT ?1, id, key_prefix || '-' || next_task_no, 'Auth', ?3, 'tako/auth'
-         FROM project WHERE id = ?2",
-        [id.to_string(), project.to_string(), mode.to_owned()],
-    )
-    .unwrap();
-    id
-}
-
 fn new_task(conn: &Connection, p: ProjectId) -> TaskId {
     task::insert(conn, new_id!(TaskId), p, |key| task_data(p, key))
         .unwrap()
@@ -126,213 +88,6 @@ fn fresh() -> (tempfile::TempDir, Connection) {
     let dir = tempfile::tempdir().unwrap();
     let conn = tako_db::open(&dir.path().join("tako.db")).unwrap();
     (dir, conn)
-}
-
-#[test]
-fn a_version_6_database_backfills_the_lifecycle() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("tako.db");
-    let (p, tasks) = {
-        let mut conn = Connection::open(&path).unwrap();
-        tako_db::conn::configure(&conn).unwrap();
-        for m in &migrate::MIGRATIONS[..6] {
-            let tx = conn.transaction().unwrap();
-            tx.execute_batch(&migrate::expand(m).unwrap()).unwrap();
-            tx.pragma_update(None, "user_version", m.version).unwrap();
-            tx.commit().unwrap();
-        }
-        let p = project(&conn, "SHOP");
-        let tasks: Vec<(TaskId, &str, LifecycleState)> = OLD_STATUSES
-            .iter()
-            .map(|&(status, lifecycle)| {
-                let id = old_task(&conn, p, "review");
-                conn.execute(
-                    "UPDATE task SET status = ?1 WHERE id = ?2",
-                    [status, &id.to_string()],
-                )
-                .unwrap();
-                (id, status, lifecycle)
-            })
-            .collect();
-        (p, tasks)
-    };
-    // Up to 0011: 0012 then moves every task off the old pipeline (tests/execution.rs).
-    let mut conn = Connection::open(&path).unwrap();
-    tako_db::conn::configure(&conn).unwrap();
-    for m in &migrate::MIGRATIONS[6..11] {
-        let tx = conn.transaction().unwrap();
-        tx.execute_batch(&migrate::expand(m).unwrap()).unwrap();
-        tx.pragma_update(None, "user_version", m.version).unwrap();
-        tx.commit().unwrap();
-    }
-
-    // The project got its manual source, with the project's id, and every task points at it.
-    let manual = task_source::manual(&conn, p).unwrap().unwrap();
-    assert_eq!(manual.id.to_string(), p.to_string());
-    assert_eq!(manual.data.kind, TaskSourceKind::Manual);
-    assert_eq!(manual.data.initial_state, LifecycleState::Inbox);
-
-    for &(id, status, lifecycle) in &tasks {
-        let flow = state(&conn, id);
-        assert_eq!(flow.lifecycle_state, lifecycle, "{status}");
-        assert_eq!(flow.source_id, Some(manual.id));
-        assert_eq!(flow.needs_answer, status == "clarifying");
-        assert_eq!(
-            flow.blocked_from_state,
-            (status == "blocked").then_some(LifecycleState::InProgress)
-        );
-        assert_eq!((flow.progress, flow.labels_json.as_str()), (0, "[]"));
-        let rows = task_flow::transitions(&conn, id).unwrap();
-        assert_eq!(rows.len(), 1, "{status}");
-        let first = &rows[0].data;
-        assert_eq!(first.from_state, None);
-        assert_eq!(first.to_state, flow.lifecycle_state);
-        assert_eq!(first.actor_kind, TransitionActor::Migration);
-        assert_eq!(
-            first.reason.as_deref(),
-            Some(format!("from status {status}").as_str())
-        );
-        assert_eq!(flow.task_type_id, None);
-    }
-}
-
-/// 0015: the old status, engine, plan approval and work modes go. A typeless task gets the type
-/// its mode maps to, and prompt templates that use the work mode variables get their text (the
-/// launch prompt nobody edited then becomes today's).
-#[test]
-fn a_version_14_database_drops_the_status_and_work_modes() {
-    const STEPS: &str = "Work in small, tested steps. Commit when a work item is done and message \
-                         the lead when you finish or get stuck.";
-    let launch = |conn: &Connection, name: &str| -> String {
-        conn.query_row(
-            "SELECT body FROM prompt_template WHERE kind = 'launch' AND name = ?1",
-            [name],
-            |r| r.get(0),
-        )
-        .unwrap()
-    };
-    let shipped = {
-        let (_dir, conn) = fresh();
-        seed::seed_builtins(&conn).unwrap();
-        launch(&conn, "default")
-    };
-    // The body an earlier release shipped, before work modes left the launch prompt.
-    let old = "You are {{agent.name}} ({{agent.role}}) on {{task.key}}: {{task.title}}, in the {{workspace.name}} workspace ({{workspace.path}}).
-
-Goal:
-{{task.goal}}
-
-Acceptance criteria:
-{{task.acceptance_criteria}}
-
-Work mode: {{work_mode.name}}
-{{work_mode.instructions}}
-
-Your rules:
-{{agent.instructions}}
-
-Your handle is {{session.handle}}. Talk to other agents and to the lead only through the `tako` CLI (`tako msg`, `tako inbox`, `tako claim`, `tako done`). Claim files before you change them.
-";
-    assert_ne!(old, shipped);
-
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("tako.db");
-    let (typed, tasks) = {
-        let mut conn = Connection::open(&path).unwrap();
-        tako_db::conn::configure(&conn).unwrap();
-        for m in &migrate::MIGRATIONS[..14] {
-            let tx = conn.transaction().unwrap();
-            tx.execute_batch(&migrate::expand(m).unwrap()).unwrap();
-            tx.pragma_update(None, "user_version", m.version).unwrap();
-            tx.commit().unwrap();
-        }
-        // Built-in task types as an earlier start seeded them, and three launch prompts.
-        for code in ["feature", "research", "code_review", "hotfix"] {
-            conn.execute(
-                "INSERT INTO task_type (id, code, name, icon, color, is_builtin, work_mode_code)
-                 VALUES (?1, ?2, ?2, 'bug', '#ffffff', 1, 'x')",
-                [new_id!(TaskTypeId).to_string(), code.to_owned()],
-            )
-            .unwrap();
-        }
-        for (name, builtin, body) in [
-            ("default", true, old),
-            (
-                "mine",
-                false,
-                "{{ work_mode.name }}: {{work_mode.instructions}} {{task.key}}",
-            ),
-            ("plain", false, "{{task.key}}"),
-        ] {
-            conn.execute(
-                "INSERT INTO prompt_template (id, kind, name, body, is_builtin)
-                 VALUES (?1, 'launch', ?2, ?3, ?4)",
-                rusqlite::params![new_id!(PromptTemplateId).to_string(), name, body, builtin],
-            )
-            .unwrap();
-        }
-        let p = project(&conn, "SHOP");
-        let typed = old_task(&conn, p, "review");
-        conn.execute(
-            "UPDATE task SET priority = 1,
-                 task_type_id = (SELECT id FROM task_type WHERE code = 'feature')",
-            [],
-        )
-        .unwrap();
-        let tasks = [
-            ("standard", "feature"),
-            ("tdd", "feature"),
-            ("ask", "research"),
-            ("review", "code_review"),
-            ("hotfix", "hotfix"),
-        ]
-        .map(|(mode, code)| (old_task(&conn, p, mode), code));
-        (typed, tasks)
-    };
-
-    let conn = tako_db::open(&path).unwrap();
-    let type_of = |id: TaskId| -> Option<String> {
-        conn.query_row(
-            "SELECT tt.code FROM task t JOIN task_type tt ON tt.id = t.task_type_id WHERE t.id = ?1",
-            [id.to_string()],
-            |r| r.get(0),
-        )
-        .unwrap()
-    };
-    for (id, code) in tasks {
-        assert_eq!(type_of(id).as_deref(), Some(code));
-    }
-    assert_eq!(
-        type_of(typed).as_deref(),
-        Some("feature"),
-        "a set type stays"
-    );
-    let kept: Record<Task> = repo::get(&conn, typed).unwrap().unwrap();
-    assert_eq!(
-        (kept.data.key.to_string().as_str(), kept.data.priority),
-        ("SHOP-1", 1)
-    );
-    let gone: i64 = conn
-        .query_row(
-            "SELECT (SELECT count(*) FROM pragma_table_info('task')
-                     WHERE name IN ('status', 'engine', 'plan_approval', 'work_mode_id'))
-                  + (SELECT count(*) FROM pragma_table_info('task_type')
-                     WHERE name = 'work_mode_code')
-                  + (SELECT count(*) FROM sqlite_schema
-                     WHERE name IN ('work_mode', 'task_status_lifecycle'))",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(gone, 0);
-
-    assert_eq!(
-        launch(&conn, "mine"),
-        format!("Standard: {STEPS} {{{{task.key}}}}")
-    );
-    assert_eq!(launch(&conn, "plain"), "{{task.key}}");
-    seed::seed_builtins(&conn).unwrap();
-    assert_eq!(launch(&conn, "default"), shipped);
 }
 
 #[test]

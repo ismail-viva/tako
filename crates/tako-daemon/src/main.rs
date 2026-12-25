@@ -40,7 +40,9 @@ use tracing_subscriber::layer::SubscriberExt as _;
 use tracing_subscriber::util::SubscriberInitExt as _;
 
 use crate::lifecycle::{Identity, LockError, Previous};
+use tako_client::launch::{EXIT_EARLIER_DATABASE, EXIT_LOCKED};
 use tako_client::paths::Paths;
+use tako_db::DbError;
 
 /// Daily log files kept.
 const LOG_FILES_KEPT: usize = 14;
@@ -70,11 +72,14 @@ fn main() -> ExitCode {
         Err(e) => {
             if let Some(lock) = e.downcast_ref::<LockError>() {
                 eprintln!("takod: {lock}");
-                return ExitCode::from(3);
+                return ExitCode::from(EXIT_LOCKED);
             }
             error!("takod failed: {e:#}");
             eprintln!("takod: {e:#}");
-            ExitCode::FAILURE
+            match e.downcast_ref::<DbError>() {
+                Some(DbError::EarlierBuild { .. }) => ExitCode::from(EXIT_EARLIER_DATABASE),
+                _ => ExitCode::FAILURE,
+            }
         }
     }
 }

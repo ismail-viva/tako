@@ -71,7 +71,7 @@ params = { id = "SELECT id FROM workflow_definition WHERE name = 'Quick Task'", 
 
 [[step]]
 rpc = "workflow.save"
-params = { id = "SELECT id FROM workflow_definition WHERE name = 'Lean'", graph = { format = 2, balanced = { stages = [ { key = "build", name = "Build", type = "build", role = "developer" }, { key = "test", name = "Test", type = "test", role = "tester" } ], edges = [ { from = "@start", to = "build", template = "{{task.brief}}" }, { from = "build", to = "test", template = "{{task.key}}: check what {{prev.agent}} built.\\n\\n{{prev.summary}}" }, { from = "test", to = "end" } ] }, economy = { stages = [ { key = "build", name = "Build", type = "build", role = "developer" } ], edges = [ { from = "@start", to = "build", template = "{{task.brief}}" }, { from = "build", to = "end" } ] } } }
+params = { id = "SELECT id FROM workflow_definition WHERE name = 'Lean'", graph = { format = 1, balanced = { stages = [ { key = "build", name = "Build", type = "build", role = "developer" }, { key = "test", name = "Test", type = "test", role = "tester" } ], edges = [ { from = "@start", to = "build", template = "{{task.brief}}" }, { from = "build", to = "test", template = "{{task.key}}: check what {{prev.agent}} built.\\n\\n{{prev.summary}}" }, { from = "test", to = "end" } ] }, economy = { stages = [ { key = "build", name = "Build", type = "build", role = "developer" } ], edges = [ { from = "@start", to = "build", template = "{{task.brief}}" }, { from = "build", to = "end" } ] } } }
 
 [[step]]
 rpc = "workflow.publish"

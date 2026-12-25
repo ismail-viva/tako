@@ -48,7 +48,7 @@ as TOML, and `tako config import FILE` applies such a file (`--dry-run` shows th
 | `automation.max_active_stages` | `8` | Workflow stages running at once, across all projects |
 | `automation.max_parallel_tasks` | `2` | Tasks running at once per project |
 | `automation.profile` | `balanced` | Profile new tasks run on: `economy`, `balanced` or `performance` |
-| `automation.notify_on` | approval, blocker, clarification, failure | What gets a system notification |
+| `automation.notify_on` | approval, blocker, clarification | What gets a system notification |
 | `verify.command` | `make test` | Verification in the merged checkout, per workspace |
 | `delivery.health_command` | empty | Health check after the merge |
 | `delivery.deploy_command` | empty | Deploy after the health check |
