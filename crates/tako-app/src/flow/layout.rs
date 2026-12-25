@@ -285,7 +285,7 @@ struct Placed {
 }
 
 /// Straight steps through `points` with round corners.
-fn rounded(points: &[At]) -> (At, Vec<Seg>) {
+pub(crate) fn rounded(points: &[At]) -> (At, Vec<Seg>) {
     let mut segs = Vec::new();
     for i in 1..points.len() {
         let (a, b) = (points[i - 1], points[i]);

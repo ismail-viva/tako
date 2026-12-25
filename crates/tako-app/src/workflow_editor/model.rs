@@ -4,10 +4,6 @@
 //!
 //! A profile without a graph of its own is "the same as Balanced": it shows the Balanced graph
 //! and can't be changed until that is switched off, which gives it a copy to change.
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the editor's views use it from step 4.2 on")
-)]
 
 use tako_core::role;
 use tako_core::workflow::edge::{self, TemplateKind};
@@ -48,6 +44,8 @@ pub(crate) struct Editor {
     pub(crate) doc: WorkflowDoc,
     /// The document as takod last stored it.
     saved: WorkflowDoc,
+    /// Saves takod hasn't answered yet.
+    in_flight: u32,
     /// The profile on show.
     pub(crate) profile: Profile,
     /// What is selected in that profile's graph.
@@ -145,6 +143,7 @@ impl Editor {
             id: view.id.clone(),
             saved: doc.clone(),
             doc,
+            in_flight: 0,
             profile: Profile::Balanced,
             sel: None,
             read_only: view.is_builtin,
@@ -163,21 +162,74 @@ impl Editor {
 
     /// Whether there are changes takod hasn't stored.
     pub(crate) fn dirty(&self) -> bool {
-        self.doc != self.saved
+        self.in_flight > 0 || self.doc != self.saved
     }
 
-    /// The save to send; call [`Self::stored`] when takod has answered it.
-    pub(crate) fn save(&self) -> Result<WorkflowSaveParams, Refused> {
+    /// The save to send. takod's answer to it is told with [`Self::answered`], and its next
+    /// read of the workflow with [`Self::sync`].
+    ///
+    /// # Errors
+    ///
+    /// Never in practice: the document is plain data.
+    pub(crate) fn save(&mut self) -> Result<WorkflowSaveParams, Refused> {
         let graph = serde_json::to_value(&self.doc).map_err(|e| e.to_string())?;
+        self.in_flight += 1;
         Ok(WorkflowSaveParams {
             id: self.id.clone(),
             graph,
         })
     }
 
-    /// takod stored `doc` (what [`Self::save`] sent).
-    pub(crate) fn stored(&mut self, doc: &WorkflowDoc) {
-        self.saved = doc.clone();
+    /// takod answered a save, well or not.
+    pub(crate) fn answered(&mut self) {
+        self.in_flight = self.in_flight.saturating_sub(1);
+    }
+
+    /// takod's read of the workflow. It replaces what is being edited unless a save is still
+    /// on its way (then the next read does); `force` replaces it anyway, after a save takod
+    /// refused or a dropped draft.
+    ///
+    /// # Errors
+    ///
+    /// When its document doesn't parse; nothing changes then.
+    pub(crate) fn sync(&mut self, view: &WorkflowView, force: bool) -> Result<(), Refused> {
+        let doc: WorkflowDoc = WorkflowDoc::from_json(&view.doc.to_string())
+            .map_err(|e| format!("{} can't be read: {e}", view.name))?;
+        if force {
+            self.in_flight = 0;
+        }
+        if self.in_flight == 0 {
+            self.doc = doc.clone();
+            self.keep_selection();
+        }
+        self.saved = doc;
+        self.read_only = view.is_builtin;
+        Ok(())
+    }
+
+    /// Drops a selection that names nothing in the graph on show.
+    fn keep_selection(&mut self) {
+        let g = self.graph();
+        let there = match &self.sel {
+            Some(Sel::Stage(k)) => g.stage(k).is_some(),
+            Some(Sel::Group(k)) => g.group(k).is_some(),
+            Some(Sel::Edge(i)) => *i < g.edges.len(),
+            None => true,
+        };
+        if !there {
+            self.sel = None;
+        }
+    }
+
+    /// Changes the graph on show with `f`.
+    ///
+    /// # Errors
+    ///
+    /// For a built-in workflow, and for a profile that is the same as Balanced.
+    pub(crate) fn change<R>(&mut self, f: impl FnOnce(&mut Graph) -> R) -> Result<R, Refused> {
+        let out = f(self.graph_mut()?);
+        self.keep_selection();
+        Ok(out)
     }
 
     /// Shows another profile. The selection goes: it belongs to a graph.
@@ -490,6 +542,9 @@ impl Editor {
                     .retain(|e| !(e.kind == EdgeKind::Continue && members.contains(&e.from)));
                 g.groups.retain(|x| x.key != key);
                 g.stages.retain(|s| !members.contains(&s.key));
+                for s in &mut g.stages {
+                    s.inputs.retain(|i| !members.contains(i));
+                }
                 bridge(g, &key);
             }
             Sel::Stage(key) => {
@@ -498,6 +553,9 @@ impl Editor {
                 }
                 let group = g.group_of(&key).map(|x| x.key.clone());
                 g.stages.retain(|s| s.key != key);
+                for s in &mut g.stages {
+                    s.inputs.retain(|i| *i != key);
+                }
                 match group {
                     Some(group) => {
                         if let Some(x) = g.groups.iter_mut().find(|x| x.key == group) {
@@ -847,14 +905,32 @@ mod tests {
         let sent = e.save().unwrap();
         assert_eq!(sent.id, "wf1");
         assert_eq!(sent.graph["format"], 2);
-        // A change made while the save was on its way is still unsaved.
-        let stored = e.doc.clone();
+        // A change made while the save is on its way is kept when takod's read of the first
+        // one comes back, and is still unsaved.
+        let first = view(&e.doc, false);
         e.add_stage().unwrap();
-        e.stored(&stored);
+        e.sel = Some(Sel::Stage("stage_2".into()));
+        let second = e.save().unwrap();
+        e.answered();
+        e.sync(&first, false).unwrap();
+        assert_eq!(e.graph().stages.len(), 5);
+        assert_eq!(e.sel, Some(Sel::Stage("stage_2".into())));
         assert!(e.dirty());
-        let stored = e.doc.clone();
-        e.stored(&stored);
+        e.answered();
+        let mut stored = view(&e.doc, false);
+        stored.doc = second.graph;
+        e.sync(&stored, false).unwrap();
         assert!(!e.dirty());
+
+        // With nothing on its way, takod's read wins, and a selection it no longer has goes.
+        e.sync(&view(&doc(), false), false).unwrap();
+        assert_eq!((e.graph().stages.len(), &e.sel), (3, &None));
+        // So does a forced one, after a save takod refused.
+        e.add_stage().unwrap();
+        e.save().unwrap();
+        e.sync(&view(&doc(), false), true).unwrap();
+        assert!(!e.dirty());
+        assert_eq!(e.graph().stages.len(), 3);
     }
 
     #[test]
@@ -873,7 +949,7 @@ mod tests {
         assert!(!e.same_as_balanced(Profile::Economy) && e.dirty());
         e.sel = Some(Sel::Stage("test".into()));
         e.delete().unwrap();
-        assert_eq!(e.graph().stages.len(), 2);
+        assert_eq!(e.change(|g| g.stages.len()), Ok(2));
         assert_eq!(e.doc.balanced.stages.len(), 3, "Balanced is untouched");
         valid(&e);
 

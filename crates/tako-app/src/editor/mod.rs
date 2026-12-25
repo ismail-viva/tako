@@ -21,7 +21,7 @@ use crate::confirm::{Confirm, ConfirmAction};
 use crate::keys::TextForm;
 use crate::selection::SelectText as _;
 use crate::terminal::embed::{Embedded, Listener, News, size_in};
-use crate::workflow_handoffs::Typing;
+use crate::workflows::Typing;
 use run::{Draft, Editor, Env, Outcome};
 
 /// The panel's size where the window has the room, and the least space around it.
@@ -166,10 +166,11 @@ impl TakoApp {
         if self.on_settings() && self.settings_ui.recording.is_some() {
             return None;
         }
+        let several = self.wf_field().is_some_and(|f| f.multiline());
         if self.on_workflows()
             && let Some(text) = self.workflows.typing.as_mut()
         {
-            return Some(if self.workflows.mode == crate::workflows::Mode::Handoffs {
+            return Some(if several {
                 f(Place::Handoff, &mut Typing(text))
             } else {
                 f(Place::Stage, &mut Line(text))

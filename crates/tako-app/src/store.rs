@@ -150,13 +150,6 @@ pub(crate) struct Setup {
     pub(crate) stage_types: Vec<Value>,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the workflow editor's views use it from step 4.2 on"
-    )
-)]
 impl Setup {
     /// The `code`s of `rows` that aren't archived.
     fn codes(rows: &[Value]) -> Vec<String> {

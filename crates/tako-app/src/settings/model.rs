@@ -36,8 +36,9 @@ pub(crate) const SECTIONS: [Section; 10] = [
     },
     Section {
         name: "Workflows",
-        desc: "The stages a task's workspace goes through. Templates are read only: make a copy, \
-               edit its draft, then publish. Running tasks keep the version they started on.",
+        desc: "The stages a task's workspace goes through, as one graph per profile. Built-in \
+               workflows are read only: make a copy, edit its draft, then publish. Running \
+               tasks keep the version they started on.",
     },
     Section {
         name: "Prompt templates",

@@ -299,6 +299,12 @@ pub(crate) mod path {
     pub(crate) const MONITOR: Glyph = g('\u{f0379}', "[]");
     /// Arrow right.
     pub(crate) const ARROW_RIGHT: Glyph = g('\u{f0054}', "->");
+    /// Both ways (swap-horizontal): an edge both sides may use.
+    pub(crate) const COLLABORATE: Glyph = g('\u{f04e1}', "<>");
+    /// On to the next (chevron-double-right): the next stage of a group.
+    pub(crate) const CONTINUE: Glyph = g('\u{f013e}', ">>");
+    /// Asterisk: an Open stage.
+    pub(crate) const ASTERISK: Glyph = g('\u{f06c4}', "*");
     /// Small filled circle.
     pub(crate) const DOT: Glyph = g('\u{f09de}', "*");
     /// Checkbox on.

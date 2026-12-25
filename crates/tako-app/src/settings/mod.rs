@@ -800,6 +800,8 @@ impl TakoApp {
                         .flex_col()
                         .gap(px(14.0))
                         .max_w(px(match at {
+                            // The editor's graph takes the room there is.
+                            model::WORKFLOWS if self.workflows.editing => 1640.0,
                             model::WORKFLOWS => 1120.0,
                             model::TEMPLATES => 1280.0,
                             model::KEYS | model::THEMES | model::DATA | model::GENERAL => 1120.0,
