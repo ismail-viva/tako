@@ -32,6 +32,8 @@ const FILES: usize = 6;
 /// A box in the details with its heading, for lines to be added to.
 fn boxed(t: &Theme, head: impl IntoElement) -> Div {
     column()
+        // It clips its corners, so it would give way in a short window.
+        .flex_none()
         .bg(hsla(t.c.raised))
         .border_1()
         .border_color(hsla(t.c.line))
