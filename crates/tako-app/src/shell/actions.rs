@@ -24,8 +24,6 @@ actions!(
         GoNeedsYou,
         /// ⌘3
         GoTasks,
-        /// The Inbox (no number).
-        GoInbox,
         /// ⌘4
         GoSessions,
         /// ⌘5
@@ -144,10 +142,6 @@ actions!(
         RequestChanges,
         /// Needs you and the Dashboard: reject or deny (x).
         Deny,
-        /// Needs you: a question's first option (1).
-        PickOption1,
-        /// Needs you: a question's second option (2).
-        PickOption2,
         /// Needs you: type the note (n).
         WriteNote,
         /// Task detail: the task's approval in Needs you (p).
@@ -355,7 +349,6 @@ pub(crate) fn menus(needs_you: u64) -> Vec<Menu> {
             MenuItem::action("Dashboard", GoDashboard),
             MenuItem::action(needs, GoNeedsYou),
             MenuItem::action("Tasks", GoTasks),
-            MenuItem::action("Inbox", GoInbox),
             MenuItem::action("Sessions", GoSessions),
             MenuItem::action("Activity", GoActivity),
             MenuItem::action("Usage", GoUsage),

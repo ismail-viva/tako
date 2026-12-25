@@ -24,7 +24,6 @@ mod detail;
 mod editor;
 mod flow;
 mod glass;
-mod inbox;
 mod keys;
 mod needs;
 mod new_task;

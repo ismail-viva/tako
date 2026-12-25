@@ -381,14 +381,7 @@ impl TakoApp {
             .items_center()
             .gap_x(px(12.0))
             .gap_y(px(8.0))
-            .child(
-                div()
-                    .flex_none()
-                    .text_size(px(20.0))
-                    .line_height(px(28.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Usage"),
-            )
+            .child(self.activity_pages(cx))
             .child(
                 div()
                     .flex_1()

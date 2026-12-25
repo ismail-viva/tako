@@ -250,8 +250,8 @@ impl RenderOnce for CountBadge {
             .h(px(18.0))
             .px(px(6.0))
             .rounded(px(9.0))
-            .bg(hsla(t.c.yellow))
-            .text_color(hsla(ink_on(t.c.yellow)))
+            .bg(hsla(t.c.orange))
+            .text_color(hsla(ink_on(t.c.orange)))
             .text_size(px(11.0))
             .font_weight(FontWeight::SEMIBOLD)
             .child(if self.count > 99 {

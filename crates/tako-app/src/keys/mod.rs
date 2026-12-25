@@ -232,7 +232,7 @@ impl TakoApp {
             self.field_edit_open(window, cx);
             return true;
         }
-        if self.inbox_edit.is_some() && self.on_inbox() {
+        if self.edit_open_here() {
             return self.edit_key(ks, cx);
         }
         if self.new_task.is_some() {
@@ -290,6 +290,9 @@ impl TakoApp {
         if self.settings_ui.cli_filtering && self.on_settings() {
             return self.cli_filter_key(ks, cx);
         }
+        if self.needs_picking() && self.needs_agents_key(ks, cx) {
+            return true;
+        }
         if self.needs.typing && self.on_needs() {
             return self.needs_note_key(ks, cx);
         }
@@ -325,9 +328,6 @@ impl TakoApp {
         }
         let typing = contexts.iter().any(|c| c.contains("TextInput"));
         if !typing && self.on_detail() && self.detail_key(ks, cx) {
-            return true;
-        }
-        if !typing && self.on_inbox() && self.inbox_key(ks, cx) {
             return true;
         }
         if !typing && self.on_activity() && self.activity_key(ks, cx) {

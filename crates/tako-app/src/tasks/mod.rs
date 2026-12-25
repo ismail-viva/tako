@@ -404,7 +404,7 @@ impl TakoApp {
             Ok(text) => self.toast(text, cx),
             Err(e) => self.toast_error(format!("Not changed: {e}"), cx),
         }
-        self.inbox_refresh(cx);
+        self.needs_read(true);
     }
 
     /// The main area.

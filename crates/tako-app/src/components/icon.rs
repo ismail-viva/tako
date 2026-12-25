@@ -133,8 +133,6 @@ pub(crate) mod path {
     pub(crate) const WIN_CLOSE: Glyph = g('\u{f05ad}', "x");
     /// Keyboard (keyboard-outline).
     pub(crate) const KEYBOARD: Glyph = g('\u{f097b}', "k");
-    /// Mouse (mouse-variant).
-    pub(crate) const MOUSE: Glyph = g('\u{f037f}', "m");
     /// Goal (bullseye).
     pub(crate) const GOAL: Glyph = g('\u{f05dd}', "o");
     /// Scope (shape-outline).
@@ -221,7 +219,7 @@ pub(crate) mod path {
     pub(crate) const DELETE: Glyph = g('\u{f01b4}', "x");
     /// Archive.
     pub(crate) const ARCHIVE: Glyph = g('\u{f003c}', "a");
-    /// The Inbox screen (tray-arrow-down).
+    /// What a tool answered (tray-arrow-down).
     pub(crate) const INTAKE: Glyph = g('\u{f0120}', "v");
     /// AI, and the Feature type (creation: sparkles).
     pub(crate) const SPARKLES: Glyph = g('\u{f0674}', "*");

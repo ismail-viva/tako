@@ -8,13 +8,13 @@ use serde_json::Value;
 use crate::shell::actions::{
     About, Approve, ArchiveSelected, AttachAgents, CloseWindow, ColumnNext, ColumnPrev,
     CycleSidePanel, CycleSidebar, CycleSort, Deny, EditField, FilterList, GoActivity, GoAgents,
-    GoBack, GoDashboard, GoForward, GoInbox, GoNeedsYou, GoProjects, GoSessions, GoSettings,
-    GoTasks, GoUsage, Hide, HideOthers, ListFirst, ListLast, ListNext, ListPrev, Minimize, NewTask,
-    OpenApproval, OpenInEditor, OpenLeader, OpenPalette, OpenShell, OpenTask, PickOption1,
-    PickOption2, PickTheme, PriorityDown, PriorityUp, QueueDown, QueueUp, Quit, RequestChanges,
-    RevealWorktree, ScrollBottom, ScrollDown, ScrollHalfDown, ScrollHalfUp, ScrollPageDown,
-    ScrollPageUp, ScrollTop, ScrollUp, ShowAll, StartDaemon, SwitchProject, ToggleActiveOnly,
-    ToggleArchived, ToggleBoardView, WriteNote, Zoom,
+    GoBack, GoDashboard, GoForward, GoNeedsYou, GoProjects, GoSessions, GoSettings, GoTasks,
+    GoUsage, Hide, HideOthers, ListFirst, ListLast, ListNext, ListPrev, Minimize, NewTask,
+    OpenApproval, OpenInEditor, OpenLeader, OpenPalette, OpenShell, OpenTask, PickTheme,
+    PriorityDown, PriorityUp, QueueDown, QueueUp, Quit, RequestChanges, RevealWorktree,
+    ScrollBottom, ScrollDown, ScrollHalfDown, ScrollHalfUp, ScrollPageDown, ScrollPageUp,
+    ScrollTop, ScrollUp, ShowAll, StartDaemon, SwitchProject, ToggleActiveOnly, ToggleArchived,
+    ToggleBoardView, WriteNote, Zoom,
 };
 use crate::shell::actions::{
     GoWatch, PaneReadOnly, WatchAnswer, WatchCopy, WatchFold, WatchFollow, WatchKinds,
@@ -190,7 +190,6 @@ pub(crate) const COMMANDS: &[Command] = &[
         Box::new(GoNeedsYou)
     }),
     go("tasks", "Tasks", Destination::Tasks, || Box::new(GoTasks)),
-    go("intake", "Inbox", Destination::Inbox, || Box::new(GoInbox)),
     go("sessions", "Sessions", Destination::Sessions, || {
         Box::new(GoSessions)
     }),
@@ -435,30 +434,95 @@ pub(crate) const COMMANDS: &[Command] = &[
     on("approval", "approval.deny", "Reject or deny", || {
         Box::new(Deny)
     }),
-    Command {
-        command: "approval.pick_option",
-        arg: Some(("option", "1")),
-        title: "Pick option 1",
-        group: "This screen",
-        context: "approval",
-        destination: None,
-        action: || Box::new(PickOption1),
-    },
-    Command {
-        command: "approval.pick_option",
-        arg: Some(("option", "2")),
-        title: "Pick option 2",
-        group: "This screen",
-        context: "approval",
-        destination: None,
-        action: || Box::new(PickOption2),
-    },
+    page!(
+        "approval",
+        "approval.pick_option",
+        ("option", "1"),
+        "Answer with option 1"
+    ),
+    page!(
+        "approval",
+        "approval.pick_option",
+        ("option", "2"),
+        "Answer with option 2"
+    ),
+    page!(
+        "approval",
+        "approval.pick_option",
+        ("option", "3"),
+        "Answer with option 3"
+    ),
+    page!(
+        "approval",
+        "approval.pick_option",
+        ("option", "4"),
+        "Answer with option 4"
+    ),
+    page!(
+        "approval",
+        "approval.pick_option",
+        ("option", "5"),
+        "Answer with option 5"
+    ),
+    page!(
+        "approval",
+        "approval.pick_option",
+        ("option", "6"),
+        "Answer with option 6"
+    ),
+    page!(
+        "approval",
+        "approval.pick_option",
+        ("option", "7"),
+        "Answer with option 7"
+    ),
+    page!(
+        "approval",
+        "approval.pick_option",
+        ("option", "8"),
+        "Answer with option 8"
+    ),
+    page!(
+        "approval",
+        "approval.pick_option",
+        ("option", "9"),
+        "Answer with option 9"
+    ),
     on("approval", "approval.note", "Write a note", || {
         Box::new(WriteNote)
     }),
     on("approval", "task.open", "Open the approval's task", || {
         Box::new(OpenTask)
     }),
+    page!(
+        "approval",
+        "approval.other_agent",
+        "Give the stuck task to another agent"
+    ),
+    page!("approval", "approval.diff", "Open the changes to merge"),
+    page!("approval", "approval.session", "Open the session that asks"),
+    page!("approval", "approval.edit", "Edit the written task's setup"),
+    page!(
+        "approval",
+        "approval.rewrite",
+        "Have the Writer rewrite the task"
+    ),
+    page!(
+        "approval",
+        "approval.backlog",
+        "Put the task in the backlog"
+    ),
+    page!(
+        "approval",
+        "approval.duplicate",
+        "Close the task as a duplicate"
+    ),
+    page!("approval", "approval.filter", "Next filter"),
+    page!(
+        "approval",
+        "approval.decided",
+        "What waits, or what you decided"
+    ),
     on(
         "terminal",
         "terminal.insert",
@@ -818,12 +882,6 @@ pub(crate) const COMMANDS: &[Command] = &[
         "dashboard.measure",
         "Agent hours or tokens by day"
     ),
-    page!("inbox", "inbox.approve", "Approve the new task"),
-    page!("inbox", "inbox.backlog", "Put it in the backlog"),
-    page!("inbox", "inbox.reject", "Reject the new task"),
-    page!("inbox", "inbox.duplicate", "Close it as a duplicate"),
-    page!("inbox", "inbox.edit", "Edit what the Writer made of it"),
-    page!("inbox", "inbox.rewrite", "Have the Writer rewrite it"),
     page!("activity", "activity.details", "Show or hide the details"),
     page!("activity", "activity.kind", "Next kind"),
     page!("activity", "activity.status", "Next status"),
@@ -834,6 +892,8 @@ pub(crate) const COMMANDS: &[Command] = &[
     page!("activity", "activity.search", "Search the activity"),
     page!("activity", "activity.copy", "Copy the event"),
     page!("activity", "activity.clear", "Clear the filters"),
+    page!("activity", "activity.next_tab", "Next tab"),
+    page!("usage", "usage.next_tab", "Next tab"),
     page!("usage", "usage.measure", ("by", "tokens"), "Measure tokens"),
     page!(
         "usage",

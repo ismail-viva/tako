@@ -1,4 +1,4 @@
-//! Task setup edit (step 11.3): the sheet E opens on an Inbox task. One row per choice: type,
+//! Task setup edit: the sheet e opens on a written task in Needs you. One row per choice: type,
 //! priority, and per workspace its workflow, the workspace it waits for and its agents by role.
 //! ← and → (h and l) pick the next choice and save it at once through takod's
 //! `task.configure`, recorded as your decision over intake's; Backspace resets an Override
@@ -15,7 +15,7 @@ use gpui::{
 use serde_json::{Value, json};
 use tako_proto::setup::TaskConfigureParams;
 
-use super::model::{Review, Workspace};
+use super::intake::{Review, Workspace};
 use crate::app::TakoApp;
 use crate::components::badge::Kbd;
 use crate::components::icon::{Icon, path};
@@ -182,19 +182,23 @@ pub(crate) fn step(row: &Row, forward: bool) -> Option<Value> {
 /// The open sheet.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct EditState {
-    /// The task, by id.
+    /// The task, by key.
     pub(crate) task: String,
     /// The focused row.
     pub(crate) focus: usize,
 }
 
 impl TakoApp {
-    /// The pickers' choices for the project on show.
+    /// The pickers' choices for the task's project.
     pub(crate) fn edit_choices(&self) -> Choices {
         let Some(setup) = self.store.setup.as_deref() else {
             return Choices::default();
         };
-        let project = self.current_project().map(|p| p.id.clone());
+        // Needs you has every project's tasks.
+        let key = self.needs.edit.as_ref().map(|e| &e.task);
+        let tasks = self.store.board.as_ref().map_or(&[][..], |b| &b.tasks);
+        let task = tasks.iter().find(|t| Some(&t.key) == key);
+        let project = task.map(|t| t.project_id.clone());
         let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
         let live = |v: &Value| v.get("archived_at").is_none_or(Value::is_null);
         let scoped = |v: &Value| {
@@ -236,14 +240,14 @@ impl TakoApp {
 
     /// The sheet's rows, once the task's intake is read.
     pub(crate) fn edit_rows(&self) -> Option<Vec<Row>> {
-        let e = self.inbox_edit.as_ref()?;
-        let (id, Ok(v)) = self.inbox.intake.as_ref()? else {
+        let e = self.needs.edit.as_ref()?;
+        let (id, Ok(v)) = self.needs.intake.as_ref()? else {
             return None;
         };
         if *id != e.task {
             return None;
         }
-        let mut r = super::model::review(v);
+        let mut r = super::intake::review(v);
         let choices = self.edit_choices();
         if let Some(ty) = r.task_type.as_mut()
             && let Some((_, name)) = choices.types.iter().find(|(code, _)| *code == ty.value)
@@ -253,20 +257,22 @@ impl TakoApp {
         Some(rows(&r, &choices))
     }
 
-    /// E on the Inbox: edits the selected task's setup.
+    /// e on a written task: edits its setup.
     pub(crate) fn edit_open(&mut self, cx: &mut Context<Self>) {
-        if let Some((_, item)) = self.inbox_selected() {
-            self.inbox_edit = Some(EditState {
-                task: item.id,
-                focus: 0,
-            });
-            self.inbox_refresh(cx);
+        if let Some(task) = self.review_key() {
+            self.needs.edit = Some(EditState { task, focus: 0 });
+            self.needs_read(true);
             cx.notify();
         }
     }
 
+    /// Whether that sheet is over the page.
+    pub(crate) fn edit_open_here(&self) -> bool {
+        self.needs.edit.is_some() && self.on_needs()
+    }
+
     fn edit_send(&mut self, row: &Row, value: Value, cx: &mut Context<Self>) {
-        let Some(e) = self.inbox_edit.as_ref() else {
+        let Some(e) = self.needs.edit.as_ref() else {
             return;
         };
         let request = Request::Configure(TaskConfigureParams {
@@ -286,12 +292,12 @@ impl TakoApp {
             return true;
         }
         let rows = self.edit_rows().unwrap_or_default();
-        let Some(e) = self.inbox_edit.as_mut() else {
+        let Some(e) = self.needs.edit.as_mut() else {
             return false;
         };
         if let Some(by) = crate::keys::list_step(ks) {
             e.focus = crate::keys::wrap(e.focus, by, rows.len());
-            self.inbox.edit_reveal.follow(by);
+            self.needs.edit_reveal.follow(by);
             cx.notify();
             return true;
         }
@@ -301,7 +307,7 @@ impl TakoApp {
             ks.key.clone()
         };
         match key.as_str() {
-            "escape" | "e" | "E" => self.inbox_edit = None,
+            "escape" | "e" | "E" => self.needs.edit = None,
             "tab" => e.focus = crate::keys::wrap(e.focus, 1, rows.len()),
             "t" | "T" => e.focus = 0,
             "w" | "W" => e.focus = rows.iter().position(|r| r.workspace.is_some()).unwrap_or(0),
@@ -331,15 +337,13 @@ impl TakoApp {
 
     /// The sheet, while open.
     pub(crate) fn edit_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let e = self.inbox_edit.as_ref()?;
+        let e = self.needs.edit.as_ref()?;
         let t = Arc::clone(&self.theme);
         let c = &t.c;
-        let title = self
-            .inbox_items()
-            .into_iter()
-            .find(|i| i.id == e.task)
-            .map(|i| format!("{} · {}", i.key, i.title))
-            .unwrap_or_default();
+        let title = match self.needs.intake.as_ref() {
+            Some((key, Ok(v))) if *key == e.task => format!("{key} · {}", v.title),
+            _ => e.task.clone(),
+        };
         let body: AnyElement = match self.edit_rows() {
             None => div()
                 .p(px(24.0))
@@ -379,14 +383,14 @@ impl TakoApp {
                     }
                     let on = i == e.focus;
                     list = list.child(
-                        edit_row(&t, row, i, on, cx).children(self.inbox.edit_reveal.mark(on)),
+                        edit_row(&t, row, i, on, cx).children(self.needs.edit_reveal.mark(on)),
                     );
                 }
                 list.into_any_element()
             }
         };
         let close = cx.listener(|app, _, _, cx| {
-            app.inbox_edit = None;
+            app.needs.edit = None;
             cx.notify();
         });
         let hint = |k: &'static str, what: &'static str| {
@@ -416,6 +420,7 @@ impl TakoApp {
                     div()
                         .id("edit-sheet")
                         .w(px(640.0))
+                        .max_w(gpui::relative(0.94))
                         .h_auto()
                         .flex()
                         .flex_col()
@@ -453,7 +458,7 @@ impl TakoApp {
                                 .id("edit-rows")
                                 .max_h(px(560.0))
                                 .overflow_y_scroll()
-                                .track_scroll(self.inbox.edit_reveal.handle())
+                                .track_scroll(self.needs.edit_reveal.handle())
                                 .child(body),
                         )
                         .child(
@@ -560,7 +565,7 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
-    use crate::inbox::model::{review, tests::auth};
+    use crate::needs::intake::{review, tests::auth};
 
     fn choices() -> Choices {
         Choices {

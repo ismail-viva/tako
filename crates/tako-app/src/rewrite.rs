@@ -1,4 +1,4 @@
-//! Rewrite (⇧W on the Inbox or a task's detail): opens the agent that writes the task in its
+//! Rewrite (⇧W on a written task in Needs you, or on a task's detail): opens the agent that writes the task in its
 //! terminal, in the session it wrote it in when there is one. It sends `task.rewrite`.
 
 use gpui::Context;
@@ -25,8 +25,8 @@ pub(crate) fn can_rewrite(lifecycle: &str) -> bool {
 }
 
 impl TakoApp {
-    /// Asks takod to open the writer of the task on show (the detail's, else the Inbox's
-    /// selected one).
+    /// Asks takod to open the writer of the task on show (the detail's, else the
+    /// written one selected in Needs you).
     pub(crate) fn rewrite_open(&mut self, cx: &mut Context<Self>) {
         let key = if self.on_detail() {
             let Some(Ok(d)) = self.store.detail.as_ref() else {
@@ -39,10 +39,10 @@ impl TakoApp {
             }
             d.task.key.clone()
         } else {
-            let Some((_, item)) = self.inbox_selected() else {
+            let Some(key) = self.review_key() else {
                 return;
             };
-            item.key
+            key
         };
         let text = format!("Opening the writer of {key}");
         let request = Request::Rewrite(TaskRewriteParams {

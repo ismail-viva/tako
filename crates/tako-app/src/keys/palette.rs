@@ -130,120 +130,129 @@ pub(crate) fn command_icon(c: &Command) -> Glyph {
     if c.arg == Some(("screen", "watch")) {
         return path::WATCH;
     }
-    let by_id = match c.command {
-        "task.new" => Some(path::PLUS),
-        "task.open" | "approval.open" | "watch.open_file" => Some(path::ARROW_RIGHT),
-        "task.priority_up" | "task.queue_up" | "list.prev" | "list.first" | "board.column_prev" => {
-            Some(path::UP)
-        }
-        "task.priority_down" | "task.queue_down" | "list.next" | "list.last"
-        | "board.column_next" => Some(path::DOWN),
-        "approval.approve" => Some(path::CHECK),
-        "approval.deny" => Some(path::CLOSE),
-        "approval.request_changes" | "approval.note" => Some(path::EDIT),
-        "palette.open" => Some(path::COMMAND),
-        "approval.pick_option" => Some(path::CHECKS),
-        "terminal.leave" => Some(path::BACK),
-        "session.toggle" => Some(path::SESSIONS),
-        "pane.focus" => Some(match c.arg {
-            Some((_, "left")) => path::BACK,
-            Some((_, "down")) => path::DOWN,
-            Some((_, "up")) => path::UP,
-            Some((_, "right")) => path::FORWARD,
-            _ => path::COLUMNS,
-        }),
-        "watch.next_tab" | "session.next" | "nav.forward" => Some(path::FORWARD),
-        "watch.prev_tab" | "session.prev" | "nav.back" => Some(path::BACK),
-        "theme.pick" => Some(path::PALETTE),
-        "leader.open" | "keys.show" => Some(path::KEYBOARD),
-        "archive.toggle" | "task.archive" => Some(path::ARCHIVE),
-        "sidebar.cycle" => Some(path::SIDE_LEFT),
-        "inspector.cycle" => Some(path::SIDE_RIGHT),
-        "project.switch" => Some(path::PROJECTS),
-        "daemon.start" => Some(path::SERVER),
-        "app.about" => Some(path::INFO),
-        "app.quit" | "window.close" => Some(path::WIN_CLOSE),
-        "window.minimize" => Some(path::WIN_MIN),
-        "window.zoom" => Some(path::WIN_MAX),
-        "app.hide" | "app.hide_others" | "app.show_all" => Some(path::MONITOR),
-        "board.toggle_view" | "watch.toggle_view" => Some(path::BOARD),
-        "layout.cycle" => Some(path::GRID),
-        "pane.zoom" => Some(path::ZOOM),
-        "pane.move" => Some(path::GRIP),
-        "pane.read_only" => Some(path::SHIELD),
-        "pane.detach" => Some(path::LINK),
-        "session.stop" => Some(path::STOP),
-        "session.restart" | "session.resume" => Some(path::REFRESH),
-        "session.watch" | "watch.follow_live" => Some(path::WATCH),
-        "session.attach" | "session.shell" | "terminal.insert" => Some(path::SESSIONS),
-        "terminal.copy" | "watch.copy_entry" => Some(path::DOC),
-        "terminal.paste" => Some(path::ATTACH),
-        "terminal.scroll" => Some(path::UPDOWN),
-        "terminal.search" | "watch.search" => Some(path::SEARCH),
-        "watch.toggle_fold" => Some(path::LAYERS),
-        "watch.next_failed" => Some(path::ALERT),
-        "watch.answer" => Some(path::MESSAGE),
-        "workflow.add_stage" => Some(path::PLUS),
-        "workflow.add_edge" => Some(path::BRANCH),
-        "workflow.mark" | "workflow.publish" => Some(path::CHECK),
-        "workflow.group" | "workflow.ungroup" | "workflow.duplicate" => Some(path::LAYERS),
-        "workflow.delete" | "workflow.discard_draft" => Some(path::CLOSE),
-        "workflow.move" => Some(path::GRIP),
-        "workflow.profile" | "workflow.same_as_balanced" => Some(path::RULES),
-        "workflow.dry_run" => Some(path::PLAY),
-        "workflow.preview_template" => Some(path::WATCH),
-        "workflow.builtin_template" => Some(path::REFRESH),
-        "inbox.approve" | "settings.use" => Some(path::CHECK),
-        "inbox.reject" => Some(path::CLOSE),
-        "inbox.backlog" => Some(path::ITEMS),
-        "inbox.duplicate" | "settings.duplicate" | "settings.duplicate_project" => Some(path::DOC),
-        "inbox.rewrite" | "task.rewrite" => Some(path::SPARKLES),
-        "inbox.edit" | "projects.edit" | "agents.edit" | "settings.edit" | "projects.verify" => {
-            Some(path::EDIT)
-        }
-        "projects.new" | "projects.workspace" | "settings.new" => Some(path::PLUS),
-        "agents.new" => Some(path::PERSON_ADD),
-        "agents.avatar" | "agents.role" | "agents.role_back" | "projects.agents"
-        | "task.reassign" => Some(path::PERSON),
-        "agents.color" | "agents.color_edit" | "settings.accent" => Some(path::PALETTE),
-        "agents.disable" => Some(path::PAUSE),
-        "agents.reset" | "settings.reset" | "settings.reset_all" => Some(path::UNDO),
-        "agents.archive" | "projects.archive" | "settings.remove" => Some(path::ARCHIVE),
-        "projects.preview" => Some(path::EYE),
-        "projects.next_tab" | "task.tab" => Some(path::COLUMNS),
-        "activity.search" | "settings.find" | "settings.lookup" => Some(path::SEARCH),
-        "activity.copy" | "task.copy" | "task.copy_branch" => Some(path::DOC),
-        "dashboard.measure" | "usage.measure" | "usage.export" => Some(path::USAGE),
-        "activity.details" => Some(path::LAYERS),
-        "activity.kind" | "activity.status" | "activity.project" | "activity.task"
-        | "activity.agent" | "activity.clear" | "usage.project" | "usage.workspace"
-        | "usage.agent" | "usage.model" | "usage.clear" => Some(path::FILTER),
-        "activity.minimal" | "usage.list" | "usage.group" => Some(path::LIST),
-        "usage.range" | "usage.range_back" => Some(path::HISTORY),
-        "usage.prices" => Some(path::MONEY),
-        "projects.more"
-        | "projects.fewer"
-        | "agents.sessions_fewer"
-        | "agents.sessions_more"
-        | "agents.rank_down"
-        | "agents.rank_up" => Some(path::UPDOWN),
-        "agents.cli" | "settings.patterns" | "settings.transcript" => Some(path::SESSIONS),
-        "settings.scope" => Some(path::PROJECTS),
-        "settings.preset" => Some(path::KEYBOARD),
-        "settings.follow_system" => Some(path::MONITOR),
-        "settings.backup" => Some(path::DATABASE),
-        "task.needs" => Some(path::ALERT),
-        "task.source" | "task.brief" => Some(path::DOC),
-        "task.turn" | "task.fit" | "task.zoom_in" | "task.zoom_out" => Some(path::ZOOM),
-        "task.attempt" | "task.run" => Some(path::UPDOWN),
-        "task.stage" => Some(path::BRANCH),
-        "task.retry" | "settings.refresh" | "settings.restart" => Some(path::REFRESH),
-        "task.resume" | "settings.test" => Some(path::PLAY),
-        "task.skip" => Some(path::FORWARD),
-        "worktree.editor" => Some(path::EDIT),
-        "worktree.reveal" => Some(path::FOLDER_OPEN),
-        _ => None,
-    };
+    let by_id =
+        match c.command {
+            "task.new" => Some(path::PLUS),
+            "task.open" | "approval.open" | "watch.open_file" => Some(path::ARROW_RIGHT),
+            "task.priority_up" | "task.queue_up" | "list.prev" | "list.first"
+            | "board.column_prev" => Some(path::UP),
+            "task.priority_down" | "task.queue_down" | "list.next" | "list.last"
+            | "board.column_next" => Some(path::DOWN),
+            "approval.approve" => Some(path::CHECK),
+            "approval.deny" => Some(path::CLOSE),
+            "approval.request_changes" | "approval.note" => Some(path::EDIT),
+            "palette.open" => Some(path::COMMAND),
+            "approval.pick_option" => Some(path::CHECKS),
+            "terminal.leave" => Some(path::BACK),
+            "session.toggle" => Some(path::SESSIONS),
+            "pane.focus" => Some(match c.arg {
+                Some((_, "left")) => path::BACK,
+                Some((_, "down")) => path::DOWN,
+                Some((_, "up")) => path::UP,
+                Some((_, "right")) => path::FORWARD,
+                _ => path::COLUMNS,
+            }),
+            "watch.next_tab" | "session.next" | "nav.forward" => Some(path::FORWARD),
+            "watch.prev_tab" | "session.prev" | "nav.back" => Some(path::BACK),
+            "theme.pick" => Some(path::PALETTE),
+            "leader.open" | "keys.show" => Some(path::KEYBOARD),
+            "archive.toggle" | "task.archive" => Some(path::ARCHIVE),
+            "sidebar.cycle" => Some(path::SIDE_LEFT),
+            "inspector.cycle" => Some(path::SIDE_RIGHT),
+            "project.switch" => Some(path::PROJECTS),
+            "daemon.start" => Some(path::SERVER),
+            "app.about" => Some(path::INFO),
+            "app.quit" | "window.close" => Some(path::WIN_CLOSE),
+            "window.minimize" => Some(path::WIN_MIN),
+            "window.zoom" => Some(path::WIN_MAX),
+            "app.hide" | "app.hide_others" | "app.show_all" => Some(path::MONITOR),
+            "board.toggle_view" | "watch.toggle_view" => Some(path::BOARD),
+            "layout.cycle" => Some(path::GRID),
+            "pane.zoom" => Some(path::ZOOM),
+            "pane.move" => Some(path::GRIP),
+            "pane.read_only" => Some(path::SHIELD),
+            "pane.detach" => Some(path::LINK),
+            "session.stop" => Some(path::STOP),
+            "session.restart" | "session.resume" => Some(path::REFRESH),
+            "session.watch" | "watch.follow_live" => Some(path::WATCH),
+            "session.attach" | "session.shell" | "terminal.insert" => Some(path::SESSIONS),
+            "terminal.copy" | "watch.copy_entry" => Some(path::DOC),
+            "terminal.paste" => Some(path::ATTACH),
+            "terminal.scroll" => Some(path::UPDOWN),
+            "terminal.search" | "watch.search" => Some(path::SEARCH),
+            "watch.toggle_fold" => Some(path::LAYERS),
+            "watch.next_failed" => Some(path::ALERT),
+            "watch.answer" => Some(path::MESSAGE),
+            "workflow.add_stage" => Some(path::PLUS),
+            "workflow.add_edge" => Some(path::BRANCH),
+            "workflow.mark" | "workflow.publish" => Some(path::CHECK),
+            "workflow.group" | "workflow.ungroup" | "workflow.duplicate" => Some(path::LAYERS),
+            "workflow.delete" | "workflow.discard_draft" => Some(path::CLOSE),
+            "workflow.move" => Some(path::GRIP),
+            "workflow.profile" | "workflow.same_as_balanced" => Some(path::RULES),
+            "workflow.dry_run" => Some(path::PLAY),
+            "workflow.preview_template" => Some(path::WATCH),
+            "workflow.builtin_template" => Some(path::REFRESH),
+            "settings.use" => Some(path::CHECK),
+            "approval.backlog" => Some(path::ITEMS),
+            "approval.diff" => Some(path::BRANCH),
+            "approval.session" => Some(path::SESSIONS),
+            "approval.decided" => Some(path::HISTORY),
+            "approval.duplicate" | "settings.duplicate" | "settings.duplicate_project" => {
+                Some(path::DOC)
+            }
+            "approval.rewrite" | "task.rewrite" => Some(path::SPARKLES),
+            "approval.edit" | "projects.edit" | "agents.edit" | "settings.edit"
+            | "projects.verify" => Some(path::EDIT),
+            "projects.new" | "projects.workspace" | "settings.new" => Some(path::PLUS),
+            "agents.new" => Some(path::PERSON_ADD),
+            "agents.avatar"
+            | "agents.role"
+            | "agents.role_back"
+            | "projects.agents"
+            | "task.reassign"
+            | "approval.other_agent" => Some(path::PERSON),
+            "agents.color" | "agents.color_edit" | "settings.accent" => Some(path::PALETTE),
+            "agents.disable" => Some(path::PAUSE),
+            "agents.reset" | "settings.reset" | "settings.reset_all" => Some(path::UNDO),
+            "agents.archive" | "projects.archive" | "settings.remove" => Some(path::ARCHIVE),
+            "projects.preview" => Some(path::EYE),
+            "projects.next_tab" | "activity.next_tab" | "usage.next_tab" | "task.tab" => {
+                Some(path::COLUMNS)
+            }
+            "activity.search" | "settings.find" | "settings.lookup" => Some(path::SEARCH),
+            "activity.copy" | "task.copy" | "task.copy_branch" => Some(path::DOC),
+            "dashboard.measure" | "usage.measure" | "usage.export" => Some(path::USAGE),
+            "activity.details" => Some(path::LAYERS),
+            "activity.kind" | "activity.status" | "activity.project" | "activity.task"
+            | "activity.agent" | "activity.clear" | "usage.project" | "usage.workspace"
+            | "usage.agent" | "usage.model" | "usage.clear" => Some(path::FILTER),
+            "activity.minimal" | "usage.list" | "usage.group" => Some(path::LIST),
+            "usage.range" | "usage.range_back" => Some(path::HISTORY),
+            "usage.prices" => Some(path::MONEY),
+            "projects.more"
+            | "projects.fewer"
+            | "agents.sessions_fewer"
+            | "agents.sessions_more"
+            | "agents.rank_down"
+            | "agents.rank_up" => Some(path::UPDOWN),
+            "agents.cli" | "settings.patterns" | "settings.transcript" => Some(path::SESSIONS),
+            "settings.scope" => Some(path::PROJECTS),
+            "settings.preset" => Some(path::KEYBOARD),
+            "settings.follow_system" => Some(path::MONITOR),
+            "settings.backup" => Some(path::DATABASE),
+            "task.needs" => Some(path::ALERT),
+            "task.source" | "task.brief" => Some(path::DOC),
+            "task.turn" | "task.fit" | "task.zoom_in" | "task.zoom_out" => Some(path::ZOOM),
+            "task.attempt" | "task.run" => Some(path::UPDOWN),
+            "task.stage" => Some(path::BRANCH),
+            "task.retry" | "settings.refresh" | "settings.restart" => Some(path::REFRESH),
+            "task.resume" | "settings.test" => Some(path::PLAY),
+            "task.skip" => Some(path::FORWARD),
+            "worktree.editor" => Some(path::EDIT),
+            "worktree.reveal" => Some(path::FOLDER_OPEN),
+            _ => None,
+        };
     by_id.unwrap_or_else(|| {
         let verb = c.command.rsplit('.').next().unwrap_or(c.command);
         if verb.contains("filter") || verb.contains("only") || verb.contains("kinds") {

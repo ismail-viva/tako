@@ -3,9 +3,11 @@
 //! [`story`] turns those into rows, [`bar`] draws the cards and filters above them and
 //! [`line`] the rows with their details.
 //!
-//! Keys (fixed on this screen; the data model has no `activity` keybinding context yet): j/k or
-//! ↓/↑ move, Enter opens, z shows or hides the details, f picks the next kind and s the next
-//! card, p, t and g cycle the project, task and agent, m is Minimal, / searches, y copies, and
+//! It is the first of the page's two tabs; the other is Usage ([`crate::usage`]).
+//!
+//! Keys (the `activity` context, but for moving, Enter and Escape): j/k or ↓/↑ move, Enter
+//! opens, t goes to Usage, z shows or hides the details, f picks the next kind and s the next
+//! card, p, ⇧T and g cycle the project, task and agent, m is Minimal, / searches, y copies, and
 //! Escape clears the filters.
 
 mod bar;
@@ -500,6 +502,7 @@ impl TakoApp {
                 }
             }
             "clear" => self.activity_clear(cx),
+            "next_tab" => self.go(Destination::Usage, cx),
             _ => return false,
         }
         true

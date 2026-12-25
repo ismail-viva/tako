@@ -127,6 +127,14 @@ impl TakoApp {
         cx.notify();
     }
 
+    /// Opens `task` on the changes it makes.
+    pub(crate) fn open_changes(&mut self, task: String, cx: &mut Context<Self>) {
+        self.open_detail(task, cx);
+        if let Some(d) = self.detail.as_mut() {
+            d.tab = runs::Tab::Git;
+        }
+    }
+
     /// Back to the screen under it (Escape).
     pub(crate) fn close_detail(&mut self, cx: &mut Context<Self>) {
         self.detail = None;

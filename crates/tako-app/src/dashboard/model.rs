@@ -15,13 +15,12 @@ pub(crate) const LIST_SHOWN: usize = 5;
 /// How many sessions of one kind the side panel lists.
 pub(crate) const AGENTS_SHOWN: usize = 8;
 
-/// Something that waits for you: an approval, or a task that is stuck without one.
+/// Something that waits for you: a pending approval.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NeedRow {
-    /// The approval's id, or the task's when no approval asks.
+    /// The approval's id.
     pub(crate) id: String,
-    /// The approval type as stored (`work`, `merge`, `permission`...), for its buttons; empty
-    /// when no approval asks.
+    /// The approval type as stored (`work`, `merge`, `permission`...), for its buttons.
     pub(crate) approval_type: String,
     /// Its colour, by status name.
     pub(crate) status: &'static str,
@@ -317,7 +316,7 @@ enum Part {
 }
 
 fn part_of(t: &SummaryTask) -> Option<Part> {
-    if t.pending > 0 || t.needs_answer {
+    if t.pending > 0 {
         return Some(Part::Waiting);
     }
     match t.lifecycle.as_str() {
@@ -420,6 +419,9 @@ pub(crate) fn age(now: i64, at: i64) -> String {
 #[must_use]
 pub(crate) fn approval_label(kind: &str) -> &'static str {
     match kind {
+        "problem" => "Problem",
+        "plan" => "Plan",
+        "task" => "Task to review",
         "work" => "Stage",
         "clarification" => "Question",
         "blocker" => "Blocker",
@@ -432,7 +434,7 @@ pub(crate) fn approval_label(kind: &str) -> &'static str {
 /// A pill colour for an approval type.
 pub(crate) fn approval_status(kind: &str) -> &'static str {
     match kind {
-        "blocker" => "blocked",
+        "blocker" | "problem" => "blocked",
         _ => "awaiting_approval",
     }
 }
@@ -542,9 +544,8 @@ fn mark(action: &str, data: Option<&str>) -> Mark {
     }
 }
 
-/// What waits for you, longest first: every approval, then the stuck tasks no approval asks
-/// about.
-fn needs(s: &Summary, tasks: &[&SummaryTask], mine: &dyn Fn(&str) -> bool) -> Vec<NeedRow> {
+/// What waits for you, longest first: every pending approval, as Needs you counts them.
+fn needs(s: &Summary, mine: &dyn Fn(&str) -> bool) -> Vec<NeedRow> {
     let mut rows: Vec<(i64, NeedRow)> = s
         .approvals
         .iter()
@@ -564,29 +565,6 @@ fn needs(s: &Summary, tasks: &[&SummaryTask], mine: &dyn Fn(&str) -> bool) -> Ve
             (a.created_at, row)
         })
         .collect();
-    let asked: Vec<String> = rows.iter().map(|(_, r)| r.task.clone()).collect();
-    for t in tasks {
-        if part_of(t) != Some(Part::Waiting) || asked.contains(&t.key) {
-            continue;
-        }
-        let (status, kind_label) = match t.lifecycle.as_str() {
-            _ if t.needs_answer => ("awaiting_approval", "Question"),
-            "blocked" => ("blocked", "Blocked"),
-            _ => ("awaiting_approval", "Review"),
-        };
-        let row = NeedRow {
-            id: t.id.clone(),
-            approval_type: String::new(),
-            status,
-            kind_label,
-            task: t.key.clone(),
-            title: t.title.clone(),
-            from: t.agents.first().cloned().unwrap_or_default(),
-            age: String::new(),
-            late: false,
-        };
-        rows.push((t.updated_at, row));
-    }
     rows.sort_by_key(|(at, _)| *at);
     rows.into_iter()
         .map(|(at, row)| NeedRow {
@@ -603,7 +581,7 @@ fn needs(s: &Summary, tasks: &[&SummaryTask], mine: &dyn Fn(&str) -> bool) -> Ve
 pub(crate) fn build(s: &Summary, project: Option<&str>, active_only: bool, tz: &TimeZone) -> Model {
     let mine = |p: &str| project.is_none_or(|want| want == p);
     let tasks: Vec<&SummaryTask> = s.tasks.iter().filter(|t| mine(&t.project_id)).collect();
-    let needs = needs(s, &tasks, &mine);
+    let needs = needs(s, &mine);
     let (mut running, mut queued) = (Vec::new(), Vec::new());
     let mut done: Vec<(i64, &SummaryTask)> = Vec::new();
     let mut stand = Stand::default();
@@ -770,8 +748,6 @@ pub(crate) mod tests {
         working.workspaces = vec!["be".into(), "fe".into()];
         working.agents = vec!["Nova".into(), "Orion".into()];
         working.progress = 33;
-        let mut asks = task("SHOP-3", "backlog", 0);
-        asks.needs_answer = true;
         let mut blog = task("BLOG-1", "backlog", 0);
         blog.project_id = "p2".into();
         Summary {
@@ -780,22 +756,33 @@ pub(crate) mod tests {
             tasks: vec![
                 task("SHOP-1", "awaiting_approval", 1),
                 working,
-                asks,
+                task("SHOP-3", "inbox", 1),
                 queued,
                 later,
                 older,
                 done,
                 blog,
             ],
-            approvals: vec![SummaryApproval {
-                id: "a1".into(),
-                project_id: "p1".into(),
-                approval_type: "merge".into(),
-                title: "Merge SHOP-1".into(),
-                task_key: Some("SHOP-1".into()),
-                from: Some("Nova".into()),
-                created_at: 100 * MIN - 2 * MIN,
-            }],
+            approvals: vec![
+                SummaryApproval {
+                    id: "a1".into(),
+                    project_id: "p1".into(),
+                    approval_type: "merge".into(),
+                    title: "Merge SHOP-1".into(),
+                    task_key: Some("SHOP-1".into()),
+                    from: Some("Nova".into()),
+                    created_at: 100 * MIN - 2 * MIN,
+                },
+                SummaryApproval {
+                    id: "a3".into(),
+                    project_id: "p1".into(),
+                    approval_type: "task".into(),
+                    title: "Start SHOP-3?".into(),
+                    task_key: Some("SHOP-3".into()),
+                    from: None,
+                    created_at: 50 * MIN,
+                },
+            ],
             sessions: vec![
                 SummarySession {
                     id: "s1".into(),
@@ -922,11 +909,14 @@ pub(crate) mod tests {
         });
         let m = build(&s, Some("p1"), false, &TimeZone::UTC);
         let ids: Vec<_> = m.needs.iter().map(|n| n.id.as_str()).collect();
-        assert_eq!(ids, ["a2", "t-SHOP-3", "a1"]);
+        assert_eq!(ids, ["a2", "a3", "a1"]);
         let n = &m.needs[0];
         assert_eq!((n.age.as_str(), n.late, n.task.as_str()), ("1h", true, ""));
         let n = &m.needs[1];
-        assert_eq!((n.kind_label, n.approval_type.as_str()), ("Question", ""));
+        assert_eq!(
+            (n.kind_label, n.approval_type.as_str()),
+            ("Task to review", "task")
+        );
         let n = &m.needs[2];
         assert_eq!(
             (

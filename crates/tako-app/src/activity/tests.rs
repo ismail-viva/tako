@@ -350,3 +350,27 @@ fn sessions_open_and_errors_show(cx: &mut TestAppContext) {
     });
     draw(cx);
 }
+
+/// Usage is the page's other tab: t and a click go between them, each reads its own data, and
+/// the sidebar has one row for both.
+#[gpui::test]
+fn usage_is_the_other_tab(cx: &mut TestAppContext) {
+    let (view, cx, _asked) = crate::tasks::tests::open(3, cx);
+    view.update(cx, |app, cx| app.go(Destination::Activity, cx));
+    let at = |view: &Entity<TakoApp>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |app, _| app.shell.destination)
+    };
+    cx.simulate_keystrokes("t");
+    assert_eq!(at(&view, cx), Destination::Usage);
+    view.read_with(cx, |app, _| {
+        assert!(app.on_usage() && app.activity.asked.is_none() && app.usage.asked.is_some());
+        assert_eq!(app.shell.destination.sidebar_row(), Destination::Activity);
+    });
+    cx.simulate_keystrokes("t");
+    assert_eq!(at(&view, cx), Destination::Activity);
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let tab = cx.debug_bounds("activity-pages-1").unwrap().center();
+    cx.simulate_click(tab, Modifiers::default());
+    assert_eq!(at(&view, cx), Destination::Usage);
+}

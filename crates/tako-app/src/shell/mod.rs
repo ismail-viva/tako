@@ -25,15 +25,14 @@ use tako_client::paths::Paths;
 use self::actions::{
     About, AttachAgents, CloseWindow, ColumnNext, ColumnPrev, CycleSidePanel, CycleSidebar,
     CycleSort, Dismiss, FilterList, FocusNext, FocusPrev, GoActivity, GoAgents, GoDashboard,
-    GoInbox, GoNeedsYou, GoProjects, GoSessions, GoSettings, GoTasks, GoUsage, ListFirst, ListLast,
+    GoNeedsYou, GoProjects, GoSessions, GoSettings, GoTasks, GoUsage, ListFirst, ListLast,
     ListNext, ListPrev, Minimize, NewTask, OpenLeader, OpenPalette, OpenShell, OpenTask,
     PriorityDown, PriorityUp, QueueDown, QueueUp, StartDaemon, SwitchProject, ToggleActiveOnly,
     ToggleBoardView, Zoom,
 };
 use self::actions::{
-    Approve, Deny, OpenApproval, PageKey, PaneDetach, PaneReadOnly, PickOption1, PickOption2,
-    RequestChanges, SessionWatch, TerminalCopy, TerminalInsert, TerminalLeave, TerminalPaste,
-    TerminalSearch, WriteNote,
+    Approve, Deny, OpenApproval, PageKey, PaneDetach, PaneReadOnly, RequestChanges, SessionWatch,
+    TerminalCopy, TerminalInsert, TerminalLeave, TerminalPaste, TerminalSearch, WriteNote,
 };
 use self::actions::{
     ArchiveSelected, EditField, GoBack, GoForward, OpenInEditor, PickTheme, RevealWorktree,
@@ -145,7 +144,6 @@ impl TakoApp {
         self.activity_sync();
         self.usage_sync();
         self.summary_sync();
-        self.inbox_refresh(cx);
         cx.notify();
     }
 
@@ -404,7 +402,6 @@ impl TakoApp {
                 cx.listener(|app, _: &GoActivity, _, cx| app.go_main(Destination::Activity, cx)),
             )
             .on_action(cx.listener(|app, _: &GoUsage, _, cx| app.go_main(Destination::Usage, cx)))
-            .on_action(cx.listener(|app, _: &GoInbox, _, cx| app.go_main(Destination::Inbox, cx)))
             .on_action(
                 cx.listener(|app, _: &GoProjects, _, cx| app.go_main(Destination::Projects, cx)),
             )
@@ -502,16 +499,6 @@ impl TakoApp {
                 cx.listener(|app, _: &RequestChanges, _, cx| app.decide_key(Act::Changes, cx)),
             )
             .on_action(cx.listener(|app, _: &Deny, _, cx| app.decide_key(Act::Reject, cx)))
-            .on_action(cx.listener(|app, _: &PickOption1, _, cx| {
-                if app.on_needs() {
-                    app.needs_pick(1, cx);
-                }
-            }))
-            .on_action(cx.listener(|app, _: &PickOption2, _, cx| {
-                if app.on_needs() {
-                    app.needs_pick(2, cx);
-                }
-            }))
             .on_action(cx.listener(|app, _: &WriteNote, _, cx| {
                 if app.on_needs() {
                     app.needs_start_note(cx);
@@ -612,7 +599,7 @@ impl TakoApp {
         if let Some(palette) = self.palette_view(cx) {
             root = root.child(palette);
         }
-        if self.on_inbox()
+        if self.on_needs()
             && let Some(sheet) = self.edit_view(cx)
         {
             root = root.child(sheet);
@@ -784,7 +771,6 @@ mod tests {
             Destination::Dashboard => "cmd-1",
             Destination::NeedsYou => "cmd-2",
             Destination::Tasks => "cmd-3",
-            Destination::Inbox => "",
             Destination::Sessions => "cmd-4",
             Destination::Activity => "cmd-5",
             Destination::Usage => "cmd-6",
@@ -827,11 +813,6 @@ mod tests {
     fn every_destination_opens_by_key(cx: &mut TestAppContext) {
         let (view, cx, _tx) = open(cx, None);
         for d in Destination::ALL.iter().rev() {
-            if *d == Destination::Inbox {
-                view.update(cx, |app, cx| app.go(Destination::Inbox, cx));
-                view.read_with(cx, |app, _| assert_eq!(app.shell.destination, *d));
-                continue;
-            }
             cx.simulate_keystrokes(&destination_key(*d));
             view.read_with(cx, |app, _| assert_eq!(app.shell.destination, *d, "{d:?}"));
         }

@@ -1,10 +1,10 @@
-//! The Inbox screen's view model (step 11.2): which tasks wait for review, and the review card
-//! built from takod's `task.intake`. Pure, so it is tested without a window.
+//! A written task as you review it before it starts, built from takod's `task.intake`: every
+//! value with where it came from. Pure, so it is tested without a window.
 
 use std::collections::BTreeMap;
 
 use serde_json::Value;
-use tako_proto::setup::{Board, IntakeView, SummaryTask};
+use tako_proto::setup::IntakeView;
 
 use crate::components::origin::Origin;
 
@@ -15,89 +15,6 @@ pub(crate) fn state_title(state: &str) -> &'static str {
         .iter()
         .find(|(id, _)| *id == state)
         .map_or("its next state", |(_, title)| title)
-}
-
-/// Where a task's intake stands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Status {
-    /// The intake agent hasn't answered yet.
-    Analysing,
-    /// Intake answered; it waits for your review.
-    Review,
-    /// Intake asked questions only you can answer.
-    NeedsInfo,
-}
-
-impl Status {
-    /// Its words.
-    #[must_use]
-    pub(crate) fn label(self) -> &'static str {
-        match self {
-            Self::Analysing => "Analysing",
-            Self::Review => "Ready to review",
-            Self::NeedsInfo => "Needs info",
-        }
-    }
-}
-
-/// One Inbox row.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Item {
-    /// Its id.
-    pub(crate) id: String,
-    /// `SHOP-42`.
-    pub(crate) key: String,
-    /// Title.
-    pub(crate) title: String,
-    /// The source's name.
-    pub(crate) source: Option<String>,
-    /// Its type's name, when it has one.
-    pub(crate) type_name: Option<String>,
-    /// Its type's icon name, when it has one.
-    pub(crate) icon: Option<String>,
-    /// Its type's colour.
-    pub(crate) color: Option<String>,
-    /// Where intake stands.
-    pub(crate) status: Status,
-}
-
-/// Whether a task belongs in the Inbox: one in Inbox, or in Backlog with a question.
-fn waits(t: &SummaryTask) -> bool {
-    t.lifecycle == "inbox" || (t.lifecycle == "backlog" && t.needs_answer)
-}
-
-/// The Inbox rows of `project` (none: every project), oldest first.
-#[must_use]
-pub(crate) fn items(board: &Board, project: Option<&str>) -> Vec<Item> {
-    let mut rows: Vec<(&SummaryTask, Item)> = board
-        .tasks
-        .iter()
-        .filter(|t| project.is_none_or(|p| t.project_id == p) && waits(t))
-        .map(|t| {
-            let status = if t.needs_answer {
-                Status::NeedsInfo
-            } else if t.ai {
-                Status::Review
-            } else {
-                Status::Analysing
-            };
-            (
-                t,
-                Item {
-                    id: t.id.clone(),
-                    key: t.key.clone(),
-                    title: t.title.clone(),
-                    source: t.source.clone(),
-                    type_name: t.task_type.as_ref().map(|ty| ty.name.clone()),
-                    icon: t.task_type.as_ref().map(|ty| ty.icon.clone()),
-                    color: t.task_type.as_ref().map(|ty| ty.color.clone()),
-                    status,
-                },
-            )
-        })
-        .collect();
-    rows.sort_by_key(|(t, _)| (t.created_at, t.key.clone()));
-    rows.into_iter().map(|(_, i)| i).collect()
 }
 
 /// A value on the review card with where it came from.
@@ -155,8 +72,6 @@ pub(crate) struct Review {
     pub(crate) confidence: Option<u32>,
     /// Its workspaces.
     pub(crate) workspaces: Vec<Workspace>,
-    /// Why a rule moved it out of Inbox.
-    pub(crate) moved_by_rule: Option<String>,
 }
 
 /// A JSON value in words: strings bare, lists joined.
@@ -279,7 +194,6 @@ pub(crate) fn review(v: &IntakeView) -> Review {
             .find(|d| d.decided_by == "agent")
             .and_then(|d| d.confidence),
         workspaces,
-        moved_by_rule: v.moved_by_rule.clone(),
     }
 }
 
@@ -438,40 +352,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_inbox_lists_tasks_waiting_for_review() {
-        let t = |key: &str, lifecycle: &str, ai: bool, needs: bool| SummaryTask {
-            id: key.into(),
-            project_id: "P1".into(),
-            key: key.into(),
-            lifecycle: lifecycle.into(),
-            ai,
-            needs_answer: needs,
-            ..SummaryTask::default()
-        };
-        let b = Board {
-            seq: 1,
-            now: 0,
-            tasks: vec![
-                t("S-1", "inbox", false, false),
-                t("S-2", "inbox", true, false),
-                t("S-3", "backlog", true, true),
-                t("S-4", "backlog", true, false),
-                t("S-6", "ready", true, false),
-            ],
-        };
-        let rows: Vec<_> = items(&b, Some("P1"))
-            .into_iter()
-            .map(|i| (i.key, i.status))
-            .collect();
-        assert_eq!(
-            rows,
-            [
-                ("S-1".to_owned(), Status::Analysing),
-                ("S-2".to_owned(), Status::Review),
-                ("S-3".to_owned(), Status::NeedsInfo),
-            ]
-        );
-        assert!(items(&b, Some("P2")).is_empty());
+    fn states_have_their_columns_name() {
         assert_eq!(state_title("ready"), "Ready");
     }
 }

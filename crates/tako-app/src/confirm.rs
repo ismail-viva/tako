@@ -17,12 +17,12 @@ pub(crate) enum ConfirmAction {
     SameAsBalanced,
     /// Close a form and lose what was typed in it.
     DropForm(OpenForm),
-    /// Reject a task (to Archived), as `rejected` or `duplicate`.
-    RejectTask {
-        /// Its id.
-        id: String,
-        /// Why.
-        reason: String,
+    /// Archive a written task as a duplicate.
+    Duplicate {
+        /// The approval that asks about it.
+        approval: String,
+        /// Its key.
+        task: String,
     },
     /// Retry, skip or reassign a stage whose attempt is still going.
     Stage(tako_proto::detail::StageActionParams),
@@ -174,7 +174,7 @@ impl TakoApp {
             ConfirmAction::DropForm(OpenForm::Agent) => self.agents_close(cx),
             ConfirmAction::DropForm(OpenForm::Settings) => self.settings_close(cx),
             ConfirmAction::DropForm(OpenForm::Workflow) => self.workflows.form = None,
-            ConfirmAction::RejectTask { id, reason } => self.inbox_reject(id, &reason, cx),
+            ConfirmAction::Duplicate { approval, task } => self.review_archive(approval, task, cx),
             ConfirmAction::Stage(params) => self.stage_send(params, cx),
             ConfirmAction::DeleteSelected => self.wf_delete(cx),
             ConfirmAction::DiscardDraft { id } => self.wf_discard(id, cx),

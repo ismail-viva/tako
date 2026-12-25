@@ -69,7 +69,7 @@ pub(crate) struct Checklist {
 
 impl Checklist {
     /// Reads one line per item, dropping bullets and numbers and reading boxes.
-    fn parse(text: Option<&str>) -> Self {
+    pub(crate) fn parse(text: Option<&str>) -> Self {
         let mut list = Self::default();
         for raw in text.unwrap_or_default().lines() {
             let mut s = raw.trim();
@@ -111,7 +111,7 @@ impl Checklist {
     }
 
     /// Ticks what the newest check that went through the criteria found met.
-    fn checked(mut self, d: &Detail) -> Self {
+    pub(crate) fn checked(mut self, d: &Detail) -> Self {
         let found = d
             .checks
             .iter()

@@ -187,7 +187,8 @@ impl TakoApp {
             || self.new_task.is_some()
             || self.palette.is_some()
             || self.leader.is_some()
-            || (self.inbox_edit.is_some() && self.on_inbox())
+            || self.edit_open_here()
+            || self.needs_picking()
     }
 
     /// ctrl-h, j, k and l (and the leader's `w h/j/k/l`): the keys move to the part on that side,
@@ -221,7 +222,7 @@ impl TakoApp {
         match to {
             Part::Sidebar => {
                 self.parts.row = destinations()
-                    .position(|d| d == self.shell.destination)
+                    .position(|d| d == self.shell.destination.sidebar_row())
                     .unwrap_or(0);
             }
             Part::Strip => self.sessions.zone = Zone::Strip,
@@ -317,8 +318,6 @@ impl TakoApp {
     fn part_list(&mut self, by: isize, cx: &mut Context<Self>) -> bool {
         if self.on_needs() {
             self.needs_move(by, cx);
-        } else if self.on_inbox() {
-            self.inbox_move(by, cx);
         } else if self.on_projects() {
             self.projects_move(by);
         } else if self.on_agents() {
@@ -365,7 +364,6 @@ impl TakoApp {
             }
             d.reveal.handle().clone()
         } else if (self.on_needs() && !self.needs.typing)
-            || self.on_inbox()
             || (self.on_projects_overview() && self.projects_ui.form.is_none())
         {
             self.parts.scroll.clone()

@@ -512,7 +512,7 @@ mod tests {
             icon: path::COMMAND,
             hints: vec![
                 hint("e", "Activity", false),
-                hint("i", "Inbox", false),
+                hint("i", "Needs you", false),
                 hint("I", "Side panel", false),
                 hint("w", "Panes", true),
                 hint("n", "New", false),

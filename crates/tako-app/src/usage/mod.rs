@@ -1,9 +1,10 @@
 //! Usage: tokens, working time, estimated cost and stage runs over a date range, by task, agent,
 //! model, project, workspace and CLI. It reads takod's `usage.report`, re-read after every event
 //! while the screen shows; [`page`] works out what to show of it, [`view`] draws it and
-//! [`prices`] is the Model prices sheet.
+//! [`prices`] is the Model prices sheet. It is the second tab of Activity, whose row in the
+//! sidebar stands for both.
 //!
-//! Keys: 1 to 4 pick what the page measures, r and R the next or previous range, p w g m the
+//! Keys: t goes to Activity, 1 to 4 pick what the page measures, r and R the next or previous range, p w g m the
 //! next project, workspace, agent or model, v Breakdown or History, b the next grouping, j/k or
 //! ↓/↑ move, Enter drills into the selected row (or opens the run's task), Escape clears the
 //! filters, c opens the prices, e exports the list as CSV.
@@ -555,6 +556,7 @@ impl TakoApp {
             "clear" => self.usage_clear(cx),
             "prices" => self.usage_prices(cx),
             "export" => self.usage_export(cx),
+            "next_tab" => self.go(Destination::Activity, cx),
             _ => {
                 let id = format!("usage.{verb}@usage");
                 let Some(i) = PICKS.iter().position(|(_, c)| *c == id) else {

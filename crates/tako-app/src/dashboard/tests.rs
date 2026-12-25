@@ -116,11 +116,14 @@ fn the_selection_follows_its_row(cx: &mut TestAppContext) {
         view.update(cx, |app, _| {
             let mut s = model::tests::summary();
             match first {
-                // SHOP-3's question is answered: it is no longer above.
-                Some(true) => s.tasks.retain(|t| t.key != "SHOP-3"),
+                // SHOP-3 was decided: it is no longer above.
+                Some(true) => {
+                    s.tasks.retain(|t| t.key != "SHOP-3");
+                    s.approvals.retain(|a| a.id != "a3");
+                }
                 Some(false) => {
                     s.tasks.retain(|t| t.key != "SHOP-1");
-                    s.approvals.clear();
+                    s.approvals.retain(|a| a.id != "a1");
                 }
                 None => {}
             }

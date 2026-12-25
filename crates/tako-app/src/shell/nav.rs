@@ -15,13 +15,11 @@ pub(crate) enum Destination {
     NeedsYou,
     /// Every task by stage.
     Tasks,
-    /// New work to review: intake's proposals (step 11.2).
-    Inbox,
     /// Agent sessions.
     Sessions,
     /// Events, messages and deliveries.
     Activity,
-    /// Tokens and working time.
+    /// Tokens and working time: a tab of Activity, with no row of its own in the sidebar.
     Usage,
     /// Projects and their workspaces.
     Projects,
@@ -47,10 +45,8 @@ pub(crate) const SECTIONS: &[Section] = &[
             Destination::Dashboard,
             Destination::NeedsYou,
             Destination::Tasks,
-            Destination::Inbox,
             Destination::Sessions,
             Destination::Activity,
-            Destination::Usage,
         ],
     },
     Section {
@@ -64,13 +60,12 @@ pub(crate) const SECTIONS: &[Section] = &[
 ];
 
 impl Destination {
-    /// Every destination, in sidebar order.
+    /// Every destination, in sidebar order, Usage after the Activity it is a tab of.
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 10] = [
+    pub(crate) const ALL: [Self; 9] = [
         Self::Dashboard,
         Self::NeedsYou,
         Self::Tasks,
-        Self::Inbox,
         Self::Sessions,
         Self::Activity,
         Self::Usage,
@@ -83,12 +78,16 @@ impl Destination {
     #[cfg(test)]
     #[must_use]
     pub(crate) fn numbered(n: usize) -> Option<Self> {
-        // Inbox has no number, so ⌘4 to ⌘8 stay where they were.
-        let numbered: Vec<Self> = Self::ALL
-            .into_iter()
-            .filter(|d| *d != Self::Inbox)
-            .collect();
-        (1..=8).contains(&n).then(|| numbered[n - 1])
+        (1..=8).contains(&n).then(|| Self::ALL[n - 1])
+    }
+
+    /// The sidebar row that stands for it: its own, or that of the page it is a tab of.
+    #[must_use]
+    pub(crate) fn sidebar_row(self) -> Self {
+        match self {
+            Self::Usage => Self::Activity,
+            own => own,
+        }
     }
 
     /// The sidebar label and title.
@@ -98,7 +97,6 @@ impl Destination {
             Self::Dashboard => "Dashboard",
             Self::NeedsYou => "Needs you",
             Self::Tasks => "Tasks",
-            Self::Inbox => "Inbox",
             Self::Sessions => "Sessions",
             Self::Activity => "Activity",
             Self::Usage => "Usage",
@@ -115,7 +113,6 @@ impl Destination {
             Self::Dashboard => path::DASHBOARD,
             Self::NeedsYou => path::INBOX,
             Self::Tasks => path::TASKS,
-            Self::Inbox => path::INTAKE,
             Self::Sessions => path::SESSIONS,
             Self::Activity => path::ACTIVITY,
             Self::Usage => path::USAGE,
@@ -132,7 +129,6 @@ impl Destination {
             Self::Dashboard => "dashboard",
             Self::Tasks => "task_list",
             Self::NeedsYou => "approval",
-            Self::Inbox => "inbox",
             Self::Sessions => "terminal",
             Self::Activity => "activity",
             Self::Usage => "usage",
@@ -173,6 +169,11 @@ mod tests {
             .iter()
             .flat_map(|s| s.items.iter().copied())
             .collect();
-        assert_eq!(in_sections, Destination::ALL.to_vec());
+        let rows: Vec<_> = Destination::ALL
+            .into_iter()
+            .filter(|d| d.sidebar_row() == *d)
+            .collect();
+        assert_eq!(in_sections, rows);
+        assert_eq!(rows.len(), 8, "Usage is a tab of Activity");
     }
 }

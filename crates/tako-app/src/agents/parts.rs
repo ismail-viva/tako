@@ -1,4 +1,4 @@
-//! Small pieces the Agents, Inbox and Needs you screens share: the design's card title
+//! Small pieces the Agents and Needs you screens share: the design's card title
 //! (`.ctitle`) with its icon, and a plain card.
 
 use std::sync::Arc;

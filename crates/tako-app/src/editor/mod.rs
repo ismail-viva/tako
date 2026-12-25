@@ -133,10 +133,7 @@ impl TakoApp {
     /// Runs `f` on the text field that has the keys, if one has them; the order is
     /// [`TakoApp::intercept`]'s.
     fn with_field<R>(&mut self, f: impl FnOnce(Place, &mut dyn TextForm) -> R) -> Option<R> {
-        if self.confirm.is_some()
-            || self.picker.is_some()
-            || (self.inbox_edit.is_some() && self.on_inbox())
-        {
+        if self.confirm.is_some() || self.picker.is_some() || self.edit_open_here() {
             return None;
         }
         if let Some(form) = self.new_task.as_mut() {

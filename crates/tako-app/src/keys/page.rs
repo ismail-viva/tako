@@ -174,40 +174,118 @@ const DASHBOARD: &[H] = &[
     PALETTE,
 ];
 
-const NEEDS_NONE: &[H] = &[PALETTE];
-/// A stuck task has nothing to decide.
-const NEEDS_STUCK: &[H] = &[MOVE, Do(&["task.open"], "open task")];
+const OPEN: H = Do(&["task.open"], "open");
+const NOTE: H = Do(&["approval.note"], "write");
+const NEXT_FILTER: H = Do(&["approval.filter"], "filter");
+const DECIDED: H = Do(&["approval.decided"], "decided");
+const SESSION: H = Do(&["approval.session"], "session");
+const NEEDS_NONE: &[H] = &[NEXT_FILTER, DECIDED, PALETTE];
+/// The note takes the keys.
+const NEEDS_WRITING: &[H] = &[
+    Fixed("⌘⏎", "send"),
+    Fixed("⏎", "keep it"),
+    Fixed("esc", "stop"),
+    Do(&["field.editor@global"], "your editor"),
+];
+/// The other agents to pick from are open.
+const NEEDS_AGENTS: &[H] = &[
+    Fixed(J_K, "move"),
+    Fixed("⏎", "hand it over"),
+    Fixed("esc", "close"),
+];
+const NEEDS_PROBLEM: &[H] = &[
+    MOVE,
+    OPEN,
+    Do(&["approval.approve"], "try again"),
+    Do(&["approval.request_changes"], "send back"),
+    Do(&["approval.other_agent"], "other agent"),
+    Do(&["approval.deny"], "cancel task"),
+    NEXT_FILTER,
+    DECIDED,
+];
+const NEEDS_MERGE: &[H] = &[
+    MOVE,
+    OPEN,
+    Do(&["approval.approve"], "merge"),
+    Do(&["approval.request_changes"], "ask for changes"),
+    Do(&["approval.deny"], "reject"),
+    Do(&["approval.diff"], "diff"),
+    NEXT_FILTER,
+    DECIDED,
+];
+const NEEDS_PLAN: &[H] = &[
+    MOVE,
+    OPEN,
+    Do(&["approval.approve"], "approve plan"),
+    Do(&["approval.request_changes"], "ask for changes"),
+    NEXT_FILTER,
+    DECIDED,
+];
+const NEEDS_TASK: &[H] = &[
+    MOVE,
+    OPEN,
+    Do(&["approval.approve"], "start"),
+    Do(&["approval.edit"], "edit"),
+    Do(&["approval.request_changes"], "ask for changes"),
+    Do(&["approval.deny"], "reject"),
+    Do(&["approval.rewrite"], "rewrite"),
+    Do(&["approval.backlog"], "backlog"),
+    Do(&["approval.duplicate"], "duplicate"),
+    NEXT_FILTER,
+    DECIDED,
+];
 const NEEDS_QUESTION: &[H] = &[
     MOVE,
+    OPEN,
     Do(
-        &["approval.pick_option:1", "approval.pick_option:2"],
-        "pick",
+        &[
+            "approval.pick_option:1",
+            "approval.pick_option:2",
+            "approval.pick_option:3",
+            "approval.pick_option:4",
+            "approval.pick_option:5",
+            "approval.pick_option:6",
+            "approval.pick_option:7",
+            "approval.pick_option:8",
+            "approval.pick_option:9",
+        ],
+        "answer",
     ),
+    NOTE,
     Do(&["approval.approve"], "send answer"),
-    Do(&["approval.note"], "write"),
-    Do(&["task.open"], "open task"),
+    SESSION,
+    NEXT_FILTER,
+    DECIDED,
 ];
 const NEEDS_BLOCKER: &[H] = &[
     MOVE,
+    OPEN,
+    NOTE,
     Do(&["approval.approve"], "send guidance"),
     Do(&["approval.request_changes"], "acknowledge"),
-    Do(&["approval.note"], "write"),
-    Do(&["task.open"], "open task"),
+    SESSION,
+    NEXT_FILTER,
+    DECIDED,
 ];
 const NEEDS_PERMISSION: &[H] = &[
     MOVE,
+    OPEN,
     Do(&["approval.approve"], "allow once"),
     Do(&["approval.deny"], "deny"),
-    Do(&["approval.note"], "write"),
-    Do(&["task.open"], "open task"),
+    SESSION,
+    NEXT_FILTER,
+    DECIDED,
 ];
-const NEEDS_DECISION: &[H] = &[
+/// A stage of the workflow that waits for you.
+const NEEDS_STAGE: &[H] = &[
     MOVE,
+    OPEN,
     Do(&["approval.approve"], "approve"),
-    Do(&["approval.request_changes"], "changes"),
+    Do(&["approval.request_changes"], "ask for changes"),
     Do(&["approval.deny"], "reject"),
-    Do(&["approval.note"], "write"),
-    Do(&["task.open"], "open task"),
+    Do(&["approval.diff"], "diff"),
+    NEXT_FILTER,
+    DECIDED,
 ];
 
 const TASK_LIST: &[H] = &[
@@ -227,17 +305,6 @@ const BOARD: &[H] = &[
     Do(&["list.filter"], "filter"),
     Do(&["task.new"], "new task"),
     Fixed("drag", "move"),
-];
-
-const INBOX: &[H] = &[
-    Fixed(J_K, "item"),
-    Do(&["inbox.approve"], "approve"),
-    Do(&["inbox.backlog"], "backlog"),
-    Do(&["inbox.reject"], "reject"),
-    Do(&["inbox.duplicate"], "duplicate"),
-    Do(&["inbox.edit"], "edit"),
-    Do(&["inbox.rewrite"], "rewrite"),
-    Fixed("⏎", "open"),
 ];
 
 const TYPING: &[H] = &[
@@ -285,6 +352,7 @@ const SESSIONS: &[H] = &[
 const ACTIVITY: &[H] = &[
     Fixed(J_K, "event"),
     Fixed("⏎", "open"),
+    Do(&["activity.next_tab"], "usage"),
     Do(&["activity.details"], "details"),
     Do(&["activity.kind"], "kind"),
     Do(&["activity.status"], "status"),
@@ -299,6 +367,7 @@ const ACTIVITY: &[H] = &[
     PALETTE,
 ];
 const USAGE: &[H] = &[
+    Do(&["usage.next_tab"], "activity"),
     Do(
         &[
             "usage.measure:tokens",
@@ -535,16 +604,19 @@ pub(crate) fn of_section(at: usize) -> Table {
 }
 
 /// What Needs you lists for what is asked: an approval's type, or nothing to decide.
-fn of_need(asked: Option<Option<&str>>) -> Table {
+fn of_need(asked: Option<&str>) -> Table {
     table(
         "approval",
         match asked {
             None => NEEDS_NONE,
-            Some(None) => NEEDS_STUCK,
-            Some(Some("clarification")) => NEEDS_QUESTION,
-            Some(Some("blocker")) => NEEDS_BLOCKER,
-            Some(Some("permission")) => NEEDS_PERMISSION,
-            Some(Some(_)) => NEEDS_DECISION,
+            Some("problem") => NEEDS_PROBLEM,
+            Some("merge") => NEEDS_MERGE,
+            Some("plan") => NEEDS_PLAN,
+            Some("task") => NEEDS_TASK,
+            Some("clarification") => NEEDS_QUESTION,
+            Some("blocker") => NEEDS_BLOCKER,
+            Some("permission") => NEEDS_PERMISSION,
+            Some(_) => NEEDS_STAGE,
         },
     )
 }
@@ -604,9 +676,7 @@ pub(crate) fn shown(table: Table, map: &Keymap) -> Vec<Shown> {
 }
 
 /// The contexts whose commands do something only where the screen's table lists them.
-const LISTED: [&str; 6] = [
-    "inbox", "activity", "usage", "projects", "agents", "settings",
-];
+const LISTED: [&str; 5] = ["activity", "usage", "projects", "agents", "settings"];
 
 /// The task tabs a command is only for; `None` when every tab has it.
 fn tabs_of(command: &str) -> Option<&'static [Tab]> {
@@ -651,19 +721,16 @@ impl TakoApp {
         match self.shell.destination {
             Destination::Dashboard => table("dashboard", DASHBOARD),
             // What a, c and x do depends on what is asked, as the buttons say.
+            Destination::NeedsYou if self.needs.typing => table("approval", NEEDS_WRITING),
+            Destination::NeedsYou if self.needs_picking() => table("approval", NEEDS_AGENTS),
             Destination::NeedsYou => {
                 let selected = self.needs_selected();
-                of_need(
-                    selected
-                        .as_ref()
-                        .map(|(_, i)| i.row.as_ref().map(|r| r.approval_type.as_str())),
-                )
+                of_need(selected.as_ref().map(|(_, i)| i.kind()))
             }
             Destination::Tasks if self.tasks.view == crate::tasks::model::View::List => {
                 table("task_list", TASK_LIST)
             }
             Destination::Tasks => table("task_list", BOARD),
-            Destination::Inbox => table("inbox", INBOX),
             Destination::Sessions if self.term_typing() => table("terminal", TYPING),
             Destination::Sessions if self.sessions.zone == Zone::Modes => table("terminal", MODES),
             Destination::Sessions if self.pane_reading() => table("watch", READING),
@@ -692,7 +759,9 @@ impl TakoApp {
             let tab = self.detail.as_ref().map(|d| d.tab).unwrap_or_default();
             return tabs_of(c.command).is_none_or(|tabs| tabs.contains(&tab));
         }
-        if !LISTED.contains(&c.context) {
+        // What a request can be answered with depends on what it asks.
+        let asks = c.context == "approval" && c.command.starts_with("approval.");
+        if !LISTED.contains(&c.context) && !asks {
             return true;
         }
         let table = self.screen_table();
@@ -728,7 +797,7 @@ impl TakoApp {
                 self.dash.by_tokens = !self.dash.by_tokens;
                 true
             }
-            "inbox" if self.on_inbox() => self.inbox_run(verb, cx),
+            "approval" if self.on_needs() => self.needs_run(verb, arg, cx),
             "activity" if self.on_activity() => self.activity_run(verb, cx),
             "usage" if self.on_usage() => self.usage_command(verb, arg, cx),
             "projects" if self.on_projects() => self.projects_run(verb, cx),
@@ -758,7 +827,6 @@ fn others() -> Vec<Table> {
         table("dashboard", DASHBOARD),
         table("task_list", TASK_LIST),
         table("task_list", BOARD),
-        table("inbox", INBOX),
         table("terminal", TYPING),
         table("terminal", MODES),
         table("watch", READING),
@@ -771,10 +839,23 @@ fn others() -> Vec<Table> {
         table("agents", AGENTS),
         table("workflow", EDITOR),
     ]);
-    for asked in ["clarification", "blocker", "permission", "work"] {
-        all.push(of_need(Some(Some(asked))));
+    for asked in [
+        "problem",
+        "merge",
+        "plan",
+        "task",
+        "clarification",
+        "blocker",
+        "permission",
+        "work",
+    ] {
+        all.push(of_need(Some(asked)));
     }
-    all.extend([of_need(None), of_need(Some(None))]);
+    all.extend([
+        of_need(None),
+        table("approval", NEEDS_WRITING),
+        table("approval", NEEDS_AGENTS),
+    ]);
     all
 }
 
@@ -838,10 +919,9 @@ mod tests {
     /// ever rejects or removes, on every screen and with both presets.
     #[test]
     fn a_approves_and_x_removes_everywhere() {
-        const REMOVES: [&str; 8] = [
+        const REMOVES: [&str; 7] = [
             "approval.deny",
             "task.archive",
-            "inbox.reject",
             "projects.archive",
             "agents.archive",
             "settings.remove",
@@ -856,10 +936,7 @@ mod tests {
                 }
                 for stroke in b.strokes() {
                     match stroke {
-                        "a" => assert!(
-                            ["approval.approve", "inbox.approve"].contains(&b.command.as_str()),
-                            "{b:?}"
-                        ),
+                        "a" => assert!(b.command == "approval.approve", "{b:?}"),
                         "x" | "X" => assert!(REMOVES.contains(&b.command.as_str()), "{b:?}"),
                         _ => {}
                     }
@@ -956,7 +1033,6 @@ mod tests {
         tx.unbounded_send(Update::Setup(Box::new(setup()))).unwrap();
         cx.run_until_parked();
         let mut places: Vec<(Destination, usize)> = [
-            Destination::Inbox,
             Destination::Activity,
             Destination::Usage,
             Destination::Agents,

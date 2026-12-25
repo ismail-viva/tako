@@ -93,19 +93,19 @@ impl Purpose {
                 "range" | "range_back" | "project" | "workspace" | "agent" | "model" | "clear",
             )
             | ("settings", "find" | "filter" | "lookup")
-            | ("task", "filter") => Self::Finding,
+            | ("task" | "approval", "filter") => Self::Finding,
             ("layout" | "pane" | "sidebar" | "inspector" | "theme" | "keys", _)
             | ("board", "toggle_view")
             | ("watch", "toggle_view" | "toggle_fold" | "follow_live")
             | ("workflow", "preview_template" | "dry_run")
             | ("dashboard", "measure")
-            | ("activity", "details" | "minimal")
-            | ("usage", "measure" | "list" | "group")
+            | ("activity", "details" | "minimal" | "next_tab")
+            | ("usage", "measure" | "list" | "group" | "next_tab")
             | ("settings", "accent" | "follow_system" | "patterns" | "transcript")
             | ("task", "source" | "turn" | "fit" | "zoom_in" | "zoom_out" | "brief") => Self::View,
             ("activity" | "task", "copy" | "copy_branch") | ("usage", "export") => Self::Files,
             ("task", _) => Self::Tasks,
-            ("approval" | "inbox", _) => Self::Approvals,
+            ("approval", _) => Self::Approvals,
             ("session", _) | ("watch", "answer") => Self::Sessions,
             ("terminal", _) => Self::Terminal,
             ("workflow", _) => Self::Workflows,

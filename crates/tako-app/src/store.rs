@@ -271,7 +271,21 @@ pub(crate) enum Update {
     DryRun(Result<tako_proto::setup::DryRun, String>),
     /// A source import preview's answer.
     SourcePreview(Result<tako_proto::setup::SourcePreviewResult, String>),
-    /// The Inbox review card's read of one task (by the id or key asked for).
+    /// A task takod tells you is done, for a system notification.
+    TaskDone {
+        /// `SHOP-42`.
+        key: String,
+        /// Its title.
+        title: String,
+    },
+    /// The task of a merge on Needs you.
+    TaskRead {
+        /// The key asked for.
+        key: String,
+        /// The read, or why takod refused it.
+        result: Result<Box<tako_proto::detail::Detail>, String>,
+    },
+    /// A written task's setup, to review it (by the id or key asked for).
     Intake {
         /// What was asked for.
         id: String,
@@ -526,6 +540,8 @@ impl Store {
             | Update::Usage { .. }
             | Update::CommitDiff { .. }
             | Update::Intake { .. }
+            | Update::TaskDone { .. }
+            | Update::TaskRead { .. }
             | Update::Workflow(_)
             | Update::WorkflowDone(_)
             | Update::DryRun(_)

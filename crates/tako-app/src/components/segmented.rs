@@ -19,7 +19,8 @@ pub(crate) struct Segmented {
     theme: Arc<Theme>,
     id: ElementId,
     options: Vec<SharedString>,
-    selected: usize,
+    selected: Option<usize>,
+    counts: Vec<usize>,
     height: Option<f32>,
     on_select: Option<OnSelect>,
 }
@@ -36,10 +37,27 @@ impl Segmented {
             theme: Arc::clone(theme),
             id: id.into(),
             options: options.into_iter().map(Into::into).collect(),
-            selected,
+            selected: Some(selected),
+            counts: Vec::new(),
             height: None,
             on_select: None,
         }
+    }
+
+    /// How many each option has, dim after its label.
+    #[must_use]
+    pub(crate) fn counts(mut self, counts: impl IntoIterator<Item = usize>) -> Self {
+        self.counts = counts.into_iter().collect();
+        self
+    }
+
+    /// None of them is chosen, when `none`.
+    #[must_use]
+    pub(crate) fn none(mut self, none: bool) -> Self {
+        if none {
+            self.selected = None;
+        }
+        self
     }
 
     /// Another height than the usual one, in pixels.
@@ -64,8 +82,9 @@ impl RenderOnce for Segmented {
         let selector = self.id.to_string();
         // The control's own edge and padding are 6 px.
         let tall = self.height.map_or(22.0, |h| h - 6.0);
+        let counts = self.counts;
         let options = self.options.into_iter().enumerate().map(|(i, label)| {
-            let on = i == self.selected;
+            let on = Some(i) == self.selected;
             let selector = format!("{selector}-{i}");
             let mut seg = div()
                 .id(i)
@@ -77,7 +96,14 @@ impl RenderOnce for Segmented {
                 .rounded(px(5.0))
                 .text_size(px(12.0))
                 .text_color(hsla(if on { c.fg } else { c.fg2 }))
-                .child(label);
+                .whitespace_nowrap()
+                .gap(px(6.0))
+                .child(label)
+                .children(
+                    counts
+                        .get(i)
+                        .map(|n| div().text_color(hsla(c.fg3)).child(n.to_string())),
+                );
             if on {
                 seg = seg.bg(hsla(c.content)).shadow_sm();
             } else {

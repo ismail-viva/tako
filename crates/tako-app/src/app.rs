@@ -27,7 +27,7 @@ use crate::glass::GlassSettings;
 use crate::keys::bindings::Keymap;
 use crate::keys::palette::PaletteState;
 use crate::platform::deeplink::{self, DeepLink};
-use crate::platform::{Claim, Native, Prefs};
+use crate::platform::{Claim, Native, Opens, Prefs};
 use crate::selection::SelectText as _;
 use crate::shell::nav::Destination;
 use crate::shell::state::ShellState;
@@ -256,7 +256,7 @@ pub(crate) fn run(started: Instant, first_frame: bool, link: Option<DeepLink>) {
             cx.update(|cx| {
                 cx.on_system_notification_response(move |response, cx| {
                     let _ = handle.update(cx, |app, window, cx| {
-                        app.notification_opened(response.tag.to_string(), window, cx);
+                        app.notification_opened(&response.tag, window, cx);
                     });
                 });
             });
@@ -359,8 +359,6 @@ pub(crate) struct TakoApp {
     pub(crate) show_archived: bool,
     /// The Tasks screen.
     pub(crate) tasks: crate::tasks::TasksState,
-    /// The Inbox screen.
-    pub(crate) inbox: crate::inbox::InboxState,
     /// The text field open in your editor, while it is.
     pub(crate) field_edit: Option<crate::editor::FieldEdit>,
     /// How many fields were opened in an editor so far.
@@ -369,8 +367,6 @@ pub(crate) struct TakoApp {
     pub(crate) field_edits_left: Vec<crate::editor::Left>,
     /// Text from an editor for the clipboard, until Tako's window is in front.
     pub(crate) late_text: Option<String>,
-    /// The task setup sheet, while open.
-    pub(crate) inbox_edit: Option<crate::inbox::edit::EditState>,
     /// The Settings Workflows pane (the workflow builder).
     pub(crate) workflows: crate::workflows::WorkflowsUi,
     /// The task detail screen, while open.
@@ -485,7 +481,15 @@ impl TakoApp {
                         return;
                     }
                     if let Update::Intake { id, result } = update {
-                        app.inbox_result(&id, result, cx);
+                        app.intake_read(&id, result, cx);
+                        return;
+                    }
+                    if let Update::TaskRead { key, result } = update {
+                        app.needs_task_read(key, result, cx);
+                        return;
+                    }
+                    if let Update::TaskDone { key, title } = update {
+                        app.announce_done(&key, &title, window, cx);
                         return;
                     }
                     if let Update::Usage { params, result } = update {
@@ -535,7 +539,7 @@ impl TakoApp {
                             app.announce(window, cx);
                         }
                         if board {
-                            app.inbox_refresh(cx);
+                            app.needs_read(true);
                         }
                         if detail {
                             app.git_ask(true);
@@ -657,12 +661,10 @@ impl TakoApp {
             active_only: false,
             show_archived: false,
             tasks: crate::tasks::TasksState::new(),
-            inbox: crate::inbox::InboxState::default(),
             field_edit: None,
             field_edits: 0,
             field_edits_left: Vec::new(),
             late_text: None,
-            inbox_edit: None,
             workflows: crate::workflows::WorkflowsUi::default(),
             detail: None,
             needs: crate::needs::NeedsState::default(),
@@ -797,29 +799,33 @@ impl TakoApp {
         }
         for row in new {
             let (title, body) = crate::platform::notice(row);
-            cx.show_system_notification(SystemNotification {
-                tag: row.id.clone().into(),
-                title: title.into(),
-                body: body.into(),
-                actions: vec![SystemNotificationAction {
-                    id: "open".into(),
-                    label: "Open".into(),
-                }],
-            });
+            notify(row.id.clone(), title, body, cx);
         }
     }
 
-    /// A notification was clicked: Needs you, with its approval selected.
+    /// Posts a system notification for a finished task, while the window isn't the one in front.
+    fn announce_done(&mut self, key: &str, title: &str, window: &Window, cx: &mut Context<Self>) {
+        if self.native.is_none() || window.is_window_active() {
+            return;
+        }
+        let tag = Opens::Task(key.to_owned()).tag();
+        notify(tag, format!("Done · {key}"), title.to_owned(), cx);
+    }
+
+    /// A notification was clicked: Needs you with its approval selected, or its finished task.
     pub(crate) fn notification_opened(
         &mut self,
-        approval: String,
+        tag: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        window.activate_window();
-        cx.activate(true);
-        self.follow_link(DeepLink::NeedsYou, window, cx);
-        self.needs_show(Some(approval), cx);
+        match Opens::of(tag) {
+            Opens::Task(key) => self.follow_link(DeepLink::Task(key), window, cx),
+            Opens::Approval(id) => {
+                self.follow_link(DeepLink::NeedsYou, window, cx);
+                self.needs_show(Some(id), cx);
+            }
+        }
     }
 
     /// Goes where `link` points and brings the window forward.
@@ -876,6 +882,19 @@ impl TakoApp {
     }
 }
 
+/// Posts a system notification with an Open button.
+fn notify(tag: String, title: String, body: String, cx: &mut Context<TakoApp>) {
+    cx.show_system_notification(SystemNotification {
+        tag: tag.into(),
+        title: title.into(),
+        body: body.into(),
+        actions: vec![SystemNotificationAction {
+            id: "open".into(),
+            label: "Open".into(),
+        }],
+    });
+}
+
 impl Render for TakoApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(started) = self.report_first_frame.take() {
@@ -904,7 +923,6 @@ impl Render for TakoApp {
             .into_any_element(),
             Screen::Counts(_) | Screen::Empty if self.on_detail() => self.detail_view(cx),
             Screen::Counts(_) | Screen::Empty if to == Destination::Tasks => self.tasks_view(cx),
-            Screen::Counts(_) | Screen::Empty if to == Destination::Inbox => self.inbox_view(cx),
             Screen::Counts(_) | Screen::Empty if to == Destination::Activity => {
                 self.activity_view(window, cx)
             }

@@ -36,10 +36,11 @@ use tako_proto::setup::{
     ProjectUpdate, RebindParams, RestoreParams, RoleDefaultRemove, RoleDefaultSet, SettingGet,
     SettingGetParams, SettingSet, SettingSetParams, SetupList, TaskBoard, TaskConfigure,
     TaskConfigureParams, TaskCreate, TaskCreateParams, TaskDetail, TaskIntake, TaskMove,
-    TaskMoveParams, TaskPriorityParams, TaskQueueMove, TaskQueueMoveParams, TaskRewrite,
-    TaskRewriteParams, TaskSetPriority, TemplateCreate, TemplateDuplicate, TemplateDuplicateParams,
-    TemplatePreview, TemplatePreviewParams, TemplateReset, TemplateResetParams, TemplateUpdate,
-    UpdateParams, WorkspaceAdd, WorkspaceAddParams,
+    TaskMoveParams, TaskPriorityParams, TaskQueueMove, TaskQueueMoveParams, TaskRetry,
+    TaskRetryParams, TaskRewrite, TaskRewriteParams, TaskSetPriority, TemplateCreate,
+    TemplateDuplicate, TemplateDuplicateParams, TemplatePreview, TemplatePreviewParams,
+    TemplateReset, TemplateResetParams, TemplateUpdate, UpdateParams, WorkspaceAdd,
+    WorkspaceAddParams,
 };
 use tako_proto::transcript::{QueryParams as TranscriptParams, Stored, TranscriptQuery};
 use tako_proto::usage::{ReportParams, UsageReport};
@@ -75,8 +76,14 @@ pub(crate) enum Request {
     SetPriority(TaskPriorityParams),
     /// `task.queue_move`; answered with [`Update::TaskChanged`].
     QueueMove(TaskQueueMoveParams),
-    /// `task.intake` for the Inbox review card; answered with [`Update::Intake`].
+    /// `task.intake` of a written task you review; answered with [`Update::Intake`].
     Intake(String),
+    /// `task.detail` once, for what a merge on Needs you brings; answered with
+    /// [`Update::TaskRead`].
+    ReadTask(String),
+    /// `task.retry`, with another agent if you picked one; answered with
+    /// [`Update::TaskChanged`].
+    Retry(TaskRetryParams),
     /// `task.configure` (one setup change); answered with [`Update::TaskChanged`].
     Configure(TaskConfigureParams),
     /// `task.move` (approve, backlog, reject); answered with [`Update::TaskChanged`].
@@ -604,7 +611,9 @@ async fn serve(
         // once per event: each event would otherwise re-read the board and the dashboard.
         let mut dirty = Dirty::default();
         let mut stored = Vec::new();
+        let mut done = Vec::new();
         stored.extend(stored_in(&event));
+        done.extend(done_in(&event));
         dirty.add(event);
         let burst = tokio::time::Instant::now();
         while burst.elapsed() < BURST_MAX {
@@ -612,10 +621,16 @@ async fn serve(
             match tokio::time::timeout(BURST_GAP, client.next_event()).await {
                 Ok(Ok(e)) => {
                     stored.extend(stored_in(&e));
+                    done.extend(done_in(&e));
                     dirty.add(e);
                 }
                 Ok(Err(e)) => return (true, e.to_string()),
                 Err(_) => break,
+            }
+        }
+        for (key, title) in done {
+            if tx.unbounded_send(Update::TaskDone { key, title }).is_err() {
+                return (true, "the window closed".into());
             }
         }
         // Agents write all the time: their tool calls wait a little, to be read together.
@@ -763,6 +778,25 @@ async fn answer(client: &mut Client, request: Request, tx: &UnboundedSender<Upda
                 .map_err(|e| e.to_string()),
             id,
         },
+        Request::ReadTask(key) => Update::TaskRead {
+            result: client
+                .call::<TaskDetail>(&TaskRef { task: key.clone() })
+                .await
+                .map(Box::new)
+                .map_err(|e| e.to_string()),
+            key,
+        },
+        Request::Retry(params) => {
+            let out = client.call::<TaskRetry>(&params).await;
+            Update::TaskChanged(out.map_err(|e| e.to_string()).map(|row| {
+                let text = |k: &str| row.get(k).and_then(Value::as_str);
+                let key = text("key").unwrap_or_default();
+                match text("agent") {
+                    Some(agent) => format!("{agent} takes over {key}"),
+                    None => format!("Trying {key} again"),
+                }
+            }))
+        }
         Request::Configure(params) => {
             let out = client.call::<TaskConfigure>(&params).await;
             Update::TaskChanged(out.map_err(|e| e.to_string()).map(|row| {
@@ -863,7 +897,7 @@ async fn answer(client: &mut Client, request: Request, tx: &UnboundedSender<Upda
                     .get("lifecycle")
                     .and_then(Value::as_str)
                     .unwrap_or_default();
-                format!("{key} moved to {}", crate::inbox::model::state_title(to))
+                format!("{key} moved to {}", crate::needs::intake::state_title(to))
             }))
         }
         Request::Rewrite(params) => {
@@ -1244,6 +1278,18 @@ fn stored_in(event: &tako_proto::methods::EventParams) -> Option<String> {
     serde_json::from_value::<Stored>(event.data.clone())
         .ok()
         .map(|s| s.session)
+}
+
+/// The key and title of the task that `event` tells you is done, when the project wants to be
+/// told (takod checks).
+fn done_in(event: &tako_proto::methods::EventParams) -> Option<(String, String)> {
+    let text = |k: &str| event.data.get(k).and_then(Value::as_str);
+    if event.topic != topics::ACTIVITY || text("action") != Some("task.done_notified") {
+        return None;
+    }
+    let data: Value = serde_json::from_str(text("data_json")?).ok()?;
+    let of = |k: &str| data.get(k).and_then(Value::as_str).map(str::to_owned);
+    Some((of("key")?, of("title").unwrap_or_default()))
 }
 
 /// Runs the panes' queries, all of them or only those of the sessions in `only`; false once
@@ -1870,6 +1916,27 @@ mod tests {
     use tako_proto::setup::{TaskCreate, TaskCreateParams};
 
     use super::*;
+
+    #[test]
+    fn a_finished_task_is_told_from_its_event_only() {
+        let event = |topic: &str, action: &str| tako_proto::methods::EventParams {
+            topic: topic.into(),
+            data: json!({
+                "action": action,
+                "data_json": r#"{"key":"SHOP-8","title":"Fix the badge"}"#,
+            }),
+            subscription: serde_json::from_value(json!(1)).unwrap(),
+        };
+        assert_eq!(
+            done_in(&event(topics::ACTIVITY, "task.done_notified")),
+            Some(("SHOP-8".into(), "Fix the badge".into()))
+        );
+        assert_eq!(done_in(&event(topics::ACTIVITY, "delivery.done")), None);
+        assert_eq!(
+            done_in(&event(topics::TRANSCRIPT, "task.done_notified")),
+            None
+        );
+    }
 
     #[test]
     fn recounts_on_counted_entities_and_lag_only() {

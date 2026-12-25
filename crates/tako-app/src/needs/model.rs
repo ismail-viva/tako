@@ -34,11 +34,29 @@ pub(crate) struct Buttons {
 #[must_use]
 pub(crate) fn buttons(kind: &str) -> Buttons {
     match kind {
+        "problem" => Buttons {
+            primary: "Try again",
+            secondary: Some("Send back with a note"),
+            reject: Some("Cancel task"),
+            note_hint: "What should be done differently?",
+        },
         "merge" => Buttons {
-            primary: "Approve merge",
+            primary: "Merge",
             secondary: Some("Ask for changes"),
             reject: Some("Reject"),
-            note_hint: "Feedback for the agents (needed to ask for changes)",
+            note_hint: "What should change?",
+        },
+        "plan" => Buttons {
+            primary: "Approve plan",
+            secondary: Some("Ask for changes"),
+            reject: None,
+            note_hint: "What should change in the plan?",
+        },
+        "task" => Buttons {
+            primary: "Start",
+            secondary: Some("Ask for changes"),
+            reject: Some("Reject"),
+            note_hint: "Your answers, or what the Writer should change",
         },
         "permission" => Buttons {
             primary: "Allow once",
@@ -63,7 +81,7 @@ pub(crate) fn buttons(kind: &str) -> Buttons {
             primary: "Approve",
             secondary: Some("Ask for changes"),
             reject: Some("Reject"),
-            note_hint: "Your note on the stage (needed to ask for changes)",
+            note_hint: "What should change?",
         },
     }
 }
@@ -76,7 +94,7 @@ pub(crate) fn rows(list: &[ApprovalRow]) -> Vec<&ApprovalRow> {
     rows
 }
 
-/// The list row's type words (`Review`, `Question`).
+/// What an approval is, in words (`Merge`, `Task to review`).
 #[must_use]
 pub(crate) fn label(kind: &str) -> &'static str {
     approval_label(kind)
@@ -103,12 +121,14 @@ pub(crate) fn decision(row: &ApprovalRow, act: Act, note: &str) -> Result<Decide
     };
     let what = label(&row.approval_type).to_lowercase();
     match (row.approval_type.as_str(), act) {
-        ("work" | "merge", Act::Approve) => Ok(params("approve", None, note)),
-        ("work" | "merge", Act::Changes) => match note {
+        ("work" | "merge" | "task" | "plan" | "problem", Act::Approve) => {
+            Ok(params("approve", None, note))
+        }
+        ("work" | "merge" | "task" | "plan" | "problem", Act::Changes) => match note {
             Some(n) => Ok(params("request_changes", None, Some(n))),
             None => Err("Write what should change first".into()),
         },
-        ("work" | "merge", Act::Reject) => Ok(params("reject", None, note)),
+        ("work" | "merge" | "task" | "problem", Act::Reject) => Ok(params("reject", None, note)),
         ("permission", Act::Approve) => Ok(params("approve", None, note)),
         ("permission", Act::Reject) => Ok(params("reject", None, note)),
         ("clarification", Act::Approve) => match note {
@@ -126,7 +146,17 @@ pub(crate) fn decision(row: &ApprovalRow, act: Act, note: &str) -> Result<Decide
     }
 }
 
-/// The note text option `n` (from 1) puts in, for a question or blocker with choices.
+/// Whether `act` on an approval of type `kind` needs words of yours, which go in its note.
+#[must_use]
+pub(crate) fn takes_note(kind: &str, act: Act) -> bool {
+    match act {
+        Act::Approve => matches!(kind, "clarification" | "blocker"),
+        Act::Changes => matches!(kind, "work" | "merge" | "task" | "plan" | "problem"),
+        Act::Reject => false,
+    }
+}
+
+/// The text of option `n` (from 1) puts in, for a question or blocker with choices.
 #[must_use]
 pub(crate) fn option(row: &ApprovalRow, n: usize) -> Option<String> {
     n.checked_sub(1).and_then(|i| row.options.get(i)).cloned()
@@ -139,6 +169,12 @@ pub(crate) fn decided_text(row: &ApprovalRow) -> String {
         ("permission", "approved") => "Allowed once",
         ("permission", "rejected") => "Denied",
         ("merge", "approved") => "Merge approved",
+        ("plan", "approved") => "Plan approved",
+        ("problem", "approved") => "Trying again",
+        ("problem", "changes_requested") => "Sent back with your note",
+        ("problem", "rejected") => "Cancelled",
+        ("task", "approved") => "Starts when an agent is free",
+        ("task", "changes_requested") => "The Writer has your note",
         (_, "approved") => "Approved",
         (_, "changes_requested") => "Changes requested",
         (_, "rejected") => "Rejected",
@@ -208,6 +244,27 @@ pub(crate) mod tests {
             ("request_changes".into(), None, Some("split it".into()))
         );
         assert_eq!(sent(&merge, Act::Reject, ""), ("reject".into(), None, None));
+
+        for kind in ["task", "problem"] {
+            let r = row("t", kind, 1);
+            assert_eq!(sent(&r, Act::Approve, "").0, "approve", "{kind}");
+            assert_eq!(sent(&r, Act::Reject, "").0, "reject", "{kind}");
+            assert!(decision(&r, Act::Changes, "").is_err(), "{kind}");
+            assert_eq!(
+                sent(&r, Act::Changes, "again, smaller"),
+                (
+                    "request_changes".into(),
+                    None,
+                    Some("again, smaller".into())
+                )
+            );
+        }
+        let plan = row("p", "plan", 1);
+        assert_eq!(sent(&plan, Act::Approve, "").0, "approve");
+        assert!(
+            decision(&plan, Act::Reject, "").is_err(),
+            "a plan is changed, not rejected"
+        );
 
         let work = row("2", "work", 1);
         assert_eq!(

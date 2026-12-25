@@ -1,8 +1,9 @@
 //! The status bar along the window's foot: the key mode, the keys that work here, then
-//! mouse support, the daemon's state, live sessions and the version.
+//! the daemon's state, how many wait for you, live sessions and the version.
 
 use gpui::{
-    AnyElement, Context, FontWeight, IntoElement, ParentElement as _, Styled as _, div, px, rgb,
+    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, div, px, rgb,
 };
 
 use crate::app::TakoApp;
@@ -10,6 +11,7 @@ use crate::components::badge::Kbd;
 use crate::components::hsla;
 use crate::components::icon::{Icon, path};
 use crate::keys::page::Shown;
+use crate::shell::nav::Destination;
 use crate::store::Link;
 
 /// The bar's height.
@@ -43,6 +45,39 @@ pub(crate) fn hints(app: &TakoApp) -> Vec<Shown> {
 }
 
 impl TakoApp {
+    /// How many wait for you, as the sidebar and the app's icon count them; a click goes there.
+    fn status_needs(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let n = self.needs_you();
+        let c = &self.theme.c;
+        (n > 0).then(|| {
+            let words = if n == 1 {
+                "1 needs you".to_owned()
+            } else {
+                format!("{n} need you")
+            };
+            div()
+                .id("status-needs")
+                .debug_selector(|| "status-needs".into())
+                .role(gpui::Role::Button)
+                .aria_label(words.clone())
+                .flex()
+                .flex_row()
+                .flex_none()
+                .items_center()
+                .gap(px(6.0))
+                .h(px(HINT_LINE))
+                .px(px(6.0))
+                .rounded(px(5.0))
+                .cursor_pointer()
+                .hover(|s| s.bg(hsla(c.hover)))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(hsla(c.orange))
+                .child(Icon::new(path::INBOX, c.orange).size(13.0))
+                .child(words)
+                .on_click(cx.listener(|app, _, _, cx| app.go_main(Destination::NeedsYou, cx)))
+        })
+    }
+
     pub(crate) fn status_bar(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = &self.theme;
         let c = &t.c;
@@ -128,19 +163,10 @@ impl TakoApp {
                     .items_center()
                     .gap(px(5.0))
                     .flex_none()
-                    .child(Icon::new(path::MOUSE, c.fg3).size(13.0))
-                    .child("Mouse and keys"),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(5.0))
-                    .flex_none()
                     .child(div().size(px(7.0)).rounded_full().bg(hsla(dot)))
                     .child(daemon),
             )
+            .children(self.status_needs(cx))
             .child(div().flex_none().child(if live == 1 {
                 "1 live session".to_owned()
             } else {

@@ -275,7 +275,26 @@ impl TakoApp {
         })
     }
 
-    /// Every agent: avatar with a status dot, name, role and what it's doing.
+    /// What the agent called `name` does now, by the stage it is on.
+    fn doing(&self, name: &str) -> Option<&'static str> {
+        let tasks = self.store.board.as_ref().map_or(&[][..], |b| &b.tasks);
+        let track = tasks
+            .iter()
+            .flat_map(|t| &t.tracks)
+            .find(|k| k.agent == name && k.status == "running")?;
+        Some(match track.stage.as_str() {
+            "analyze" => "analyzing",
+            "plan" => "planning",
+            "build" => "building",
+            "fix" => "fixing",
+            "test" => "testing",
+            "review" => "reviewing",
+            "validate" => "validating",
+            _ => "working",
+        })
+    }
+
+    /// Every agent: avatar with a status dot, name and what it does now.
     fn sidebar_agents(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let t = &self.theme;
         let setup = self.store.setup.as_deref()?;
@@ -297,12 +316,11 @@ impl TakoApp {
                     .rows
                     .iter()
                     .any(|r| r.agent == a.name && r.status == "running");
-            let (dot, state) = if live {
-                (t.c.green, "working")
-            } else if a.status == "active" {
-                (t.c.fg3, "idle")
-            } else {
-                (t.c.line2, "off")
+            let (dot, ink, state) = match self.doing(&a.name) {
+                Some(what) => (t.c.green, t.c.blue, what),
+                None if live => (t.c.green, t.c.blue, "working"),
+                None if a.status == "active" => (t.c.fg3, t.c.fg3, "idle"),
+                None => (t.c.line2, t.c.fg3, "off"),
             };
             let id = a.id.clone();
             list = list.child(
@@ -312,7 +330,7 @@ impl TakoApp {
                     .flex_row()
                     .items_center()
                     .gap(px(9.0))
-                    .h(px(36.0))
+                    .h(px(30.0))
                     .px(px(8.0))
                     .rounded(px(t.radii.control))
                     .cursor_pointer()
@@ -336,7 +354,7 @@ impl TakoApp {
                                     crate::agents::model::outfit(&a.role),
                                     &a.color,
                                 )
-                                .size(24.0),
+                                .size(22.0),
                             )
                             .child(
                                 div()
@@ -350,25 +368,12 @@ impl TakoApp {
                                     .bg(hsla(dot)),
                             ),
                     )
+                    .child(div().flex_1().min_w_0().truncate().child(a.name.clone()))
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(div().truncate().child(a.name.clone()))
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(11.0))
-                                    .text_color(hsla(t.c.fg2))
-                                    .child(crate::agents::model::role_label(&a.role)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(hsla(t.c.fg3))
+                            .flex_none()
+                            .text_size(px(11.5))
+                            .text_color(hsla(ink))
                             .child(state),
                     ),
             );
@@ -388,7 +393,7 @@ impl TakoApp {
             .child(Icon::new(path::PLUS, t.c.fg3).size(13.0));
         Some(
             div()
-                .child(self.sidebar_head("Agents · global").child(add))
+                .child(self.sidebar_head("Agents").child(add))
                 .child(list)
                 .into_any_element(),
         )
@@ -500,7 +505,7 @@ impl TakoApp {
     ) -> impl IntoElement {
         let t = &self.theme;
         let hint = self.destination_hint(d);
-        let on = self.shell.destination == d;
+        let on = self.shell.destination.sidebar_row() == d;
         let count = if d == Destination::NeedsYou {
             self.needs_you()
         } else {

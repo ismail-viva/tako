@@ -289,6 +289,38 @@ pub(crate) fn fresh<'a>(
     if first { Vec::new() } else { new }
 }
 
+/// What a click on a notification opens; its tag says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Opens {
+    /// Needs you, on the approval with this id.
+    Approval(String),
+    /// The task with this key.
+    Task(String),
+}
+
+/// Before a task's key in a tag; an approval's id has no colon.
+const TASK_TAG: &str = "task:";
+
+impl Opens {
+    /// The notification's tag.
+    #[must_use]
+    pub(crate) fn tag(&self) -> String {
+        match self {
+            Self::Approval(id) => id.clone(),
+            Self::Task(key) => format!("{TASK_TAG}{key}"),
+        }
+    }
+
+    /// What a tag opens.
+    #[must_use]
+    pub(crate) fn of(tag: &str) -> Self {
+        match tag.strip_prefix(TASK_TAG) {
+            Some(key) => Self::Task(key.to_owned()),
+            None => Self::Approval(tag.to_owned()),
+        }
+    }
+}
+
 /// The notification's headline and body for `row`.
 #[must_use]
 pub(crate) fn notice(row: &ApprovalRow) -> (String, String) {
@@ -383,8 +415,8 @@ mod tests {
 
     use super::deeplink::DeepLink;
     use super::{
-        Claim, accent_tokens, claim, dock_titles, editor_argv, fresh, link_arg, named_accent,
-        notice, post,
+        Claim, Opens, accent_tokens, claim, dock_titles, editor_argv, fresh, link_arg,
+        named_accent, notice, post,
     };
     use crate::needs::model::tests::row;
 
@@ -460,16 +492,34 @@ mod tests {
     }
 
     #[test]
+    fn a_click_opens_what_the_notification_is_about() {
+        for opens in [
+            Opens::Approval("01K000000000000000000000AB".into()),
+            Opens::Task("SHOP-8".into()),
+        ] {
+            assert_eq!(Opens::of(&opens.tag()), opens);
+        }
+    }
+
+    #[test]
     fn a_notice_names_the_type_and_task() {
         let mut r = row("a1", "blocker", 1);
         r.task = Some("SHOP-42".into());
         r.title = "Tests can't reach the DB".into();
         r.body = Some("\n  Port 5432 refused\nmore".into());
         let (title, body) = notice(&r);
-        assert!(title.ends_with("· SHOP-42"), "{title}");
+        assert_eq!(title, "Blocker · SHOP-42");
         assert_eq!(body, "Tests can't reach the DB — Port 5432 refused");
         r.body = Some("x".repeat(500));
         assert_eq!(notice(&r).1.chars().count(), 180);
+        for (kind, head) in [
+            ("problem", "Problem · SHOP-42"),
+            ("plan", "Plan · SHOP-42"),
+            ("task", "Task to review · SHOP-42"),
+        ] {
+            r.approval_type = kind.into();
+            assert_eq!(notice(&r).0, head);
+        }
     }
 
     #[test]

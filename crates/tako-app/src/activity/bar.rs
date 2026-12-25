@@ -18,6 +18,7 @@ use crate::components::badge::Kbd;
 use crate::components::icon::{Icon, path};
 use crate::components::segmented::Segmented;
 use crate::components::{hsla, pop_shadow, wash};
+use crate::shell::nav::Destination;
 use crate::theme::Theme;
 use crate::usage::card;
 
@@ -164,6 +165,46 @@ impl TakoApp {
             .into_any_element()
     }
 
+    /// The page's name and its two tabs, which Usage has at the same place.
+    pub(crate) fn activity_pages(&self, cx: &mut Context<Self>) -> Div {
+        let t = &self.theme;
+        let on_usage = self.shell.destination == Destination::Usage;
+        let this = cx.entity().downgrade();
+        let tabs = Segmented::new(
+            t,
+            "activity-pages",
+            ["Activity", "Usage"],
+            usize::from(on_usage),
+        )
+        .on_select(move |i, _, cx| {
+            let to = [Destination::Activity, Destination::Usage][i.min(1)];
+            let _gone = this.update(cx, |app, cx| app.go(to, cx));
+        });
+        let key = if on_usage {
+            "usage.next_tab@usage"
+        } else {
+            "activity.next_tab@activity"
+        };
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(12.0))
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(px(20.0))
+                    .line_height(px(28.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Activity"),
+            )
+            .child(tabs)
+            .children(
+                self.key_hint(key)
+                    .map(|k| div().ml(px(-6.0)).child(Kbd::new(t, k))),
+            )
+    }
+
     fn activity_title(&self, small: bool, cx: &mut Context<Self>) -> Div {
         let t = &self.theme;
         let a = &self.activity;
@@ -195,14 +236,7 @@ impl TakoApp {
             .gap(px(12.0))
             // With no room for them beside it, the levels go under the title.
             .when(small, |d| d.flex_wrap().gap_y(px(8.0)))
-            .child(
-                div()
-                    .flex_none()
-                    .text_size(px(20.0))
-                    .line_height(px(28.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Activity"),
-            )
+            .child(self.activity_pages(cx))
             .child(
                 div()
                     .flex_grow(1.0)

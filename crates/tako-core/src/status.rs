@@ -593,7 +593,6 @@ string_enums! {
         Approval => "approval",
         /// The workflow editor (Settings, Workflows, an open workflow).
         Workflow => "workflow",
-        Inbox => "inbox",
         Activity => "activity",
         Usage => "usage",
         Projects => "projects",
@@ -762,8 +761,8 @@ mod tests {
         ),
         (
             "keybinding.context",
-            "global, dashboard, task_list, task, terminal, watch, approval, workflow, inbox, activity, \
-             usage, projects, agents, settings",
+            "global, dashboard, task_list, task, terminal, watch, approval, workflow, activity, usage, \
+             projects, agents, settings",
         ),
         ("theme.base", "dark, light"),
     ];
