@@ -488,7 +488,7 @@ fn continued<'g>(
     let prev = group.stages.get(at.checked_sub(1)?)?;
     let newest_first: Vec<Record<StageExecution>> =
         before.iter().rev().map(|h| (*h).clone()).collect();
-    executor::done_in_group(group, &newest_first)
+    executor::done_in_group(graph, group, &newest_first)
         .contains(&prev.as_str())
         .then_some(prev.as_str())
 }
@@ -605,6 +605,21 @@ impl<'a> Told<'a> {
             .iter()
             .filter(|h| h.id != self.row.id && h.data.finished_at.is_some())
             .collect()
+    }
+
+    /// What the edge the track took into this stage's group hands over.
+    fn entered(&self) -> Result<String> {
+        let here = self.graph.node_of(&self.row.data.stage_key);
+        let edge = self
+            .graph
+            .flow()
+            .find(|e| e.from == self.from && e.to == here);
+        let kind = edge.map_or(TemplateKind::HandOff, |e| e.kind.into());
+        let template = match edge.filter(|e| !e.template.trim().is_empty()) {
+            Some(e) => e.template.clone(),
+            None => edge::default_template(self.graph, kind, &self.from, here),
+        };
+        self.render(&template, &|_| None)
     }
 
     fn last_failure(&self) -> Option<String> {
@@ -889,20 +904,16 @@ fn finish_rules(c: &Connection, tw: &str, stage: &Stage, graph: &Graph) -> Resul
     ))
 }
 
-/// The whole prompt for the stage attempt `id`, which has its session and what it received.
+/// The prompt for the stage attempt `id`, which has its session and what it received. A stage that goes on inside its group, in the session
+/// that just ran the stage before it, gets only its stage, the Continue note and how to finish,
+/// unless `afresh` or the session ran none of them: without that conversation it needs
+/// everything, with what the group was given when the track came into it and what its stages
+/// passed on since.
 ///
 /// # Errors
 ///
 /// A database error, a missing row, or a launch template that doesn't render.
-pub(crate) fn stage(c: &Connection, id: StageExecutionId) -> Result<String> {
-    whole(c, id, false)
-}
-
-/// The prompt for the stage attempt `id`. A stage that goes on inside its group, in the session
-/// that just ran the stage before it, gets only its stage, the Continue note and how to finish,
-/// unless `afresh`: a session without its conversation needs everything again, with what the
-/// group was given when the track came into it.
-fn whole(c: &Connection, id: StageExecutionId, afresh: bool) -> Result<String> {
+pub(crate) fn stage(c: &Connection, id: StageExecutionId, afresh: bool) -> Result<String> {
     let row = repo::get::<StageExecution>(c, id)?.ok_or_else(|| anyhow!("no stage {id}"))?;
     let session = row
         .data
@@ -910,14 +921,21 @@ fn whole(c: &Connection, id: StageExecutionId, afresh: bool) -> Result<String> {
         .ok_or_else(|| anyhow!("stage {id} has no session"))?;
     let (track, graph) = executor::track_graph(c, row.data.workspace_execution_id)?;
     let tw = track.data.task_workspace_id.to_string();
-    let stage = executor::stage_of(&graph, &row.data.stage_key)?;
+    let def = executor::stage_of(&graph, &row.data.stage_key)?;
     let s =
         repo::get::<AgentSession>(c, session)?.ok_or_else(|| anyhow!("no session {session}"))?;
-    let goes_on = {
-        let told = Told::read(c, &row, &graph)?;
-        continued(&graph, &row.data, &told.before()).is_some()
-    };
-    let short = goes_on && !afresh;
+    let told = Told::read(c, &row, &graph)?;
+    let goes_on = continued(&graph, &row.data, &told.before()).is_some();
+    let here = graph.node_of(&row.data.stage_key);
+    // The attempts since the track came into this node, newest first.
+    let round: Vec<&Record<StageExecution>> = told
+        .before()
+        .into_iter()
+        .rev()
+        .take_while(|h| graph.node_of(&h.data.stage_key) == here)
+        .collect();
+    let knows = round.iter().any(|h| h.data.session_id == Some(session));
+    let short = goes_on && knows && !afresh;
     let intro = if short {
         String::new()
     } else {
@@ -933,23 +951,23 @@ fn whole(c: &Connection, id: StageExecutionId, afresh: bool) -> Result<String> {
     };
     // What the group was handed when the track came into it.
     let given = match graph.group_of(&row.data.stage_key) {
-        Some(group) if goes_on && afresh => {
-            let first: Option<String> = c
-                .query_row(
-                    "SELECT received FROM stage_execution
-                     WHERE workspace_execution_id = ?1 AND stage_key = ?2 AND received <> ''
-                     ORDER BY rowid DESC LIMIT 1",
-                    rusqlite::params![
-                        row.data.workspace_execution_id.to_string(),
-                        group.stages.first()
-                    ],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            match first {
-                Some(first) => format!("{first}\n\n{given}"),
-                None => given,
-            }
+        Some(group) if goes_on && !short => {
+            let first = round
+                .iter()
+                .find(|h| {
+                    Some(&h.data.stage_key) == group.stages.first() && !h.data.received.is_empty()
+                })
+                .map(|h| h.data.received.clone());
+            let entered = match first {
+                Some(first) => first,
+                None => told.entered()?,
+            };
+            let earlier = told.render(&edge::earlier_in_group(&graph, &def.key), &|_| None)?;
+            [entered, earlier, given]
+                .into_iter()
+                .filter(|t| !t.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n\n")
         }
         _ => given,
     };
@@ -976,10 +994,10 @@ fn whole(c: &Connection, id: StageExecutionId, afresh: bool) -> Result<String> {
         launch::collaboration(c, &s.data, &previous(c, &row.data, &graph, session)?)?
     };
     for part in [
-        stage_text(c, &row.data, stage)?,
+        stage_text(c, &row.data, def)?,
         given,
         talk,
-        finish_rules(c, &tw, stage, &graph)?,
+        finish_rules(c, &tw, def, &graph)?,
     ] {
         if !part.is_empty() {
             if !out.is_empty() {
@@ -999,7 +1017,7 @@ fn whole(c: &Connection, id: StageExecutionId, afresh: bool) -> Result<String> {
 /// As [`stage`].
 pub(crate) fn again(c: &Connection, session: SessionId) -> Result<Option<String>> {
     match executor::running_for(c, session)? {
-        Some(row) => whole(c, row.id, true).map(Some),
+        Some(row) => stage(c, row.id, true).map(Some),
         None => Ok(None),
     }
 }

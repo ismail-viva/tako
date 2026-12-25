@@ -701,10 +701,26 @@ fn upgrading_a_run_together_group() {
     let back = new.next("z", &Condition::Fail).unwrap();
     assert_eq!((back.to.as_str(), back.max_tries), ("both", Some(2)));
 
-    // Two roles: the stages stay separate and run in order, as they did.
+    // Two roles: the stages stay separate and run in order, as they did. Any of them could send
+    // the group back, so each of them still does.
     old.stages[2].role = Some("tester".into());
+    old.transitions.push(Transition {
+        from: "both".into(),
+        to: "a".into(),
+        on: Condition::Fail,
+        max_attempts: Some(3),
+    });
     let new = format1::upgrade(&old);
     assert_eq!(new.problems(), []);
+    for stage in ["x", "y"] {
+        let back = new.next(stage, &Condition::Fail).unwrap();
+        assert_eq!((back.to.as_str(), back.max_tries), ("a", Some(3)));
+    }
+    let json = r#"{"format":1,"stages":[
+        {"key":"x","name":"X","type":"build"},{"key":"y","name":"Y","type":"test"}],
+        "parallel":[{"key":"both","name":"Both","stages":["y","x"]}]}"#;
+    assert_eq!(format1::group_stages(json, "both"), ["x", "y"]);
+    assert!(format1::group_stages(json, "x").is_empty());
     assert!(new.groups.is_empty());
     assert_eq!(new.nodes(), ["a", "x", "y", "z"]);
     assert_eq!(new.next("a", &Condition::Pass).unwrap().to, "x");

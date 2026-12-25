@@ -31,6 +31,7 @@ use std::sync::Arc;
 use anyhow::{Result, anyhow};
 use rusqlite::{Connection, params};
 use serde_json::json;
+use tako_adapters::Which;
 use tako_config::lookup::{self, Context};
 use tako_core::UnixMs;
 use tako_core::ids::{
@@ -39,11 +40,10 @@ use tako_core::ids::{
 };
 use tako_core::machine::Guards;
 use tako_core::machine::lifecycle::{self, LifecycleEvent};
-use tako_core::status::StageStatus;
 use tako_core::status::{
     EntityType, LifecycleState, RunStatus, TrackStatus, TransitionActor, WorktreeMode,
 };
-use tako_core::workflow::{ExecutionMode, Graph, Stage, WorkflowDoc};
+use tako_core::workflow::{ExecutionMode, Graph, Group, Stage, WorkflowDoc};
 use tako_db::repo;
 use tako_db::repo::execution::{ExecutionRun, WorkspaceExecution};
 use tako_db::repo::task_flow::{self, TaskTransition};
@@ -332,8 +332,8 @@ fn waiting(c: &Connection) -> Result<Vec<Waiting>> {
 }
 
 /// The stage a track starts next: where the start edge points for a new track, else the node
-/// it waits on; in a group, the first stage not done since the track came into the group.
-/// `None` when it has none.
+/// it waits on; in a group, the first stage not done since the track came into the group, or its
+/// first when all are (the group was sent round again). `None` when it has none.
 fn next_stage(c: &Connection, w: &Waiting) -> Result<Option<(Graph, Stage)>> {
     let (_, graph) = executor::track_graph(c, w.track)?;
     let history = executor::latest(c, w.track)?;
@@ -344,28 +344,24 @@ fn next_stage(c: &Connection, w: &Waiting) -> Result<Option<(Graph, Stage)>> {
             None => return Ok(None),
         },
     };
+    let first_left = |group: &Group| {
+        let done = executor::done_in_group(&graph, group, &history);
+        let left = group.stages.iter().find(|m| !done.contains(&m.as_str()));
+        left.or(group.stages.first()).cloned()
+    };
     let key = if let Some(group) = graph.group(&node) {
-        let done = executor::done_in_group(group, &history);
-        group
-            .stages
-            .iter()
-            .find(|m| !done.contains(&m.as_str()))
-            .cloned()
+        first_left(group)
     } else if graph.stage(&node).is_some() {
         Some(node)
     } else {
         // The track waits on a node this graph doesn't have: a "run together" group of the
         // old format whose stages had different roles, and now run one after the other.
-        graph
-            .stages
-            .iter()
-            .find(|s| {
-                !history.iter().any(|h| {
-                    h.data.stage_key == s.key
-                        && matches!(h.data.status, StageStatus::Passed | StageStatus::Skipped)
-                })
-            })
-            .map(|s| s.key.clone())
+        first_left(&Group {
+            stages: executor::old_group(c, w.track, &node)?,
+            key: node,
+            name: String::new(),
+            role: String::new(),
+        })
     };
     let stage = key.and_then(|k| graph.stage(&k).cloned());
     Ok(stage.map(|s| (graph, s)))
@@ -586,6 +582,7 @@ pub(crate) fn claim(
     c: &Connection,
     p: &Pick,
     new: &NewSession,
+    afresh: bool,
     at: UnixMs,
 ) -> Result<(bool, Vec<Change>)> {
     // Checked again inside the write: the pick was read before the session opened.
@@ -600,7 +597,7 @@ pub(crate) fn claim(
     if open {
         return Ok((false, Vec::new()));
     }
-    let (_, mut changes) = executor::start(c, p.track, &p.stage, p.agent, new, at)?;
+    let (_, mut changes) = executor::start(c, p.track, &p.stage, p.agent, new, afresh, at)?;
     c.execute(
         "UPDATE execution_run SET started_at = ifnull(started_at, ?2)
          WHERE id = (SELECT run_id FROM workspace_execution WHERE id = ?1)",
@@ -682,10 +679,13 @@ fn launch(registry: &Arc<Registry>, layout: &Layout, p: &Pick) -> Result<bool> {
     };
     let live = scope::live(&command::lock(registry.db()), scope)?;
     let mut opened = None;
+    // The CLI started again without its conversation.
+    let mut afresh = false;
     let new = match live {
         Some(s) => {
             if !crate::session::lifecycle::is_live(s.data.status) {
-                recovery::resume(registry, s.id, true)?;
+                afresh = recovery::resume(registry, s.id, true)?
+                    == recovery::Resumed::Started(Which::Launch);
             }
             session_for(p, s.data.worktree_path.clone(), s.data.branch.clone())
         }
@@ -699,7 +699,7 @@ fn launch(registry: &Arc<Registry>, layout: &Layout, p: &Pick) -> Result<bool> {
     // Where the stage starts from, so its end can say which files it changed.
     let head = tako_git::branch::resolve(Path::new(&new.worktree_path), "HEAD").ok();
     let claimed = command::run(registry.db(), registry.events(), &DAEMON, |c| {
-        let (claimed, changes) = claim(c, p, &new, now())?;
+        let (claimed, changes) = claim(c, p, &new, afresh, now())?;
         if claimed {
             c.execute(
                 "UPDATE stage_execution SET start_commit = ?3

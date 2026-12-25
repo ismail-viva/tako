@@ -136,6 +136,7 @@ pub(super) fn start(
         stage,
         agent,
         &session_for(r, agent, handle),
+        false,
         now(),
     )?;
     assert!(changes.iter().any(|c| c.action == "stage.started"));

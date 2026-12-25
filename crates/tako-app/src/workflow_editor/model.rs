@@ -227,7 +227,22 @@ impl Editor {
     ///
     /// For a built-in workflow, and for a profile that is the same as Balanced.
     pub(crate) fn change<R>(&mut self, f: impl FnOnce(&mut Graph) -> R) -> Result<R, Refused> {
-        let out = f(self.graph_mut()?);
+        let g = self.graph_mut()?;
+        let default =
+            |g: &Graph, e: &Edge| edge::default_template(g, e.kind.into(), &e.from, &e.to);
+        let tako: Vec<Edge> = g
+            .edges
+            .iter()
+            .filter(|e| e.template.trim() == default(g, e).trim())
+            .cloned()
+            .collect();
+        let out = f(g);
+        // Tako's own templates name what the stages pass on, so they follow the change.
+        for i in 0..g.edges.len() {
+            if tako.contains(&g.edges[i]) {
+                g.edges[i].template = default(g, &g.edges[i]);
+            }
+        }
         self.keep_selection();
         Ok(out)
     }

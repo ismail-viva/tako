@@ -16,6 +16,7 @@ use std::time::Duration;
 use anyhow::Result;
 use rusqlite::{Connection, params};
 use serde_json::json;
+use tako_adapters::Which;
 use tako_core::UnixMs;
 use tako_core::ids::{ApprovalId, SessionId, StageExecutionId, TaskId};
 use tako_core::machine::approval::{self as machine, ApprovalEvent};
@@ -391,7 +392,7 @@ pub(crate) fn revive(registry: &Arc<Registry>) {
             Err(format!("its session ended {} times", l.starts))
         } else {
             match recovery::resume(registry, l.session, false) {
-                Ok(Resumed::Started(_)) => Ok(()),
+                Ok(Resumed::Started(which)) => Ok(which == Which::Launch),
                 Ok(Resumed::WatchOnly) => Err("its worktree is gone".to_owned()),
                 Err(e) => Err(format!("its session didn't start again: {e:#}")),
             }
@@ -402,8 +403,8 @@ pub(crate) fn revive(registry: &Arc<Registry>) {
                 registry.events(),
                 &Actor::daemon(),
                 |c| match &started {
-                    Ok(()) => {
-                        let text = brief::stage(c, l.stage)?;
+                    Ok(afresh) => {
+                        let text = brief::stage(c, l.stage, *afresh)?;
                         Ok(((), send::prompt(c, l.session, MessageKind::Prompt, &text)?))
                     }
                     Err(why) => match repo::get::<StageExecution>(c, l.stage)? {

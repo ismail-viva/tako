@@ -1,8 +1,10 @@
 //! The inspector's fields: what a selected stage, group or edge shows, and how each value is
 //! stepped or typed. Pure: it reads and changes a [`Graph`].
 
+use std::collections::BTreeMap;
+
 use tako_core::workflow::edge::{self, TemplateKind};
-use tako_core::workflow::handoff::{self, START};
+use tako_core::workflow::handoff::{self, Output, START};
 use tako_core::workflow::{
     Condition, END, EdgeKind, ExecutionMode, FailureAction, Graph, MAX_LOOP_ATTEMPTS,
     MAX_STAGE_RETRIES, Stage, StageType,
@@ -112,6 +114,8 @@ pub(crate) struct Lists {
     pub(crate) roles: Vec<String>,
     /// The codes of your stage types.
     pub(crate) kinds: Vec<String>,
+    /// What a stage of each of your types passes on.
+    pub(crate) passes: BTreeMap<String, Vec<Output>>,
 }
 
 /// A stage's type as the inspector lists it: a built-in one, or one of yours by code.
@@ -140,8 +144,20 @@ impl Kind {
         }
     }
 
-    /// Gives `s` this type.
-    pub(crate) fn set(&self, s: &mut Stage) {
+    /// Makes `s` a stage of this type. What one of your types passes on is copied to the stage,
+    /// so a published workflow is complete on its own; fields you typed yourself stay.
+    pub(crate) fn set(&self, s: &mut Stage, lists: &Lists) {
+        let of = |code: Option<&String>| {
+            code.and_then(|k| lists.passes.get(k))
+                .filter(|p| !p.is_empty())
+                .cloned()
+        };
+        if s.passes.is_none() || s.passes == of(s.kind.as_ref()) {
+            s.passes = match self {
+                Self::Built(_) => None,
+                Self::Yours(code) => of(Some(code)),
+            };
+        }
         match self {
             Self::Built(t) => {
                 s.stage_type = *t;
@@ -398,7 +414,7 @@ pub(crate) fn step(g: &mut Graph, sel: &Sel, f: Field, back: bool, lists: &Lists
                     let all = Kind::all(lists);
                     let at = all.iter().position(|k| *k == Kind::of(s)).unwrap_or(0);
                     if let Some(kind) = all.get(turn(at, all.len(), back)) {
-                        kind.set(s);
+                        kind.set(s, lists);
                     }
                 }
                 Field::Mode => {
@@ -611,6 +627,10 @@ mod tests {
         Lists {
             roles: vec!["lead".into(), "developer".into(), "tester".into()],
             kinds: vec!["spike".into()],
+            passes: BTreeMap::from([(
+                "spike".into(),
+                handoff::parse_passes("finding!: What you learned"),
+            )]),
         }
     }
 
@@ -663,7 +683,8 @@ mod tests {
         assert_eq!(shown(&g, &sel, Field::Role), "Lead");
         // Back from the first built-in type is the last of yours.
         let first = Kind::all(&lists())[0].clone();
-        first.set(g.stages.iter_mut().find(|s| s.key == "build").unwrap());
+        let at = g.stages.iter().position(|s| s.key == "build").unwrap();
+        first.set(&mut g.stages[at], &lists());
         step(&mut g, &sel, Field::Type, true, &lists());
         let s = g.stage("build").unwrap();
         assert_eq!(
@@ -671,8 +692,16 @@ mod tests {
             (StageType::Custom, Some("spike"))
         );
         assert_eq!(shown(&g, &sel, Field::Type), "Spike");
+        // The stage passes on what the type says, until it has another type.
+        assert_eq!(shown(&g, &sel, Field::Passes), "finding!: What you learned");
         step(&mut g, &sel, Field::Type, false, &lists());
         assert_eq!(g.stage("build").unwrap().kind, None);
+        assert_eq!(g.stage("build").unwrap().passes, None);
+        // Fields you typed yourself stay.
+        write(&mut g, &sel, Field::Passes, "mine: My own");
+        Kind::Yours("spike".into()).set(&mut g.stages[at], &lists());
+        assert_eq!(shown(&g, &sel, Field::Passes), "mine: My own");
+        first.set(&mut g.stages[at], &lists());
 
         write(&mut g, &sel, Field::Name, "  Make it ");
         write(&mut g, &sel, Field::Criteria, "tests pass; no warnings;");

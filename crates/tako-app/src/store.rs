@@ -3,8 +3,11 @@
 //! The connection ([`crate::connection`]) turns the daemon's answers and events into
 //! [`Update`]s; the reducer is pure, so its rules are tested without a window or a daemon.
 
+use std::collections::BTreeMap;
+
 use crate::keys::bindings::Binding;
 use serde_json::Value;
+use tako_core::workflow::handoff::Output;
 use tako_proto::approval::ApprovalRow;
 use tako_proto::detail::Detail;
 use tako_proto::setup::{Board, Counts, Summary};
@@ -169,6 +172,18 @@ impl Setup {
     #[must_use]
     pub(crate) fn stage_type_codes(&self) -> Vec<String> {
         Self::codes(&self.stage_types)
+    }
+
+    /// What a stage of each of your types passes on, by the type's code.
+    #[must_use]
+    pub(crate) fn stage_type_passes(&self) -> BTreeMap<String, Vec<Output>> {
+        self.stage_types
+            .iter()
+            .filter_map(|r| {
+                let passes = serde_json::from_str(r["passes_json"].as_str()?).ok()?;
+                Some((r["code"].as_str()?.to_owned(), passes))
+            })
+            .collect()
     }
 }
 

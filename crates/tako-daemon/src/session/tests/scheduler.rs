@@ -182,7 +182,7 @@ fn pass(conn: &mut Connection) -> Vec<Pick> {
     for p in &picks {
         let tx = conn.transaction().unwrap();
         let new = scheduler::session_for(p, format!("/tmp/{}", p.short), "b".into());
-        let (claimed, _) = scheduler::claim(&tx, p, &new, now()).unwrap();
+        let (claimed, _) = scheduler::claim(&tx, p, &new, false, now()).unwrap();
         assert!(claimed, "{} claimed", p.stage);
         tx.commit().unwrap();
     }
@@ -281,7 +281,7 @@ fn two_tasks_with_two_workspaces_run_in_parallel_within_limits() {
     let p = &picks[0];
     let new = scheduler::session_for(p, "/tmp/be".into(), "b".into());
     let tx = conn.transaction().unwrap();
-    assert!(!scheduler::claim(&tx, p, &new, now()).unwrap().0);
+    assert!(!scheduler::claim(&tx, p, &new, false, now()).unwrap().0);
     drop(tx);
 
     // Build passes on one track: its Test goes to rex in a session of its own.
@@ -565,6 +565,142 @@ fn the_integration_stage_waits_at_the_end_of_a_group_too() {
     assert!(both.iter().all(|p| p.stage == "validate"));
 }
 
+/// The running attempts of `t`'s first task, as (workspace, session).
+fn sessions(conn: &Connection) -> Vec<(String, String)> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT we.task_workspace_id, s.session_id FROM stage_execution s
+             JOIN workspace_execution we ON we.id = s.workspace_execution_id
+             WHERE s.status = 'running' ORDER BY s.rowid",
+        )
+        .unwrap();
+    stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+}
+
+fn retry(conn: &mut Connection, tw: TaskWorkspaceId, stage: &str) {
+    let (track, _, _) = track_of(conn, tw);
+    let tx = conn.transaction().unwrap();
+    let p = tako_proto::detail::StageActionParams {
+        action: "retry".into(),
+        track,
+        stage: stage.into(),
+        agent: None,
+        note: None,
+    };
+    crate::commands::runs::action(&tx, &p).unwrap();
+    tx.commit().unwrap();
+}
+
+/// The first task alone, on the built-in Generic workflow, up to its last stage in both
+/// workspaces.
+fn at_validate(max_retries: u32) -> Two {
+    let mut doc = tako_core::workflow::templates::by_code("generic")
+        .unwrap()
+        .doc();
+    for s in &mut doc.balanced.stages {
+        if s.key == "validate" {
+            s.max_retries = max_retries;
+        }
+    }
+    let t = setup_json(&doc.to_json().unwrap());
+    {
+        let mut conn = t.f.db.lock().unwrap();
+        set(
+            &conn,
+            &format!(
+                "UPDATE task SET lifecycle_state = 'backlog' WHERE id = '{}'",
+                t.tasks[1]
+            ),
+        );
+        for stage in ["analyze", "build", "test"] {
+            assert!(pass(&mut conn).iter().all(|p| p.stage == stage), "{stage}");
+            pass_running(&mut conn);
+        }
+    }
+    t
+}
+
+#[test]
+fn a_stage_of_a_finished_group_can_be_retried() {
+    let t = at_validate(0);
+    let mut conn = t.f.db.lock().unwrap();
+    assert_eq!(pass(&mut conn).len(), 2);
+    let (tw, session) = sessions(&conn)[0].clone();
+    pass_stage(&mut conn, &session);
+    let tw: TaskWorkspaceId = tw.parse().unwrap();
+    assert_eq!(track_of(&conn, tw).1, "done");
+    let again = |conn: &mut Connection| {
+        let picks = pass(conn);
+        assert_eq!(picks.len(), 1);
+        let (_, session) = sessions(conn)
+            .into_iter()
+            .find(|(w, _)| *w == tw.to_string())
+            .unwrap();
+        pass_stage(conn, &session);
+        picks[0].stage.clone()
+    };
+    retry(&mut conn, tw, "validate");
+    assert_eq!(again(&mut conn), "validate");
+    assert_eq!(track_of(&conn, tw).1, "done");
+    // An earlier stage takes the ones after it with it.
+    retry(&mut conn, tw, "test");
+    assert_eq!(again(&mut conn), "test");
+    assert_eq!(again(&mut conn), "validate");
+    assert_eq!(track_of(&conn, tw).1, "done");
+}
+
+#[test]
+fn last_stages_that_fail_together_are_both_tried_again() {
+    let t = at_validate(1);
+    let mut conn = t.f.db.lock().unwrap();
+    assert_eq!(pass(&mut conn).len(), 2);
+    for (_, session) in sessions(&conn) {
+        let f = Finish {
+            text: "the pages don't fit together".into(),
+            ..Finish::default()
+        };
+        let tx = conn.transaction().unwrap();
+        executor::finish(&tx, session.parse().unwrap(), &f, now()).unwrap();
+        tx.commit().unwrap();
+    }
+    let both = pass(&mut conn);
+    assert_eq!(both.len(), 2, "neither waits for the other");
+    assert!(both.iter().all(|p| p.stage == "validate"));
+}
+
+#[test]
+fn a_track_that_waited_on_an_old_group_goes_on_with_its_stages() {
+    let mut graph = Format1::sequential(
+        ["build", "fix", "test", "review"]
+            .map(|k| Stage::new(k, k, StageType::Custom))
+            .to_vec(),
+    );
+    for (s, role) in graph
+        .stages
+        .iter_mut()
+        .zip(["developer", "developer", "tester", "developer"])
+    {
+        s.role = Some(role.into());
+    }
+    graph.parallel.push(serde_json::json!({
+        "key": "checks", "name": "Checks", "stages": ["test", "review"],
+    }));
+    let t = setup_with(&graph);
+    let mut conn = t.f.db.lock().unwrap();
+    pass(&mut conn);
+    pass_running(&mut conn);
+    set(
+        &conn,
+        "UPDATE workspace_execution SET current_stage_key = 'checks'",
+    );
+    let picks = pass(&mut conn);
+    assert!(!picks.is_empty());
+    assert!(picks.iter().all(|p| p.stage == "test"), "not fix");
+}
+
 /// Build, then a Human Approval stage, then Test.
 fn build_approve_test() -> Format1 {
     let mut build = Stage::new("build", "Build", StageType::Build);
@@ -602,7 +738,7 @@ fn gate_approvals(conn: &Connection, tw: TaskWorkspaceId) -> Vec<(String, String
 
 fn track_of(conn: &Connection, tw: TaskWorkspaceId) -> (String, String, String) {
     conn.query_row(
-        "SELECT we.id, we.status, we.current_stage_key FROM workspace_execution we
+        "SELECT we.id, we.status, ifnull(we.current_stage_key, '') FROM workspace_execution we
          WHERE we.task_workspace_id = ?1",
         [tw.to_string()],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),

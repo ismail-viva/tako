@@ -78,6 +78,7 @@ impl TakoApp {
             .map(|s| Lists {
                 roles: s.role_codes(),
                 kinds: s.stage_type_codes(),
+                passes: s.stage_type_passes(),
             })
             .unwrap_or_default()
     }
@@ -173,12 +174,13 @@ impl TakoApp {
     pub(crate) fn wf_add_stage(&mut self, kind: Option<Kind>, cx: &mut Context<Self>) {
         self.workflows.inspecting = false;
         self.workflows.field = 0;
+        let lists = self.wf_lists();
         self.wf_change(cx, |ed| {
             let key = ed.add_stage()?;
             if let Some(kind) = kind {
                 ed.change(|g| {
                     if let Some(s) = g.stages.iter_mut().find(|s| s.key == key) {
-                        kind.set(s);
+                        kind.set(s, &lists);
                         s.name = kind.name();
                     }
                     g.fill_templates();

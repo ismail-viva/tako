@@ -6,7 +6,8 @@ use rusqlite::{Connection, params};
 use tako_core::ids::{AgentId, AssignmentId, SessionId};
 use tako_core::workflow::handoff::START;
 use tako_core::workflow::{
-    Condition, END, Edge, EdgeKind, Graph, Group, Profile, Stage, StageType, WorkflowDoc,
+    Condition, END, Edge, EdgeKind, FailureAction, Graph, Group, Profile, Stage, StageType,
+    WorkflowDoc,
 };
 use tako_db::repo::{self, execution::AgentHandoff, session::AgentSession};
 
@@ -206,7 +207,7 @@ fn a_group_runs_in_one_session_and_a_way_back_starts_it_over() {
     let (_, graph) = executor::track_graph(&conn, r.track).unwrap();
     let history = executor::latest(&conn, r.track).unwrap();
     let group = graph.group("make").unwrap();
-    assert!(executor::done_in_group(group, &history).is_empty());
+    assert!(executor::done_in_group(&graph, group, &history).is_empty());
     let plan = start(&mut conn, &r, "plan", nova, "nova@SHOP-1.be").unwrap();
     assert_eq!(plan.stage.data.attempt, 2);
     assert!(
@@ -256,6 +257,120 @@ fn a_group_runs_in_one_session_and_a_way_back_starts_it_over() {
     assert_eq!(t.attempts[0].model.as_deref(), Some("big"));
 }
 
+/// `grouped`, changed by `f`.
+fn changed(f: impl FnOnce(&mut Graph)) -> Run {
+    let mut doc = grouped();
+    f(&mut doc.balanced);
+    setup(&doc)
+}
+
+#[test]
+fn a_stage_that_may_be_skipped_keeps_the_rest_of_its_group() {
+    let r = changed(|g| {
+        g.stages[0].optional = true;
+        g.stages[0].on_failure = FailureAction::Skip;
+    });
+    let nova = r.f.agent;
+    let mut conn = r.f.db.lock().unwrap();
+    let plan = start(&mut conn, &r, "plan", nova, "nova@SHOP-1.be").unwrap();
+    let session = plan.session.session().id;
+    // Plan fails and is left out: Build still runs, then the group is done.
+    assert_eq!(finish(&mut conn, session, false, "no plan")["next"], "make");
+    start(&mut conn, &r, "build", nova, "nova@SHOP-1.be").unwrap();
+    assert_eq!(finish(&mut conn, session, true, "Built")["next"], "test");
+
+    // Sent back, and this time you skip Plan yourself.
+    let test = start(&mut conn, &r, "test", r.rex, "rex@SHOP-1.be").unwrap();
+    let rex = test.session.session().id;
+    assert_eq!(finish(&mut conn, rex, false, "broken")["next"], "make");
+    let (answer, _) = executor::skip(&conn, r.track, "plan", now()).unwrap();
+    assert_eq!(answer["next"], "make");
+    // Plan didn't say why the group is back, so Build is told.
+    let build = start(&mut conn, &r, "build", nova, "nova@SHOP-1.be").unwrap();
+    let why = "Test failed, and that is why you are here:\nbroken";
+    assert!(build.prompt.contains(why), "{}", build.prompt);
+    assert_eq!(finish(&mut conn, session, true, "Built")["next"], "test");
+}
+
+#[test]
+fn a_new_agent_inside_a_group_is_told_everything() {
+    let r = setup(&grouped());
+    let mut conn = r.f.db.lock().unwrap();
+    let plan = start(&mut conn, &r, "plan", r.f.agent, "nova@SHOP-1.be").unwrap();
+    let session = plan.session.session().id;
+    finish(&mut conn, session, true, "Two steps: parse, then print");
+    // You gave Build to another agent: it never saw the plan's session.
+    let build = start(&mut conn, &r, "build", r.rex, "rex@SHOP-1.be").unwrap();
+    for part in [
+        "You are Rex",
+        "SHOP-1:",
+        "Two steps: parse, then print",
+        "Go on with Build",
+        "# Working with other agents",
+    ] {
+        assert!(build.prompt.contains(part), "{part}: {}", build.prompt);
+    }
+}
+
+#[test]
+fn a_groups_tries_count_the_group_and_not_its_stages() {
+    let r = changed(|g| {
+        let out = g.edges.iter_mut().find(|e| e.from == "make").unwrap();
+        out.max_tries = Some(1);
+    });
+    let nova = r.f.agent;
+    let mut conn = r.f.db.lock().unwrap();
+    let run = |conn: &mut Connection| {
+        let s = start(conn, &r, "plan", nova, "nova@SHOP-1.be").unwrap();
+        let session = s.session.session().id;
+        finish(conn, session, true, "Planned");
+        start(conn, &r, "build", nova, "nova@SHOP-1.be").unwrap();
+        finish(conn, session, true, "Built")
+    };
+    assert_eq!(run(&mut conn)["next"], "test");
+    let test = start(&mut conn, &r, "test", r.rex, "rex@SHOP-1.be").unwrap();
+    finish(&mut conn, test.session.session().id, false, "broken");
+    assert_eq!(run(&mut conn)["track"], "blocked");
+}
+
+#[test]
+fn a_group_sent_round_to_its_own_start_runs_again() {
+    let again = Condition::Result("again".into());
+    let r = changed(|g| {
+        g.edges.push(Edge {
+            on: again.clone(),
+            max_tries: Some(1),
+            ..Edge::new("make", "make")
+        });
+        g.fill_templates();
+    });
+    let mut conn = r.f.db.lock().unwrap();
+    let (_, graph) = executor::track_graph(&conn, r.track).unwrap();
+    let group = graph.group("make").unwrap();
+    let mut session = None;
+    for (stage, result, next) in [
+        ("plan", None, "make"),
+        ("build", Some("again"), "make"),
+        ("plan", None, "make"),
+        // Its one more try is used up.
+        ("build", Some("again"), "test"),
+    ] {
+        let history = executor::latest(&conn, r.track).unwrap();
+        let done = executor::done_in_group(&graph, group, &history);
+        assert_eq!(done.contains(&"plan"), stage == "build", "before {stage}");
+        let s = start(&mut conn, &r, stage, r.f.agent, "nova@SHOP-1.be").unwrap();
+        let id = *session.get_or_insert(s.session.session().id);
+        let f = executor::Finish {
+            passed: true,
+            text: "Done".into(),
+            result: result.map(str::to_owned),
+            ..executor::Finish::default()
+        };
+        let (answer, _) = executor::finish(&conn, id, &f, now()).unwrap();
+        assert_eq!(answer["next"], next, "after {stage}");
+    }
+}
+
 fn handle(c: &Connection, id: SessionId) -> (SessionId, String) {
     let s = repo::get::<AgentSession>(c, id).unwrap().unwrap();
     (id, s.data.handle)
@@ -273,7 +388,7 @@ fn start_as(
     let tx = conn.transaction().unwrap();
     let mut new = session_for(r, agent, handle);
     new.assignment_id = Some(assignment);
-    let (started, _) = executor::start(&tx, r.track, stage, agent, &new, now()).unwrap();
+    let (started, _) = executor::start(&tx, r.track, stage, agent, &new, false, now()).unwrap();
     tx.commit().unwrap();
     started.session.session().id
 }

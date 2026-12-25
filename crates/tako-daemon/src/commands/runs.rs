@@ -238,7 +238,9 @@ pub(crate) fn action(c: &Connection, p: &StageActionParams) -> Result<(Value, Ve
     } else {
         p.stage.clone()
     };
-    let is_group = graph.group(&stage).is_some();
+    // A group of the old format may be separate stages now; the track can still wait on it.
+    let is_group =
+        graph.group(&stage).is_some() || !executor::old_group(c, track, &stage)?.is_empty();
     if !is_group && !graph.stages.iter().any(|s| s.key == stage) {
         bail!("the workflow has no stage {stage:?}");
     }
@@ -254,13 +256,10 @@ pub(crate) fn action(c: &Connection, p: &StageActionParams) -> Result<(Value, Ve
                 a.data.finished_at = Some(at);
                 repo::update(c, a.id, &a.data)?;
             }
-            let node = graph
-                .group_of(&stage)
-                .map_or_else(|| stage.clone(), |g| g.key.clone());
             c.execute(
                 "UPDATE workspace_execution SET status = 'running', current_stage_key = ?2,
                    finished_at = NULL WHERE id = ?1",
-                params![track.to_string(), node],
+                params![track.to_string(), stage],
             )?;
             let action = if p.action == "retry" {
                 "stage.retried"
@@ -372,13 +371,10 @@ fn reassign(
         let (_, mut ch) = executor::reassign(c, id, agent_id, at)?;
         changes.append(&mut ch);
     }
-    let node = graph
-        .group_of(stage)
-        .map_or_else(|| stage.to_owned(), |g| g.key.clone());
     c.execute(
         "UPDATE workspace_execution SET status = 'running', current_stage_key = ?2,
            finished_at = NULL WHERE id = ?1 AND status IN ('waiting', 'blocked', 'failed')",
-        params![track.to_string(), node],
+        params![track.to_string(), stage],
     )?;
     let answer = json!({ "stage": stage, "action": "reassign", "agent": name });
     let task: String = c.query_row(

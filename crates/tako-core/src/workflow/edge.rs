@@ -197,6 +197,23 @@ fn sources<'g>(g: &'g Graph, from: &str, to: &str) -> Vec<&'g Stage> {
         .collect()
 }
 
+/// A template with what the stages before `stage` in its group passed on: for an agent that goes
+/// on inside a group without having run them.
+#[must_use]
+pub fn earlier_in_group(g: &Graph, stage: &str) -> String {
+    let mut out = Vec::new();
+    for key in g
+        .group_of(stage)
+        .iter()
+        .flat_map(|group| group.stages.iter().take_while(|k| *k != stage))
+    {
+        if let Some(s) = g.stage(key) {
+            heard(&mut out, &format!("stages.{key}"), "name", &[s]);
+        }
+    }
+    out.join("\n\n")
+}
+
 /// What a stage of this type needs besides the goal and the criteria.
 fn needs(kind: StageType) -> Vec<String> {
     match kind {

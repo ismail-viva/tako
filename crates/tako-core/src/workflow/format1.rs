@@ -97,6 +97,14 @@ impl Format1 {
         out
     }
 
+    /// The stages of the group `node`, in builder order; none for a stage.
+    fn members<'g>(&'g self, node: &'g str) -> impl Iterator<Item = &'g String> {
+        self.stages
+            .iter()
+            .map(|s| &s.key)
+            .filter(move |k| k.as_str() != node && self.node_of(k) == node)
+    }
+
     /// Every move out of `node` with its maximum of tries: its transitions, and on pass the
     /// next node in order when none says otherwise.
     fn moves(&self, node: &str) -> Vec<(Condition, &str, Option<u32>)> {
@@ -125,6 +133,17 @@ impl Format1 {
             .iter()
             .find(|h| h.from == from && first.is_some_and(|s| s.key == h.to))
             .map_or_else(String::new, |h| reword(&h.template))
+    }
+}
+
+/// The stages the group `node` of the stored workflow `json` had, in order: a track that was
+/// waiting on it when Tako was updated may find them as separate stages. Empty when `json` isn't
+/// format 1 or has no such group.
+#[must_use]
+pub fn group_stages(json: &str, node: &str) -> Vec<String> {
+    match serde_json::from_str::<Format1>(json) {
+        Ok(old) if old.format == FORMAT => old.members(node).cloned().collect(),
+        _ => Vec::new(),
     }
 }
 
@@ -237,22 +256,32 @@ pub fn upgrade(old: &Format1) -> Graph {
         });
     }
     for node in &nodes {
+        // A "run together" group that is now separate stages: any of them could end it another
+        // way than by passing.
+        let split: Vec<&String> = old
+            .members(node)
+            .filter(|_| graph.group(node).is_none())
+            .collect();
         for (on, to, max_tries) in old.moves(node) {
             let between = to != END && to != *node;
-            graph.edges.push(Edge {
-                kind: if between {
-                    EdgeKind::Collaborate
-                } else {
-                    EdgeKind::HandOff
-                },
-                on,
-                max_tries,
-                template: old.template(node, to),
-                ..Edge::new(
-                    &leave(node),
-                    &if to == END { END.to_owned() } else { enter(to) },
-                )
-            });
+            let from: Vec<String> = if on == Condition::Pass || split.is_empty() {
+                vec![leave(node)]
+            } else {
+                split.iter().map(|k| (*k).clone()).collect()
+            };
+            for from in from {
+                graph.edges.push(Edge {
+                    kind: if between {
+                        EdgeKind::Collaborate
+                    } else {
+                        EdgeKind::HandOff
+                    },
+                    on: on.clone(),
+                    max_tries,
+                    template: old.template(node, to),
+                    ..Edge::new(&from, &if to == END { END.to_owned() } else { enter(to) })
+                });
+            }
         }
     }
     graph.fill_templates();

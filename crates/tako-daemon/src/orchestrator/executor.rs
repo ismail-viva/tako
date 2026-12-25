@@ -31,8 +31,10 @@ use tako_core::ids::{
 use tako_core::machine::Guards;
 use tako_core::machine::lifecycle::{self, LifecycleEvent};
 use tako_core::status::{EntityType, MessageKind, StageStatus, TrackStatus, TransitionActor};
-use tako_core::workflow::handoff;
-use tako_core::workflow::{Condition, END, FailureAction, Graph, Profile, Stage, WorkflowDoc};
+use tako_core::workflow::{
+    Condition, END, FailureAction, Graph, Group, Profile, Stage, WorkflowDoc,
+};
+use tako_core::workflow::{format1, handoff};
 use tako_db::repo::execution::{AgentHandoff, StageExecution, WorkspaceExecution};
 use tako_db::repo::task_flow::{self, TaskTransition};
 use tako_db::repo::workflow::WorkflowVersion;
@@ -111,6 +113,26 @@ pub(crate) fn track_graph(
     Ok((row, graph))
 }
 
+/// The stages of the old format's group `node` in the workflow version `track` runs, in order;
+/// empty when it has no such group.
+///
+/// # Errors
+///
+/// A database error.
+pub(crate) fn old_group(
+    c: &Connection,
+    track: WorkspaceExecutionId,
+    node: &str,
+) -> Result<Vec<String>> {
+    let json: String = c.query_row(
+        "SELECT v.graph_json FROM workspace_execution x
+         JOIN workflow_version v ON v.id = x.workflow_version_id WHERE x.id = ?1",
+        [track.to_string()],
+        |r| r.get(0),
+    )?;
+    Ok(format1::group_stages(&json, node))
+}
+
 pub(crate) fn stage_of<'g>(graph: &'g Graph, key: &str) -> Result<&'g Stage> {
     graph
         .stages
@@ -129,31 +151,86 @@ pub(crate) fn latest(
     Ok(all)
 }
 
-/// The members of `group` that are done (passed or skipped) since the track last came into the
-/// group. A way back into a group, such as a failed test returning to its developer, starts
-/// the group's stages over; `history` is newest first.
+/// The members of `group` that are done since the track last came into the group: passed,
+/// skipped, or failed when the stage may be skipped on failure. A way back into a group, such as
+/// a failed test returning to its developer, starts the group's stages over, and a stage that
+/// ran again takes the ones after it with it; `history` is newest first.
 pub(crate) fn done_in_group<'h>(
-    group: &tako_core::workflow::Group,
+    graph: &Graph,
+    group: &Group,
     history: &'h [Record<StageExecution>],
 ) -> Vec<&'h str> {
     let (mut seen, mut done): (Vec<&str>, Vec<&str>) = (Vec::new(), Vec::new());
-    for h in history {
+    // The earliest stage that ran again after the attempts still to read.
+    let mut again = usize::MAX;
+    for (i, h) in history.iter().enumerate() {
         let key = h.data.stage_key.as_str();
-        if !group.stages.iter().any(|m| m == key) {
+        let Some(at) = group.stages.iter().position(|m| m == key) else {
             // Something outside the group ran to an end: the group was entered after it.
             if h.data.finished_at.is_some() && h.data.status != StageStatus::Cancelled {
                 break;
             }
             continue;
+        };
+        if sent_round(graph, group, &history[i..]) {
+            break;
         }
-        if !seen.contains(&key) {
-            seen.push(key);
-            if matches!(h.data.status, StageStatus::Passed | StageStatus::Skipped) {
-                done.push(key);
-            }
+        if seen.contains(&key) {
+            continue;
+        }
+        seen.push(key);
+        if at <= again
+            && (matches!(h.data.status, StageStatus::Passed | StageStatus::Skipped)
+                || (failed(h) && graph.stage(key).is_some_and(may_skip)))
+        {
+            done.push(key);
+        }
+        if h.data.status != StageStatus::Skipped {
+            again = again.min(at);
         }
     }
     done
+}
+
+fn failed(h: &Record<StageExecution>) -> bool {
+    matches!(h.data.status, StageStatus::Failed | StageStatus::TimedOut)
+}
+
+/// Whether the workflow goes on without `stage` when it fails.
+fn may_skip(stage: &Stage) -> bool {
+    stage.optional && stage.on_failure == FailureAction::Skip
+}
+
+/// Whether `stage` has failed in `history` more often than it may be retried.
+fn out_of_retries(stage: &Stage, history: &[Record<StageExecution>]) -> bool {
+    failures(stage, history) > usize::try_from(stage.max_retries).unwrap_or(usize::MAX)
+}
+
+fn failures(stage: &Stage, history: &[Record<StageExecution>]) -> usize {
+    history
+        .iter()
+        .filter(|h| h.data.stage_key == stage.key && failed(h))
+        .count()
+}
+
+/// Whether the newest attempt in `history`, a stage of `group`, took an edge from the group back
+/// to its own start.
+fn sent_round(graph: &Graph, group: &Group, history: &[Record<StageExecution>]) -> bool {
+    let Some(h) = history.first() else {
+        return false;
+    };
+    let took =
+        |on: &Condition| follow(graph, history, &group.key, on).is_some_and(|to| to == group.key);
+    if let Some(name) = &h.data.result
+        && took(&Condition::Result(name.clone()))
+    {
+        return true;
+    }
+    failed(h)
+        && graph
+            .stage(&h.data.stage_key)
+            .is_some_and(|s| out_of_retries(s, history))
+        && took(&Condition::Fail)
 }
 
 /// The outputs of the stages `stage` takes input from (their newest passed attempt).
@@ -178,7 +255,8 @@ fn summary_of(stage: &Record<StageExecution>) -> String {
 }
 
 /// Starts the next attempt of `stage_key` in `track` with `agent`, in the session `new`
-/// describes (task, task workspace and agent must match the track). Run it inside
+/// describes (task, task workspace and agent must match the track). `afresh` says the session
+/// lost its conversation, so its agent is told everything. Run it inside
 /// [`crate::command::run`].
 ///
 /// # Errors
@@ -191,6 +269,7 @@ pub(crate) fn start(
     stage_key: &str,
     agent: AgentId,
     new: &NewSession,
+    afresh: bool,
     at: UnixMs,
 ) -> Result<(Started, Vec<Change>)> {
     let (row, graph) = track_graph(c, track)?;
@@ -280,7 +359,7 @@ pub(crate) fn start(
     stage_row.data.received = brief::received(c, &stage_row, &graph)?;
     repo::update(c, id, &stage_row.data)?;
     // The whole job, stored as a message: it survives a restart and waits for the idle prompt.
-    let text = brief::stage(c, id)?;
+    let text = brief::stage(c, id, afresh)?;
     changes.extend(send::prompt(c, session_id, MessageKind::Prompt, &text)?);
     changes.push(Change {
         project_id: Some(project),
@@ -342,24 +421,36 @@ fn progress(graph: &Graph, history: &[Record<StageExecution>]) -> u32 {
 }
 
 /// How many times the outcome `on` of node `from` has been taken in this track: its finished
-/// attempts that ended that way (a group counts its members).
+/// attempts that ended that way. A group fails or names a result with any of its stages, and
+/// passes with its last one.
 fn taken(graph: &Graph, history: &[Record<StageExecution>], from: &str, on: &Condition) -> u32 {
-    let members: Vec<&str> = graph.group(from).map_or_else(
-        || vec![from],
-        |g| g.stages.iter().map(String::as_str).collect(),
-    );
+    let members: Vec<&str> = match graph.group(from) {
+        None => vec![from],
+        Some(g) if *on == Condition::Pass => {
+            g.stages.last().map(String::as_str).into_iter().collect()
+        }
+        Some(g) => g.stages.iter().map(String::as_str).collect(),
+    };
     let count = history
         .iter()
         .filter(|h| members.contains(&h.data.stage_key.as_str()))
         .filter(|h| match on {
             Condition::Pass => h.data.status == StageStatus::Passed && h.data.result.is_none(),
-            Condition::Fail => {
-                matches!(h.data.status, StageStatus::Failed | StageStatus::TimedOut)
-            }
+            Condition::Fail => failed(h),
             Condition::Result(name) => h.data.result.as_deref() == Some(name.as_str()),
         })
         .count();
-    u32::try_from(count).unwrap_or(u32::MAX)
+    // A stage that is skipped when it fails goes on as if it passed.
+    let skipped = match (on, members.as_slice()) {
+        (Condition::Pass, [last]) if graph.next(from, &Condition::Fail).is_none() => {
+            graph.stage(last).filter(|s| may_skip(s)).map_or(0, |s| {
+                let tries = usize::try_from(s.max_retries).unwrap_or(0) + 1;
+                failures(s, history) / tries
+            })
+        }
+        _ => 0,
+    };
+    u32::try_from(count + skipped).unwrap_or(u32::MAX)
 }
 
 /// Where the edge for `on` out of `node` goes, unless its maximum of tries is used up.
@@ -409,38 +500,41 @@ fn route(
         return Ok(to);
     }
     if ending == Ending::Passed {
-        // A group moves on only once every stage in it has passed (or was skipped).
-        if let Some(group) = graph.group_of(&stage.key) {
-            let done = done_in_group(group, history);
-            if group.stages.iter().any(|m| !done.contains(&m.as_str())) {
-                return Ok(group.key.clone());
-            }
+        if let Some(group) = unfinished(graph, stage, history) {
+            return Ok(group);
         }
         return follow(graph, history, &node, &Condition::Pass)
             .ok_or_else(|| format!("the loop after {} reached its limit", stage.key));
     }
-    let failures = history
-        .iter()
-        .filter(|h| {
-            h.data.stage_key == stage.key
-                && matches!(h.data.status, StageStatus::Failed | StageStatus::TimedOut)
-        })
-        .count();
-    if failures <= usize::try_from(stage.max_retries).unwrap_or(usize::MAX) {
+    if !out_of_retries(stage, history) {
         return Ok(stage.key.clone());
     }
     if let Some(to) = follow(graph, history, &node, &Condition::Fail) {
         return Ok(to);
     }
-    if stage.optional && stage.on_failure == FailureAction::Skip {
-        return graph
-            .goes(&node, &Condition::Pass)
-            .ok_or_else(|| format!("{} has nowhere to go", stage.key));
+    if may_skip(stage) {
+        if let Some(group) = unfinished(graph, stage, history) {
+            return Ok(group);
+        }
+        return follow(graph, history, &node, &Condition::Pass)
+            .ok_or_else(|| format!("the loop after {} reached its limit", stage.key));
     }
     Err(match ending {
         Ending::TimedOut => format!("{} timed out", stage.key),
         _ => format!("{} failed", stage.key),
     })
+}
+
+/// The group of `stage` while stages of it are still to run: a group moves on only once every
+/// stage in it is done.
+fn unfinished(graph: &Graph, stage: &Stage, history: &[Record<StageExecution>]) -> Option<String> {
+    let group = graph.group_of(&stage.key)?;
+    let done = done_in_group(graph, group, history);
+    group
+        .stages
+        .iter()
+        .any(|m| !done.contains(&m.as_str()))
+        .then(|| group.key.clone())
 }
 
 /// `tako stage done|fail` from `session`: closes its running stage and moves the track on.
@@ -690,13 +784,10 @@ pub(crate) fn skip(
     row.data.status = StageStatus::Skipped;
     row.data.finished_at = Some(at);
     repo::update(c, row.id, &row.data)?;
-    let node = graph
-        .group_of(stage_key)
-        .map_or(stage_key.to_owned(), |g| g.key.clone());
-    let next = graph
-        .goes(&node, &Condition::Pass)
-        .unwrap_or_else(|| END.to_owned());
     let history = latest(c, track)?;
+    let next = unfinished(&graph, &stage, &history)
+        .or_else(|| graph.goes(graph.node_of(stage_key), &Condition::Pass))
+        .unwrap_or_else(|| END.to_owned());
     let answer = move_track(c, &graph, &row, &history, Ok(next), at)?;
     let change = stage_change(c, &row, "stage.skipped", &answer)?;
     Ok((answer, vec![change]))

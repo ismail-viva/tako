@@ -84,14 +84,16 @@ fn at_end(c: &Connection, row: &Record<WorkspaceExecution>, graph: &Graph) -> Re
     let Some(node) = row.data.current_stage_key.as_deref() else {
         return Ok(false);
     };
-    if !last(graph, node) {
+    // The track waits on the group's key, or on one of its stages once that has started.
+    let own = graph.node_of(node);
+    if !last(graph, own) {
         return Ok(false);
     }
-    let Some(group) = graph.group(node) else {
+    let Some(group) = graph.group(own) else {
         return Ok(true);
     };
     let history = executor::latest(c, row.id)?;
-    let done = executor::done_in_group(group, &history);
+    let done = executor::done_in_group(graph, group, &history);
     let before = group.stages.split_last().map_or(&[][..], |(_, b)| b);
     Ok(before.iter().all(|k| done.contains(&k.as_str())))
 }
