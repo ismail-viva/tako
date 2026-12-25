@@ -87,8 +87,9 @@ pub(crate) enum Request {
     WorkflowGet(String),
     /// A workflow builder change; answered with [`Update::WorkflowDone`].
     Workflow(crate::workflows::Call),
-    /// `workflow.dry_run`; answered with [`Update::DryRun`].
-    WorkflowDryRun(String),
+    /// `workflow.dry_run` of one profile's graph (none is Balanced); answered with
+    /// [`Update::DryRun`].
+    WorkflowDryRun(tako_proto::setup::WorkflowDryRunParams),
     /// `stage.action` (retry, skip, reassign, resume); answered with [`Update::TaskChanged`].
     StageAction(tako_proto::detail::StageActionParams),
     /// Watch one task's `task.detail` (sent now and after every event), or stop watching.
@@ -769,11 +770,9 @@ async fn answer(client: &mut Client, request: Request, tx: &UnboundedSender<Upda
                 .map(Box::new)
                 .map_err(|e| e.to_string()),
         ),
-        Request::WorkflowDryRun(id) => Update::DryRun(
+        Request::WorkflowDryRun(p) => Update::DryRun(
             client
-                .call::<tako_proto::setup::WorkflowDryRun>(
-                    &tako_proto::setup::WorkflowDryRunParams { id, profile: None },
-                )
+                .call::<tako_proto::setup::WorkflowDryRun>(&p)
                 .await
                 .map_err(|e| e.to_string()),
         ),
@@ -1383,6 +1382,14 @@ async fn read_projects(client: &mut Client) -> Result<(Vec<ProjectInfo>, Setup),
             .unwrap_or_default(),
         mappings: client
             .call::<SetupList>(&list("workflow_mapping"))
+            .await
+            .unwrap_or_default(),
+        roles: client
+            .call::<SetupList>(&list("role"))
+            .await
+            .unwrap_or_default(),
+        stage_types: client
+            .call::<SetupList>(&list("stage_type"))
             .await
             .unwrap_or_default(),
         projects,

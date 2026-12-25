@@ -52,6 +52,7 @@ mod textedit;
 mod theme;
 mod usage;
 mod watch;
+mod workflow_editor;
 mod workflow_graph;
 mod workflow_handoffs;
 mod workflows;

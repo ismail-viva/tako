@@ -715,7 +715,13 @@ impl TakoApp {
             ("x", _, _) => self.wf_ask_delete(cx),
             ("t", _, _) => {
                 if let Some(id) = self.workflows.open.as_ref().map(|o| o.id.clone()) {
-                    self.wf_send(Request::WorkflowDryRun(id), cx);
+                    self.wf_send(
+                        Request::WorkflowDryRun(tako_proto::setup::WorkflowDryRunParams {
+                            id,
+                            profile: None,
+                        }),
+                        cx,
+                    );
                 }
             }
             ("D", _, _) => self.wf_use_template(false, cx),
@@ -1007,7 +1013,13 @@ impl TakoApp {
                     .icon(path::PLAY)
                     .shortcut("t")
                     .on_click(cx.listener(move |app, _, _, cx| {
-                        app.wf_send(Request::WorkflowDryRun(id.clone()), cx);
+                        app.wf_send(
+                            Request::WorkflowDryRun(tako_proto::setup::WorkflowDryRunParams {
+                                id: id.clone(),
+                                profile: None,
+                            }),
+                            cx,
+                        );
                     })),
             )
             .child(if open.is_builtin {
@@ -1559,7 +1571,13 @@ mod tests {
             Request::Workflow(Call::Publish("w2".into()))
         );
         cx.simulate_keystrokes("t");
-        assert_eq!(next(&mut asked), Request::WorkflowDryRun("w2".into()));
+        assert_eq!(
+            next(&mut asked),
+            Request::WorkflowDryRun(tako_proto::setup::WorkflowDryRunParams {
+                id: "w2".into(),
+                profile: None,
+            })
+        );
     }
 
     /// State left over from earlier never holds the keyboard on the Workflows pane: a form

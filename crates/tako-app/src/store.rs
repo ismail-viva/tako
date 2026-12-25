@@ -144,6 +144,39 @@ pub(crate) struct Setup {
     pub(crate) sources: Vec<Value>,
     /// Every workflow mapping row (which workflow a type uses per level).
     pub(crate) mappings: Vec<Value>,
+    /// Every role row, built-in and yours, archived ones too.
+    pub(crate) roles: Vec<Value>,
+    /// Every stage type row of yours, archived ones too.
+    pub(crate) stage_types: Vec<Value>,
+}
+
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the workflow editor's views use it from step 4.2 on"
+    )
+)]
+impl Setup {
+    /// The `code`s of `rows` that aren't archived.
+    fn codes(rows: &[Value]) -> Vec<String> {
+        rows.iter()
+            .filter(|r| r["archived_at"].is_null())
+            .filter_map(|r| r["code"].as_str().map(str::to_owned))
+            .collect()
+    }
+
+    /// The codes of the roles a workflow may name.
+    #[must_use]
+    pub(crate) fn role_codes(&self) -> Vec<String> {
+        Self::codes(&self.roles)
+    }
+
+    /// The codes of the stage types of yours a workflow may name.
+    #[must_use]
+    pub(crate) fn stage_type_codes(&self) -> Vec<String> {
+        Self::codes(&self.stage_types)
+    }
 }
 
 /// Session and task rows, for the Agents screen's current work and history.
@@ -583,6 +616,20 @@ pub(crate) fn affects_counts(entity_type: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_workflow_may_name_the_roles_and_stage_types_that_are_not_archived() {
+        let setup = Setup {
+            roles: vec![
+                serde_json::json!({"code": "developer", "archived_at": null}),
+                serde_json::json!({"code": "auditor", "archived_at": 7}),
+            ],
+            stage_types: vec![serde_json::json!({"code": "spike", "archived_at": null})],
+            ..Setup::default()
+        };
+        assert_eq!(setup.role_codes(), ["developer"]);
+        assert_eq!(setup.stage_type_codes(), ["spike"]);
+    }
 
     fn counts(projects: u64, tasks: &[(&str, u64)], seq: i64) -> Counts {
         Counts {
