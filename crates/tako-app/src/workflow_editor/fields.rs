@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use tako_core::role;
 use tako_core::workflow::edge::{self, TemplateKind};
 use tako_core::workflow::handoff::{self, Output, START};
 use tako_core::workflow::{
@@ -373,6 +374,13 @@ pub(crate) fn set_role(g: &mut Graph, sel: &Sel, role: &str) {
     }
 }
 
+/// Whether an agent whose own role is `own` can take a stage for `role`. The lead plans, so an
+/// agent with either role does for the other, as takod picks them.
+pub(crate) fn fits(role: &str, own: &str) -> bool {
+    let leads = |r: &str| r == role::LEAD || r == role::PLANNER;
+    own == role || (leads(role) && leads(own))
+}
+
 /// Switches a stage's Open on or off. Switching it on gives it Tako's own template when it
 /// has none.
 pub(crate) fn set_open(g: &mut Graph, key: &str, open: bool) {
@@ -671,6 +679,12 @@ mod tests {
             [Field::Name, Field::Role]
         );
         assert!(fields(&g, &Sel::Stage("gone".into())).is_empty());
+    }
+
+    #[test]
+    fn the_built_in_lead_does_for_a_lead_stage() {
+        assert!(fits("lead", "planner") && fits("planner", "lead") && fits("tester", "tester"));
+        assert!(!fits("lead", "developer") && !fits("tester", "planner"));
     }
 
     #[test]

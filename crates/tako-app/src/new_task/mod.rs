@@ -300,31 +300,16 @@ impl TakoApp {
                     })
                     .into_any_element()
                 }
-                Field::Profile => {
-                    let this = cx.entity().downgrade();
-                    let at = form
-                        .profile
-                        .and_then(|p| model::PROFILES.iter().position(|(code, _)| *code == p))
-                        .map_or(0, |i| i + 1);
-                    Segmented::new(
-                        t,
-                        "new-task-profile",
-                        ["Project's", "Economy", "Balanced", "Performance"],
-                        at,
-                    )
-                    .on_select(move |i, _, cx| {
-                        let _gone = this.update(cx, |app, cx| {
-                            if let Some(f) = app.new_task.as_mut() {
-                                f.profile = i
-                                    .checked_sub(1)
-                                    .and_then(|i| model::PROFILES.get(i))
-                                    .map(|(code, _)| *code);
-                                cx.notify();
-                            }
-                        });
-                    })
-                    .into_any_element()
-                }
+                // Chips, not a segmented control: the four names don't fit the panel in one row.
+                Field::Profile => chips(
+                    t,
+                    std::iter::once((None, "Project's"))
+                        .chain(model::PROFILES.map(|(code, name)| (Some(code), name)))
+                        .map(|(code, name)| {
+                            let pick = edit(Box::new(move |f: &mut NewTaskForm| f.profile = code));
+                            (name.into(), form.profile == code, false, pick)
+                        }),
+                ),
                 Field::DependsOn => text_box_at(
                     t,
                     &form.depends_on,

@@ -1705,7 +1705,10 @@ impl TakoApp {
         let agent = self.store.setup.as_ref().and_then(|s| {
             s.agents
                 .iter()
-                .filter(|a| a["archived_at"].is_null() && a["role"].as_str() == Some(role))
+                .filter(|a| {
+                    a["archived_at"].is_null()
+                        && a["role"].as_str().is_some_and(|r| fields::fits(role, r))
+                })
                 .min_by_key(|a| a["rank"].as_i64().unwrap_or(i64::MAX))
         });
         let text = match agent {
