@@ -5718,6 +5718,7 @@ dependencies = [
  "assert_cmd",
  "clap",
  "insta",
+ "rusqlite",
  "serde_json",
  "tako-client",
  "tako-proto",

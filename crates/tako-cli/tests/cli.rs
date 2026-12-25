@@ -393,13 +393,12 @@ fn daemon_status_restart_and_logs() {
 #[test]
 fn a_database_from_an_earlier_build_says_what_to_do() {
     let env = Env::new();
-    env.ok(&["project", "list"]);
-    env.ok(&["daemon", "stop"]);
-    // Such a database has no application id (four bytes at offset 68 of an SQLite file).
     let db = env.home.path().join("tako.db");
-    let mut bytes = std::fs::read(&db).unwrap();
-    bytes[68..72].fill(0);
-    std::fs::write(&db, &bytes).unwrap();
+    let old = rusqlite::Connection::open(&db).unwrap();
+    old.execute_batch("CREATE TABLE task (id TEXT); PRAGMA user_version = 33")
+        .unwrap();
+    drop(old);
+    let bytes = std::fs::read(&db).unwrap();
 
     let out = env
         .tako(&["project", "list"])
