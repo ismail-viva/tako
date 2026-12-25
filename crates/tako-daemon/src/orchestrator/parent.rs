@@ -6,8 +6,8 @@
 //! (a pending `delivery_run` the delivery pipeline, step 10.7, takes from there). The task stays
 //! In Progress through delivery; a blocked track has already blocked it (the executor).
 //!
-//! The parent integration stage: a track whose last node is a Validate stage waits there until
-//! every track of its run has reached its last node (or is done), so the validation runs over
+//! The parent integration stage: a track whose last stage is a Validate stage waits there until
+//! every track of its run has reached its last stage (or is done), so the validation runs over
 //! all workspaces' finished work. A track that waits for this one to finish first (its workspace
 //! dependency, direct or through another) can't get there before it, so it isn't waited for: it
 //! validates the whole when its own turn comes. [`at_barrier`] is that check; the scheduler
@@ -24,9 +24,9 @@ use tako_core::machine::Guards;
 use tako_core::machine::lifecycle::{self, LifecycleEvent};
 use tako_core::status::{DeliveryRunStatus, EntityType, TrackStatus, TransitionActor};
 use tako_core::workflow::{Condition, END, Graph, Stage, StageType};
-use tako_db::repo::execution::DeliveryRun;
+use tako_db::repo::execution::{DeliveryRun, WorkspaceExecution};
 use tako_db::repo::task_flow::TaskTransition;
-use tako_db::repo::{self, task_flow};
+use tako_db::repo::{self, Record, task_flow};
 
 use super::executor;
 use crate::command::Change;
@@ -36,7 +36,8 @@ use crate::lifecycle::random_u128;
 struct Track {
     id: String,
     status: TrackStatus,
-    current: Option<String>,
+    /// It is on its graph's last stage, or done.
+    at_end: bool,
     progress: u32,
     graph: Graph,
 }
@@ -54,7 +55,7 @@ fn tracks(c: &Connection, run: &str) -> Result<Vec<Track>> {
             Ok(Track {
                 id,
                 status: row.data.status,
-                current: row.data.current_stage_key,
+                at_end: at_end(c, &row, &graph)?,
                 progress: row.data.progress,
                 graph,
             })
@@ -74,21 +75,39 @@ fn last(graph: &Graph, node: &str) -> bool {
         .is_some_and(|e| e.to == END)
 }
 
-/// Whether the track is on its graph's last node, or done.
-fn at_end(t: &Track) -> bool {
-    t.status == TrackStatus::Done || t.current.as_deref().is_some_and(|n| last(&t.graph, n))
+/// Whether the track is on its graph's last stage, or done. In a last group that is its last
+/// stage, once the ones before it are done.
+fn at_end(c: &Connection, row: &Record<WorkspaceExecution>, graph: &Graph) -> Result<bool> {
+    if row.data.status == TrackStatus::Done {
+        return Ok(true);
+    }
+    let Some(node) = row.data.current_stage_key.as_deref() else {
+        return Ok(false);
+    };
+    if !last(graph, node) {
+        return Ok(false);
+    }
+    let Some(group) = graph.group(node) else {
+        return Ok(true);
+    };
+    let history = executor::latest(c, row.id)?;
+    let done = executor::done_in_group(group, &history);
+    let before = group.stages.split_last().map_or(&[][..], |(_, b)| b);
+    Ok(before.iter().all(|k| done.contains(&k.as_str())))
 }
 
 /// Whether `stage` of `graph` is a parent integration stage: a Validate stage that is the
-/// graph's last node.
+/// graph's last stage, on its own or at the end of the last group.
 pub(crate) fn is_integration(graph: &Graph, stage: &Stage) -> bool {
     stage.stage_type == StageType::Validate
-        && graph.group_of(&stage.key).is_none()
-        && last(graph, &stage.key)
+        && last(graph, graph.node_of(&stage.key))
+        && graph
+            .group_of(&stage.key)
+            .is_none_or(|g| g.stages.last() == Some(&stage.key))
 }
 
-/// Whether every track of the run `run` that `track` can wait for has reached its last node (or
-/// is done), so its integration stage may start.
+/// Whether every track of the run `run` that `track` can wait for has reached its last stage
+/// (or is done), so its integration stage may start.
 ///
 /// # Errors
 ///
@@ -108,7 +127,7 @@ pub(crate) fn at_barrier(c: &Connection, track: WorkspaceExecutionId, run: &str)
         .collect::<rusqlite::Result<_>>()?;
     Ok(tracks(c, run)?
         .iter()
-        .all(|t| at_end(t) || behind.contains(&t.id)))
+        .all(|t| t.at_end || behind.contains(&t.id)))
 }
 
 /// Updates task progress and closes finished runs into delivery (see the module docs).

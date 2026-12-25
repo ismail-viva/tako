@@ -10,7 +10,7 @@ use tako_core::ids::{
     ProjectId, SettingId, TaskTypeId, WorkflowDefinitionId, WorkflowMappingId, WorkflowVersionId,
 };
 use tako_core::status::{SettingScope, WorkflowMappingLevel, WorkflowScope, WorkflowVersionStatus};
-use tako_core::workflow::{WorkflowGraph, templates};
+use tako_core::workflow::{WorkflowDoc, templates};
 use tako_core::{UnixMs, status, task_type};
 use tako_db::repo::project::Project;
 use tako_db::repo::setting::Setting;
@@ -97,7 +97,11 @@ fn version_data(definition_id: WorkflowDefinitionId, version: u32) -> WorkflowVe
         definition_id,
         version,
         status: WorkflowVersionStatus::Draft,
-        graph_json: templates::quick().to_json().unwrap(),
+        graph_json: templates::by_code("quick")
+            .unwrap()
+            .doc()
+            .to_json()
+            .unwrap(),
         published_at: None,
     }
 }
@@ -197,7 +201,7 @@ fn published_versions_never_change() {
 
     // A draft may change freely, then be published.
     let mut data = draft.data.clone();
-    data.graph_json = templates::tdd().to_json().unwrap();
+    data.graph_json = templates::by_code("tdd").unwrap().doc().to_json().unwrap();
     repo::update(c, draft.id, &data).unwrap();
     data.status = WorkflowVersionStatus::Published;
     data.published_at = Some(UnixMs::from_millis(1_800_000_000_000));
@@ -218,7 +222,10 @@ fn published_versions_never_change() {
         .unwrap();
     let stored: Record<WorkflowVersion> = repo::get(c, draft.id).unwrap().unwrap();
     assert_eq!(stored.data.status, WorkflowVersionStatus::Retired);
-    assert_eq!(stored.data.graph_json, templates::tdd().to_json().unwrap());
+    assert_eq!(
+        stored.data.graph_json,
+        templates::by_code("tdd").unwrap().doc().to_json().unwrap()
+    );
 }
 
 #[test]
@@ -360,9 +367,12 @@ fn builtins_seed_every_template_and_task_type() {
             .unwrap();
         assert_eq!(version.data.status, WorkflowVersionStatus::Published);
         assert_eq!(version.data.version, 1);
-        let graph = WorkflowGraph::from_json(&version.data.graph_json).unwrap();
-        assert_eq!(graph, (template.graph)());
-        assert_eq!(graph.validate(), Ok(()));
+        let doc = WorkflowDoc::from_json(&version.data.graph_json).unwrap();
+        assert_eq!(doc.validate(), Ok(()));
+        // Migration 0008 inserted the legacy pipeline, in the format of its time.
+        if template.code != templates::LEGACY.code {
+            assert_eq!(doc, template.doc());
+        }
     }
     let types: Vec<Record<TaskType>> = repo::list(c).unwrap();
     assert_eq!(types.len(), 10);
@@ -379,6 +389,69 @@ fn builtins_seed_every_template_and_task_type() {
     c.execute("DELETE FROM task_type WHERE code = 'chore'", [])
         .unwrap();
     assert_eq!(seed::seed_builtins(c).unwrap(), 1);
+}
+
+/// A database seeded before graphs per profile gets each built-in workflow drawn anew as its
+/// next version; the version tasks run on, the legacy pipeline and your own copies stay.
+#[test]
+fn a_built_in_workflow_drawn_anew_becomes_its_next_version() {
+    let db = seeded();
+    let c = &db.conn;
+    let old: std::collections::BTreeMap<String, serde_json::Value> = serde_json::from_str(
+        include_str!("../../tako-core/src/workflow/testdata/format1.json"),
+    )
+    .unwrap();
+    // As the release before stored them: version 1 of each, in format 1.
+    c.execute_batch("DROP TRIGGER workflow_version_immutable")
+        .unwrap();
+    for (code, graph) in &old {
+        c.execute(
+            "UPDATE workflow_version SET graph_json = ?1 WHERE id = ?2",
+            params![graph.to_string(), flow::version_id(code).to_string()],
+        )
+        .unwrap();
+    }
+    let (copy, draft) = (new_id!(WorkflowDefinitionId), new_id!(WorkflowVersionId));
+    c.execute(
+        "INSERT INTO workflow_definition (id, scope, scope_id, name, template_code)
+         VALUES (?1, 'global', '', 'Mine', 'tdd')",
+        [copy.to_string()],
+    )
+    .unwrap();
+    c.execute(
+        "INSERT INTO workflow_version (id, definition_id, version, status, graph_json)
+         VALUES (?1, ?2, 1, 'draft', ?3)",
+        params![draft.to_string(), copy.to_string(), old["tdd"].to_string()],
+    )
+    .unwrap();
+
+    assert_eq!(seed::seed_builtins(c).unwrap(), templates::ALL.len());
+    for t in templates::ALL {
+        let def: Record<WorkflowDefinition> =
+            repo::get(c, flow::definition_id(t.code)).unwrap().unwrap();
+        let now: Record<WorkflowVersion> = repo::get(c, def.data.current_version_id.unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (now.data.version, now.data.status),
+            (2, WorkflowVersionStatus::Published)
+        );
+        assert_eq!(
+            WorkflowDoc::from_json(&now.data.graph_json).unwrap(),
+            t.doc()
+        );
+        let before: Record<WorkflowVersion> =
+            repo::get(c, flow::version_id(t.code)).unwrap().unwrap();
+        assert_eq!(before.data.status, WorkflowVersionStatus::Retired);
+        assert_eq!(before.data.graph_json, old[t.code].to_string());
+    }
+    let kept =
+        |id: WorkflowVersionId| -> Record<WorkflowVersion> { repo::get(c, id).unwrap().unwrap() };
+    let legacy = kept(flow::version_id("legacy"));
+    assert_eq!(legacy.data.status, WorkflowVersionStatus::Published);
+    assert_eq!(kept(draft).data.graph_json, old["tdd"].to_string());
+    // And running again changes nothing.
+    assert_eq!(seed::seed_builtins(c).unwrap(), 0);
 }
 
 #[test]

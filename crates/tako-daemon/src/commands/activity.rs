@@ -336,8 +336,10 @@ mod tests {
         let c = f.db.lock().unwrap();
         let (p, t) = (f.project.to_string(), f.task.to_string());
         agents(&c, &p, &t);
-        let graph = tako_core::workflow::templates::generic();
-        let json = serde_json::to_string(&graph).unwrap();
+        let doc = tako_core::workflow::templates::by_code("generic")
+            .unwrap()
+            .doc();
+        let json = doc.to_json().unwrap();
         c.execute_batch(&format!(
             "INSERT INTO workspace (id, project_id, name, short_code, color, description, path, default_branch)
                VALUES ('W9', '{p}', 'Backend', 'b9', '#112233', '', '/w9', 'main');

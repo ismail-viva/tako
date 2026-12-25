@@ -1,0 +1,484 @@
+{
+ "bug_fix": {
+  "format": 1,
+  "stages": [
+   {
+    "key": "analyze",
+    "name": "Analyze Bug",
+    "type": "analyze",
+    "role": "planner"
+   },
+   {
+    "key": "reproduce",
+    "name": "Reproduce",
+    "type": "custom",
+    "role": "tester",
+    "inputs": [
+     "analyze"
+    ]
+   },
+   {
+    "key": "regression_test",
+    "name": "Generate Regression Test",
+    "type": "generate_tests",
+    "role": "tester",
+    "inputs": [
+     "reproduce"
+    ]
+   },
+   {
+    "key": "fix",
+    "name": "Fix",
+    "type": "fix",
+    "role": "developer",
+    "inputs": [
+     "reproduce",
+     "regression_test"
+    ]
+   },
+   {
+    "key": "test",
+    "name": "Test",
+    "type": "test",
+    "role": "tester"
+   },
+   {
+    "key": "review",
+    "name": "Review",
+    "type": "review",
+    "role": "reviewer",
+    "optional": true,
+    "on_failure": "skip"
+   }
+  ],
+  "transitions": [
+   {
+    "from": "test",
+    "to": "fix",
+    "on": "fail",
+    "max_attempts": 3
+   }
+  ]
+ },
+ "debug": {
+  "format": 1,
+  "stages": [
+   {
+    "key": "analyze",
+    "name": "Analyze",
+    "type": "analyze",
+    "role": "planner"
+   },
+   {
+    "key": "reproduce",
+    "name": "Reproduce",
+    "type": "custom",
+    "role": "tester",
+    "inputs": [
+     "analyze"
+    ]
+   },
+   {
+    "key": "investigate",
+    "name": "Investigate",
+    "type": "custom",
+    "role": "developer",
+    "inputs": [
+     "reproduce"
+    ]
+   },
+   {
+    "key": "fix",
+    "name": "Fix",
+    "type": "fix",
+    "role": "developer",
+    "inputs": [
+     "investigate"
+    ]
+   },
+   {
+    "key": "validate",
+    "name": "Validate",
+    "type": "validate",
+    "role": "tester"
+   }
+  ],
+  "transitions": [
+   {
+    "from": "validate",
+    "to": "fix",
+    "on": "fail",
+    "max_attempts": 3
+   }
+  ]
+ },
+ "generic": {
+  "format": 1,
+  "stages": [
+   {
+    "key": "analyze",
+    "name": "Analyze",
+    "type": "analyze",
+    "role": "planner"
+   },
+   {
+    "key": "build",
+    "name": "Build",
+    "type": "build",
+    "role": "developer",
+    "inputs": [
+     "analyze"
+    ]
+   },
+   {
+    "key": "test",
+    "name": "Test",
+    "type": "test",
+    "role": "tester"
+   },
+   {
+    "key": "validate",
+    "name": "Validate",
+    "type": "validate",
+    "role": "tester"
+   }
+  ],
+  "transitions": [
+   {
+    "from": "test",
+    "to": "build",
+    "on": "fail",
+    "max_attempts": 3
+   }
+  ]
+ },
+ "legacy": {
+  "format": 1,
+  "stages": [
+   {
+    "key": "implement",
+    "name": "Implement",
+    "type": "build",
+    "role": "developer"
+   },
+   {
+    "key": "test",
+    "name": "Test",
+    "type": "test",
+    "role": "tester"
+   },
+   {
+    "key": "review",
+    "name": "Review",
+    "type": "review",
+    "role": "reviewer"
+   },
+   {
+    "key": "fix",
+    "name": "Fix",
+    "type": "fix",
+    "role": "developer",
+    "optional": true,
+    "on_failure": "skip",
+    "inputs": [
+     "test",
+     "review"
+    ]
+   },
+   {
+    "key": "verify",
+    "name": "Verify",
+    "type": "validate",
+    "role": "tester"
+   }
+  ],
+  "transitions": [
+   {
+    "from": "test",
+    "to": "fix",
+    "on": "fail"
+   },
+   {
+    "from": "review",
+    "to": "fix",
+    "on": "fail"
+   },
+   {
+    "from": "review",
+    "to": "verify",
+    "on": "pass"
+   },
+   {
+    "from": "fix",
+    "to": "test",
+    "on": "pass",
+    "max_attempts": 3
+   }
+  ]
+ },
+ "pr_review": {
+  "format": 1,
+  "stages": [
+   {
+    "key": "analyze",
+    "name": "Analyze Changes",
+    "type": "analyze",
+    "role": "reviewer"
+   },
+   {
+    "key": "review",
+    "name": "Review Code",
+    "type": "review",
+    "role": "reviewer",
+    "inputs": [
+     "analyze"
+    ]
+   },
+   {
+    "key": "checks",
+    "name": "Run Checks",
+    "type": "test",
+    "role": "tester",
+    "optional": true,
+    "on_failure": "skip"
+   },
+   {
+    "key": "feedback",
+    "name": "Generate Feedback",
+    "type": "custom",
+    "role": "reviewer",
+    "inputs": [
+     "review"
+    ]
+   },
+   {
+    "key": "approval",
+    "name": "Human Approval",
+    "type": "human_approval",
+    "mode": "manual",
+    "optional": true,
+    "on_failure": "skip",
+    "inputs": [
+     "feedback"
+    ]
+   }
+  ]
+ },
+ "quick": {
+  "format": 1,
+  "stages": [
+   {
+    "key": "analyze",
+    "name": "Analyze",
+    "type": "analyze",
+    "role": "planner"
+   },
+   {
+    "key": "build",
+    "name": "Build",
+    "type": "build",
+    "role": "developer",
+    "inputs": [
+     "analyze"
+    ]
+   },
+   {
+    "key": "test",
+    "name": "Test",
+    "type": "test",
+    "role": "tester",
+    "optional": true,
+    "on_failure": "skip"
+   },
+   {
+    "key": "validate",
+    "name": "Validate",
+    "type": "validate",
+    "role": "tester"
+   }
+  ]
+ },
+ "refactor": {
+  "format": 1,
+  "stages": [
+   {
+    "key": "analyze",
+    "name": "Analyze",
+    "type": "analyze",
+    "role": "planner"
+   },
+   {
+    "key": "plan",
+    "name": "Plan",
+    "type": "plan",
+    "role": "planner"
+   },
+   {
+    "key": "build",
+    "name": "Build",
+    "type": "build",
+    "role": "developer",
+    "inputs": [
+     "analyze",
+     "plan"
+    ]
+   },
+   {
+    "key": "test",
+    "name": "Test",
+    "type": "test",
+    "role": "tester"
+   },
+   {
+    "key": "review",
+    "name": "Review",
+    "type": "review",
+    "role": "reviewer"
+   }
+  ],
+  "transitions": [
+   {
+    "from": "test",
+    "to": "build",
+    "on": "fail",
+    "max_attempts": 3
+   },
+   {
+    "from": "review",
+    "to": "build",
+    "on": "fail",
+    "max_attempts": 3
+   }
+  ]
+ },
+ "standard": {
+  "format": 1,
+  "stages": [
+   {
+    "key": "analyze",
+    "name": "Analyze",
+    "type": "analyze",
+    "role": "planner"
+   },
+   {
+    "key": "plan",
+    "name": "Plan",
+    "type": "plan",
+    "role": "planner"
+   },
+   {
+    "key": "build",
+    "name": "Build",
+    "type": "build",
+    "role": "developer",
+    "inputs": [
+     "analyze",
+     "plan"
+    ]
+   },
+   {
+    "key": "test",
+    "name": "Test",
+    "type": "test",
+    "role": "tester"
+   },
+   {
+    "key": "review",
+    "name": "Review",
+    "type": "review",
+    "role": "reviewer"
+   },
+   {
+    "key": "validate",
+    "name": "Validate",
+    "type": "validate",
+    "role": "tester"
+   }
+  ],
+  "transitions": [
+   {
+    "from": "test",
+    "to": "build",
+    "on": "fail",
+    "max_attempts": 3
+   },
+   {
+    "from": "review",
+    "to": "build",
+    "on": "fail",
+    "max_attempts": 3
+   }
+  ]
+ },
+ "tdd": {
+  "format": 1,
+  "stages": [
+   {
+    "key": "analyze",
+    "name": "Analyze",
+    "type": "analyze",
+    "role": "planner"
+   },
+   {
+    "key": "generate_tests",
+    "name": "Generate Tests",
+    "type": "generate_tests",
+    "role": "tester",
+    "inputs": [
+     "analyze"
+    ]
+   },
+   {
+    "key": "build",
+    "name": "Build",
+    "type": "build",
+    "role": "developer",
+    "inputs": [
+     "analyze",
+     "generate_tests"
+    ]
+   },
+   {
+    "key": "test",
+    "name": "Test",
+    "type": "test",
+    "role": "tester"
+   },
+   {
+    "key": "fix",
+    "name": "Fix",
+    "type": "fix",
+    "role": "developer",
+    "optional": true,
+    "on_failure": "skip",
+    "inputs": [
+     "test"
+    ]
+   },
+   {
+    "key": "review",
+    "name": "Review",
+    "type": "review",
+    "role": "reviewer"
+   }
+  ],
+  "transitions": [
+   {
+    "from": "test",
+    "to": "review",
+    "on": "pass"
+   },
+   {
+    "from": "test",
+    "to": "fix",
+    "on": "fail"
+   },
+   {
+    "from": "fix",
+    "to": "test",
+    "on": "pass",
+    "max_attempts": 3
+   }
+  ]
+ }
+}

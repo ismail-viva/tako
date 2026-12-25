@@ -3,10 +3,11 @@
 //! and the daemon validate against the same definitions.
 //!
 //! A new built-in workflow gets version 1, published at the seed time, as its current version.
-//! Later template changes need a new version (published versions never change), so they are not
-//! brought up to date here. Seeding also makes typeless tasks Features.
+//! When Tako ships it drawn anew, the drawing becomes its next version and the one before
+//! retires (published versions never change), so running tasks finish on the version they
+//! started with. Your own copies are left alone. Seeding also makes typeless tasks Features.
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension as _};
 use tako_core::ids::{WorkflowDefinitionId, WorkflowVersionId};
 use tako_core::status::{WorkflowScope, WorkflowVersionStatus};
 use tako_core::task_type::{self, Builtin};
@@ -59,36 +60,77 @@ fn task_type_row(builtin: &Builtin) -> TaskType {
     }
 }
 
-/// Adds the missing built-in workflows (with their first version) and task types; returns how
-/// many rows it added.
+/// Publishes `template` as its built-in definition's next version, unless the current one is
+/// that already. A definition of yours that has the built-in's name is left alone.
+fn publish(conn: &Connection, template: &Template) -> Result<bool, DbError> {
+    let id = definition_id(template.code).to_string();
+    let found: Option<(Option<String>, Option<String>)> = conn
+        .query_row(
+            "SELECT d.current_version_id, v.graph_json FROM workflow_definition d
+             LEFT JOIN workflow_version v ON v.id = d.current_version_id
+             WHERE d.id = ?1 AND d.is_builtin = 1",
+            [&id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((current, stored)) = found else {
+        return Ok(false);
+    };
+    let graph_json = template.doc().to_json().map_err(|e| DbError::Seed {
+        file: "tako-core workflow templates",
+        message: format!("{}: {e}", template.code),
+    })?;
+    if stored.as_ref() == Some(&graph_json) {
+        return Ok(false);
+    }
+    let number: u32 = conn.query_row(
+        "SELECT ifnull(max(version), 0) + 1 FROM workflow_version WHERE definition_id = ?1",
+        [&id],
+        |r| r.get(0),
+    )?;
+    let new = if number == 1 {
+        version_id(template.code)
+    } else {
+        let key = format!("{}/{number}", template.code);
+        WorkflowVersionId::from_parts(SEED_TIME, fixed_random("workflow_version", &key))
+    };
+    repo::insert(
+        conn,
+        new,
+        &WorkflowVersion {
+            definition_id: definition_id(template.code),
+            version: number,
+            status: WorkflowVersionStatus::Published,
+            graph_json,
+            published_at: Some(SEED_TIME),
+        },
+    )?;
+    if let Some(old) = current {
+        conn.execute(
+            "UPDATE workflow_version SET status = 'retired' WHERE id = ?1 AND status = 'published'",
+            [old],
+        )?;
+    }
+    conn.execute(
+        "UPDATE workflow_definition SET current_version_id = ?1 WHERE id = ?2",
+        [new.to_string(), id],
+    )?;
+    Ok(true)
+}
+
+/// Adds the missing built-in workflows and task types and publishes the workflows drawn anew;
+/// returns how many rows it added.
 pub(super) fn seed(conn: &Connection, superseded: &[Shipped]) -> Result<usize, DbError> {
     let mut added = 0;
     // The legacy pipeline is inserted by migration 0008 with these same ids; this keeps a
     // database that lost it whole.
     for template in templates::ALL.iter().chain([&templates::LEGACY]) {
-        if !ensure(conn, &definition_row(template), false, superseded)? {
-            continue;
+        let new = ensure(conn, &definition_row(template), false, superseded)?;
+        added += usize::from(new);
+        // Tasks from before workflows finish on the legacy pipeline as it is.
+        if new || template.code != templates::LEGACY.code {
+            added += usize::from(publish(conn, template)?);
         }
-        let graph_json = (template.graph)().to_json().map_err(|e| DbError::Seed {
-            file: "tako-core workflow templates",
-            message: format!("{}: {e}", template.code),
-        })?;
-        let version = WorkflowVersion {
-            definition_id: definition_id(template.code),
-            version: 1,
-            status: WorkflowVersionStatus::Published,
-            graph_json,
-            published_at: Some(SEED_TIME),
-        };
-        repo::insert(conn, version_id(template.code), &version)?;
-        conn.execute(
-            "UPDATE workflow_definition SET current_version_id = ?1 WHERE id = ?2",
-            [
-                version_id(template.code).to_string(),
-                definition_id(template.code).to_string(),
-            ],
-        )?;
-        added += 2;
     }
     for builtin in task_type::BUILTIN {
         added += usize::from(ensure(conn, &task_type_row(builtin), false, superseded)?);

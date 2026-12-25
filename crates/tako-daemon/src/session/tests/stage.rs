@@ -10,13 +10,12 @@ use tako_core::ids::{
     WorkspaceExecutionId, WorkspaceId,
 };
 use tako_core::status::{LifecycleState, StageStatus, TrackStatus};
-use tako_core::workflow::{
-    Condition, END, Handoff, Output, Stage, StageType, Transition, WorkflowGraph, templates,
-};
+use tako_core::workflow::{Condition, END, Graph, Output, Stage, StageType, WorkflowDoc};
 use tako_db::repo::{self, execution::StageExecution, execution::WorkspaceExecution, task_flow};
 
 use super::super::lifecycle::NewSession;
 use super::super::scope::Scoped;
+use super::format1::{Format1, built_in, t};
 use super::{fx, new_session};
 use crate::lifecycle::{now, random_u128};
 use crate::orchestrator::executor::{self, Finish};
@@ -30,11 +29,11 @@ pub(super) struct Run {
 }
 
 /// A Build → Test workflow (Test takes Build's output).
-fn build_test() -> WorkflowGraph {
+fn build_test() -> Format1 {
     let mut test = Stage::new("test", "Test", StageType::Test);
     test.inputs = vec!["build".into()];
     test.success_criteria = vec!["the suite passes".into()];
-    WorkflowGraph::sequential(vec![Stage::new("build", "Build", StageType::Build), test])
+    Format1::sequential(vec![Stage::new("build", "Build", StageType::Build), test])
 }
 
 /// A task with one workspace, running a Build → Test workflow.
@@ -43,9 +42,8 @@ fn setup() -> Run {
 }
 
 /// A task (in progress) with one workspace, running `graph`.
-fn setup_with(graph: &WorkflowGraph) -> Run {
-    graph.validate().unwrap();
-    setup_json(&graph.to_json().unwrap())
+fn setup_with(graph: &Format1) -> Run {
+    setup_json(&graph.json())
 }
 
 /// A task (in progress) with one workspace, running the stored workflow `json`.
@@ -343,7 +341,7 @@ fn describe(conn: &Connection, r: &Run) {
 
 #[test]
 fn each_stage_receives_only_what_its_route_hands_over() {
-    let r = setup_with(&templates::standard());
+    let r = setup_json(&built_in("standard"));
     let mut conn = r.f.db.lock().unwrap();
     describe(&conn, &r);
     let mut got = Vec::new();
@@ -432,13 +430,12 @@ fn your_own_handoff_is_all_a_stage_gets_and_required_fields_hold_the_stage() {
         about: "How to check it".into(),
         required: true,
     }]);
-    g.handoffs = vec![Handoff {
-        from: "build".into(),
-        to: "test".into(),
-        template: "Check {{task.key}} on {{workspace.branch}}:\n{{from.how_to_test}}\n\n\
-                   Links: {{from.artifacts}}"
-            .into(),
-    }];
+    g.handoffs = vec![json!({
+        "from": "build",
+        "to": "test",
+        "template": "Check {{task.key}} on {{workspace.branch}}:\n{{from.how_to_test}}\n\n\
+                   Links: {{from.artifacts}}",
+    })];
     let r = setup_with(&g);
     let mut conn = r.f.db.lock().unwrap();
     describe(&conn, &r);
@@ -503,21 +500,12 @@ fn the_fail_path_and_a_retry_say_why() {
 
 // ---------- step 10.4: transitions, retries, loops, timeouts, reassign, skip ----------
 
-fn t(from: &str, on: Condition, to: &str, max: Option<u32>) -> Transition {
-    Transition {
-        from: from.into(),
-        to: to.into(),
-        on,
-        max_attempts: max,
-    }
-}
-
 /// Build → Test, a failed Test goes to Fix, Fix goes back to Test (at most `loops` times).
-fn fix_loop(loops: u32) -> WorkflowGraph {
+fn fix_loop(loops: u32) -> Format1 {
     let mut fix = Stage::new("fix", "Fix", StageType::Fix);
     fix.optional = true;
     fix.inputs = vec!["test".into()];
-    let mut g = WorkflowGraph::sequential(vec![
+    let mut g = Format1::sequential(vec![
         Stage::new("build", "Build", StageType::Build),
         Stage::new("test", "Test", StageType::Test),
         fix,
@@ -707,7 +695,7 @@ fn reassign_and_skip_move_the_stage_on() {
 
 #[test]
 fn a_named_result_takes_its_branch() {
-    let mut g = WorkflowGraph::sequential(vec![
+    let mut g = Format1::sequential(vec![
         Stage::new("review", "Review", StageType::Review),
         Stage::new("hotfix", "Hotfix", StageType::Fix),
         Stage::new("ship", "Ship", StageType::Validate),
@@ -790,9 +778,9 @@ fn a_looping_run_shows_attempts_handoffs_and_takes_actions() {
         edges,
         [
             ("build", "test", "pass", None),
-            ("fix", "test", "pass", Some(2)),
-            ("test", "fix", "fail", None),
             ("test", "end", "pass", None),
+            ("test", "fix", "fail", None),
+            ("fix", "test", "pass", Some(2)),
         ]
     );
     let tries: Vec<_> = t
@@ -903,7 +891,7 @@ fn a_published_edit_does_not_change_a_running_task() {
             &tx,
             &WorkflowSaveParams {
                 id: tdd.clone(),
-                graph: view.graph.clone()
+                graph: view.doc.clone()
             }
         )
         .is_err()
@@ -946,11 +934,12 @@ fn a_published_edit_does_not_change_a_running_task() {
         params![r.track.to_string(), v1],
     )
     .unwrap();
-    // Edit: drop the last stage, publish v2.
-    let mut graph = workflows::get(&tx, &id(&copy)).unwrap().graph;
-    let before = graph["stages"].as_array().unwrap().len();
-    graph["stages"].as_array_mut().unwrap().pop();
-    graph["transitions"] = serde_json::json!([]);
+    // Edit: keep the first stage alone, publish v2.
+    let mut graph = workflows::get(&tx, &id(&copy)).unwrap().doc;
+    let mut doc = WorkflowDoc::from_json(&graph.to_string()).unwrap();
+    let before = doc.balanced.stages.len();
+    doc.balanced = Graph::sequential(vec![doc.balanced.stages[0].clone()]);
+    graph["balanced"] = serde_json::to_value(&doc.balanced).unwrap();
     workflows::save(
         &tx,
         &WorkflowSaveParams {
@@ -970,7 +959,7 @@ fn a_published_edit_does_not_change_a_running_task() {
     assert_eq!(g.stages.len(), before);
     // A draft can be dropped; publishing needs one.
     assert!(workflows::publish(&tx, &id(&copy)).is_err());
-    let g = workflows::get(&tx, &id(&copy)).unwrap().graph;
+    let g = workflows::get(&tx, &id(&copy)).unwrap().doc;
     workflows::save(
         &tx,
         &WorkflowSaveParams {

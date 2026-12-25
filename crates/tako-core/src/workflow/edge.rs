@@ -7,7 +7,7 @@
 
 use super::doc::{EdgeKind, Graph};
 use super::handoff::{self, FIXED, START, Variable, passes};
-use super::{Stage, StageType};
+use super::{Condition, Stage, StageType};
 use crate::placeholder::{self, Piece};
 
 /// What a template is for.
@@ -166,10 +166,56 @@ fn heard(out: &mut Vec<String>, prefix: &str, name: &str, stages: &[&Stage]) {
     out.push(format!("Files and links: {{{{{prefix}.artifacts}}}}"));
 }
 
+/// The stages whose words the built-in template from `from` to `to` adds to the node before:
+/// the receiving stage's own `inputs`, and what an approval in front of it approved. A way back
+/// after a failure brings only the failure: its agent has read the rest.
+fn sources<'g>(g: &'g Graph, from: &str, to: &str) -> Vec<&'g Stage> {
+    let back = g
+        .flow()
+        .any(|e| e.from == from && e.to == to && e.on == Condition::Fail);
+    let Some(stage) = g.first_stage(to).filter(|_| !back) else {
+        return Vec::new();
+    };
+    let gate = |node: &str| {
+        g.first_stage(node)
+            .is_some_and(|s| s.stage_type == StageType::HumanApproval)
+    };
+    let mut keys: Vec<&str> = stage.inputs.iter().map(String::as_str).collect();
+    if gate(from) {
+        // An approval only says yes or no.
+        let before = g
+            .flow()
+            .find(|e| e.to == from && e.on == Condition::Pass && !gate(&e.from));
+        if let Some(e) = before {
+            keys.extend(g.members(&e.from).iter().map(|s| s.key.as_str()));
+        }
+    }
+    g.stages
+        .iter()
+        .filter(|s| keys.contains(&s.key.as_str()))
+        .filter(|s| g.node_of(&s.key) != from && g.node_of(&s.key) != to)
+        .collect()
+}
+
+/// What a stage of this type needs besides the goal and the criteria.
+fn needs(kind: StageType) -> Vec<String> {
+    match kind {
+        StageType::Review => {
+            vec!["The work is on {{workspace.branch}}, since commit {{workspace.base}}.".into()]
+        }
+        StageType::Validate => vec![
+            "Definition of done:\n{{task.definition_of_done}}".into(),
+            "The same task also runs in:\n{{workflow.others}}".into(),
+        ],
+        _ => Vec::new(),
+    }
+}
+
 /// The built-in template for a template of `kind` from `from` to `to`. Only the first stage of a
-/// workflow gets the whole task; a later one gets the goal, the criteria it is checked against
-/// and what the node before chose to pass on. A paragraph with nothing to say is left out when
-/// the text is rendered, so one template serves a first try, a retry and a way back.
+/// workflow gets the whole task; a later one gets the goal, the criteria it is checked against,
+/// what its type needs, what the node before chose to pass on and what the stages it names as
+/// inputs said. A paragraph with nothing to say is left out when the text is rendered, so one
+/// template serves a first try, a retry and a way back.
 #[must_use]
 pub fn default_template(g: &Graph, kind: TemplateKind, from: &str, to: &str) -> String {
     let mut out: Vec<String> = Vec::new();
@@ -188,17 +234,26 @@ pub fn default_template(g: &Graph, kind: TemplateKind, from: &str, to: &str) -> 
         }
         TemplateKind::Continue => {
             out.push("Go on with {{stage.name}}, in this same session.".into());
+            if let Some(stage) = g.stage(to) {
+                out.extend(needs(stage.stage_type));
+            }
             out.push("Your last attempt failed:\n{{stage.last_failure}}".into());
             return out.join("\n\n");
         }
         TemplateKind::HandOff | TemplateKind::Collaborate => {}
     }
-    let gate = g
-        .first_stage(to)
-        .is_some_and(|s| s.stage_type == StageType::HumanApproval);
+    let type_of = |node: &str| g.first_stage(node).map(|s| s.stage_type);
+    let gate = type_of(to) == Some(StageType::HumanApproval);
+    // The first agent to work on the task: only you, if anyone, came before it.
+    let first = from == START
+        || (type_of(from) == Some(StageType::HumanApproval) && g.start() == Some(from));
     if gate {
-        // A gate is yours and you know the task; the request names it.
-    } else if from == START {
+        // A gate is yours and you know the task; the request names it. With nothing before
+        // it there is nothing else to say, and every edge needs a template.
+        if from == START {
+            out.push("{{task.key}}: {{task.title}}".into());
+        }
+    } else if first {
         out.push("{{task.brief}}".into());
         out.push("The same task also runs in:\n{{workflow.others}}".into());
     } else {
@@ -206,6 +261,10 @@ pub fn default_template(g: &Graph, kind: TemplateKind, from: &str, to: &str) -> 
         out.push("Goal:\n{{task.ask}}".into());
         out.push("Acceptance criteria:\n{{task.acceptance_criteria}}".into());
         out.push("Pinned notes:\n{{task.pinned_notes}}".into());
+        out.extend(type_of(to).map(needs).unwrap_or_default());
+    }
+    for stage in sources(g, from, to) {
+        heard(&mut out, &format!("stages.{}", stage.key), "name", &[stage]);
     }
     if from != START {
         heard(&mut out, "prev", "stage", &g.members(from));
@@ -252,7 +311,7 @@ pub fn check<'t>(
     Ok(used)
 }
 
-/// Fills in a template as [`handoff::render`] does: a paragraph whose placeholders are all
+/// Fills in a template: a paragraph whose placeholders are all
 /// empty is left out, heading and all.
 ///
 /// # Errors

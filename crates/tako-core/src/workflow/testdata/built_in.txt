@@ -1,0 +1,32 @@
+Standard Development
+  Economy: [Analyze + Build] developer > Review reviewer | Review > Fix x1 | Fix? developer > Review
+  Balanced: [Analyze + Plan] lead > Build developer = Test tester > Review reviewer > Validate tester | Test = Build x2 | Review > Build x2 | Validate = Build x2
+  Performance: [Analyze + Plan] lead = Build developer = Test tester > Review* reviewer > Validate lead | Test = Build x3 | Review > Build x3 | Validate > Build x3
+TDD
+  Economy: [Write Tests + Build] developer > Test tester | Test > Fix x1 | Fix? developer > Test
+  Balanced: Analyze lead > Write Tests tester = Build developer = Test tester > Review reviewer | Test = Fix x2 | Review > Fix x2 | Fix? developer = Test
+  Performance: [Analyze + Plan] lead = Write Tests tester = Build developer = Test tester > Review* reviewer > Validate lead | Test = Fix x3 | Review > Fix x3 | Validate > Fix x3 | Fix? developer = Test
+Bug Fix
+  Economy: [Reproduce + Regression Test] developer > Fix developer > Test tester | Test > Fix x1
+  Balanced: Analyze Bug lead > [Reproduce + Regression Test] tester = Fix developer = Test tester > Review? reviewer | Test = Fix x2 | Review > Fix x2
+  Performance: Analyze Bug lead = [Reproduce + Regression Test] tester = Fix developer = Test tester > Review* reviewer > Validate lead | Test = Fix x3 | Review > Fix x3 | Validate > Fix x3
+Debug
+  Economy: [Reproduce + Investigate + Fix] developer > Validate tester | Validate > Reproduce + Investigate + Fix x1
+  Balanced: Analyze lead > Reproduce tester = [Investigate + Fix] developer = Validate tester | Validate = Investigate + Fix x2
+  Performance: Analyze lead = Reproduce tester = [Investigate* + Fix] developer = Test tester > Review* reviewer > Validate lead | Test = Investigate + Fix x3 | Review > Investigate + Fix x3 | Validate > Investigate + Fix x3
+Refactoring
+  Economy: [Analyze + Build] developer > Test tester | Test > Fix x1 | Fix? developer > Test
+  Balanced: [Analyze + Plan] lead > Build developer = Test tester > Review reviewer | Test = Build x2 | Review > Build x2
+  Performance: [Analyze + Plan] lead = Pin Behaviour tester = Build developer = Test tester > Review* reviewer | Test = Build x3 | Review > Build x3
+PR Review
+  Economy: [Analyze Changes + Review Code + Write Feedback] reviewer > Human Approval? you
+  Balanced: [Analyze Changes + Review Code] reviewer > Run Checks? tester > Write Feedback reviewer > Human Approval? you
+  Performance: [Analyze Changes + Review Code] reviewer = Run Checks? tester > Second Review* lead > Write Feedback reviewer > Human Approval? you
+Quick Task
+  Economy: Build developer > Validate tester | Validate > Build x1
+  Balanced: [Analyze + Build] developer = Validate tester | Validate = Fix x2 | Fix? developer = Validate
+  Performance: [Analyze + Build] developer > Review* reviewer > Validate tester | Review > Fix x3 | Validate = Fix x3 | Fix? developer > Review
+Generic
+  Economy: [Analyze + Build] developer > Validate tester | Validate > Fix x1 | Fix? developer > Validate
+  Balanced: Analyze lead > Build developer = [Test + Validate] tester | Test + Validate = Build x2
+  Performance: [Analyze + Plan] lead = Build developer = Test tester > Review* reviewer > Validate lead | Test = Build x3 | Review > Build x3 | Validate > Build x3

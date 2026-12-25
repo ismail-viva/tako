@@ -828,7 +828,6 @@ fn locate(g: &Graph, problem: &Problem) -> Option<Sel> {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
 
     use super::*;
 
@@ -853,7 +852,6 @@ mod tests {
             name: "Ours".into(),
             is_builtin: builtin,
             doc: serde_json::to_value(doc).unwrap(),
-            graph: json!({}),
             ..WorkflowView::default()
         }
     }

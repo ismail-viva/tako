@@ -1,8 +1,9 @@
 #![allow(clippy::unwrap_used)]
 
-use super::doc::{DocProblem, LEAD, upgrade};
+use super::doc::{DocProblem, LEAD};
 use super::edge::{self, TemplateKind};
-use super::handoff::{Handoff, Output, START};
+use super::format1::{self, Format1, Handoff, Together, Transition};
+use super::handoff::{Output, START};
 use super::talk::{self, Allowed, Party, Refused};
 use super::*;
 
@@ -545,6 +546,16 @@ fn every_kind_has_a_built_in_template_that_passes_its_own_check() {
 }
 
 #[test]
+fn a_workflow_that_starts_with_a_gate_has_a_template_to_publish_with() {
+    let g = Graph::sequential(vec![gate("approve"), s("build", "developer")]);
+    assert_eq!(
+        edge::default_template(&g, TemplateKind::HandOff, START, "approve"),
+        "{{task.key}}: {{task.title}}"
+    );
+    assert_eq!(g.problems(), []);
+}
+
+#[test]
 fn placeholders_fit_their_kind() {
     let g = grouped();
     let names = |kind, from| -> Vec<String> {
@@ -618,53 +629,20 @@ fn rendering_leaves_out_what_has_nothing_to_say() {
     assert!(edge::render("{{open", |_| None).is_err());
 }
 
-#[test]
-fn every_built_in_workflow_upgrades_to_a_graph_that_can_be_published() {
-    for template in templates::ALL.iter().chain([&templates::LEGACY]) {
-        let old = (template.graph)();
-        let new = upgrade(&old);
-        assert_eq!(new.problems(), [], "{}", template.code);
-        assert_eq!(new.stages.len(), old.stages.len());
-        assert!(new.groups.is_empty());
-        // The same walk: every node goes where it went, on every condition it had.
-        assert_eq!(new.start(), old.nodes().first().map(String::as_str));
-        for node in old.nodes() {
-            let mut conditions = vec![Condition::Pass, Condition::Fail];
-            conditions.extend(old.transitions.iter().map(|t| t.on.clone()));
-            for on in conditions {
-                assert_eq!(
-                    new.next(&node, &on).map(|e| e.to.clone()),
-                    old.next(&node, &on),
-                    "{} {node} on {on}",
-                    template.code
-                );
-            }
-        }
-        for t in &old.transitions {
-            let e = new.next(&t.from, &t.on).unwrap();
-            assert_eq!(e.max_tries, t.max_attempts, "{}", template.code);
-        }
-        // Reading the stored format 1 JSON gives the same graph for every profile.
-        let doc = WorkflowDoc::from_json(&old.to_json().unwrap()).unwrap();
-        assert_eq!(doc.format, DOC_FORMAT);
-        assert_eq!(doc.balanced, new);
-        assert_eq!(doc.graph_for(Profile::Performance), &new);
-        // Planning keeps its role; the role table decides who that is.
-        if template.code == "standard" {
-            assert_eq!(new.role_of("plan"), Some("planner"));
-            let first = &new.edges.iter().find(|e| e.from == START).unwrap().template;
-            assert!(first.starts_with("{{task.brief}}"), "{first}");
-            let build = &new.next("plan", &Condition::Pass).unwrap().template;
-            assert!(build.contains("{{prev.stage}}") && build.contains("{{prev.summary}}"));
-            assert!(build.contains("{{stages.analyze.summary}}"), "{build}");
-            assert!(!build.contains("from."), "{build}");
-        }
+/// A format 1 graph that is only a list of stages.
+fn format_1(stages: Vec<Stage>) -> Format1 {
+    Format1 {
+        format: format1::FORMAT,
+        stages,
+        transitions: Vec::new(),
+        parallel: Vec::new(),
+        handoffs: Vec::new(),
     }
 }
 
 #[test]
 fn upgrading_keeps_your_templates_and_gives_roleless_stages_to_the_lead() {
-    let mut old = WorkflowGraph::sequential(vec![bare("a"), s("b", "tester"), gate("ok")]);
+    let mut old = format_1(vec![bare("a"), s("b", "tester"), gate("ok")]);
     old.handoffs = vec![
         Handoff {
             from: "a".into(),
@@ -678,8 +656,7 @@ fn upgrading_keeps_your_templates_and_gives_roleless_stages_to_the_lead() {
             template: "left over".into(),
         },
     ];
-    assert_eq!(old.problems(), []);
-    let new = upgrade(&old);
+    let new = format1::upgrade(&old);
     assert_eq!(new.problems(), []);
     assert_eq!(new.role_of("a"), Some(LEAD));
     assert_eq!(new.role_of("b"), Some("tester"));
@@ -695,13 +672,13 @@ fn upgrading_keeps_your_templates_and_gives_roleless_stages_to_the_lead() {
 #[test]
 fn upgrading_a_run_together_group() {
     // One role: it becomes a group, entered and left by its key.
-    let mut old = WorkflowGraph::sequential(vec![
+    let mut old = format_1(vec![
         s("a", "planner"),
         s("x", "developer"),
         s("y", "developer"),
         s("z", "tester"),
     ]);
-    old.parallel = vec![ParallelGroup {
+    old.parallel = vec![Together {
         key: "both".into(),
         name: "Both".into(),
         stages: vec!["y".into(), "x".into()],
@@ -712,8 +689,7 @@ fn upgrading_a_run_together_group() {
         on: Condition::Fail,
         max_attempts: Some(2),
     }];
-    assert_eq!(old.problems(), []);
-    let new = upgrade(&old);
+    let new = format1::upgrade(&old);
     assert_eq!(new.problems(), []);
     assert_eq!(new.groups.len(), 1);
     assert_eq!(new.groups[0].stages, ["x", "y"]);
@@ -727,7 +703,7 @@ fn upgrading_a_run_together_group() {
 
     // Two roles: the stages stay separate and run in order, as they did.
     old.stages[2].role = Some("tester".into());
-    let new = upgrade(&old);
+    let new = format1::upgrade(&old);
     assert_eq!(new.problems(), []);
     assert!(new.groups.is_empty());
     assert_eq!(new.nodes(), ["a", "x", "y", "z"]);
@@ -739,7 +715,7 @@ fn upgrading_a_run_together_group() {
 
 #[test]
 fn upgrading_a_stage_that_sends_itself_round_again() {
-    let mut old = WorkflowGraph::sequential(vec![s("a", "developer")]);
+    let mut old = format_1(vec![s("a", "developer")]);
     old.transitions = vec![
         Transition {
             from: "a".into(),
@@ -754,8 +730,7 @@ fn upgrading_a_stage_that_sends_itself_round_again() {
             max_attempts: None,
         },
     ];
-    assert_eq!(old.problems(), []);
-    let new = upgrade(&old);
+    let new = format1::upgrade(&old);
     assert_eq!(new.problems(), []);
     let again = new.next("a", &Condition::Result("again".into())).unwrap();
     assert_eq!((again.to.as_str(), again.max_tries), ("a", Some(2)));

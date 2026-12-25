@@ -10,7 +10,7 @@ use rusqlite::{Connection, OptionalExtension as _, params};
 use serde_json::{Value, json};
 use tako_core::ids::{WorkflowDefinitionId, WorkflowVersionId};
 use tako_core::status::EntityType;
-use tako_core::workflow::{Condition, DOC_FORMAT, END, Graph, Profile, WorkflowDoc, WorkflowGraph};
+use tako_core::workflow::{Condition, END, Graph, Profile, WorkflowDoc};
 use tako_proto::setup::{
     DryRun, IdParams, WorkflowDryRunParams, WorkflowDuplicateParams, WorkflowSaveParams,
     WorkflowVersionView, WorkflowView,
@@ -70,15 +70,6 @@ fn shown(c: &Connection, id: &str) -> Result<(String, bool)> {
         g.ok_or_else(|| anyhow!("workflow {id} has no version"))?,
         false,
     ))
-}
-
-/// Whether stored graph JSON is a format 2 document (a graph per profile).
-fn is_doc(json: &str) -> bool {
-    #[derive(serde::Deserialize)]
-    struct Probe {
-        format: u32,
-    }
-    serde_json::from_str::<Probe>(json).is_ok_and(|p| p.format == DOC_FORMAT)
 }
 
 /// The names of the workflows whose draft or current version has a graph `pick` says yes to,
@@ -189,7 +180,6 @@ pub(crate) fn get(c: &Connection, p: &IdParams) -> Result<WorkflowView> {
         })?
         .collect::<rusqlite::Result<_>>()?;
     let (graph, is_draft) = shown(c, &p.id)?;
-    view.graph = serde_json::from_str(&graph)?;
     view.doc = serde_json::to_value(WorkflowDoc::from_json(&graph)?)?;
     view.is_draft = is_draft;
     view.running = c.query_row(
@@ -213,17 +203,10 @@ pub(crate) fn save(c: &Connection, p: &WorkflowSaveParams) -> Result<(Value, Vec
     if builtin {
         bail!("{name} is a built-in template; use it to make your own copy");
     }
-    // A format 2 document is stored as one; a format 1 graph stays as it is and is read as a
-    // document with one graph for every profile.
-    let json = if p.graph.get("format").and_then(Value::as_u64) == Some(u64::from(DOC_FORMAT)) {
-        let doc: WorkflowDoc = serde_json::from_value(p.graph.clone())
-            .map_err(|e| anyhow!("that isn't a workflow: {e}"))?;
-        doc.to_json()?
-    } else {
-        let graph: WorkflowGraph = serde_json::from_value(p.graph.clone())
-            .map_err(|e| anyhow!("that isn't a workflow: {e}"))?;
-        graph.to_json()?
-    };
+    // Always stored as a document; a format 1 graph (one graph for every profile) is upgraded.
+    let json = WorkflowDoc::from_json(&p.graph.to_string())
+        .map_err(|e| anyhow!("that isn't a workflow: {e}"))?
+        .to_json()?;
     let version = match draft(c, &p.id)? {
         Some((vid, _)) => {
             c.execute(
@@ -270,25 +253,21 @@ pub(crate) fn save(c: &Connection, p: &WorkflowSaveParams) -> Result<(Value, Vec
 pub(crate) fn publish(c: &Connection, p: &IdParams) -> Result<(Value, Vec<Change>)> {
     let (name, _, current) = definition(c, &p.id)?;
     let (vid, json) = draft(c, &p.id)?.ok_or_else(|| anyhow!("{name} has no draft to publish"))?;
-    if is_doc(&json) {
-        let problems = doc_problems(c, &WorkflowDoc::from_json(&json)?)?;
-        if let Some(first) = problems.first() {
-            let more = match problems.len() - 1 {
-                0 => String::new(),
-                n => format!(" (and {n} more)"),
-            };
-            bail!("{name} can't be published: {first}{more}");
-        }
-    } else {
-        let graph = WorkflowGraph::from_json(&json)?;
-        if let Err(e) = graph.validate() {
-            bail!("{name} can't be published: {e}");
-        }
+    let doc = WorkflowDoc::from_json(&json)?;
+    let problems = doc_problems(c, &doc)?;
+    if let Some(first) = problems.first() {
+        let more = match problems.len() - 1 {
+            0 => String::new(),
+            n => format!(" (and {n} more)"),
+        };
+        bail!("{name} can't be published: {first}{more}");
     }
     let at = i64::from(now());
     c.execute(
-        "UPDATE workflow_version SET status = 'published', published_at = ?2 WHERE id = ?1",
-        params![vid, at],
+        "UPDATE workflow_version SET status = 'published', published_at = ?2, graph_json = ?3
+         WHERE id = ?1",
+        // A draft from before graphs per profile is stored as what it was checked as.
+        params![vid, at, doc.to_json()?],
     )?;
     if let Some(old) = current {
         c.execute(
@@ -357,6 +336,7 @@ pub(crate) fn duplicate(
         .optional()?
         .ok_or_else(|| anyhow!("no workflow {}", p.id))?;
     let (graph, _) = shown(c, &p.id)?;
+    let graph = WorkflowDoc::from_json(&graph)?.to_json()?;
     let id = WorkflowDefinitionId::from_parts(now(), random_u128()).to_string();
     c.execute(
         "INSERT INTO workflow_definition (id, scope, scope_id, name, description, template_code)
@@ -379,38 +359,8 @@ pub(crate) fn duplicate(
     ))
 }
 
-/// How the dry run names a node: a stage's name, or a group's members joined.
-fn label(g: &WorkflowGraph, node: &str) -> String {
-    if let Some(group) = g.parallel.iter().find(|x| x.key == node) {
-        return group
-            .stages
-            .iter()
-            .map(|k| label(g, k))
-            .collect::<Vec<_>>()
-            .join(" + ");
-    }
-    g.stages
-        .iter()
-        .find(|s| s.key == node)
-        .map_or_else(|| node.to_owned(), |s| s.name.clone())
-}
-
-/// Walks from `start` with every stage passing, at most 40 nodes.
-fn walk(g: &WorkflowGraph, start: Option<String>, out: &mut Vec<String>) {
-    let mut node = start;
-    while let Some(n) = node.filter(|n| n != END) {
-        if out.len() >= 40 {
-            out.push("… (stops after 40 stages)".to_owned());
-            return;
-        }
-        out.push(label(g, &n));
-        node = g.next(&n, &Condition::Pass);
-    }
-    out.push("Done".to_owned());
-}
-
 /// Walks `g` from `start` with every node passing, at most 40 nodes.
-fn walk_doc(g: &Graph, start: Option<&str>, out: &mut Vec<String>) {
+fn walk(g: &Graph, start: Option<&str>, out: &mut Vec<String>) {
     let mut node = start;
     while let Some(n) = node.filter(|n| *n != END) {
         if out.len() >= 40 {
@@ -423,13 +373,13 @@ fn walk_doc(g: &Graph, start: Option<&str>, out: &mut Vec<String>) {
     out.push("Done".to_owned());
 }
 
-/// The dry run of one profile's graph of a format 2 document.
-fn dry_run_doc(g: &Graph, problems: Vec<String>) -> DryRun {
+/// The dry run of one profile's graph.
+fn dry_run_of(g: &Graph, problems: Vec<String>) -> DryRun {
     let mut out = DryRun {
         problems,
         ..DryRun::default()
     };
-    walk_doc(g, g.start(), &mut out.happy);
+    walk(g, g.start(), &mut out.happy);
     let nodes = g.nodes();
     // The first node with a fail edge or retries fails once.
     let failing = nodes.iter().find(|n| {
@@ -446,8 +396,8 @@ fn dry_run_doc(g: &Graph, problems: Vec<String>) -> DryRun {
             out.with_failure.push(format!("{} fails", g.node_name(f)));
             match g.next(f, &Condition::Fail).map(|e| e.to.as_str()) {
                 Some(END) => out.with_failure.push("Done".to_owned()),
-                Some(to) => walk_doc(g, Some(to), &mut out.with_failure),
-                None => walk_doc(g, Some(f), &mut out.with_failure),
+                Some(to) => walk(g, Some(to), &mut out.with_failure),
+                None => walk(g, Some(f), &mut out.with_failure),
             }
         }
         None => {
@@ -476,45 +426,6 @@ pub(crate) fn dry_run(c: &Connection, p: &WorkflowDryRunParams) -> Result<DryRun
             .parse()
             .map_err(|_| anyhow!("no profile {name:?}: use economy, balanced or performance"))?,
     };
-    if is_doc(&json) {
-        let doc = WorkflowDoc::from_json(&json)?;
-        return Ok(dry_run_doc(doc.graph_for(profile), doc_problems(c, &doc)?));
-    }
-    let g = WorkflowGraph::from_json(&json)?;
-    let problems: Vec<String> = g.problems().iter().map(ToString::to_string).collect();
-    let mut out = DryRun {
-        problems,
-        ..DryRun::default()
-    };
-    let nodes = g.nodes();
-    walk(&g, nodes.first().cloned(), &mut out.happy);
-    // The first node with a fail edge or retries fails once.
-    let failing = nodes.iter().find(|n| {
-        g.next(n, &Condition::Fail).is_some()
-            || g.stages.iter().any(|s| &s.key == *n && s.max_retries > 0)
-    });
-    match failing {
-        Some(f) => {
-            for n in &nodes {
-                if n == f {
-                    break;
-                }
-                out.with_failure.push(label(&g, n));
-            }
-            out.with_failure.push(format!("{} fails", label(&g, f)));
-            match g.next(f, &Condition::Fail) {
-                Some(to) if to == END => out.with_failure.push("Done".to_owned()),
-                Some(to) => walk(&g, Some(to), &mut out.with_failure),
-                None => walk(&g, Some(f.clone()), &mut out.with_failure),
-            }
-        }
-        None => {
-            if let Some(first) = nodes.first() {
-                out.with_failure.push(format!("{} fails", label(&g, first)));
-            }
-            out.with_failure
-                .push("Blocked: no fail path or retries".to_owned());
-        }
-    }
-    Ok(out)
+    let doc = WorkflowDoc::from_json(&json)?;
+    Ok(dry_run_of(doc.graph_for(profile), doc_problems(c, &doc)?))
 }

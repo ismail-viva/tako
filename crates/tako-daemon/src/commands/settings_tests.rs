@@ -878,16 +878,19 @@ fn roles_stage_types_and_three_graph_workflows() {
     .unwrap();
     let wid = copy["id"].as_str().unwrap();
     let view = call(&s, "workflow.get", json!({"id": wid})).unwrap();
-    assert_eq!(view["graph"]["format"], 1);
     let mut doc = view["doc"].clone();
     assert_eq!(doc["format"], 2);
-    assert!(doc["balanced"]["edges"][0]["template"].is_string());
-    assert!(doc.get("economy").is_none());
+    assert!(doc["economy"].is_object() && doc["performance"].is_object());
 
     // A document names a role and a stage type of yours, and has its own Economy graph.
-    let stages = doc["balanced"]["stages"].as_array().unwrap().len();
-    // The last stage: nothing after it names what it passes on.
-    let last = stages - 1;
+    // Validate: nothing after it names what it passes on.
+    let last = doc["balanced"]["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|x| x["key"] == "validate")
+        .unwrap();
+    doc.as_object_mut().unwrap().remove("performance");
     doc["balanced"]["stages"][last]["role"] = json!("security");
     doc["balanced"]["stages"][last]["type"] = json!("custom");
     doc["balanced"]["stages"][last]["kind"] = json!("spike");
@@ -898,8 +901,7 @@ fn roles_stage_types_and_three_graph_workflows() {
     let saved = call(&s, "workflow.save", json!({"id": wid, "graph": doc})).unwrap();
     assert_eq!(saved["status"], "draft");
     let view = call(&s, "workflow.get", json!({"id": wid})).unwrap();
-    assert_eq!(view["graph"]["format"], 2);
-    assert_eq!(view["doc"], view["graph"]);
+    assert!(view["is_draft"].as_bool().unwrap() && view.get("graph").is_none());
     assert_eq!(view["doc"]["economy"]["stages"][last]["role"], "ghost");
 
     // The dry run walks the profile asked for and says what stops a publish.
@@ -909,8 +911,7 @@ fn roles_stage_types_and_three_graph_workflows() {
         json!({"id": wid, "profile": "economy"}),
     )
     .unwrap();
-    assert_eq!(dry["happy"].as_array().unwrap().len(), stages + 1);
-    assert_eq!(dry["happy"].as_array().unwrap().last().unwrap(), "Done");
+    assert_eq!(dry["happy"], json!(["Analyze + Build", "Validate", "Done"]));
     let problems: Vec<String> = serde_json::from_value(dry["problems"].clone()).unwrap();
     assert_eq!(
         problems,
@@ -948,14 +949,22 @@ fn roles_stage_types_and_three_graph_workflows() {
     let published = call(&s, "workflow.publish", json!({"id": wid})).unwrap();
     assert_eq!(published["status"], "published");
 
-    // A format 1 graph is still saved, published and run as before.
-    let view = call(&s, "workflow.get", json!({"id": quick["id"]})).unwrap();
-    call(
+    // A graph in the format from before is taken, and stored as a document.
+    let old = json!({"format": 1, "stages": [
+        {"key": "build", "name": "Build", "type": "build", "role": "developer"},
+        {"key": "test", "name": "Test", "type": "test", "role": "tester"},
+    ]});
+    call(&s, "workflow.save", json!({"id": wid, "graph": old})).unwrap();
+    let doc = &call(&s, "workflow.get", json!({"id": wid})).unwrap()["doc"];
+    assert_eq!(doc["format"], 2);
+    assert_eq!(doc["balanced"]["edges"].as_array().unwrap().len(), 3);
+    let err = call(
         &s,
         "workflow.save",
-        json!({"id": wid, "graph": view["graph"]}),
+        json!({"id": wid, "graph": {"stages": []}}),
     )
-    .unwrap();
+    .unwrap_err();
+    assert!(err.contains("isn't a workflow"), "{err}");
     let published = call(&s, "workflow.publish", json!({"id": wid})).unwrap();
     assert_eq!(published["status"], "published");
     assert!(call(&s, "role.archive", json!({"id": sid})).unwrap()["archived_at"].is_i64());

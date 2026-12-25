@@ -675,12 +675,9 @@ pub struct WorkflowView {
     pub current_version: Option<u32>,
     /// Every version, newest first.
     pub versions: Vec<WorkflowVersionView>,
-    /// The draft's graph if there is one, else the current version's (tako-core JSON), as
-    /// stored: format 1 (one graph) or format 2 (a graph per profile).
-    pub graph: Value,
-    /// The same as a format 2 document, whatever was stored: a Balanced graph and, where they
-    /// differ from it, an Economy and a Performance one (tako-core `WorkflowDoc`).
-    #[serde(default)]
+    /// The draft if there is one, else the current version: a Balanced graph and, where they
+    /// differ from it, an Economy and a Performance one (tako-core `WorkflowDoc`). A version
+    /// stored before graphs per profile reads as one with a Balanced graph alone.
     pub doc: Value,
     /// The graph shown is an unpublished draft.
     pub is_draft: bool,
@@ -701,13 +698,14 @@ pub struct WorkflowVersionView {
     pub published_at: Option<i64>,
 }
 
-/// [`WorkflowSave`]'s parameters: the draft's whole graph.
+/// [`WorkflowSave`]'s parameters: the whole draft.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkflowSaveParams {
     /// The definition's id.
     pub id: String,
-    /// The tako-core JSON: a format 2 document (a graph per profile) or a format 1 graph.
+    /// The tako-core `WorkflowDoc`, a graph per profile. A format 1 graph is taken too and
+    /// stored as a document.
     pub graph: Value,
 }
 

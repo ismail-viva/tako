@@ -13,7 +13,7 @@ use tako_core::ids::{
 use tako_core::status::{
     ResolutionLevel, WorkflowMappingLevel, WorkflowScope, WorkflowVersionStatus,
 };
-use tako_core::workflow::templates;
+use tako_core::workflow::{Profile, templates};
 use tako_core::{TaskKey, UnixMs};
 use tako_db::repo::project::Project;
 use tako_db::repo::task::{self, Task};
@@ -172,7 +172,11 @@ fn workflow(
             } else {
                 WorkflowVersionStatus::Draft
             },
-            graph_json: templates::quick().to_json().unwrap(),
+            graph_json: templates::by_code("quick")
+                .unwrap()
+                .doc()
+                .to_json()
+                .unwrap(),
             published_at: published.then_some(UnixMs::from_millis(1)),
         },
     )
@@ -391,9 +395,9 @@ fn task_overrides_never_touch_shared_rows() {
     let shared = got(&f, 0);
     assert_eq!(shared.level, ResolutionLevel::Global);
 
-    let mut graph = templates::standard();
-    graph.stages.retain(|s| s.key != "validate");
-    let json = graph.to_json().unwrap();
+    let mut doc = templates::by_code("standard").unwrap().doc();
+    doc.set(Profile::Economy, None);
+    let json = doc.to_json().unwrap();
     let ids = (new_id!(WorkflowDefinitionId), new_id!(WorkflowVersionId));
     let private = resolve::override_for_task(
         c,
@@ -419,7 +423,7 @@ fn task_overrides_never_touch_shared_rows() {
     let again = resolve::override_for_task(
         c,
         f.tws[0],
-        &templates::tdd().to_json().unwrap(),
+        &templates::by_code("tdd").unwrap().doc().to_json().unwrap(),
         "ignored",
         (new_id!(WorkflowDefinitionId), v2),
         UnixMs::from_millis(6),

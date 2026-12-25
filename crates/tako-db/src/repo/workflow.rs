@@ -40,7 +40,7 @@ table_row! {
         version: u32,
         /// Draft, published or retired.
         status: WorkflowVersionStatus,
-        /// The tako-core `WorkflowGraph` as JSON.
+        /// The tako-core `WorkflowDoc` as JSON (a format 1 graph in versions from before it).
         graph_json: String,
         /// When it was published; set exactly when it is not a draft.
         published_at: Option<UnixMs>,

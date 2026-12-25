@@ -13,21 +13,21 @@
 //! - An Open stage may ask anyone on the task ([`talk`](super::talk)) and has a template for
 //!   those questions.
 //!
-//! [`Graph::problems`] is what publishing checks. Format 1 ([`WorkflowGraph`]) is still read:
+//! [`Graph::problems`] is what publishing checks. Format 1 ([`format1`]) is still read:
 //! [`WorkflowDoc::from_json`] upgrades it in memory, because published versions are never
 //! rewritten.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fmt;
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
 use super::edge::{self, TemplateKind};
-use super::handoff::{self, RESERVED, START};
+use super::handoff::{RESERVED, START};
 use super::{
-    Condition, END, ExecutionMode, FailureAction, GRAPH_FORMAT, MAX_LOOP_ATTEMPTS,
-    MAX_STAGE_RETRIES, Stage, StageType, WorkflowGraph, is_key,
+    Condition, END, ExecutionMode, FailureAction, MAX_LOOP_ATTEMPTS, MAX_STAGE_RETRIES, Stage,
+    StageType, format1, is_key,
 };
 
 /// The document format this code writes.
@@ -972,7 +972,8 @@ impl WorkflowDoc {
         serde_json::to_string(self)
     }
 
-    /// Reads stored JSON without validating it. A format 1 graph is upgraded ([`upgrade`]).
+    /// Reads stored JSON without validating it. A format 1 graph is upgraded
+    /// ([`format1::upgrade`]).
     ///
     /// # Errors
     ///
@@ -983,8 +984,8 @@ impl WorkflowDoc {
             format: u32,
         }
         let probe: Probe = serde_json::from_str(json)?;
-        if probe.format == GRAPH_FORMAT {
-            Ok(Self::new(upgrade(&WorkflowGraph::from_json(json)?)))
+        if probe.format == format1::FORMAT {
+            Ok(Self::new(format1::upgrade(&serde_json::from_str(json)?)))
         } else {
             serde_json::from_str(json)
         }
@@ -1019,168 +1020,4 @@ impl WorkflowDoc {
     pub fn validate(&self) -> Result<(), DocProblem> {
         self.problems().into_iter().next().map_or(Ok(()), Err)
     }
-}
-
-/// A format 1 template in format 2's words: `from.name` is `prev.stage`, and every other
-/// `from.` is `prev.`. Text that doesn't parse is kept as it is.
-fn reword(template: &str) -> String {
-    let Ok(pieces) = crate::placeholder::parse(template) else {
-        return template.to_owned();
-    };
-    let mut out = String::new();
-    for piece in pieces {
-        match piece {
-            crate::placeholder::Piece::Text(t) => out.push_str(t),
-            crate::placeholder::Piece::Var { name, .. } => {
-                let name = match name.strip_prefix("from.") {
-                    Some("name") => "prev.stage".to_owned(),
-                    Some(rest) => format!("prev.{rest}"),
-                    None => name.to_owned(),
-                };
-                out.push_str("{{");
-                out.push_str(&name);
-                out.push_str("}}");
-            }
-        }
-    }
-    out
-}
-
-/// A format 1 graph as a format 2 graph that runs the same way.
-///
-/// - The stage order, the transitions and the hand-off templates become edges; a route without
-///   a template of its own gets the text it had by default.
-/// - A stage without a role gets [`LEAD`], who ran it before.
-/// - A "run together" group becomes a group when its stages share a role; otherwise its stages
-///   stay separate and run in order, as they did.
-/// - An edge between two stages is a Collaborate edge: before, every agent on a task could ask
-///   any other, and the ones that hand work to each other still can.
-/// - A template no transition used is dropped.
-#[must_use]
-pub fn upgrade(old: &WorkflowGraph) -> Graph {
-    let mut graph = Graph {
-        stages: old.stages.clone(),
-        groups: Vec::new(),
-        edges: Vec::new(),
-    };
-    for stage in &mut graph.stages {
-        if stage.role.is_none() && stage.stage_type != StageType::HumanApproval {
-            stage.role = Some(LEAD.to_owned());
-        }
-    }
-    // Where an old node is entered and left in the new graph.
-    let mut entry: BTreeMap<&str, String> = BTreeMap::new();
-    let mut exit: BTreeMap<&str, String> = BTreeMap::new();
-    for p in &old.parallel {
-        let members: Vec<String> = graph
-            .stages
-            .iter()
-            .filter(|s| p.stages.contains(&s.key))
-            .map(|s| s.key.clone())
-            .collect();
-        let (Some(first), Some(last)) = (members.first(), members.last()) else {
-            continue;
-        };
-        let roles: BTreeSet<Option<&str>> = members
-            .iter()
-            .filter_map(|k| graph.stage(k))
-            .map(|s| s.role.as_deref())
-            .collect();
-        let role = match roles.iter().next() {
-            Some(Some(role)) if roles.len() == 1 && members.len() >= 2 => Some((*role).to_owned()),
-            _ => None,
-        };
-        let kind = if role.is_some() {
-            EdgeKind::Continue
-        } else {
-            EdgeKind::HandOff
-        };
-        for pair in members.windows(2) {
-            graph.edges.push(Edge {
-                kind,
-                ..Edge::new(&pair[0], &pair[1])
-            });
-        }
-        if let Some(role) = role {
-            for stage in &mut graph.stages {
-                if members.contains(&stage.key) {
-                    stage.role = None;
-                }
-            }
-            entry.insert(&p.key, p.key.clone());
-            exit.insert(&p.key, p.key.clone());
-            graph.groups.push(Group {
-                key: p.key.clone(),
-                name: p.name.clone(),
-                role,
-                stages: members,
-            });
-        } else {
-            entry.insert(&p.key, first.clone());
-            exit.insert(&p.key, last.clone());
-        }
-    }
-    let enter = |node: &str| entry.get(node).cloned().unwrap_or_else(|| node.to_owned());
-    let leave = |node: &str| exit.get(node).cloned().unwrap_or_else(|| node.to_owned());
-    let tries = |from: &str, to: &str, on: &Condition| {
-        old.transitions
-            .iter()
-            .find(|t| t.from == from && t.to == to && &t.on == on)
-            .and_then(|t| t.max_attempts)
-    };
-    for route in handoff::routes(old).into_iter().filter(|r| r.used) {
-        let node = handoff::node_of(old, &route.to);
-        // Every stage of an old group had this route; the one that runs first carries it.
-        let first = old
-            .stages
-            .iter()
-            .find(|s| handoff::node_of(old, &s.key) == node)
-            .is_some_and(|s| s.key == route.to);
-        if !first {
-            continue;
-        }
-        let template = reword(&handoff::template(old, &route.from, &route.to).0);
-        if route.from == START {
-            graph.edges.push(Edge {
-                template,
-                ..Edge::new(START, &enter(node))
-            });
-            continue;
-        }
-        for on in &route.on {
-            graph.edges.push(Edge {
-                // Agents on a task could always ask each other: neighbours still can.
-                kind: EdgeKind::Collaborate,
-                on: on.clone(),
-                max_tries: tries(&route.from, node, on),
-                template: template.clone(),
-                ..Edge::new(&leave(&route.from), &enter(node))
-            });
-        }
-    }
-    for node in old.nodes() {
-        // A node that sends itself round again, and the ways to the end.
-        for t in old.transitions.iter().filter(|t| t.from == node) {
-            if t.to == node || (t.to == END && t.on != Condition::Pass) {
-                let to = if t.to == END {
-                    END.to_owned()
-                } else {
-                    enter(&node)
-                };
-                graph.edges.push(Edge {
-                    on: t.on.clone(),
-                    max_tries: t.max_attempts,
-                    ..Edge::new(&leave(&node), &to)
-                });
-            }
-        }
-        if old.next(&node, &Condition::Pass).as_deref() == Some(END) {
-            graph.edges.push(Edge {
-                max_tries: tries(&node, END, &Condition::Pass),
-                ..Edge::new(&leave(&node), END)
-            });
-        }
-    }
-    graph.fill_templates();
-    graph
 }

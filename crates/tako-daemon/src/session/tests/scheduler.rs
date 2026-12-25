@@ -9,9 +9,10 @@ use tako_core::ids::{
     WorkspaceId,
 };
 use tako_core::status::{LifecycleState, StageStatus, WorktreeMode};
-use tako_core::workflow::{ExecutionMode, ParallelGroup, Stage, StageType, WorkflowGraph};
+use tako_core::workflow::{ExecutionMode, Stage, StageType};
 use tako_db::repo::{self, execution::StageExecution, task::Task, task_flow};
 
+use super::format1::Format1;
 use super::fx;
 use crate::lifecycle::{now, random_u128};
 use crate::orchestrator::executor::{self, Finish};
@@ -27,12 +28,12 @@ struct Two {
 }
 
 /// Build (nova) then Test (rex).
-fn build_test() -> WorkflowGraph {
+fn build_test() -> Format1 {
     let mut test = Stage::new("test", "Test", StageType::Test);
     test.role = Some("tester".into());
     let mut build = Stage::new("build", "Build", StageType::Build);
     build.role = Some("developer".into());
-    WorkflowGraph::sequential(vec![build, test])
+    Format1::sequential(vec![build, test])
 }
 
 /// Two Ready workflow tasks, each on Backend and Frontend, Build (nova) then Test (rex).
@@ -41,8 +42,12 @@ fn setup() -> Two {
 }
 
 /// Two Ready workflow tasks, each on Backend and Frontend, running `graph`.
-fn setup_with(graph: &WorkflowGraph) -> Two {
-    graph.validate().unwrap();
+fn setup_with(graph: &Format1) -> Two {
+    setup_json(&graph.json())
+}
+
+/// Two Ready workflow tasks, each on Backend and Frontend, running the stored workflow `json`.
+fn setup_json(json: &str) -> Two {
     let f = fx();
     let conn = f.db.lock().unwrap();
     let nova = f.agent;
@@ -66,11 +71,7 @@ fn setup_with(graph: &WorkflowGraph) -> Two {
     conn.execute(
         "INSERT INTO workflow_version (id, definition_id, version, status, graph_json, \
          published_at) VALUES (?1, ?2, 1, 'published', ?3, 1)",
-        params![
-            version.to_string(),
-            def.to_string(),
-            graph.to_json().unwrap()
-        ],
+        params![version.to_string(), def.to_string(), json],
     )
     .unwrap();
     conn.execute(
@@ -466,7 +467,7 @@ fn the_integration_stage_waits_for_every_workspace() {
     build.role = Some("developer".into());
     let mut test = Stage::new("test", "Test", StageType::Test);
     test.role = Some("tester".into());
-    let t = setup_with(&WorkflowGraph::sequential(vec![build, test, validate]));
+    let t = setup_with(&Format1::sequential(vec![build, test, validate]));
     let mut conn = t.f.db.lock().unwrap();
     set(
         &conn,
@@ -502,11 +503,9 @@ fn a_parallel_group_moves_on_only_when_every_member_passed() {
     let mut docs = Stage::new("docs", "Docs", StageType::Build);
     docs.role = Some("developer".into());
     graph.stages.insert(1, docs);
-    graph.parallel.push(ParallelGroup {
-        key: "work".into(),
-        name: "Work".into(),
-        stages: vec!["build".into(), "docs".into()],
-    });
+    graph.parallel.push(serde_json::json!({
+        "key": "work", "name": "Work", "stages": ["build", "docs"],
+    }));
     let t = setup_with(&graph);
     let mut conn = t.f.db.lock().unwrap();
     set(
@@ -528,8 +527,46 @@ fn a_parallel_group_moves_on_only_when_every_member_passed() {
     assert_eq!(pass(&mut conn)[0].stage, "test");
 }
 
+/// With Test and Validate in one last group (Generic's Balanced graph), Validate still waits for
+/// the other workspace, which counts as there once its own Test has passed.
+#[test]
+fn the_integration_stage_waits_at_the_end_of_a_group_too() {
+    let doc = tako_core::workflow::templates::by_code("generic")
+        .unwrap()
+        .doc();
+    let t = setup_json(&doc.to_json().unwrap());
+    let mut conn = t.f.db.lock().unwrap();
+    set(
+        &conn,
+        &format!(
+            "UPDATE task SET lifecycle_state = 'backlog' WHERE id = '{}'",
+            t.tasks[1]
+        ),
+    );
+    for stage in ["analyze", "build"] {
+        assert!(pass(&mut conn).iter().all(|p| p.stage == stage), "{stage}");
+        pass_running(&mut conn);
+    }
+    assert_eq!(pass(&mut conn).len(), 2);
+    let be: String = conn
+        .query_row(
+            "SELECT s.session_id FROM stage_execution s
+             JOIN workspace_execution we ON we.id = s.workspace_execution_id
+             WHERE s.status = 'running' AND we.task_workspace_id = ?1",
+            [t.tws[0][0].to_string()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    pass_stage(&mut conn, &be);
+    assert!(pass(&mut conn).is_empty(), "Backend's Validate waits");
+    assert_eq!(pass_running(&mut conn), ["test"]);
+    let both = pass(&mut conn);
+    assert_eq!(both.len(), 2);
+    assert!(both.iter().all(|p| p.stage == "validate"));
+}
+
 /// Build, then a Human Approval stage, then Test.
-fn build_approve_test() -> WorkflowGraph {
+fn build_approve_test() -> Format1 {
     let mut build = Stage::new("build", "Build", StageType::Build);
     build.role = Some("developer".into());
     let mut gate = Stage::new("approval", "Human Approval", StageType::HumanApproval);
@@ -537,7 +574,7 @@ fn build_approve_test() -> WorkflowGraph {
     gate.instructions = "Check the screenshots".into();
     let mut test = Stage::new("test", "Test", StageType::Test);
     test.role = Some("tester".into());
-    WorkflowGraph::sequential(vec![build, gate, test])
+    Format1::sequential(vec![build, gate, test])
 }
 
 fn gates(conn: &mut Connection) -> usize {
@@ -713,7 +750,7 @@ fn the_projects_lead_starts_a_task_nobody_staffed() {
     analyze.role = Some("planner".into());
     let mut graph = build_test();
     graph.stages.insert(0, analyze);
-    let t = setup_with(&WorkflowGraph::sequential(graph.stages));
+    let t = setup_with(&Format1::sequential(graph.stages));
     let mut conn = t.f.db.lock().unwrap();
     let boss = AgentId::from_parts(now(), random_u128());
     conn.execute(
