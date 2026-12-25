@@ -33,7 +33,7 @@ rotor over the sidebar, a task card and an approval; Narrator scan mode on Windo
 
 ## Keyboard
 
-Main story, keys only (vim preset; the Mac preset differs only where docs/using-tako.md says):
+Main story, keys only (vim preset; the Mac preset is in crates/tako-db/seed/keybindings.toml):
 
 1. Ctrl+N (Cmd+N, or Space n) opens New task, type what should be done, Tab through the chips
    (project, when Tako asks, Ask me first, More), Ctrl+Enter starts it. Checked under Xvfb.

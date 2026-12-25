@@ -1,14 +1,13 @@
 # The tako CLI
 
-Everything the Tako app does goes through `takod`, and the `tako` CLI talks to the same daemon.
-Use it to script a setup, to run Tako on a machine without the app, or to see what agents can
-call from inside their sessions. For the app, start with the [README](../README.md).
+Use `tako` to script a setup, to run Tako without the app, or to see what agents call in their sessions.
+For the app, start with the [README](../README.md).
 
-`tako --help` and `tako <command> --help` list every flag; `--json` prints results as JSON.
+`tako --help` and `tako <command> --help` list every flag, and `--json` prints results as JSON.
 
 ## Set up a project from the terminal
 
-The same Shop project the README builds in the app, with a backend (`be`) and a frontend (`fe`):
+A project with a backend (`be`) and a frontend (`fe`):
 
 ```sh
 # 1. A project and its repos (one workspace per git checkout)
@@ -16,7 +15,7 @@ tako project create name=Shop key_prefix=SHOP
 tako workspace add --project SHOP --name Backend  --short-code be ~/code/shop-api
 tako workspace add --project SHOP --name Frontend --short-code fe ~/code/shop-web
 
-# 2. Your agent CLIs and agents ([[cli_adapter]] and [[agent]] tables; see the example in
+# 2. Optional: your own agent CLIs and agents ([[cli_adapter]] and [[agent]] tables; see the example in
 #    tests/e2e/workflow_two_repos.toml)
 tako config import team.toml
 
@@ -34,17 +33,17 @@ tako task new --project SHOP "Add CSV export to the reports page"
 #   --autonomy every_step           when Tako asks you: when_stuck, before_merge or every_step
 ```
 
-`tako approve KEY` says yes to whatever the task asks you: its merge, its plan, or a new task's
-review. When it asks more than one thing the command lists them, and `--pick N` takes one.
-`--changes "what to change"` sends the work back with a note, and `--reject` says no. `tako retry
-KEY` tries a stuck task again, and `tako cancel KEY` stops a task for good.
+Then answer what the task asks you:
+
+```sh
+tako approve SHOP-1                                # yes to its merge, its plan or its review
+tako approve SHOP-1 --changes "what to change"     # send it back; --reject says no
+```
 
 ## Settings
 
-`tako config set KEY VALUE [--project P | --workspace W | --agent A]` sets a value (no scope
-means global), and `tako config get KEY` shows the value and the scope it comes from. Every
-change applies at once. `tako config export` prints settings, keybindings, themes and templates
-as TOML, and `tako config import FILE` applies such a file (`--dry-run` shows the changes first).
+`tako config set KEY VALUE` sets a value for everything. Add `--project P`, `--workspace W` or `--agent A` to
+set it only there. `tako config get KEY` shows a value and where it comes from.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
@@ -77,7 +76,7 @@ override one repo (not the release tag).
 | `tako agent list` | List agents (and create, update or retire them) |
 | `tako task new --project P "goal" [--ask] [--profile NAME]` | Create a task; the Writer completes it, or with `--ask` the Analyst asks you first. `--profile` is economy, balanced or performance |
 | `tako task rewrite KEY ["what to change"] [--ask]` | Have a task that hasn't started rewritten |
-| `tako approve KEY [--changes TEXT \| --reject] [--pick N]` | Decide what a task asks you |
+| `tako approve KEY [--changes TEXT \| --reject] [--pick N]` | Decide what a task asks you. If it asks more than one thing, the command lists them and `--pick` takes one |
 | `tako retry KEY`, `tako cancel KEY` | Try a stuck task again, or stop a task for good |
 | `tako stage approve\|reject KEY [--workspace W] [--note TEXT]` | Decide a Human Approval stage that waits for you |
 | `tako config get`, `set`, `export`, `import` | Settings and the config file |
@@ -98,10 +97,3 @@ Agents run these inside their Tako session, which gives them their own token.
 | `tako status`, `note`, `done` | Progress notes |
 | `tako check pass\|fail` | Record a check result (test, build, lint, review) on the task |
 | `tako approval clarify\|blocker` | Ask you a question, or raise a blocker, while a stage runs |
-
-## More
-
-- `cargo xtask e2e workflow_built_in_agents` runs a task from one line to merged with only the
-  built-in agents
-- `cargo xtask e2e workflow_two_repos` runs a be and fe task through the workflow engine headless,
-  from `tests/e2e/workflow_two_repos.toml`
