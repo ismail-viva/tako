@@ -103,7 +103,7 @@ pub(crate) struct Progress {
     pub(crate) blocked: usize,
     /// Ready, waiting for a slot.
     pub(crate) queued: usize,
-    /// Not planned yet (the Inbox and the Backlog).
+    /// Not started yet.
     pub(crate) backlog: usize,
     /// Done.
     pub(crate) done: usize,

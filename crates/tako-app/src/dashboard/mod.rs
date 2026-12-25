@@ -269,6 +269,13 @@ impl TakoApp {
             .copied()
     }
 
+    /// The type of the approval a, c and x decide: the selected row's.
+    pub(crate) fn dashboard_asked(&self) -> Option<String> {
+        let (id, task) = self.dashboard_stop(|s| (s.id.to_owned(), s.task.to_owned()))?;
+        self.dash_approval(&id, &task)
+            .map(|a| a.approval_type.clone())
+    }
+
     /// a, c and x: decides what the selected row asks.
     pub(crate) fn dashboard_decide(&mut self, act: Act, cx: &mut Context<Self>) {
         let Some((id, task)) = self.dashboard_stop(|s| (s.id.to_owned(), s.task.to_owned())) else {
@@ -377,13 +384,15 @@ impl TakoApp {
         } else {
             let now = self.dash_now(&m, &mut rows);
             let needs = self.dash_needs(&m, &mut rows);
+            // Beside a long queue of questions, what comes next fills the room under Now.
+            let next = (!m.queue.is_empty()).then(|| self.dash_queue(&m, &mut rows));
             pair()
-                .child(column(1.55, 500.0).child(now))
+                .child(column(1.55, 500.0).child(now).children(next))
                 .child(column(1.0, 330.0).child(needs))
                 .into_any_element()
         };
         let left = column(1.0, 330.0)
-            .when(!m.queue.is_empty(), |d| {
+            .when(quiet && !m.queue.is_empty(), |d| {
                 d.child(self.dash_queue(&m, &mut rows))
             })
             .when(!m.done.is_empty(), |d| {

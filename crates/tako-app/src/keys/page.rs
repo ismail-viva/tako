@@ -132,6 +132,12 @@ const DECIDE: [H; 3] = [
     Do(&["approval.request_changes"], "send back"),
     Do(&["approval.deny"], "reject"),
 ];
+/// What the same keys do about a stuck task.
+const STUCK: [H; 3] = [
+    Do(&["approval.approve"], "try again"),
+    Do(&["approval.request_changes"], "send back"),
+    Do(&["approval.deny"], "cancel task"),
+];
 const TASK_LINE: &[H] = &[
     STEP,
     TABS,
@@ -180,6 +186,17 @@ const TASK_WAITS: &[H] = &[
     NEEDS,
     Do(&["task.cancel"], "cancel task"),
 ];
+/// The same of a stuck task.
+const TASK_STUCK: &[H] = &[
+    STUCK[0],
+    STUCK[1],
+    STUCK[2],
+    STEP,
+    TABS,
+    Do(&["session.watch"], "watch"),
+    Do(&["task.view"], "line or graph"),
+    NEEDS,
+];
 const OVERVIEW: &[H] = &[
     TABS,
     Do(&["session.watch"], "watch"),
@@ -203,6 +220,17 @@ const OVERVIEW_WAITS: &[H] = &[
     NEEDS,
     Do(&["task.cancel"], "cancel task"),
 ];
+/// The same of a stuck task.
+const OVERVIEW_STUCK: &[H] = &[
+    STUCK[0],
+    STUCK[1],
+    STUCK[2],
+    TABS,
+    Do(&["session.watch"], "watch"),
+    Do(&["task.source"], "Markdown"),
+    Do(&["task.autonomy"], "when Tako asks"),
+    NEEDS,
+];
 const CHANGES: &[H] = &[
     Fixed(J_K, "commit"),
     Fixed("h l", "workspace"),
@@ -215,18 +243,48 @@ const CHANGES: &[H] = &[
     TABS,
 ];
 
-const DASHBOARD: &[H] = &[
-    MOVE,
-    Do(&["task.open"], "open"),
-    Do(&["session.watch"], "watch"),
-    Do(&["approval.approve"], "approve"),
-    Do(&["approval.request_changes"], "changes"),
-    Do(&["approval.deny"], "deny"),
-    Fixed("1–9", "pick"),
-    Fixed("h l", "day"),
-    Do(&["dashboard.measure"], "time or tokens"),
-    PALETTE,
-];
+/// The Dashboard's hints around what a, c and x do about the selected row.
+macro_rules! dashboard {
+    ($($act:expr),*) => {
+        &[
+            MOVE,
+            Do(&["task.open"], "open"),
+            Do(&["session.watch"], "watch"),
+            $($act,)*
+            Fixed("h l", "day"),
+            Do(&["dashboard.measure"], "time or tokens"),
+            PALETTE,
+        ]
+    };
+}
+const YES: &[&str] = &["approval.approve"];
+const REWORK: &[&str] = &["approval.request_changes"];
+const NO: &[&str] = &["approval.deny"];
+const DASHBOARD: &[H] = dashboard!();
+const DASH_PROBLEM: &[H] = dashboard!(
+    Do(YES, "try again"),
+    Do(REWORK, "send back"),
+    Do(NO, "cancel task")
+);
+const DASH_MERGE: &[H] = dashboard!(
+    Do(YES, "merge"),
+    Do(REWORK, "ask for changes"),
+    Do(NO, "reject")
+);
+const DASH_PLAN: &[H] = dashboard!(Do(YES, "approve plan"), Do(REWORK, "ask for changes"));
+const DASH_TASK: &[H] = dashboard!(
+    Do(YES, "start"),
+    Do(REWORK, "ask for changes"),
+    Do(NO, "reject")
+);
+const DASH_QUESTION: &[H] = dashboard!(Fixed("1–9", "pick"), Do(YES, "send answer"));
+const DASH_BLOCKER: &[H] = dashboard!(Do(YES, "send guidance"), Do(REWORK, "acknowledge"));
+const DASH_PERMISSION: &[H] = dashboard!(Do(YES, "allow once"), Do(NO, "deny"));
+const DASH_STAGE: &[H] = dashboard!(
+    Do(YES, "approve"),
+    Do(REWORK, "ask for changes"),
+    Do(NO, "reject")
+);
 
 const OPEN: H = Do(&["task.open"], "open");
 const NOTE: H = Do(&["approval.note"], "write");
@@ -630,14 +688,17 @@ const fn table(context: &'static str, hints: &'static [H]) -> Table {
 
 /// A task tab's hints: `waits` when something there waits for you, `graph` when Progress shows
 /// its graph.
-pub(crate) fn of_tab(tab: Tab, waits: bool, graph: bool) -> Table {
+/// `asks` is set when something waits for you there: true for a stuck task.
+pub(crate) fn of_tab(tab: Tab, asks: Option<bool>, graph: bool) -> Table {
     table(
         "task",
         match tab {
-            Tab::Progress if waits => TASK_WAITS,
+            Tab::Progress if asks == Some(true) => TASK_STUCK,
+            Tab::Progress if asks.is_some() => TASK_WAITS,
             Tab::Progress if graph => TASK_GRAPH,
             Tab::Progress => TASK_LINE,
-            Tab::Overview if waits => OVERVIEW_WAITS,
+            Tab::Overview if asks == Some(true) => OVERVIEW_STUCK,
+            Tab::Overview if asks.is_some() => OVERVIEW_WAITS,
             Tab::Overview => OVERVIEW,
             Tab::Changes => CHANGES,
         },
@@ -796,7 +857,20 @@ impl TakoApp {
             return of_tab(tab, self.page_waits(), self.on_graph());
         }
         match self.shell.destination {
-            Destination::Dashboard => table("dashboard", DASHBOARD),
+            Destination::Dashboard => table(
+                "dashboard",
+                match self.dashboard_asked().as_deref() {
+                    None => DASHBOARD,
+                    Some("problem") => DASH_PROBLEM,
+                    Some("merge") => DASH_MERGE,
+                    Some("plan") => DASH_PLAN,
+                    Some("task") => DASH_TASK,
+                    Some("clarification") => DASH_QUESTION,
+                    Some("blocker") => DASH_BLOCKER,
+                    Some("permission") => DASH_PERMISSION,
+                    Some(_) => DASH_STAGE,
+                },
+            ),
             // What a, c and x do depends on what is asked, as the buttons say.
             Destination::NeedsYou if self.needs.typing => table("approval", NEEDS_WRITING),
             Destination::NeedsYou if self.needs_picking() => table("approval", NEEDS_AGENTS),
@@ -989,7 +1063,13 @@ mod tests {
         let mut all = others();
         for tab in Tab::ALL {
             all.extend(
-                [(false, false), (true, false), (false, true)].map(|(w, g)| of_tab(tab, w, g)),
+                [
+                    (None, false),
+                    (Some(false), false),
+                    (Some(true), false),
+                    (None, true),
+                ]
+                .map(|(w, g)| of_tab(tab, w, g)),
             );
         }
         all.extend((0..settings::SECTIONS.len()).map(of_section));

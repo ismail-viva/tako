@@ -840,7 +840,7 @@ fn message(r: &mut Row, e: &FeedEntry, m: &FeedMessage, tz: &TimeZone) {
     let (mut failed, mut replaced) = (false, false);
     for c in &m.copies {
         let who = c.agent.as_deref().unwrap_or("you");
-        let place = c.handle.as_deref().unwrap_or("your Inbox");
+        let place = c.handle.as_deref().unwrap_or("you");
         if let Some(at) = c.delivered_at {
             let text = format!("Delivered to {place}");
             let at = clock(at, tz);

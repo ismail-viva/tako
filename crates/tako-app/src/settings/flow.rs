@@ -1721,8 +1721,8 @@ impl TakoApp {
         let manual = if fresh { false } else { s.kind == "manual" };
         let state = |x: &str| match x {
             "backlog" => "Backlog",
-            "ready" => "Ready",
-            _ => "Inbox",
+            "ready" => "Queued",
+            _ => "To review",
         };
         let mut connection = setcard(t).children(self.settings_id_rows(t));
         // A new source's form picks its kind; the rows follow the picked one.

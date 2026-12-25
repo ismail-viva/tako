@@ -89,9 +89,14 @@ impl TakoApp {
         }
     }
 
-    /// Whether a and x have something to decide on the page.
-    pub(crate) fn page_waits(&self) -> bool {
-        self.stage_waits() || self.page_need().is_some_and(|n| n.acts.approve.is_some())
+    /// Whether a and x have something to decide on the page: true for a stuck task.
+    pub(crate) fn page_waits(&self) -> Option<bool> {
+        if self.stage_waits() {
+            return Some(false);
+        }
+        self.page_need()
+            .filter(|n| n.acts.approve.is_some())
+            .map(|n| n.stuck)
     }
 
     fn task_send(&mut self, request: Request, cx: &mut Context<Self>) {

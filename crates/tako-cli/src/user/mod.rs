@@ -51,7 +51,7 @@ pub(crate) fn run(command: Command, json: bool) -> Result<()> {
     })
 }
 
-/// `tako task new "goal"`: a task in Inbox that the Writer picks up.
+/// `tako task new "goal"`: a new task that the Writer picks up.
 pub(crate) fn task_new(a: &crate::agent::plan::NewArgs, json: bool) -> Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_io()
