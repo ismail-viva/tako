@@ -846,6 +846,7 @@ mod tests {
         assert_eq!(
             sent,
             Request::CreateTask(TaskCreateParams {
+                autonomy: None,
                 project: Some("SHOP".into()),
                 goal: "Export CSV".into(),
                 mode: Some("goal".into()),

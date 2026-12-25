@@ -18,10 +18,12 @@ mod bus;
 mod checks;
 mod command;
 mod commands;
+mod detect;
 mod lifecycle;
 mod messaging;
 mod notifier;
 mod orchestrator;
+mod prune;
 mod reactor;
 mod rpc;
 mod session;
@@ -193,6 +195,17 @@ fn run(exit_on_stdin_close: bool) -> Result<()> {
             )?;
             out.flush()?;
         }
+        let old = shared.clone();
+        let pruning = tokio::spawn(async move {
+            let mut every = tokio::time::interval(prune::EVERY);
+            loop {
+                every.tick().await;
+                let db = Arc::clone(&old.db);
+                if let Err(e) = tokio::task::spawn_blocking(move || prune::run(&db)).await {
+                    warn!("prune: {e}");
+                }
+            }
+        });
         let intake = tokio::spawn(orchestrator::intake::run(
             Arc::clone(&sessions),
             shared.events.clone(),
@@ -242,6 +255,7 @@ fn run(exit_on_stdin_close: bool) -> Result<()> {
         reactors.abort();
         intake.abort();
         queue.abort();
+        pruning.abort();
         if let Some(resuming) = resuming {
             resuming.abort();
             let _stopped = resuming.await;

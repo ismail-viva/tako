@@ -47,7 +47,7 @@ events! {
         Start => "start",
         /// A Human Approval stage or a delivery approval gate opens.
         RequestApproval => "request_approval",
-        /// You request changes at an approval gate; a new run starts.
+        /// You request changes at an approval gate; the run goes back to Build.
         RequestChanges => "request_changes",
         /// A stage failed past its retries, a dependency is stuck, or delivery failed.
         Block => "block",
@@ -166,7 +166,7 @@ pub static TABLE: Table<LifecycleState, LifecycleEvent> = Table {
             E::RequestChanges,
             None,
             InProgress,
-            "you request changes, new run",
+            "you request changes, back to Build",
         ),
         edge(
             AwaitingApproval,

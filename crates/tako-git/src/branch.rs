@@ -131,14 +131,40 @@ pub fn delete_merged(repo: &Path, branch: &str, into: &str) -> Result<Deleted, G
     Ok(Deleted::Gone)
 }
 
+/// Whether `commit` is in `branch`.
+///
+/// # Errors
+///
+/// [`GitError`] when git can't run.
+pub fn contains(repo: &Path, branch: &str, commit: &str) -> Result<bool, GitError> {
+    let commit = resolve(repo, commit)?;
+    Ok(crate::output(
+        repo,
+        &[
+            "merge-base",
+            "--is-ancestor",
+            &commit,
+            &format!("refs/heads/{branch}"),
+        ],
+    )?
+    .status
+    .success())
+}
+
 /// Tags `commit` as `name` (a lightweight tag). Refuses a name git doesn't accept as a tag and a
-/// tag that already exists, so a release tag is never moved.
+/// tag that already exists on another commit, so a release tag is never moved. One that is there
+/// already is fine: a delivery that was cut off tags again.
 ///
 /// # Errors
 ///
 /// [`GitError`] when the name is bad, the tag exists or git fails.
 pub fn tag(repo: &Path, name: &str, commit: &str) -> Result<(), GitError> {
     crate::run(repo, &["check-ref-format", &format!("refs/tags/{name}")])?;
+    if let Ok(there) = resolve(repo, &format!("refs/tags/{name}"))
+        && there == resolve(repo, commit)?
+    {
+        return Ok(());
+    }
     crate::run(repo, &["tag", "--end-of-options", name, commit])?;
     Ok(())
 }

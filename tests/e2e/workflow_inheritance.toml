@@ -20,6 +20,8 @@ files = { "README.md" = "b\n" }
 version = 1
 
 [settings]
+"verify.command" = "none"
+"automation.autonomy" = "every_step"
 # Four tasks hold a run at once here (nobody is assigned, so the first three never finish).
 "automation.max_parallel_tasks" = 4
 """

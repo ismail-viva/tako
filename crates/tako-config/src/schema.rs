@@ -191,7 +191,7 @@ pub fn validate(key: &str, scope: SettingScope, value: &Value) -> Result<(), Con
         .validate(scope, value)
 }
 
-const NOTIFY: &[&str] = &["approval", "blocker", "clarification"];
+const NOTIFY: &[&str] = &["approval", "blocker", "clarification", "done"];
 const ANY_NAME: &[&str] = &[];
 
 macro_rules! defs {
@@ -210,12 +210,15 @@ macro_rules! defs {
 use SettingType::{Bool, Choice, Int, List, Prices, Text};
 
 defs! {
-    "automation.auto_merge", Bool, "false", Project, "Delivery merges without your approval once every workspace's workflow is done";
+    "automation.autonomy", Choice(&["when_stuck", "before_merge", "every_step"]), r#""before_merge""#, Project, "When Tako asks you: only when agents are stuck, before each merge, or at every step (the task, the plan and the merge)";
+    "automation.review_outside", Bool, "true", Project, "Tasks from GitHub, GitLab, Planio and Slack wait for you, unless you trust their source";
+    "automation.send_backs", Int { min: 0, max: 5 }, "2", Project, "How often a failed merge or check goes back to the developer before you hear of it";
+    "automation.stage_timeout_minutes", Int { min: 5, max: 1440 }, "120", Project, "Minutes a stage may run when it sets no timeout of its own";
     "automation.max_parallel_tasks", Int { min: 1, max: 50 }, "2", Project, "Tasks running at once per project";
     "automation.max_active_stages", Int { min: 1, max: 100 }, "8", Global, "Workflow stages running at once across all projects";
     "automation.profile", Choice(&["economy", "balanced", "performance"]), r#""balanced""#, Project, "Profile new tasks run on: it picks each workflow's graph and each agent's model";
-    "automation.notify_on", List(NOTIFY), r#"["approval","blocker","clarification"]"#, Project, "What reaches you";
-    "verify.command", Text { multiline: false }, r#""make test""#, Workspace, "Final verification per workspace, e.g. cargo test";
+    "automation.notify_on", List(NOTIFY), r#"["approval","blocker","clarification","done"]"#, Project, "What reaches you";
+    "verify.command", Text { multiline: false }, r#""""#, Workspace, "What checks a merge, e.g. cargo test (empty: Tako finds it in the repo; none: nothing is run)";
     "delivery.health_command", Text { multiline: false }, r#""""#, Delivery, "Health check after a workflow task merges (empty: none)";
     "delivery.release_tag", Text { multiline: false }, r#""""#, OneProject, "Release tag for a delivered workflow task, {key} is the task key (empty: none)";
     "delivery.deploy_command", Text { multiline: false }, r#""""#, Delivery, "Deploy command after the health check, run in the repo (empty: no deploy)";
@@ -229,6 +232,7 @@ defs! {
     "resume.recap", Bool, "true", Global, "Paste a recap when there is no resume token";
     "session.heartbeat_seconds", Int { min: 1, max: 30 }, "5", Global, "Heartbeat every this many seconds while a session is alive";
     "session.failed_after_seconds", Int { min: 10, max: 300 }, "30", Global, "Seconds with no heartbeat and no process before a session counts as failed";
+    "data.keep_days", Int { min: 0, max: 3650 }, "90", Global, "Days activity, transcripts of finished tasks and automatic backups are kept (0: for ever)";
     "usage.model_prices", Prices, "{}", Global, "Your model prices for Usage's cost estimates, in US dollars per 1M tokens, over the built-in ones";
     "ui.theme", Choice(ANY_NAME), r#""tako-dark""#, Global, "Theme when the system appearance is not followed";
     "ui.theme_light", Choice(ANY_NAME), r#""tako-light""#, Global, "Light theme when following the system";

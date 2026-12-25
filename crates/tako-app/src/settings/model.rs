@@ -219,11 +219,11 @@ pub(crate) const APP: [Key; 2] = [
 
 /// Automation: the policy switches.
 pub(crate) const POLICY: [Key; 1] = [key(
-    "automation.auto_merge",
-    "Merge without my approval",
-    "Delivery merges once every workspace's workflow is done",
-    Kind::Bool,
-    "false",
+    "automation.autonomy",
+    "When Tako asks you",
+    "Only when agents are stuck, before each merge, or at every step",
+    Kind::Choice(&["when_stuck", "before_merge", "every_step"]),
+    r#""before_merge""#,
 )];
 
 /// Automation: the profile new tasks run on.
@@ -317,14 +317,7 @@ pub(crate) const HEALTH: [Key; 2] = [
 ];
 
 /// Delivery: the pipeline's steps.
-pub(crate) const PIPELINE: [Key; 4] = [
-    key(
-        "automation.auto_merge",
-        "Merge without my approval",
-        "Off adds the merge approval step",
-        Kind::Bool,
-        "false",
-    ),
+pub(crate) const PIPELINE: [Key; 3] = [
     key(
         "delivery.health_command",
         "Health check",
@@ -1563,7 +1556,7 @@ mod tests {
         );
         assert_eq!(
             resolve(&s, &POLICY[0], &p1),
-            (json!(false), Source::Default),
+            (json!("before_merge"), Source::Default),
             "no row: the schema default"
         );
         assert_eq!(Source::Global.note(&p1), "set globally");

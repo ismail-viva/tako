@@ -357,6 +357,7 @@ impl NewTaskForm {
             }
         }
         Ok(TaskCreateParams {
+            autonomy: None,
             project: Some(project.key.clone()),
             goal: goal.to_owned(),
             mode: Some(MODES[usize::from(self.ask)].0.to_owned()),

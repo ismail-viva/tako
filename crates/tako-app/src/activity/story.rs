@@ -529,6 +529,16 @@ fn task(r: &mut Row, e: &FeedEntry, d: &Value) {
             r.icon = path::BRANCH;
             r.text = format!("saw changes on the branch of {it}");
         }
+        "task.sent_back" => {
+            r.icon = path::PENCIL;
+            r.text = format!("sent {it} back to be changed");
+        }
+        "task.retried" => r.text = format!("tried {it} again"),
+        "task.cancelled" => {
+            r.icon = path::CLOSE;
+            r.text = format!("cancelled {it}");
+        }
+        "task.done_notified" => r.text = format!("told you that {it} is done"),
         "task.source_updated" => r.text = format!("updated {it} from its source"),
         _ => r.text = generic(&e.action, &it),
     }
@@ -575,6 +585,10 @@ fn workflow(r: &mut Row, e: &FeedEntry, d: &Value, tz: &TimeZone) {
             r.icon = path::ROCKET;
             r.text = format!("couldn’t deliver {it}");
             come(r, Outcome::Failed, Some("Failed"));
+        }
+        "delivery.sent_back" => {
+            r.icon = path::ROCKET;
+            r.text = format!("sent {it} back to be fixed: it couldn’t be merged");
         }
         action => match (action.strip_prefix("stage."), of) {
             (Some(verb), Some(name)) => ended(r, verb, &name, &it, false),

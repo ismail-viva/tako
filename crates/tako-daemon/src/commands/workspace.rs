@@ -53,7 +53,7 @@ pub(super) fn add(shared: &Shared, params: Option<Value>) -> Result<Value> {
     })
 }
 
-fn insert_row(
+pub(super) fn insert_row(
     c: &Connection,
     p: WorkspaceAddParams,
     repo: &RepoInfo,

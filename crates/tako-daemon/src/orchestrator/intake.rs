@@ -160,6 +160,7 @@ pub(crate) fn create(
             anyhow::anyhow!("no profile {name:?}: use economy, balanced or performance")
         })?),
     };
+    let autonomy = level_of(p.autonomy.as_deref())?;
     let project = project(c, p.project.as_deref())?;
     let mut after: Vec<(TaskId, String)> = Vec::new();
     for key in &p.depends_on {
@@ -225,8 +226,13 @@ pub(crate) fn create(
         params![id.to_string(), project.to_string()],
     )?;
     c.execute(
-        "UPDATE task SET create_mode = ?2, profile = ?3 WHERE id = ?1",
-        params![id.to_string(), mode.as_str(), profile.map(|p| p.as_str())],
+        "UPDATE task SET create_mode = ?2, profile = ?3, autonomy = ?4 WHERE id = ?1",
+        params![
+            id.to_string(),
+            mode.as_str(),
+            profile.map(|p| p.as_str()),
+            autonomy.map(|a| a.as_str())
+        ],
     )?;
     if let Some(n) = p.priority {
         // Yours: the writer keeps it.
@@ -299,6 +305,20 @@ pub(crate) fn create(
     let mut row = crate::commands::row_json(&task);
     row["lifecycle_state"] = json!("inbox");
     Ok((row, changes))
+}
+
+/// An autonomy level by name; empty is the project's.
+///
+/// # Errors
+///
+/// When there is no such level.
+pub(crate) fn level_of(name: Option<&str>) -> Result<Option<tako_core::status::Autonomy>> {
+    match name.map(str::trim) {
+        None | Some("") => Ok(None),
+        Some(n) => n.parse().map(Some).map_err(|_| {
+            anyhow!("no autonomy level {n:?}: use when_stuck, before_merge or every_step")
+        }),
+    }
 }
 
 /// The project `name` (key prefix or id) names, or the one active project.
@@ -468,9 +488,18 @@ pub(crate) fn command_rewrite(shared: &crate::rpc::Shared, params: Option<Value>
         id: None,
     };
     let asked = command::run(&shared.db, &shared.events, &user, |c| rewrite(c, &p))?;
+    open_writer(&shared.sessions, &asked)
+}
+
+/// Opens the writer a rewrite was asked of, and tells it what changed (see [`command_rewrite`]).
+///
+/// # Errors
+///
+/// When its session can't be opened.
+pub(crate) fn open_writer(registry: &Arc<Registry>, asked: &Asked) -> Result<Value> {
     let _one = OPENING.lock().unwrap_or_else(PoisonError::into_inner);
     let (open, new) = {
-        let c = command::lock(&shared.db);
+        let c = command::lock(registry.db());
         let open: Option<String> = c
             .query_row(
                 &format!(
@@ -490,37 +519,42 @@ pub(crate) fn command_rewrite(shared: &crate::rpc::Shared, params: Option<Value>
     };
     let session = match open {
         // A first session is given the prompt when it opens.
-        None => shared.sessions.open(new)?,
+        None => registry.open(new)?,
         Some(id) => {
-            let live = is_live(shared.sessions.status(id)?) && shared.sessions.has_process(id);
+            let live = is_live(registry.status(id)?) && registry.has_process(id);
             if !live {
                 // After `tako done` its CLI still sits at its prompt, out of reach of messages.
-                shared.sessions.kill(id);
+                registry.kill(id);
             }
             let lost = !live
-                && match recovery::resume(&shared.sessions, id, false) {
+                && match recovery::resume(registry, id, false) {
                     Ok(Resumed::Started(which)) => which == Which::Launch,
                     Ok(Resumed::WatchOnly) => bail!("the folder it was written in is gone"),
                     // Auto-resume got there first.
-                    Err(_) if shared.sessions.has_process(id) => false,
+                    Err(_) if registry.has_process(id) => false,
                     Err(e) => return Err(e),
                 };
-            command::run(&shared.db, &shared.events, &command::Actor::daemon(), |c| {
-                let unwritten = !live && !super::triage::written(c, asked.task)?;
-                if !(lost || unwritten || asked.changed) {
-                    return Ok(((), Vec::new()));
-                }
-                let task = repo::get::<Task>(c, asked.task)?
-                    .ok_or_else(|| anyhow!("no task {}", asked.key))?;
-                let who = repo::get::<Agent>(c, asked.agent)?
-                    .ok_or_else(|| anyhow!("no agent {}", asked.name))?;
-                let text = super::triage::prompt(c, &task, &who.data)?;
-                Ok(((), send::prompt(c, id, MessageKind::Prompt, &text)?))
-            })?;
+            command::run(
+                registry.db(),
+                registry.events(),
+                &command::Actor::daemon(),
+                |c| {
+                    let unwritten = !live && !super::triage::written(c, asked.task)?;
+                    if !(lost || unwritten || asked.changed) {
+                        return Ok(((), Vec::new()));
+                    }
+                    let task = repo::get::<Task>(c, asked.task)?
+                        .ok_or_else(|| anyhow!("no task {}", asked.key))?;
+                    let who = repo::get::<Agent>(c, asked.agent)?
+                        .ok_or_else(|| anyhow!("no agent {}", asked.name))?;
+                    let text = super::triage::prompt(c, &task, &who.data)?;
+                    Ok(((), send::prompt(c, id, MessageKind::Prompt, &text)?))
+                },
+            )?;
             id
         }
     };
-    let handle: String = command::lock(&shared.db).query_row(
+    let handle: String = command::lock(registry.db()).query_row(
         "SELECT handle FROM agent_session WHERE id = ?1",
         [session.to_string()],
         |r| r.get(0),
@@ -583,7 +617,8 @@ pub(crate) fn rewrite(c: &Connection, p: &TaskRewriteParams) -> Result<(Asked, V
         "UPDATE task SET create_mode = ?2 WHERE id = ?1",
         params![id, mode.as_str()],
     )?;
-    let mut changes = Vec::new();
+    // Whether it starts is asked again once it is rewritten.
+    let mut changes = super::asks::forget_task(c, task, now())?;
     if state == "ready" {
         changes.extend(super::parent::move_task(
             c,

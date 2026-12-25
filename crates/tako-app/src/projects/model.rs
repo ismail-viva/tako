@@ -36,8 +36,9 @@ pub(crate) const WS_COLOURS: [&str; 8] = [
     "#3fcad8", "#c892ff", "#34d158", "#ffa424", "#64aeff", "#ff6259", "#f4769f", "#8e8e96",
 ];
 
-/// What `verify.command` is when nothing sets it (tako-config's default).
-pub(crate) const DEFAULT_VERIFY: &str = "make test";
+/// What `verify.command` is when nothing sets it (tako-config's default): Tako finds it in the
+/// repository.
+pub(crate) const DEFAULT_VERIFY: &str = "";
 
 /// What `automation.max_parallel_tasks` is when nothing sets it.
 const DEFAULT_PARALLEL: u32 = 2;

@@ -1,8 +1,6 @@
-//! The git side of a workflow task's delivery (used by [`super::pipeline`]): each task branch
-//! is merged into its workspace's target branch in a short-lived worktree, `verify.command`
-//! runs there (argv, never a shell, with a time limit), and only when every workspace merged
-//! and verified do the target branches move (fast-forward to the verified merge), so a failure
-//! changes none of them. [`wind_down`] closes a finished task's sessions and assignments.
+//! What a task's delivery (see [`super::pipeline`]) is made of: its workspaces ([`targets`]),
+//! the commands it runs in them ([`command`]: argv, never a shell, with a time limit), and the
+//! end of a finished or cancelled task's sessions and assignments ([`wind_down`]).
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -18,16 +16,10 @@ use tako_core::status::{SessionStatus, StatusChangeActor, StopReason, Unassigned
 use tako_db::repo::session::AgentSession;
 use tako_db::repo::task::{Assignment, Task};
 use tako_db::repo::{self, Record};
-use tako_git::merge::{Candidate, Delivery, prepare_delivery};
-use tako_git::worktree::{Layout, TaskRepo};
-use tracing::warn;
 
 use crate::command::Change;
 use crate::lifecycle::now;
 use crate::session::lifecycle::{self as session, Step};
-
-/// How long `verify.command` may run in one workspace.
-pub(crate) const VERIFY_LIMIT: Duration = Duration::from_secs(30 * 60);
 
 /// Output kept from a verification, from its end.
 const OUTPUT_TAIL: usize = 4000;
@@ -52,7 +44,7 @@ pub(crate) fn wind_down(
     let why = if done {
         "task delivered"
     } else {
-        "task rejected"
+        "task cancelled"
     };
     for (s, status) in rows {
         let s: SessionId = s.parse()?;
@@ -118,38 +110,29 @@ pub(crate) fn close(c: &Connection, id: SessionId, why: &str) -> Result<(bool, V
 }
 
 /// One workspace of a task being delivered.
+#[derive(Debug, Clone)]
 pub(crate) struct Target {
     pub(crate) tw: TaskWorkspaceId,
+    pub(crate) workspace: WorkspaceId,
     pub(crate) repo: PathBuf,
     pub(crate) short: String,
+    pub(crate) name: String,
     pub(crate) branch: String,
     pub(crate) into: String,
-    /// The commit to merge; none takes the branch as it is.
-    pub(crate) commit: Option<String>,
-    /// The merge waited for your yes, so only `commit` may be merged.
-    pub(crate) approved: bool,
+    /// The `verify.command` that is set; empty when Tako looks for one in the repository.
     pub(crate) verify: String,
 }
 
-/// What a delivery came to, per workspace.
-pub(crate) struct Outcome {
-    /// One line per workspace.
-    pub(crate) lines: Vec<String>,
-    /// Output tails of failed verifications.
-    pub(crate) details: Vec<String>,
-    /// Merge commits per task workspace (None when nothing needed merging).
-    pub(crate) landed: Vec<(TaskWorkspaceId, Option<String>)>,
-    /// Why it failed, if it did.
-    pub(crate) failure: Option<String>,
-    /// The workspace it failed in, if one did.
-    pub(crate) failed: Option<TaskWorkspaceId>,
-}
-
+/// The task's workspaces as they are delivered, in insert order.
+///
+/// # Errors
+///
+/// A database error.
 pub(crate) fn targets(c: &Connection, task: &Record<Task>) -> Result<Vec<Target>> {
-    type Row = (String, String, String, String, String, String, bool);
+    type Row = (String, String, String, String, String, String, String, bool);
     let rows: Vec<Row> = {
         let mut stmt = c.prepare(
-            "SELECT tw.id, w.id, w.path, w.short_code, tw.branch,
+            "SELECT tw.id, w.id, w.path, w.short_code, w.name, tw.branch,
                     ifnull(tw.target_branch, w.default_branch), tw.target_branch IS NOT NULL
              FROM task_workspace tw JOIN workspace w ON w.id = tw.workspace_id
              WHERE tw.task_id = ?1 AND tw.status <> 'abandoned' ORDER BY tw.rowid",
@@ -163,23 +146,19 @@ pub(crate) fn targets(c: &Connection, task: &Record<Task>) -> Result<Vec<Target>
                 r.get(4)?,
                 r.get(5)?,
                 r.get(6)?,
+                r.get(7)?,
             ))
         })?
         .collect::<rusqlite::Result<_>>()?
     };
     rows.into_iter()
-        .map(|(tw, ws, path, short, branch, mut into, task_set)| {
-            let ws: WorkspaceId = ws.parse()?;
+        .map(|(tw, ws, path, short, name, branch, mut into, task_set)| {
+            let workspace: WorkspaceId = ws.parse()?;
             let ctx = Context {
                 project: Some(task.data.project_id),
-                workspace: Some(ws),
+                workspace: Some(workspace),
                 ..Context::default()
             };
-            let verify = lookup::get(c, "verify.command", ctx)?
-                .value
-                .as_str()
-                .unwrap_or_default()
-                .to_owned();
             // The task's own target wins, then `delivery.target_branch` (step 11.7).
             if !task_set {
                 let set = lookup::get(c, "delivery.target_branch", ctx)?.value;
@@ -187,138 +166,19 @@ pub(crate) fn targets(c: &Connection, task: &Record<Task>) -> Result<Vec<Target>
                     b.clone_into(&mut into);
                 }
             }
+            let verify = lookup::get(c, "verify.command", ctx)?.value;
             Ok(Target {
                 tw: tw.parse()?,
+                workspace,
                 repo: PathBuf::from(path),
                 short,
+                name,
                 branch,
                 into,
-                commit: None,
-                approved: false,
-                verify,
+                verify: verify.as_str().unwrap_or_default().trim().to_owned(),
             })
         })
         .collect()
-}
-
-/// Git and verification, outside the database lock.
-pub(crate) fn merge_and_verify(layout: &Layout, key: &str, targets: &[Target]) -> Outcome {
-    let mut out = Outcome {
-        lines: Vec::new(),
-        details: Vec::new(),
-        landed: Vec::new(),
-        failure: None,
-        failed: None,
-    };
-    if targets.is_empty() {
-        out.failure = Some("the task has no workspace to merge".into());
-        return out;
-    }
-    let mut ready: Vec<(&Target, Candidate)> = Vec::new();
-    for t in targets {
-        if t.approved && t.commit.is_none() {
-            let why = format!("{} couldn't be read when you approved the merge", t.branch);
-            out.lines.push(format!("{}: merge failed: {why}", t.short));
-            out.failure = Some(format!("merging in {} failed: {why}", t.short));
-            out.failed = Some(t.tw);
-            break;
-        }
-        let task = TaskRepo {
-            repo: &t.repo,
-            workspace: &t.short,
-            key,
-            task_branch: &t.branch,
-        };
-        match prepare_delivery(layout, task, &t.into, t.commit.as_deref()) {
-            Ok(Delivery::Ready(c)) => {
-                let run = verify(layout, key, t, &c.dir);
-                match run {
-                    Ok(()) => {
-                        out.lines.push(format!("{}: merged and verified", t.short));
-                        ready.push((t, c));
-                    }
-                    Err(e) => {
-                        out.lines
-                            .push(format!("{}: verification failed: {}", t.short, e.summary));
-                        if !e.output.is_empty() {
-                            out.details.push(format!("{}:\n{}", t.short, e.output));
-                        }
-                        out.failure = Some(format!(
-                            "final verification failed in {}: {}",
-                            t.short, e.summary
-                        ));
-                        out.failed = Some(t.tw);
-                        discard(t, &c);
-                        break;
-                    }
-                }
-            }
-            Ok(Delivery::Conflict { files }) => {
-                let list = files.join(", ");
-                out.lines.push(format!(
-                    "{}: {} conflicts with {}: {list}",
-                    t.short, t.branch, t.into
-                ));
-                out.failure = Some(format!(
-                    "merging {} into {} in {} conflicts: {list}",
-                    t.branch, t.into, t.short
-                ));
-                out.failed = Some(t.tw);
-                break;
-            }
-            Err(e) => {
-                out.lines.push(format!("{}: merge failed: {e}", t.short));
-                out.failure = Some(format!("merging in {} failed: {e}", t.short));
-                out.failed = Some(t.tw);
-                break;
-            }
-        }
-    }
-    if out.failure.is_some() {
-        for (t, c) in &ready {
-            discard(t, c);
-        }
-        return out;
-    }
-    // Every workspace verified: now move the default branches.
-    for (t, c) in &ready {
-        if out.failure.is_none() {
-            match c.land(&t.repo) {
-                Ok(()) => out
-                    .landed
-                    .push((t.tw, (c.commit != c.base).then(|| c.commit.clone()))),
-                Err(e) => {
-                    out.lines
-                        .push(format!("{}: {} not updated: {e}", t.short, t.into));
-                    out.failure = Some(format!("updating {} in {} failed: {e}", t.into, t.short));
-                    out.failed = Some(t.tw);
-                }
-            }
-        }
-        discard(t, c);
-    }
-    out
-}
-
-fn discard(t: &Target, c: &Candidate) {
-    if let Err(e) = c.discard(&t.repo) {
-        warn!(workspace = %t.short, "delivery: removing {} failed: {e}", c.dir.display());
-    }
-}
-
-/// A failed verification: one line and the end of its output.
-struct VerifyError {
-    summary: String,
-    output: String,
-}
-
-impl VerifyError {
-    fn new(summary: impl Into<String>) -> Self {
-        Self {
-            summary: summary.into(),
-            output: String::new(),
-        }
-    }
 }
 
 /// Splits a command line into argv: whitespace separates words, single quotes keep text as
@@ -382,53 +242,67 @@ pub(crate) fn argv(line: &str) -> Result<Vec<String>> {
     Ok(words)
 }
 
-/// Runs the workspace's `verify.command` in `dir`, killing it at [`VERIFY_LIMIT`].
-fn verify(layout: &Layout, key: &str, t: &Target, dir: &Path) -> Result<(), VerifyError> {
-    let words = argv(&t.verify).map_err(|e| VerifyError::new(format!("{e:#}")))?;
+/// Why a command didn't pass.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Fault {
+    /// It ran and said no: the work has to change. What it was, and the end of its output.
+    Work(String, String),
+    /// It couldn't run or didn't end: nothing the agents built can fix that by itself.
+    Cant(String),
+}
+
+impl Fault {
+    /// One line on what went wrong.
+    pub(crate) fn summary(&self) -> &str {
+        match self {
+            Self::Work(s, _) | Self::Cant(s) => s,
+        }
+    }
+}
+
+/// Runs `command` (argv, no shell) in `dir` for the workspace `short` of the task whose folder
+/// is `folder`, killing it at `limit` or once `stop` says so. `what` names it in the log's file
+/// name and in what went wrong.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn command(
+    folder: &Path,
+    short: &str,
+    command: &str,
+    what: &str,
+    dir: &Path,
+    limit: Duration,
+    env: &[(&str, &str)],
+    stop: &dyn Fn() -> bool,
+) -> Result<(), Fault> {
+    let words = argv(command).map_err(|e| Fault::Cant(format!("{what} `{command}`: {e:#}")))?;
     let Some((program, args)) = words.split_first() else {
-        return Err(VerifyError::new(
-            "verify.command is empty; set it for this workspace",
-        ));
+        return Ok(());
     };
-    let log = layout.task_dir(key).join(format!(
-        ".verify-{}.log",
-        tako_git::branch::slug(&t.short, 60)
+    let log = folder.join(format!(
+        ".{}-{}.log",
+        what.split(' ').next().unwrap_or("run"),
+        tako_git::branch::slug(short, 60)
     ));
-    let result = run_logged(program, args, dir, &log, VERIFY_LIMIT);
+    let result = run_logged(program, args, dir, &log, limit, env, stop);
     let output = tail(&std::fs::read(&log).unwrap_or_default());
     let _ = std::fs::remove_file(&log);
     match result {
         Ok(true) => Ok(()),
-        Ok(false) => Err(VerifyError {
-            summary: format!("`{}` failed", t.verify),
-            output,
-        }),
-        Err(e) => Err(VerifyError {
-            summary: format!("`{}`: {e:#}", t.verify),
-            output,
-        }),
+        Ok(false) => Err(Fault::Work(format!("{what} `{command}` failed"), output)),
+        Err(e) => Err(Fault::Cant(format!("{what} `{command}`: {e:#}"))),
     }
 }
 
-/// Runs `program args` in `dir` (no shell), its output in `log`; true when it exits 0.
+/// Runs `program args` in `dir` (no shell) with `env` set after Tako's own variables are removed,
+/// its output in `log`; true when it exits 0.
 pub(crate) fn run_logged(
     program: &str,
     args: &[String],
     dir: &Path,
     log: &Path,
     limit: Duration,
-) -> Result<bool> {
-    run_logged_env(program, args, dir, log, limit, &[])
-}
-
-/// [`run_logged`] with extra environment variables, set after Tako's own are removed.
-pub(crate) fn run_logged_env(
-    program: &str,
-    args: &[String],
-    dir: &Path,
-    log: &Path,
-    limit: Duration,
     env: &[(&str, &str)],
+    stop: &dyn Fn() -> bool,
 ) -> Result<bool> {
     if let Some(parent) = log.parent() {
         std::fs::create_dir_all(parent)?;
@@ -459,14 +333,24 @@ pub(crate) fn run_logged_env(
         .spawn()
         .map_err(|e| anyhow!("can't run {program}: {e}"))?;
     let deadline = Instant::now() + limit;
+    let mut asked = Instant::now();
     loop {
         if let Some(status) = child.try_wait()? {
             return Ok(status.success());
         }
-        if Instant::now() >= deadline {
+        let late = Instant::now() >= deadline;
+        // `stop` reads the database, so it is asked once a second.
+        let stopped = !late && asked.elapsed() >= Duration::from_secs(1) && {
+            asked = Instant::now();
+            stop()
+        };
+        if late || stopped {
             let _ = child.kill();
             let _ = child.wait();
-            bail!("timed out after {} s", limit.as_secs());
+            if stopped {
+                bail!("stopped");
+            }
+            bail!("timed out after {} minutes", limit.as_secs() / 60);
         }
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -518,7 +402,16 @@ mod tests {
         std::fs::write(&mine, "keep").unwrap();
         std::os::unix::fs::symlink(&mine, &log).unwrap();
         let args = ["--version".to_owned()];
-        let ok = run_logged("git", &args, dir.path(), &log, Duration::from_secs(20)).unwrap();
+        let ok = run_logged(
+            "git",
+            &args,
+            dir.path(),
+            &log,
+            Duration::from_secs(20),
+            &[],
+            &|| false,
+        )
+        .unwrap();
         assert!(ok);
         assert_eq!(std::fs::read_to_string(&mine).unwrap(), "keep");
         assert!(

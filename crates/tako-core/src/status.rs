@@ -325,6 +325,8 @@ string_enums! {
     /// One step of the delivery pipeline, in pipeline order.
     DeliveryStepKind ("delivery step") ["delivery_step.step"] {
         ChangesReady => "changes_ready",
+        /// The merge is tried on a copy and verified, before you are asked.
+        Trial => "trial",
         MergeApproval => "merge_approval",
         Merge => "merge",
         Deploy => "deploy",
@@ -489,6 +491,22 @@ string_enums! {
         Merge => "merge",
         Permission => "permission",
         Blocker => "blocker",
+        /// A written task that waits for you before it starts.
+        Task => "task",
+        /// A workspace's plan, before anything is built.
+        Plan => "plan",
+        /// A blocked task: nothing goes on until you say how.
+        Problem => "problem",
+    }
+
+    /// When Tako asks you about a task: a project's setting, or one task's own.
+    Autonomy ("autonomy") ["task.autonomy"] {
+        /// Only when agents can't go on: it merges by itself once the checks pass.
+        WhenStuck => "when_stuck",
+        /// Before each merge.
+        BeforeMerge => "before_merge",
+        /// The task, the plan and the merge.
+        EveryStep => "every_step",
     }
 
     /// Where an approval stands.
@@ -648,6 +666,7 @@ mod tests {
         ("message.priority", "urgent, normal"),
         ("message.kind", "message, prompt, nudge"),
         ("task.create_mode", "rewrite, goal"),
+        ("task.autonomy", "when_stuck, before_merge, every_step"),
         ("delivery.state", "queued, pasting, delivered, read, failed"),
         (
             "check_run.kind",
@@ -659,7 +678,7 @@ mod tests {
         ),
         (
             "approval.type",
-            "clarification, work, merge, permission, blocker",
+            "clarification, work, merge, permission, blocker, task, plan, problem",
         ),
         (
             "approval.status",
@@ -722,7 +741,7 @@ mod tests {
         ),
         (
             "delivery_step.step",
-            "changes_ready, merge_approval, merge, deploy, release, cleanup, complete",
+            "changes_ready, trial, merge_approval, merge, deploy, release, cleanup, complete",
         ),
         (
             "delivery_step.status",

@@ -324,7 +324,7 @@ fn settings_take_the_new_scopes() {
         let row = Setting {
             scope,
             scope_id: "abc".to_owned(),
-            key: "automation.auto_merge".to_owned(),
+            key: "automation.review_outside".to_owned(),
             value_json: "true".to_owned(),
         };
         repo::insert(c, new_id!(SettingId), &row).unwrap();

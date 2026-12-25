@@ -17,4 +17,5 @@ Options:
       --workspace <WORKSPACES>  A workspace the task touches (repeat for more); the Writer picks when left out
       --after <DEPENDS_ON>      A task this one waits for (repeat for more)
       --profile <PROFILE>       The profile it runs on; the project's when left out [possible values: economy, balanced, performance]
+      --autonomy <AUTONOMY>     When Tako asks you about it; the project's when left out [possible values: when_stuck, before_merge, every_step]
   -h, --help                    Print help

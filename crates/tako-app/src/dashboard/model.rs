@@ -479,6 +479,14 @@ pub(crate) fn describe(action: &str, task: Option<&str>, data: Option<&str>) -> 
             format!("session{} is {}", on, to.to_lowercase())
         }
         ("task.created", _) => format!("created{on}"),
+        ("task.sent_back", _) => format!("sent{on} back to be changed"),
+        ("delivery.sent_back", _) => format!("sent{on} back: it couldn't be merged"),
+        ("task.retried", _) => format!("tried{on} again"),
+        ("task.cancelled", _) => format!("cancelled{on}"),
+        ("task.done_notified", _) => format!("told you that{on} is done"),
+        ("delivery.started", _) => format!("started delivering{on}"),
+        ("delivery.done", _) => format!("delivered{on}"),
+        ("delivery.failed", _) => format!("couldn't deliver{on}"),
         ("approval.created", _) => format!(
             "asked you about{}",
             if on.is_empty() {
@@ -947,6 +955,7 @@ pub(crate) mod tests {
             stage: stage.into(),
             progress: 60,
             status: status.into(),
+            ..SummaryTrack::default()
         };
         s.tasks[1].tracks = vec![
             track("be", "code_review", "running"),

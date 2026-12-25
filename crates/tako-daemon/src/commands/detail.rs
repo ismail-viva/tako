@@ -63,7 +63,7 @@ pub(crate) fn detail(c: &Connection, p: &TaskRef) -> Result<Detail> {
         c,
         "SELECT t.id, t.project_id, pr.name AS project, t.key, t.title, t.description, t.goal,
            t.scope, t.acceptance_criteria, t.definition_of_done, t.risks, t.lifecycle_state AS status,
-           t.blocked_reason, t.priority, t.profile,
+           t.blocked_reason, t.priority, t.profile, t.autonomy,
            (SELECT name FROM agent WHERE id = t.lead_agent_id) AS lead, t.branch_name,
            t.iteration, (SELECT key FROM task WHERE id = t.parent_task_id) AS parent,
            (SELECT name FROM agent WHERE id = t.created_by_agent_id) AS created_by,
@@ -150,7 +150,7 @@ pub(crate) fn detail(c: &Connection, p: &TaskRef) -> Result<Detail> {
            l.action, l.entity_type, (SELECT key FROM task WHERE id = ?1) AS task_key,
            l.data_json, l.created_at
          FROM activity_log l
-         WHERE l.action NOT IN ('stage.files_changed', 'task.git_changed') AND ((l.entity_type = 'task' AND l.entity_id = ?1)
+         WHERE l.action NOT IN ('stage.files_changed', 'task.git_changed', 'delivery.step') AND ((l.entity_type = 'task' AND l.entity_id = ?1)
             OR l.entity_id IN (
               SELECT id FROM approval WHERE task_id = ?1
               UNION ALL SELECT id FROM agent_session WHERE task_id = ?1
@@ -164,6 +164,12 @@ pub(crate) fn detail(c: &Connection, p: &TaskRef) -> Result<Detail> {
     task.profile_effective = crate::orchestrator::queue::profile_of(c, &task.id)?
         .as_str()
         .to_owned();
+    task.autonomy_effective = crate::orchestrator::autonomy::level(c, &task.id)?
+        .as_str()
+        .to_owned();
+    if task.blocked_reason.is_none() {
+        task.blocked_reason = super::live::blocked_reason(c, &task.id)?;
+    }
     Ok(Detail {
         seq: seq(c)?,
         now: now().into(),

@@ -745,6 +745,16 @@ pub(crate) fn received(
 ) -> Result<String> {
     let told = Told::read(c, row, graph)?;
     let before = told.before();
+    if let Some(back) = executor::reopened(c, row.data.workspace_execution_id)?
+        && !back.note.is_empty()
+        && back.stage == row.data.stage_key
+        && !before.iter().any(|h| {
+            // Something else ran since: the stage was reached again on its own way.
+            h.data.started_at.unwrap_or(h.created_at) >= back.at && h.data.stage_key != back.stage
+        })
+    {
+        return sent_back(&told, &back.note, back.at);
+    }
     let (edge, kind) = edge_into(graph, &row.data, &told.from, &before);
     let template = match edge.filter(|e| !e.template.trim().is_empty()) {
         Some(e) => e.template.clone(),
@@ -762,6 +772,65 @@ pub(crate) fn received(
         out.push_str(&format!("\n\nYour last attempt failed:\n{why}"));
     }
     Ok(out.trim().to_owned())
+}
+
+/// What the stage that work was sent back to receives: what must change, the whole task, and
+/// why its last try since then failed. The branch already holds the work.
+fn sent_back(told: &Told<'_>, note: &str, at: tako_core::UnixMs) -> Result<String> {
+    let building = !matches!(
+        executor::stage_of(told.graph, &told.row.data.stage_key)?.stage_type,
+        StageType::Analyze | StageType::Plan
+    );
+    let (intro, plan) = if building {
+        (
+            "The work on this task came back to you. The branch already holds what was built: \
+             keep it, and change what this asks for.",
+            "The plan it was built from",
+        )
+    } else {
+        (
+            "This task came back to you before it was built.",
+            "The plan as it stands",
+        )
+    };
+    let mut out = format!(
+        "{intro}\n\nWhat must change:\n{note}\n\n{}",
+        told.parts.text()
+    );
+    if let Some(text) = plan_text(told) {
+        out.push_str(&format!("\n\n{plan}:\n{text}"));
+    }
+    let failed_since = told.before().iter().rev().find_map(|h| {
+        (h.data.stage_key == told.row.data.stage_key
+            && failed(&h.data)
+            && h.data.started_at.unwrap_or(h.created_at) >= at)
+            .then(|| h.data.error.clone())
+            .flatten()
+    });
+    if let Some(why) = filled(failed_since.as_deref()) {
+        out.push_str(&format!("\n\nYour last attempt failed:\n{why}"));
+    }
+    Ok(out.trim().to_owned())
+}
+
+/// The newest plan the track's Plan stages passed on.
+fn plan_text(told: &Told<'_>) -> Option<String> {
+    let plans = |key: &str| {
+        told.graph
+            .stage(key)
+            .is_some_and(|s| s.stage_type == StageType::Plan)
+    };
+    told.before()
+        .iter()
+        .rev()
+        .filter(|h| h.data.status == StageStatus::Passed && plans(&h.data.stage_key))
+        .find_map(|h| {
+            serde_json::from_str::<Value>(&h.data.outputs_json)
+                .ok()?
+                .get("summary")?
+                .as_str()
+                .map(str::to_owned)
+        })
 }
 
 /// A question the Open stage `session` runs sends, wrapped in the stage's Open template.

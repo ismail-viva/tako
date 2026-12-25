@@ -1,5 +1,6 @@
 //! The notifier reactor (step 4.5): a new approval reaches you only when its kind is in the
-//! project's `automation.notify_on` (approval, blocker, clarification). Notifying
+//! project's `automation.notify_on` (approval, blocker, clarification), and so does a task that
+//! was delivered (done). Notifying
 //! stamps `notified_at` and records `approval.notified`, which the app turns into a system
 //! notification; an approval left out still waits in the list.
 
@@ -7,7 +8,7 @@ use anyhow::Result;
 use rusqlite::Connection;
 use serde_json::json;
 use tako_config::lookup::{self, Context};
-use tako_core::ids::ApprovalId;
+use tako_core::ids::{ApprovalId, ProjectId};
 use tako_core::status::{ApprovalStatus, ApprovalType, EntityType};
 use tako_db::repo::{self, approval::Approval};
 use tako_proto::methods::ActivityEntry;
@@ -21,8 +22,12 @@ use crate::reactor::Reactor;
 pub(crate) const fn notify_kind(ty: ApprovalType) -> &'static str {
     match ty {
         ApprovalType::Clarification => "clarification",
-        ApprovalType::Blocker => "blocker",
-        ApprovalType::Work | ApprovalType::Merge | ApprovalType::Permission => "approval",
+        ApprovalType::Blocker | ApprovalType::Problem => "blocker",
+        ApprovalType::Work
+        | ApprovalType::Merge
+        | ApprovalType::Permission
+        | ApprovalType::Task
+        | ApprovalType::Plan => "approval",
     }
 }
 
@@ -31,7 +36,38 @@ pub(crate) fn should_notify(ty: ApprovalType, notify_on: &[String]) -> bool {
     notify_on.iter().any(|k| k == notify_kind(ty))
 }
 
-/// Tells you about new approvals.
+/// The project's `automation.notify_on`.
+fn notify_on(c: &Connection, project: ProjectId) -> Result<Vec<String>> {
+    let ctx = Context {
+        project: Some(project),
+        ..Context::default()
+    };
+    Ok(serde_json::from_value(
+        lookup::get(c, "automation.notify_on", ctx)?.value,
+    )?)
+}
+
+/// Tells you that a task is done, when the project wants that.
+fn done(c: &Connection, event: &ActivityEntry) -> Result<Vec<Change>> {
+    let (project, key, title): (String, String, String) = c.query_row(
+        "SELECT project_id, key, title FROM task WHERE id = ?1",
+        [&event.entity_id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    let project: ProjectId = project.parse()?;
+    if !notify_on(c, project)?.iter().any(|k| k == "done") {
+        return Ok(Vec::new());
+    }
+    Ok(vec![Change {
+        project_id: Some(project),
+        entity_type: EntityType::Task,
+        entity_id: event.entity_id.clone(),
+        action: "task.done_notified",
+        data: Some(json!({ "key": key, "title": title })),
+    }])
+}
+
+/// Tells you about new approvals and finished tasks.
 pub(crate) struct Notifier;
 
 impl Reactor for Notifier {
@@ -40,10 +76,13 @@ impl Reactor for Notifier {
     }
 
     fn handles(&self, action: &str) -> bool {
-        action.starts_with("approval.")
+        action.starts_with("approval.") || action == "delivery.done"
     }
 
     fn handle(&mut self, conn: &Connection, event: &ActivityEntry) -> Result<Vec<Change>> {
+        if event.action == "delivery.done" {
+            return done(conn, event);
+        }
         if event.action != "approval.created" {
             return Ok(Vec::new());
         }
@@ -54,12 +93,7 @@ impl Reactor for Notifier {
         if row.data.status != ApprovalStatus::Pending || row.data.notified_at.is_some() {
             return Ok(Vec::new());
         }
-        let ctx = Context {
-            project: Some(row.data.project_id),
-            ..Context::default()
-        };
-        let notify_on: Vec<String> =
-            serde_json::from_value(lookup::get(conn, "automation.notify_on", ctx)?.value)?;
+        let notify_on = notify_on(conn, row.data.project_id)?;
         let ty = row.data.approval_type;
         if !should_notify(ty, &notify_on) {
             debug!(approval = %id, %ty, "notifier: not in automation.notify_on");

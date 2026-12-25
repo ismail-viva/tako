@@ -3,13 +3,16 @@
 # keybindings.toml the keybinding rows hold.
 
 [settings]
-"automation.auto_merge" = false
+"automation.autonomy" = "before_merge"
+"automation.review_outside" = true
+"automation.send_backs" = 2
+"automation.stage_timeout_minutes" = 120
 "automation.max_parallel_tasks" = 2
 "automation.max_active_stages" = 8
 "automation.profile" = "balanced"
-"automation.notify_on" = ["approval", "blocker", "clarification"]
+"automation.notify_on" = ["approval", "blocker", "clarification", "done"]
 
-"verify.command" = "make test"
+"verify.command" = ""
 "task.writer" = ""
 "task.analyst" = ""
 "task.definition_of_done" = "- [ ] Tests added and passing\n- [ ] Reviewed by a reviewer agent\n- [ ] Docs updated"
@@ -20,6 +23,8 @@
 
 "session.heartbeat_seconds" = 5
 "session.failed_after_seconds" = 30
+
+"data.keep_days" = 90
 
 "usage.model_prices" = {}
 

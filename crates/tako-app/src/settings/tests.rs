@@ -762,7 +762,7 @@ fn the_flow_panes_edit_types_sources_and_delivery(cx: &mut TestAppContext) {
     assert!(matches!(req, Request::SourcePreview(p) if p.config["repo"] == "acme/shop"));
 
     // The Delivery tab: the health check row opens inline and saves for the project.
-    cx.simulate_keystrokes("t j enter");
+    cx.simulate_keystrokes("t enter");
     cx.simulate_keystrokes("m a k e enter");
     let SetupCall::SetSetting(p) = next_call(&mut asked) else {
         panic!("not setting.set");

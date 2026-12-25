@@ -121,7 +121,7 @@ pub struct ApprovalRow {
     pub project_id: String,
     /// The task's key, if any.
     pub task: Option<String>,
-    /// clarification, plan, work, merge, permission, blocker, failure or delivered.
+    /// clarification, work, merge, permission, blocker, task, plan or problem.
     pub approval_type: String,
     /// Where it stands.
     pub status: String,
@@ -143,4 +143,37 @@ pub struct ApprovalRow {
     pub notified_at: Option<i64>,
     /// When you decided, unix ms.
     pub decided_at: Option<i64>,
+    /// The task's title, if it is about one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_title: Option<String>,
+    /// For a merge: what trying it found, per workspace.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub merges: Vec<MergeFound>,
+    /// For a merge: the task's acceptance criteria.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub criteria: Option<String>,
+}
+
+/// What trying a workspace's merge found, before you were asked.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MergeFound {
+    /// The workspace's name.
+    pub workspace: String,
+    /// The branch it merges into.
+    pub into: String,
+    /// The commit that is merged.
+    pub commit: String,
+    /// The command that checked the merge; none when nothing was run.
+    pub check: Option<String>,
+    /// How long that took.
+    pub seconds: u64,
+    /// New commits.
+    pub commits: u32,
+    /// Changed files.
+    pub files: u32,
+    /// Added lines.
+    pub added: u32,
+    /// Removed lines.
+    pub removed: u32,
 }

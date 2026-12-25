@@ -11,32 +11,34 @@ chip per workspace) and never become columns of their own.
 stateDiagram-v2
     direction LR
     [*] --> Inbox: created (manual or a source)
-    Inbox --> Ready: you approve
+    Inbox --> Ready: written, or you start it
     Inbox --> Backlog: you defer it, or it has open questions
     Backlog --> Ready: you approve
     Ready --> InProgress: the first stage starts
     InProgress --> AwaitingApproval: every track done
-    AwaitingApproval --> InProgress: you request changes
-    AwaitingApproval --> Done: approved, merged, verified, delivered
+    AwaitingApproval --> InProgress: you request changes, or the merge fails
+    AwaitingApproval --> Done: tried, checked, approved and merged
     InProgress --> Blocked: a stage fails for good
     AwaitingApproval --> Blocked: delivery fails
-    Blocked --> InProgress: you resume or retry
+    Blocked --> InProgress: you try again or send it back
     Inbox --> Archived: rejected or a duplicate
     Done --> Archived
     Archived --> Backlog: you un-archive
     Archived --> Done: you un-archive finished work
 ```
 
-| Column | What it means | Who moves it on |
-| --- | --- | --- |
-| Inbox | Being written, or written and waiting for your review | You |
-| Backlog | Parked, or it has a question only you can answer | You |
-| Ready | Approved and queued; starts when there is room | Tako |
-| In Progress | Stages are running on one or more tracks | Agents and Tako |
-| Awaiting Approval | Every track is done; the merge waits for you | You |
-| Blocked | A stage or delivery failed and needs a decision | You |
-| Done | Merged, verified and delivered | Tako |
-| Archived | Rejected, cancelled, a duplicate, or old done work (hidden by default; the board keeps a week) | You |
+The board shows these in five columns, by who is at it:
+
+| Column | What is in it |
+| --- | --- |
+| Backlog | Being written, parked, or not started by you yet |
+| Queued | Ready; it starts when there is room, or when the tasks it waits for are done |
+| Running | Agents are at work, or Tako is trying the merge, merging or deploying |
+| Needs you | It asks you something: a review, a question, a plan, a merge or a problem |
+| Done | Merged and delivered (the board keeps a week) |
+
+A card says in words why it is where it is. Archived tasks (cancelled, duplicates and old work) are
+hidden until you ask for them.
 
 ## Writing a task
 
@@ -50,14 +52,17 @@ it needs. There are two ways:
   [grill-with-docs](https://skills.sh/mattpocock/skills/grill-with-docs) skill when its CLI has
   it, and works by the same method when it doesn't.
 
-Until a task starts, **Rewrite** (`Shift+W` in the Inbox or on the task) hands it back to either
+A written task starts by itself when there is room, unless it has a question, comes from outside, or
+you asked to review new tasks (see [Approval gates](#approval-gates)).
+
+Until a task starts, **Rewrite** (`Shift+W` on the task) hands it back to either
 of them, with a note on what to change if you like. Your first words are kept, workspaces you
-picked stay, and a Ready task goes back to Backlog until you approve it again. A source that syncs
+picked stay, and a Ready task goes back to Backlog while it is rewritten. A source that syncs
 later never overwrites a written task.
 
 ## How stages start and hand over
 
-Approve a task and nothing else needs a click, except the approvals the workflow itself has:
+Once a task starts, nothing else needs a click, except the approvals its autonomy level and its workflow have:
 
 1. The first stage starts with the role the workflow gives it. In most built-in workflows that is
    the **Lead**; PR Review starts with the Reviewer, and the Economy ones mostly with the
@@ -73,7 +78,8 @@ A role nobody picked is filled by the project's default agent for it, then by yo
 with that role, then by the built-in one. If an agent goes quiet before it finished, Tako reminds
 it twice, then asks you in Needs you. A session that ends mid-stage starts again with the same
 job, up to three times, and then the stage fails and follows the workflow. If a CLI waits at a
-sign-in or trust screen, Tako asks you to look.
+sign-in or trust screen, Tako asks you to look. A stage with no time limit of its own stops after
+`automation.stage_timeout_minutes` (two hours).
 
 ## Worktrees
 
@@ -85,14 +91,22 @@ previous one's commits. Delivery merges the task branch; there are no per-agent 
 
 | Gate | Where you decide | Manual or automated | Where to set it |
 | --- | --- | --- | --- |
-| Task review | Inbox: approve, backlog, reject, duplicate, or have it rewritten | Manual; automated for a source set to auto approve, the manual one included | Projects › Sources |
+| Task review | Needs you: start it, have it rewritten, cancel it | At every step; at the other levels only tasks from outside wait, unless their source is set to auto approve | Settings › Automation, Projects › Sources |
+| Plan | Needs you: build it, or say what to change | At every step | Settings › Automation, or the task |
 | Questions about a goal | Needs you: answer the Analyst | Manual, in Goal mode only | New task, or Rewrite |
-| Open questions | Inbox or Backlog: edit the setup, then approve | Manual | The Writer's confidence and questions |
+| Open questions | Needs you: edit the setup, then start it | Manual | The Writer's confidence and questions |
 | Agent permission prompts | Needs you: allow or deny | Manual | The agent CLI's own permission settings |
 | Human Approval stage (or any stage set to manual) | Needs you: approve, request changes, reject; the Run tab: `a` approves, `x` rejects; `tako stage approve\|reject KEY` | Manual | The workflow |
-| Merge approval | Needs you: approve, request changes, reject | Manual by default; automated with **Merge without my approval** | Settings › Automation, or Projects › Delivery |
-| Verification | none | Automated, blocks on failure | The workspace's Verify field |
+| Merge | Needs you: merge, or say what to change | Before merge (the default) and at every step | Settings › Automation, or the task |
+| Check | none | Automated, on a trial merge before you are asked. A clash or a failed check goes back to the developer, up to twice | The workspace's Check field, or found in the repo |
 | Health check, deploy, release tag | none | Automated when set, blocks on failure | Projects › Delivery, or the workspace card |
+
+The check runs the task branch's own code (its tests and build scripts) as you, outside the agent
+CLI's own permission rules, before you approve the merge. For work you don't trust, set the
+workspace's check command to one that runs in a sandbox, or to `none`.
+
+Anything that stops a task, whatever it is, becomes one **Problem** in Needs you, with what you can
+do about it: try again, send it back with a note, give it to another agent, or cancel the task.
 
 A Human Approval stage asks you in Needs you as soon as its track reaches it; no agent runs it.
 Approving passes the stage with your note as its summary and the track goes on. Requesting
@@ -141,7 +155,7 @@ Square brackets are a [group](#groups): one agent does those stages in one sessi
 | Generic | Anything else | [Analyze, Build] → Validate | Analyze → Build → [Test, Validate] | [Analyze, Plan] → Build → Test → Review* → Validate |
 
 A failed check goes back to Build, or to a Fix stage that returns to the check, as often as the
-profile allows; then the task is blocked and asks you. PR Review is different: what is wrong with
+profile allows; then the task asks you (a Problem). PR Review is different: what is wrong with
 the pull request goes into the feedback and fails nothing.
 
 When a new version of Tako draws a built-in workflow anew, new tasks use the new drawing. Your copies
@@ -166,7 +180,7 @@ and the tasks already running keep theirs.
 
 Every edge is taken **on pass**, **on fail** or on a **named result** (`tako stage done "..."
 --result needs_fix`), and can have a maximum of tries. When the tries are used up and nothing else
-fits, the task is blocked and asks you.
+fits, the task asks you (a Problem).
 
 A Validate stage that ends a workflow waits until every workspace of the task has got that far, so
 it checks the change as a whole.

@@ -35,6 +35,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "key_contexts",
         sql: include_str!("../migrations/0002_key_contexts.sql"),
     },
+    Migration {
+        version: 3,
+        name: "autonomy_and_delivery",
+        sql: include_str!("../migrations/0003_autonomy_and_delivery.sql"),
+    },
 ];
 
 /// SQLite's `application_id` in every database these migrations made ("TAKO" in ASCII). Builds

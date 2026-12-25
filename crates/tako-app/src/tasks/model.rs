@@ -965,12 +965,14 @@ pub(crate) mod tests {
                 stage: "generate_tests".into(),
                 progress: 60,
                 status: "running".into(),
+                ..SummaryTrack::default()
             },
             SummaryTrack {
                 workspace: "FE".into(),
                 stage: String::new(),
                 progress: 0,
                 status: "waiting".into(),
+                ..SummaryTrack::default()
             },
         ];
         let mut q = task("S-2", "backlog", 2);

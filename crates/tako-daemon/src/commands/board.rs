@@ -402,9 +402,9 @@ mod tests {
              INSERT INTO execution_run (id, task_id, run_no, status) VALUES ('R1', '{t}', 1, 'failed');
              INSERT INTO execution_run (id, task_id, run_no) VALUES ('R2', '{t}', 2);
              INSERT INTO workspace_execution (id, run_id, task_workspace_id, workflow_version_id, resolved_from, status, progress, current_stage_key)
-               VALUES ('E0', 'R1', 'TW1', '{version}', 'global', 'failed', 10, 'build'),
-                      ('E1', 'R2', 'TW1', '{version}', 'global', 'running', 60, 'test'),
-                      ('E2', 'R2', 'TW2', '{version}', 'global', 'pending', 0, NULL);"
+               VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FE0', 'R1', 'TW1', '{version}', 'global', 'failed', 10, 'build'),
+                      ('01ARZ3NDEKTSV4RRFFQ69G5FE1', 'R2', 'TW1', '{version}', 'global', 'running', 60, 'test'),
+                      ('01ARZ3NDEKTSV4RRFFQ69G5FE2', 'R2', 'TW2', '{version}', 'global', 'pending', 0, NULL);"
         ))
         .unwrap();
         let b = board(&c).unwrap();

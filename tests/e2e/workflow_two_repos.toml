@@ -3,7 +3,7 @@
 # task comes from the project's manual source. Run it with `cargo xtask e2e workflow_two_repos`.
 #
 # Pat, the project's own writer (task.writer), picks be and fe on the Generic workflow (Analyze, Build, Test, Validate; a failed
-# Test goes back to Build). You approve it from the Inbox. Both tracks run in parallel; each
+# Test goes back to Build). You approve it. Both tracks run in parallel; each
 # hands off between agents at every stage, fails its first Test and builds again, and reuses
 # one session per task + workspace + agent. Validate waits for both tracks, then delivery
 # merges both repos after your merge approval.
@@ -24,6 +24,7 @@ files = { "README.md" = "fe\n" }
 version = 1
 
 [settings]
+"automation.autonomy" = "every_step"
 "task.writer" = "pat"
 
 [[cli_adapter]]
@@ -112,8 +113,8 @@ tako = ["config", "set", "verify.command", "git ls-files --error-unmatch feature
 [[step]]
 tako = ["task", "new", "--project", "SHOP", "Add a feature file to both repos"]
 
-# Pat proposes be and fe on Generic; the manual source doesn't auto-approve, so the
-# task waits in the Inbox with both workspaces and the type Pat picked.
+# Pat proposes be and fe on Generic; Tako asks at every step, so the task waits for you with both
+# workspaces and the type Pat picked.
 [[step]]
 wait = """SELECT t.lifecycle_state, ty.code, group_concat(w.short_code, ',')
           FROM task t JOIN task_type ty ON ty.id = t.task_type_id
@@ -121,10 +122,13 @@ wait = """SELECT t.lifecycle_state, ty.code, group_concat(w.short_code, ',')
           WHERE t.key = 'SHOP-1' GROUP BY t.id"""
 equals = "inbox chore be,fe"
 
-# You approve it from the Inbox, as the app does.
+# You approve it from a terminal.
 [[step]]
-rpc = "task.move"
-params = { id = "SHOP-1", action = "approve" }
+wait = "SELECT type, status FROM approval"
+equals = "task pending"
+
+[[step]]
+tako = ["approve", "SHOP-1"]
 
 # One run, one track per workspace, both on the task's own Generic choice.
 [[step]]
@@ -181,9 +185,13 @@ equals = "dev 2\npat 2\ntess 2"
 wait = "SELECT count(*) FROM agent_handoff"
 equals = "8"
 
+# The question came after the merge was tried and checked in both repos.
 [[step]]
-decide = "SELECT id FROM approval WHERE type = 'merge' AND status = 'pending'"
-decision = "approve"
+wait = "SELECT group_concat(step || ':' || status, ' ') FROM (SELECT * FROM delivery_step WHERE step IN ('trial', 'merge') ORDER BY position)"
+equals = "trial:passed trial:passed merge:pending merge:pending"
+
+[[step]]
+tako = ["approve", "SHOP-1"]
 
 [[step]]
 wait = "SELECT lifecycle_state FROM task WHERE key = 'SHOP-1'"

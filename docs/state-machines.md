@@ -16,7 +16,7 @@ stateDiagram-v2
     in_progress --> awaiting_approval: approval stage or delivery gate
     in_progress --> done: delivery requirements met
     awaiting_approval --> in_progress: you approve, delivery goes on
-    awaiting_approval --> in_progress: you request changes, new run
+    awaiting_approval --> in_progress: you request changes, back to Build
     awaiting_approval --> done: approved at the last gate
     ready --> blocked: dependency stuck
     in_progress --> blocked: failure, stuck dependency or permission

@@ -16,6 +16,8 @@ files = { "README.md" = "be\n" }
 version = 1
 
 [settings]
+"verify.command" = "none"
+"automation.autonomy" = "every_step"
 
 [[cli_adapter]]
 code = "fake-graph"

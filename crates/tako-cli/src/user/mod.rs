@@ -3,6 +3,7 @@
 
 pub(crate) mod config;
 pub(crate) mod daemon;
+pub(crate) mod decide;
 pub(crate) mod log;
 pub(crate) mod setup;
 
@@ -36,6 +37,9 @@ pub(crate) fn run(command: Command, json: bool) -> Result<()> {
             | Command::Ack(_)
             | Command::Reply(_)
             | Command::Task(_)
+            | Command::Approve(_)
+            | Command::Retry(_)
+            | Command::Cancel(_)
             | Command::Stage(_)
             | Command::Intake(_)
             | Command::Note(_)
@@ -63,6 +67,7 @@ pub(crate) fn task_new(a: &crate::agent::plan::NewArgs, json: bool) -> Result<()
             workspaces: a.workspaces.clone(),
             depends_on: a.depends_on.clone(),
             profile: a.profile.clone(),
+            autonomy: a.autonomy.clone(),
         };
         let out = c.call::<tako_proto::setup::TaskCreate>(&params).await?;
         print("task", &out, json);

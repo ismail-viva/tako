@@ -5,7 +5,7 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use anyhow::Result;
-use rusqlite::{Connection, TransactionBehavior};
+use rusqlite::{Connection, OptionalExtension as _, TransactionBehavior};
 use serde_json::Value;
 use tako_core::ids::{ActivityLogId, ProjectId};
 use tako_core::status::{ActivityActor, EntityType};
@@ -94,9 +94,13 @@ pub(crate) fn run<T>(
     let mut entries = Vec::with_capacity(changes.len());
     for c in changes {
         let id = ActivityLogId::from_parts(now(), random_u128());
+        let project_id = match c.project_id {
+            Some(p) => Some(p),
+            None => project_of(&tx, &c)?,
+        };
         let record = activity::append(&tx, id, |seq| ActivityLog {
             seq,
-            project_id: c.project_id,
+            project_id,
             entity_type: c.entity_type,
             entity_id: c.entity_id,
             actor_type: actor.kind,
@@ -112,6 +116,38 @@ pub(crate) fn run<T>(
         let _receivers = events.send(Event::Activity(Arc::new(e)));
     }
     Ok(value)
+}
+
+/// The project of a change that doesn't name one: its task's. Without it the event would reach
+/// nobody who follows that project.
+fn project_of(c: &Connection, change: &Change) -> Result<Option<ProjectId>> {
+    if change.entity_type != EntityType::Task {
+        return Ok(None);
+    }
+    let found: Option<String> = c
+        .query_row(
+            "SELECT project_id FROM task WHERE id = ?1",
+            [&change.entity_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    found.map(|p| Ok(p.parse()?)).transpose()
+}
+
+/// Runs `f` so that its error undoes only what `f` wrote, not the rest of the transaction: one
+/// task that can't go on must not hold up the others of a pass.
+///
+/// # Errors
+///
+/// What `f` returned, or a database error.
+pub(crate) fn alone<T>(c: &Connection, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+    c.execute_batch("SAVEPOINT alone")?;
+    let out = f(c);
+    if out.is_err() {
+        c.execute_batch("ROLLBACK TO alone")?;
+    }
+    c.execute_batch("RELEASE alone")?;
+    out
 }
 
 #[cfg(test)]

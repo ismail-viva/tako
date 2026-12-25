@@ -179,7 +179,7 @@ fn request(c: &Connection, me: &Identity, p: &RequestParams) -> Result<(Value, V
 ///
 /// As each method says; database failures are internal errors.
 pub(crate) fn user_call(
-    registry: &Registry,
+    registry: &std::sync::Arc<Registry>,
     method: &str,
     params: Option<Value>,
 ) -> Result<Value, ErrorObject> {
@@ -223,13 +223,20 @@ pub(crate) fn list(c: &Connection, all: bool) -> Result<Vec<ApprovalRow>> {
 
 fn row(c: &Connection, r: &Record<Approval>) -> Result<ApprovalRow> {
     let a = &r.data;
-    let task = match a.task_id {
+    let task: Option<(String, String, Option<String>)> = match a.task_id {
         Some(t) => c
-            .query_row("SELECT key FROM task WHERE id = ?1", [t.to_string()], |r| {
-                r.get(0)
-            })
+            .query_row(
+                "SELECT key, title, acceptance_criteria FROM task WHERE id = ?1",
+                [t.to_string()],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
             .optional()?,
         None => None,
+    };
+    let merge = a.approval_type == ApprovalType::Merge;
+    let merges = match a.task_id {
+        Some(t) if merge => merges(c, t)?,
+        _ => Vec::new(),
     };
     let session = match a.session_id {
         Some(s) => repo::get::<AgentSession>(c, s)?.map(|s| s.data.handle),
@@ -242,7 +249,12 @@ fn row(c: &Connection, r: &Record<Approval>) -> Result<ApprovalRow> {
     Ok(ApprovalRow {
         id: r.id.to_string(),
         project_id: a.project_id.to_string(),
-        task,
+        task: task.as_ref().map(|t| t.0.clone()),
+        task_title: task.as_ref().map(|t| t.1.clone()),
+        merges,
+        criteria: task
+            .and_then(|t| t.2)
+            .filter(|t| merge && !t.trim().is_empty()),
         approval_type: a.approval_type.to_string(),
         status: a.status.to_string(),
         title: a.title.clone(),
@@ -255,6 +267,28 @@ fn row(c: &Connection, r: &Record<Approval>) -> Result<ApprovalRow> {
         notified_at: a.notified_at.map(tako_core::UnixMs::as_millis),
         decided_at: a.decided_at.map(tako_core::UnixMs::as_millis),
     })
+}
+
+/// What the trial merges of the task's newest delivery found.
+fn merges(c: &Connection, task: TaskId) -> Result<Vec<p::MergeFound>> {
+    let rows: Vec<(String, String)> = c
+        .prepare_cached(
+            "SELECT w.name, s.detail_json FROM delivery_step s
+             JOIN task_workspace tw ON tw.id = s.task_workspace_id
+             JOIN workspace w ON w.id = tw.workspace_id
+             WHERE s.step = 'trial' AND s.status = 'passed' AND s.delivery_run_id = (
+               SELECT id FROM delivery_run WHERE task_id = ?1 ORDER BY rowid DESC LIMIT 1)
+             ORDER BY s.position",
+        )?
+        .query_map([task.to_string()], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    rows.into_iter()
+        .map(|(workspace, detail)| {
+            let mut found: p::MergeFound = serde_json::from_str(&detail)?;
+            found.workspace = workspace;
+            Ok(found)
+        })
+        .collect()
 }
 
 fn decision(s: &str) -> Result<ApprovalEvent, ErrorObject> {
@@ -276,7 +310,7 @@ fn text(s: Option<&String>) -> Option<String> {
 }
 
 /// Decides a pending approval, in one transaction with its effects.
-fn decide(registry: &Registry, p: &DecideParams) -> Result<ApprovalRow> {
+fn decide(registry: &std::sync::Arc<Registry>, p: &DecideParams) -> Result<ApprovalRow> {
     let approval: ApprovalId = p
         .approval
         .parse()
@@ -294,7 +328,7 @@ fn decide(registry: &Registry, p: &DecideParams) -> Result<ApprovalRow> {
         kind: ActivityActor::User,
         id: None,
     };
-    command::run(registry.db(), registry.events(), &actor, |c| {
+    let (row, after) = command::run(registry.db(), registry.events(), &actor, |c| {
         let mut r = repo::get::<Approval>(c, approval)?
             .ok_or_else(|| bad(format!("no approval {approval}")))?;
         let ty = r.data.approval_type;
@@ -328,8 +362,14 @@ fn decide(registry: &Registry, p: &DecideParams) -> Result<ApprovalRow> {
             note.as_deref(),
             at,
         )?);
+        // A blocked task, a plan or a written task goes on as you said.
+        let (after, more) = crate::orchestrator::asks::decided(c, approval, &r.data, at)?;
+        changes.extend(more);
+        if let Some(answer) = &answer {
+            changes.extend(crate::orchestrator::checkup::answered(c, approval, answer)?);
+        }
         if let (Some(task), Some(note)) = (r.data.task_id, &note) {
-            feedback(c, task, note)?;
+            feedback(c, task, note, reaches_agents(ty))?;
             changes.push(Change {
                 project_id: Some(r.data.project_id),
                 entity_type: EntityType::Task,
@@ -339,18 +379,57 @@ fn decide(registry: &Registry, p: &DecideParams) -> Result<ApprovalRow> {
             });
         }
         if let Some(session) = r.data.session_id {
+            waited(c, session, r.created_at, at)?;
             if ty == ApprovalType::Permission {
                 changes.extend(permission(c, registry, session, to)?);
             } else {
                 changes.extend(answer_back(c, &r.data, session)?);
             }
         }
-        Ok((row(c, &Record { data: r.data, ..r })?, changes))
-    })
+        let row = row(c, &Record { data: r.data, ..r })?;
+        Ok(((row, after), changes))
+    })?;
+    for s in after.kill {
+        registry.kill(s);
+    }
+    if let Some(asked) = after.rewrite
+        && let Err(e) = crate::orchestrator::intake::open_writer(registry, &asked)
+    {
+        // Your decision stands; the watch asks you about a writer that doesn't start.
+        tracing::warn!("opening the writer again failed: {e:#}");
+    }
+    Ok(row)
 }
 
-/// Saves your note as a feedback note on the task (you wrote it, so it has no author).
-fn feedback(c: &Connection, task: TaskId, note: &str) -> Result<()> {
+/// Whether your note on such an approval is for every agent that works on the task from now on.
+const fn reaches_agents(ty: ApprovalType) -> bool {
+    matches!(
+        ty,
+        ApprovalType::Work | ApprovalType::Merge | ApprovalType::Plan | ApprovalType::Problem
+    )
+}
+
+/// The time a stage waited for your answer doesn't count against its limit.
+fn waited(
+    c: &Connection,
+    session: SessionId,
+    asked: tako_core::UnixMs,
+    at: tako_core::UnixMs,
+) -> Result<()> {
+    c.execute(
+        "UPDATE stage_execution SET deadline_at = deadline_at + ?2
+         WHERE session_id = ?1 AND status = 'running' AND deadline_at IS NOT NULL",
+        rusqlite::params![
+            session.to_string(),
+            (at.as_millis() - asked.as_millis()).max(0)
+        ],
+    )?;
+    Ok(())
+}
+
+/// Saves your note as a feedback note on the task (you wrote it, so it has no author). A pinned
+/// one is part of what every agent on the task is told.
+fn feedback(c: &Connection, task: TaskId, note: &str, pinned: bool) -> Result<()> {
     repo::insert(
         c,
         TaskNoteId::from_parts(now(), random_u128()),
@@ -359,7 +438,7 @@ fn feedback(c: &Connection, task: TaskId, note: &str) -> Result<()> {
             kind: TaskNoteKind::Feedback,
             author_agent_id: None,
             body: note.to_owned(),
-            pinned: false,
+            pinned,
             session_id: None,
         },
     )?;

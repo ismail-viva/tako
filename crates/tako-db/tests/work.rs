@@ -454,8 +454,8 @@ fn enum_checks_come_from_tako_core() {
     // task_note.kind, task_workspace.status and worktree_mode,
     // task_workspace_agent.worktree_mode and unassigned_reason (its role refers to `role`),
     // check_run.kind and status, approval.type and status, task.lifecycle_state,
-    // task.blocked_from_state and task_workspace.recommended_by.
-    assert_eq!(checked, 13);
+    // task.blocked_from_state, task.autonomy and task_workspace.recommended_by.
+    assert_eq!(checked, 14);
 }
 
 // ---------- round trips ----------

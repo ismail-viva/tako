@@ -88,6 +88,12 @@ pub struct DetailTask {
     /// The profile its next run starts on: its own, else the project's, else the global one.
     #[serde(default)]
     pub profile_effective: String,
+    /// The autonomy level set on the task itself; none means the project's.
+    #[serde(default)]
+    pub autonomy: Option<String>,
+    /// The level it runs at: its own, else the project's, else the global one.
+    #[serde(default)]
+    pub autonomy_effective: String,
     /// The lead agent's name.
     pub lead: Option<String>,
     /// The task branch.

@@ -9,12 +9,14 @@ mod adapter;
 mod agent;
 mod archive;
 mod board;
-mod dashboard;
+pub(crate) mod dashboard;
 mod data;
 pub(crate) mod detail;
 mod flow;
 pub(crate) mod inbox;
 mod keybinding;
+mod live;
+mod open;
 mod project;
 mod roles;
 pub(crate) mod runs;
@@ -23,6 +25,8 @@ mod template;
 pub(crate) mod work;
 pub(crate) mod workflows;
 pub(crate) mod workspace;
+
+pub(crate) use adapter::there as cli_there;
 
 use std::collections::HashMap;
 
@@ -41,7 +45,23 @@ use tako_proto::setup::{self as m, Fields};
 
 use crate::command::{self, Actor, Change};
 use crate::lifecycle::{now, random_u128};
+use crate::orchestrator::control;
 use crate::rpc::Shared;
+
+/// Stores one setting for another part of the daemon; answers its activity entry.
+///
+/// # Errors
+///
+/// A value the setting doesn't take, or a write that fails.
+pub(crate) fn set_setting(
+    c: &Connection,
+    scope: tako_core::status::SettingScope,
+    scope_id: &str,
+    key: &str,
+    value: Value,
+) -> Result<Change> {
+    setting::write(c, scope, scope_id, key, value)
+}
 
 /// A setup command: params in, its answer and activity entries out.
 type Handler = fn(&Connection, Value) -> Result<(Value, Vec<Change>)>;
@@ -149,6 +169,7 @@ fn run_method(
             run(|c, p| project::remove_role(c, parse::<m::RoleDefaultRemove>(p)?))
         }
         m::WorkspaceAdd::NAME => workspace::add(shared, params),
+        m::ProjectOpen::NAME => open::open(shared, params),
         m::TaskCreate::NAME => crate::orchestrator::intake::command(shared, params),
         m::AgentCreate::NAME => run(|c, p| agent::create(c, parse::<m::AgentCreate>(p)?)),
         m::AgentUpdate::NAME => run(|c, p| agent::update(c, parse::<m::AgentUpdate>(p)?)),
@@ -189,6 +210,12 @@ fn run_method(
         }),
         m::TaskMove::NAME => run(|c, p| inbox::move_to(c, &parse::<m::TaskMove>(p)?)),
         m::TaskConfigure::NAME => run(|c, p| inbox::configure(c, &parse::<m::TaskConfigure>(p)?)),
+        m::TaskRetry::NAME => run(|c, p| control::retry(c, &parse::<m::TaskRetry>(p)?.id, now())),
+        m::TaskSendBack::NAME => run(|c, p| {
+            let p = parse::<m::TaskSendBack>(p)?;
+            control::send_back(c, &p.id, &p.note, now())
+        }),
+        m::TaskCancel::NAME => cancel(shared, params),
         m::StageAction::NAME => run(|c, p| runs::action(c, &parse::<m::StageAction>(p)?)),
         m::WorkflowGet::NAME => run(|c, p| {
             Ok((
@@ -265,6 +292,22 @@ fn run_method(
         _ => Err(anyhow!("no setup method {method}")),
     };
     Some(result.map_err(|e| ErrorObject::new(ErrorCode::InvalidParams, message(&e))))
+}
+
+/// `task.cancel`: ends the task in one transaction, then its processes.
+fn cancel(shared: &Shared, params: Option<Value>) -> Result<Value> {
+    let p = parse::<m::TaskCancel>(params.unwrap_or(Value::Null))?;
+    let actor = Actor {
+        kind: ActivityActor::User,
+        id: None,
+    };
+    let (answer, kill) = command::run(&shared.db, &shared.events, &actor, |c| {
+        control::cancel_named(c, &p.id, now())
+    })?;
+    for s in kill {
+        shared.sessions.kill(s);
+    }
+    Ok(answer)
 }
 
 /// The error and its causes, skipping a cause whose text the message already holds (database

@@ -27,6 +27,7 @@ use tako_core::workflow::{Condition, END, Graph, Stage, StageType};
 use tako_db::repo::execution::{DeliveryRun, WorkspaceExecution};
 use tako_db::repo::task_flow::TaskTransition;
 use tako_db::repo::{self, Record, task_flow};
+use tracing::warn;
 
 use super::executor;
 use crate::command::Change;
@@ -92,7 +93,7 @@ fn at_end(c: &Connection, row: &Record<WorkspaceExecution>, graph: &Graph) -> Re
     let Some(group) = graph.group(own) else {
         return Ok(true);
     };
-    let history = executor::latest(c, row.id)?;
+    let history = executor::counted(c, row.id, graph)?;
     let done = executor::done_in_group(graph, group, &history);
     let before = group.stages.split_last().map_or(&[][..], |(_, b)| b);
     Ok(before.iter().all(|k| done.contains(&k.as_str())))
@@ -151,7 +152,14 @@ pub(crate) fn pass(c: &Connection, at: UnixMs) -> Result<(Vec<TaskId>, Vec<Chang
     let (mut delivered, mut changes) = (Vec::new(), Vec::new());
     for (run, task, project) in runs {
         let task: TaskId = task.parse()?;
-        let all = tracks(c, &run)?;
+        let all = match tracks(c, &run) {
+            Ok(all) => all,
+            // The scheduler blocks that task; the others go on.
+            Err(e) => {
+                warn!(%task, "summing a run up failed: {e:#}");
+                continue;
+            }
+        };
         if all.is_empty() {
             continue;
         }
@@ -254,6 +262,11 @@ pub(crate) fn move_task(
         entity_type: EntityType::Task,
         entity_id: task.to_string(),
         action: "task.lifecycle_changed",
-        data: Some(json!({ "from": from.as_str(), "to": to.as_str(), "reason": reason })),
+        // Agents of the project read events: what a command printed stays in the transition.
+        data: Some(json!({
+            "from": from.as_str(),
+            "to": to.as_str(),
+            "reason": reason.lines().next().unwrap_or_default(),
+        })),
     }))
 }

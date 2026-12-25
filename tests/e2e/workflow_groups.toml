@@ -16,6 +16,8 @@ files = { "README.md" = "be\n" }
 version = 1
 
 [settings]
+"verify.command" = "none"
+"automation.autonomy" = "every_step"
 
 [[cli_adapter]]
 code = "fake-graph"
@@ -91,6 +93,23 @@ params = { id = "SHOP-1", field = "type", value = "feature" }
 [[step]]
 rpc = "task.move"
 params = { id = "SHOP-1", action = "approve" }
+
+# At every step Tako also asks about each plan before it is built.
+[[step]]
+wait = "SELECT count(*) FROM approval WHERE type = 'plan' AND status = 'pending'"
+equals = "1"
+timeout_secs = 60
+
+[[step]]
+tako = ["approve", "SHOP-1"]
+
+[[step]]
+wait = "SELECT group_concat(status, ' ') FROM approval WHERE type = 'plan'"
+equals = "approved pending"
+timeout_secs = 60
+
+[[step]]
+tako = ["approve", "SHOP-1"]
 
 [[step]]
 wait = """SELECT r.profile, x.status FROM execution_run r JOIN workspace_execution x ON x.run_id = r.id

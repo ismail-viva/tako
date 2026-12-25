@@ -87,7 +87,7 @@ fn lookup_goes_agent_workspace_project_global_default() {
     let ws = row(SettingScope::Workspace, &workspace.to_string(), json!("w"));
     let other_ws = row(SettingScope::Workspace, "other", json!("x"));
     let cases: &[(&[&Setting], Option<SettingScope>, Value)] = &[
-        (&[], None, json!("make test")),
+        (&[], None, json!("")),
         (&[&global], Some(SettingScope::Global), json!("g")),
         (&[&global, &proj], Some(SettingScope::Project), json!("p")),
         (
@@ -209,10 +209,10 @@ fn bad_values_come_back_readable() {
             "automation.max_parallel_tasks must be a whole number from 1 to 50, got 51",
         ),
         (
-            "automation.auto_merge",
+            "automation.review_outside",
             SettingScope::Global,
             json!(1),
-            "automation.auto_merge must be true or false, got 1",
+            "automation.review_outside must be true or false, got 1",
         ),
         (
             "keys.preset",
@@ -224,7 +224,7 @@ fn bad_values_come_back_readable() {
             "automation.notify_on",
             SettingScope::Global,
             json!(["blocker", "blocker"]),
-            "automation.notify_on must be a list of distinct values from approval, blocker, clarification, got [\"blocker\",\"blocker\"]",
+            "automation.notify_on must be a list of distinct values from approval, blocker, clarification, done, got [\"blocker\",\"blocker\"]",
         ),
         (
             "ui.theme",

@@ -15,6 +15,8 @@ use tokio::sync::broadcast::error::RecvError;
 use tracing::warn;
 
 use crate::bus::{Bus, Event};
+use crate::command::{self, Actor};
+use crate::lifecycle::now;
 use crate::session::actor::Registry;
 
 /// How often the loop runs a pass when nothing else wakes it (stage timeouts and source syncs
@@ -57,7 +59,7 @@ pub(crate) fn profile_of(conn: &Connection, task: &str) -> Result<tako_core::wor
 const LOOK: Duration = Duration::from_secs(10);
 
 /// One pass: what stages changed (before the next ones start), the scheduler, then delivery,
-/// then the sources.
+/// what that leaves to ask you, then the sources.
 fn tick(registry: &Arc<Registry>, layout: &Layout, look: bool) {
     if look && let Err(e) = super::files::refresh(registry.db(), registry.events()) {
         warn!("queue: reading what stages changed failed: {e:#}");
@@ -67,6 +69,11 @@ fn tick(registry: &Arc<Registry>, layout: &Layout, look: bool) {
     }
     super::scheduler::pass(registry, layout);
     super::pipeline::pass(registry, layout);
+    if let Err(e) = command::run(registry.db(), registry.events(), &Actor::daemon(), |c| {
+        super::asks::pass(c, now())
+    }) {
+        warn!("queue: asking about stuck tasks failed: {e:#}");
+    }
     super::sources::pass(registry, &super::sources::Live);
 }
 

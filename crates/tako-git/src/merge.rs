@@ -167,7 +167,57 @@ pub fn prepare_delivery(
     }
 }
 
+/// What a merge brings into a branch.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Brings {
+    /// Commits the branch doesn't have yet.
+    pub commits: u32,
+    /// The files that change, by path.
+    pub files: Vec<crate::changes::Change>,
+}
+
 impl Candidate {
+    /// The merge result's tree: two merges with the same tree hold the same files, whatever
+    /// commits they are.
+    ///
+    /// # Errors
+    ///
+    /// [`GitError`] when git can't read it.
+    pub fn tree(&self, repo: &Path) -> Result<String, GitError> {
+        run(
+            repo,
+            &[
+                "rev-parse",
+                "--verify",
+                &format!("{}^{{tree}}", self.commit),
+            ],
+        )
+    }
+
+    /// What merging `tip` brings: its commits that aren't merges, and the changed files.
+    ///
+    /// # Errors
+    ///
+    /// [`GitError`] when git can't read them.
+    pub fn brings(&self, repo: &Path, tip: &str) -> Result<Brings, GitError> {
+        let tip = crate::branch::resolve(repo, tip)?;
+        let count = run(
+            repo,
+            &[
+                "rev-list",
+                "--count",
+                "--no-merges",
+                &tip,
+                &format!("^{}", self.base),
+                "--",
+            ],
+        )?;
+        Ok(Brings {
+            commits: count.parse().unwrap_or(0),
+            files: crate::changes::between(repo, &self.base, &self.commit)?,
+        })
+    }
+
     /// Moves `into` to the merge result, only if it is still at `base`: with a fast-forward
     /// where it is checked out (so that checkout's files follow), else by updating the ref.
     ///

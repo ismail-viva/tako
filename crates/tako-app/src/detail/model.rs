@@ -977,6 +977,8 @@ pub(crate) mod tests {
                 priority: 1,
                 profile: None,
                 profile_effective: "balanced".into(),
+                autonomy: None,
+                autonomy_effective: "before_merge".into(),
                 lead: Some("Nova".into()),
                 branch_name: "tako/shop-42".into(),
                 iteration: 2,

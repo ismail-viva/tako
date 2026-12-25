@@ -43,7 +43,7 @@ use tako_core::machine::lifecycle::{self, LifecycleEvent};
 use tako_core::status::{
     EntityType, LifecycleState, RunStatus, TrackStatus, TransitionActor, WorktreeMode,
 };
-use tako_core::workflow::{ExecutionMode, Graph, Group, Stage, WorkflowDoc};
+use tako_core::workflow::{ExecutionMode, Graph, Stage, WorkflowDoc};
 use tako_db::repo;
 use tako_db::repo::execution::{ExecutionRun, WorkspaceExecution};
 use tako_db::repo::task_flow::{self, TaskTransition};
@@ -137,12 +137,47 @@ pub(crate) fn open_runs(c: &Connection, at: UnixMs) -> Result<(Vec<TaskId>, Vec<
             free.insert(project, 0);
             continue;
         }
-        free.insert(project.clone(), slots - 1);
         let task: TaskId = task.parse()?;
-        changes.push(open_run(c, task, project.parse()?, None, at)?);
-        opened.push(task);
+        let id: ProjectId = project.parse()?;
+        match command::alone(c, |c| open_run(c, task, id, None, at)) {
+            Ok(change) => {
+                free.insert(project, slots - 1);
+                changes.push(change);
+                changes.extend(ask_checks(c, task, at)?);
+                opened.push(task);
+            }
+            // Only this task is held up, and it says why.
+            Err(e) => {
+                free.insert(project, slots);
+                warn!(%task, "opening a run failed: {e:#}");
+                changes.extend(parent::move_task(
+                    c,
+                    task,
+                    LifecycleEvent::Block,
+                    TransitionActor::Scheduler,
+                    &format!("its run can't start: {e:#}"),
+                    at,
+                )?);
+            }
+        }
     }
     Ok((opened, changes))
+}
+
+/// Asks how merges are checked in the task's workspaces where nothing says so, while its agents
+/// get going.
+fn ask_checks(c: &Connection, task: TaskId, at: UnixMs) -> Result<Vec<Change>> {
+    let all: Vec<String> = c
+        .prepare_cached(
+            "SELECT workspace_id FROM task_workspace WHERE task_id = ?1 ORDER BY rowid",
+        )?
+        .query_map([task.to_string()], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut changes = Vec::new();
+    for ws in all {
+        changes.extend(super::checkup::look(c, ws.parse()?, at)?);
+    }
+    Ok(changes)
 }
 
 /// How many of `project`'s tasks hold one of its `automation.max_parallel_tasks` slots: those
@@ -331,30 +366,10 @@ fn waiting(c: &Connection) -> Result<Vec<Waiting>> {
         .collect()
 }
 
-/// The stage a track starts next: where the start edge points for a new track, else the node
-/// it waits on; in a group, the first stage not done since the track came into the group, or its
-/// first when all are (the group was sent round again). `None` when it has none.
+/// The stage the track of `w` starts next, with its graph ([`executor::on_stage`]).
 fn next_stage(c: &Connection, w: &Waiting) -> Result<Option<(Graph, Stage)>> {
     let (_, graph) = executor::track_graph(c, w.track)?;
-    let history = executor::latest(c, w.track)?;
-    let node = match &w.current {
-        Some(n) => n.clone(),
-        None => match graph.start() {
-            Some(n) => n.to_owned(),
-            None => return Ok(None),
-        },
-    };
-    let first_left = |group: &Group| {
-        let done = executor::done_in_group(&graph, group, &history);
-        let left = group.stages.iter().find(|m| !done.contains(&m.as_str()));
-        left.or(group.stages.first()).cloned()
-    };
-    let key = if let Some(group) = graph.group(&node) {
-        first_left(group)
-    } else {
-        Some(node)
-    };
-    let stage = key.and_then(|k| graph.stage(&k).cloned());
+    let stage = executor::on_stage(c, w.track, &graph)?;
     Ok(stage.map(|s| (graph, s)))
 }
 
@@ -376,6 +391,10 @@ fn live_sql() -> String {
 pub(crate) fn open_gates(c: &Connection, at: UnixMs) -> Result<(usize, Vec<Change>)> {
     let (mut opened, mut changes) = (0, Vec::new());
     for w in waiting(c)? {
+        // A track whose workflow can't be read is blocked by [`staff`].
+        let Ok(next) = next_stage(c, &w) else {
+            continue;
+        };
         if let Some(dep) = &w.depends_on {
             let done: bool = c.query_row(
                 "SELECT EXISTS (SELECT 1 FROM workspace_execution
@@ -387,7 +406,7 @@ pub(crate) fn open_gates(c: &Connection, at: UnixMs) -> Result<(usize, Vec<Chang
                 continue;
             }
         }
-        let Some((graph, stage)) = next_stage(c, &w)? else {
+        let Some((graph, stage)) = next else {
             continue;
         };
         if stage.mode != ExecutionMode::Manual {
@@ -416,7 +435,18 @@ pub(crate) fn open_gates(c: &Connection, at: UnixMs) -> Result<(usize, Vec<Chang
 pub(crate) fn staff(c: &Connection, at: UnixMs) -> Result<(usize, Vec<Change>)> {
     let (mut blocked, mut changes) = (0, Vec::new());
     for w in waiting(c)? {
-        let Some((graph, stage)) = next_stage(c, &w)? else {
+        let next = match next_stage(c, &w) {
+            Ok(next) => next,
+            Err(e) => {
+                let why = format!("its workflow in {} can't be read: {e:#}", w.short);
+                changes.extend(started(c, w.project, w.task, "its workflow", at)?);
+                let node = w.current.as_deref().unwrap_or_default();
+                changes.extend(executor::block_track(c, w.track, node, &why, at)?);
+                blocked += 1;
+                continue;
+            }
+        };
+        let Some((graph, stage)) = next else {
             continue;
         };
         let role = graph.role_of(&stage.key);
@@ -484,7 +514,7 @@ pub(crate) fn picks(c: &Connection) -> Result<Vec<Pick>> {
                 continue;
             }
         }
-        let Some((graph, stage)) = next_stage(c, &w)? else {
+        let Ok(Some((graph, stage))) = next_stage(c, &w) else {
             continue;
         };
         if stage.mode == ExecutionMode::Manual {
@@ -681,6 +711,8 @@ fn launch(registry: &Arc<Registry>, layout: &Layout, p: &Pick) -> Result<bool> {
             session_for(p, s.data.worktree_path.clone(), s.data.branch.clone())
         }
         None => {
+            // Looked at before every start: a CLI can go, or change its place, at any time.
+            crate::commands::cli_there(&command::lock(registry.db()), p.agent)?;
             let (path, branch) = checkout(layout, p)?;
             let new = session_for(p, path, branch);
             opened = Some(registry.open(new.clone())?);

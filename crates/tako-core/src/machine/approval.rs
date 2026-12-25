@@ -3,6 +3,9 @@
 //! An approval is asked once (`pending`) and decided once. Which decisions an approval takes
 //! depends on its type ([`allows`]): you answer a clarification, approve, request changes on or
 //! reject a stage or a merge, allow or deny a permission, and answer or acknowledge a blocker.
+//! On a written task those three start it, send it back to its writer or archive it; on a plan,
+//! approve and request changes; on a problem they try again, send the work back with your note or
+//! cancel the task.
 //! The daemon cancels an approval nobody needs any more and marks a permission prompt stale when
 //! its session was cut off.
 
@@ -86,8 +89,17 @@ pub const fn allows(ty: ApprovalType, event: ApprovalEvent) -> bool {
     use ApprovalType as T;
     match event {
         E::Cancel | E::Stale => true,
-        E::Approve | E::Reject => matches!(ty, T::Work | T::Merge | T::Permission),
-        E::RequestChanges => matches!(ty, T::Work | T::Merge),
+        E::Approve => matches!(
+            ty,
+            T::Work | T::Merge | T::Permission | T::Task | T::Plan | T::Problem
+        ),
+        E::Reject => matches!(
+            ty,
+            T::Work | T::Merge | T::Permission | T::Task | T::Problem
+        ),
+        E::RequestChanges => {
+            matches!(ty, T::Work | T::Merge | T::Task | T::Plan | T::Problem)
+        }
         E::Answer => matches!(ty, T::Clarification | T::Blocker | T::Permission),
         E::Acknowledge => matches!(ty, T::Blocker),
     }

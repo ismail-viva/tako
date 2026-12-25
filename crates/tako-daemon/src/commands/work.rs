@@ -115,8 +115,12 @@ pub(crate) fn call(
                 artifacts: p.artifacts,
                 fields: p.fields,
                 work: files::work(db, session),
+                yours: false,
             };
-            run(&|c| executor::finish(c, session, &finish, now()))
+            run(&|c| {
+                executor::told(c, session)?;
+                executor::finish(c, session, &finish, now())
+            })
         }
         w::IntakeSubmit::NAME => {
             let p: tako_proto::work::IntakeProposal = parse(params)?;
@@ -239,6 +243,7 @@ fn done(
     let session_id: SessionId = id(&me.session_id)?;
     // Mid-stage, "done" means the stage: ending the session instead would leave it hanging.
     if executor::running_for(c, session_id)?.is_some() {
+        executor::told(c, session_id)?;
         let finish = executor::Finish {
             passed: true,
             text: summary.trim_end().to_owned(),

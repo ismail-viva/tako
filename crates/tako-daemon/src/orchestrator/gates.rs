@@ -5,13 +5,13 @@
 //! ([`executor::open_manual`]) and asks you with one approval of type `work` linked to that
 //! attempt (`approval.stage_execution_id`), so it shows in Needs you and in the Run tab. Your
 //! decision ends the attempt ([`executor::settle`]): approve passes the stage and the track
-//! goes on; request changes or reject fail it, and the track retries it, follows its fail path
-//! or blocks. You decide from Needs you (`approval.decide`, [`decided`]), from the Run tab or
+//! goes on; request changes or reject fail it, and the track follows its fail path or blocks,
+//! even at an optional stage: your no is never taken for a yes. You decide from Needs you (`approval.decide`, [`decided`]), from the Run tab or
 //! with `tako stage approve|reject` (`stage.action`, [`decide`]). An approval whose attempt
 //! ended another way (retried, skipped, reassigned, its run superseded) is withdrawn
 //! ([`withdraw`]).
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Result, anyhow};
 use rusqlite::{Connection, OptionalExtension as _, params};
 use serde_json::{Value, json};
 use tako_core::UnixMs;
@@ -241,36 +241,15 @@ pub(crate) fn withdraw(c: &Connection, now: UnixMs) -> Result<Vec<Change>> {
             "SELECT a.id FROM approval a JOIN stage_execution s ON s.id = a.stage_execution_id
              JOIN workspace_execution we ON we.id = s.workspace_execution_id
              JOIN execution_run r ON r.id = we.run_id
-             WHERE a.status = 'pending' AND (s.status <> 'waiting' OR r.status <> 'running')
+             WHERE a.status = 'pending' AND a.type = 'work'
+               AND (s.status <> 'waiting' OR r.status <> 'running')
              ORDER BY a.rowid",
         )?
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     let mut changes = Vec::new();
     for id in ids {
-        let id: ApprovalId = id.parse()?;
-        let Some(mut row) = repo::get::<Approval>(c, id)? else {
-            continue;
-        };
-        let Ok(to) = machine::transition(
-            row.data.approval_type,
-            row.data.status,
-            ApprovalEvent::Cancel,
-        ) else {
-            bail!("approval {id} can't be withdrawn");
-        };
-        row.data.status = to;
-        row.data.decided_at = Some(now);
-        repo::update(c, id, &row.data)?;
-        changes.push(Change {
-            project_id: Some(row.data.project_id),
-            entity_type: EntityType::Approval,
-            entity_id: id.to_string(),
-            action: "approval.decided",
-            data: Some(
-                json!({ "type": row.data.approval_type.to_string(), "status": to.to_string() }),
-            ),
-        });
+        changes.extend(super::control::withdraw(c, id.parse()?, now)?);
     }
     Ok(changes)
 }

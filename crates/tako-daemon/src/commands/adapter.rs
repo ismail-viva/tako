@@ -228,8 +228,40 @@ fn run_version(program: &str) -> AdapterTest {
     }
 }
 
+/// The program of a launch command.
+pub(super) fn program_of(launch: &str) -> Option<String> {
+    tako_adapters::render::words(launch, "launch_cmd")
+        .ok()?
+        .into_iter()
+        .next()
+}
+
+/// Checks that the CLI `agent` runs on is on this machine.
+///
+/// # Errors
+///
+/// When it isn't, with what to do about it.
+pub(crate) fn there(c: &Connection, agent: tako_core::ids::AgentId) -> Result<()> {
+    let (who, cli, launch): (String, String, String) = c.query_row(
+        "SELECT a.name, x.name, x.launch_cmd FROM agent a
+         JOIN cli_adapter x ON x.id = a.cli_adapter_id WHERE a.id = ?1",
+        [agent.to_string()],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    let Some(program) = program_of(&launch) else {
+        return Ok(());
+    };
+    if find(&program).is_none() {
+        anyhow::bail!(
+            "{cli} isn't on this machine: Tako looked for `{program}` on your PATH. Install it, or \
+             give {who} another CLI in Agents"
+        );
+    }
+    Ok(())
+}
+
 /// `program` as given when it has a path, else the first match on `PATH`.
-fn find(program: &str) -> Option<PathBuf> {
+pub(super) fn find(program: &str) -> Option<PathBuf> {
     let direct = Path::new(program);
     if direct.components().count() > 1 {
         return direct.is_file().then(|| direct.to_path_buf());

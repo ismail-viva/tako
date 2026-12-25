@@ -22,6 +22,7 @@ files = { "README.md" = "fe\n" }
 version = 1
 
 [settings]
+"automation.autonomy" = "every_step"
 
 [[cli_adapter]]
 code = "fake"

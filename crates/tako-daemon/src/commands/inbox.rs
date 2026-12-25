@@ -252,6 +252,17 @@ pub(crate) fn configure(c: &Connection, p: &TaskConfigureParams) -> Result<(Valu
                 params![id, profile.map(|p| p.as_str())],
             )?;
         }
+        "autonomy" => {
+            // Null takes the project's again. It counts from the next question on.
+            let level = crate::orchestrator::intake::level_of(p.value.as_str())?;
+            if level.is_none() && !p.value.is_null() {
+                bail!("a level by name: when_stuck, before_merge or every_step");
+            }
+            c.execute(
+                "UPDATE task SET autonomy = ?2 WHERE id = ?1",
+                params![id, level.map(|l| l.as_str())],
+            )?;
+        }
         "labels" => {
             let labels: Vec<String> = serde_json::from_value(value.clone())
                 .map_err(|_| anyhow!("labels are a list of words"))?;

@@ -39,6 +39,9 @@ pub(crate) struct NewArgs {
     /// The profile it runs on; the project's when left out.
     #[arg(long, value_parser = ["economy", "balanced", "performance"])]
     pub(crate) profile: Option<String>,
+    /// When Tako asks you about it; the project's when left out.
+    #[arg(long, value_parser = ["when_stuck", "before_merge", "every_step"])]
+    pub(crate) autonomy: Option<String>,
 }
 
 /// `tako task rewrite SHOP-12 ["what to change"] [--ask]`.

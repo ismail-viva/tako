@@ -141,8 +141,9 @@ fn intake_picks_backend_and_frontend_for_the_auth_sample() {
         }
     }
 
+    every_step(&a);
     let out = submit(&a, AUTH).unwrap();
-    assert_eq!(out["route"], "inbox", "no auto-approve: you review it");
+    assert_eq!(out["route"], "inbox", "you review it");
     assert_eq!(out["workspaces"], serde_json::json!(["be", "fe"]));
 
     let conn = a.f.db.lock().unwrap();
@@ -205,37 +206,78 @@ fn intake_picks_backend_and_frontend_for_the_auth_sample() {
     );
 }
 
+/// Every written task is yours to start.
+fn every_step(a: &Auth) {
+    a.f.db
+        .lock()
+        .unwrap()
+        .execute("UPDATE task SET autonomy = 'every_step'", [])
+        .unwrap();
+}
+
+/// The pending approvals as `type title`.
+fn asked(a: &Auth) -> Vec<String> {
+    let c = a.f.db.lock().unwrap();
+    crate::approvals::list(&c, false)
+        .unwrap()
+        .into_iter()
+        .map(|r| format!("{} {}", r.approval_type, r.title))
+        .collect()
+}
+
+/// A written task starts by itself, unless there is something for you to say: its questions, a
+/// source you don't trust, or a level that asks at every step.
 #[test]
-fn questions_or_low_confidence_go_to_backlog_and_a_trusted_source_to_ready() {
+fn only_questions_strangers_and_every_step_hold_a_written_task() {
+    let a = setup();
+    let unsure = AUTH.replace(r#""confidence": 85"#, r#""confidence": 40"#);
+    assert_eq!(submit(&a, &unsure).unwrap()["route"], "ready");
+    assert!(asked(&a).is_empty());
+
     let a = setup();
     let asks = AUTH.replace(
         r#""open_questions": []"#,
         r#""open_questions": ["Do we need two-factor sign-in?"]"#,
     );
-    assert_eq!(submit(&a, &asks).unwrap()["route"], "backlog");
+    assert_eq!(submit(&a, &asks).unwrap()["route"], "inbox");
     {
         let conn = a.f.db.lock().unwrap();
         let flow = task_flow::flow(&conn, a.f.task).unwrap().unwrap();
         assert!(flow.needs_answer, "Needs answer");
     }
-
-    let a = setup();
-    let unsure = AUTH.replace(r#""confidence": 85"#, r#""confidence": 40"#);
-    assert_eq!(submit(&a, &unsure).unwrap()["route"], "backlog");
-
-    let a = setup();
-    a.f.db
-        .lock()
-        .unwrap()
-        .execute_batch(&format!(
-            "UPDATE task SET source_id = (SELECT id FROM task_source s
-                                          WHERE s.project_id = task.project_id)
-             WHERE id = '{}';
-             UPDATE task_source SET policies_json = '{{\"auto_approve\": true}}';",
-            a.f.task
-        ))
-        .unwrap();
+    assert_eq!(asked(&a).len(), 1);
+    assert!(asked(&a)[0].starts_with("task SHOP-1 has questions"));
+    // Written again without them, it is no longer asked about.
     assert_eq!(submit(&a, AUTH).unwrap()["route"], "ready");
+    assert!(asked(&a).is_empty());
+
+    let a = setup();
+    every_step(&a);
+    assert_eq!(submit(&a, AUTH).unwrap()["route"], "inbox");
+    assert!(asked(&a)[0].starts_with("task Start SHOP-1?"));
+
+    for (policies, review, route) in [
+        ("{}", "true", "inbox"),
+        (r#"{"auto_approve": true}"#, "true", "ready"),
+        ("{}", "false", "ready"),
+    ] {
+        let a = setup();
+        a.f.db
+            .lock()
+            .unwrap()
+            .execute_batch(&format!(
+                "UPDATE task SET source_id = (SELECT id FROM task_source s
+                                              WHERE s.project_id = task.project_id);
+                 UPDATE task_source SET kind = 'github', policies_json = '{policies}';
+                 UPDATE setting SET value_json = '{review}' WHERE key = 'automation.review_outside';"
+            ))
+            .unwrap();
+        assert_eq!(
+            submit(&a, AUTH).unwrap()["route"],
+            route,
+            "{policies} {review}"
+        );
+    }
 }
 
 #[test]
@@ -309,6 +351,7 @@ fn the_writer_keeps_what_you_set() {
         r#""reason": "login API", "workflow": "TDD","#,
         1,
     );
+    every_step(&a);
     submit(&a, &auth).unwrap();
     assert_eq!(state(), "1 feature TDD", "all picked for you");
     set("priority", None, 4.into());

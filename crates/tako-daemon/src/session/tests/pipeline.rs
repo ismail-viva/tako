@@ -14,7 +14,7 @@ use tako_testkit::TempRepo;
 
 use super::fx;
 use crate::lifecycle::{now, random_u128};
-use crate::orchestrator::pipeline;
+use crate::orchestrator::{checkup, control, pipeline};
 
 struct Two {
     f: super::SessionFx,
@@ -41,6 +41,14 @@ fn set(conn: &Connection, key: &str, value: &str) {
     .unwrap();
 }
 
+fn ask_before_merge(t: &Two) {
+    set(
+        &t.f.db.lock().unwrap(),
+        "automation.autonomy",
+        r#""before_merge""#,
+    );
+}
+
 /// Commits `file` = `text` on `branch` (made from main when missing), back on main after.
 fn commit_on(repo: &TempRepo, branch: &str, file: &str, text: &str) {
     if repo
@@ -64,7 +72,7 @@ fn setup() -> Two {
     let repos = [TempRepo::new().unwrap(), TempRepo::new().unwrap()];
     let conn = f.db.lock().unwrap();
     set(&conn, "verify.command", r#""git --version""#);
-    set(&conn, "automation.auto_merge", "true");
+    set(&conn, "automation.autonomy", r#""when_stuck""#);
     let branch = "tako/shop-1";
     let mut tws = Vec::new();
     let mut worktrees = Vec::new();
@@ -138,19 +146,26 @@ fn setup() -> Two {
 
 /// Begins, applies the gate and delivers whatever is due, like one pass.
 fn run(t: &Two) {
-    let tips = pipeline::tips(&t.f.db).unwrap();
-    let mut conn = t.f.db.lock().unwrap();
-    let tx = conn.transaction().unwrap();
-    pipeline::begin(&tx, &tips, now()).unwrap();
-    pipeline::gate(&tx, &tips, now()).unwrap();
-    tx.commit().unwrap();
-    for d in pipeline::due(&conn).unwrap() {
-        let plan = pipeline::plan(&conn, d).unwrap();
-        let done = pipeline::execute(&t.layout, &plan, &|_| {});
-        let tx = conn.transaction().unwrap();
-        pipeline::record(&tx, &plan, &done, now()).unwrap();
-        tx.commit().unwrap();
+    let bus = crate::bus::new(1024);
+    let daemon = crate::command::Actor::daemon();
+    crate::command::run(&t.f.db, &bus, &daemon, |c| pipeline::begin(c, now())).unwrap();
+    crate::command::run(&t.f.db, &bus, &daemon, |c| pipeline::gate(c, now())).unwrap();
+    let due = pipeline::due(&t.f.db.lock().unwrap()).unwrap();
+    for (_, d) in due {
+        deliver(t, d);
     }
+}
+
+fn deliver(t: &Two, d: DeliveryRunId) {
+    let bus = crate::bus::new(1024);
+    let site = pipeline::Site {
+        db: &t.f.db,
+        events: &bus,
+        layout: &t.layout,
+        leaving: &|_| {},
+        kill: &|_| {},
+    };
+    pipeline::deliver(&site, d).unwrap();
 }
 
 fn lifecycle(t: &Two) -> (LifecycleState, Option<LifecycleState>) {
@@ -217,8 +232,10 @@ fn a_failing_second_merge_blocks_and_leaves_both_worktrees_intact() {
         steps(&t),
         [
             "changes_ready=passed",
+            "trial@be=passed",
+            "trial@fe=failed",
             "merge@be=pending",
-            "merge@fe=failed",
+            "merge@fe=pending",
             "cleanup=pending",
             "complete=pending",
         ]
@@ -256,6 +273,8 @@ fn a_clean_delivery_merges_in_order_tags_cleans_up_and_completes() {
         steps(&t),
         [
             "changes_ready=passed",
+            "trial@be=passed",
+            "trial@fe=passed",
             "merge@be=passed",
             "merge@fe=passed",
             "release=passed",
@@ -299,6 +318,8 @@ fn a_deploy_step_runs_after_the_merge_and_a_failed_one_blocks() {
         steps(&t),
         [
             "changes_ready=passed",
+            "trial@be=passed",
+            "trial@fe=passed",
             "merge@be=passed",
             "merge@fe=passed",
             "deploy=passed",
@@ -322,14 +343,66 @@ fn a_deploy_step_runs_after_the_merge_and_a_failed_one_blocks() {
     assert_eq!(lifecycle(&t).0, LifecycleState::Blocked);
 }
 
+/// Asking for a say while the delivery is under way still gets you one.
+#[test]
+fn a_gate_turned_on_after_the_delivery_began_still_asks() {
+    let t = setup();
+    let bus = crate::bus::new(256);
+    crate::command::run(&t.f.db, &bus, &crate::command::Actor::daemon(), |c| {
+        pipeline::begin(c, now())
+    })
+    .unwrap();
+    ask_before_merge(&t);
+    run(&t);
+    assert_eq!(delivery_status(&t), "awaiting_approval");
+    assert!(!main_has(&t.repos[0], "feature.txt"));
+}
+
+/// What a merge is checked with comes from your repository: a branch can't bring its own.
+#[test]
+fn a_branch_does_not_choose_its_own_check() {
+    let t = setup();
+    t.f.db
+        .lock()
+        .unwrap()
+        .execute("DELETE FROM setting WHERE key = 'verify.command'", [])
+        .unwrap();
+    let work = &t.worktrees[0];
+    std::fs::write(work.join("Makefile"), "test:\n\ttrue\n").unwrap();
+    let at = work.display().to_string();
+    t.repos[0].git(["-C", &at, "add", "-A"]).unwrap();
+    t.repos[0]
+        .git(["-C", &at, "commit", "-qm", "own check"])
+        .unwrap();
+    run(&t);
+    assert_eq!(delivery_status(&t), "running", "it waits for your answer");
+    assert!(!main_has(&t.repos[0], "Makefile"));
+}
+
 #[test]
 fn the_merge_approval_gate_waits_for_you() {
     let t = setup();
-    set(&t.f.db.lock().unwrap(), "automation.auto_merge", "false");
+    ask_before_merge(&t);
     run(&t);
     assert_eq!(delivery_status(&t), "awaiting_approval");
     assert_eq!(lifecycle(&t).0, LifecycleState::AwaitingApproval);
     assert!(steps(&t).contains(&"merge_approval=pending".to_owned()));
+    let shown = crate::commands::dashboard::summary(&t.f.db.lock().unwrap())
+        .unwrap()
+        .tasks
+        .remove(0);
+    let strip = shown.delivery.unwrap();
+    assert_eq!(strip.doing, "Waiting for your OK");
+    let strip: Vec<_> = strip.steps.iter().map(|s| (&*s.name, &*s.state)).collect();
+    assert_eq!(
+        strip[..3],
+        [
+            ("Trial merge", "done"),
+            ("Your OK", "waiting"),
+            ("Merge", "todo")
+        ]
+    );
+    assert_eq!(shown.asks.as_deref(), Some("merge"));
     assert!(!main_has(&t.repos[0], "feature.txt"));
 
     t.f.db
@@ -384,7 +457,7 @@ fn commit_in_worktree(t: &Two, file: &str) {
 #[test]
 fn a_commit_after_the_merge_question_is_asked_about_again() {
     let t = setup();
-    set(&t.f.db.lock().unwrap(), "automation.auto_merge", "false");
+    ask_before_merge(&t);
     run(&t);
     commit_in_worktree(&t, "late.txt");
     approve(&t);
@@ -401,11 +474,19 @@ fn a_commit_after_the_merge_question_is_asked_about_again() {
     assert_eq!(questions(&t).1, 2);
 }
 
-/// A branch that is gone when you are asked, and back with something else after your yes.
+/// A branch that is gone is never asked about: the task says what is wrong, and goes on once it
+/// is back.
 #[test]
-fn a_branch_nobody_could_read_is_never_merged_on_that_yes() {
+fn a_branch_nobody_can_read_stops_the_delivery_and_a_retry_picks_it_up() {
     let t = setup();
-    set(&t.f.db.lock().unwrap(), "automation.auto_merge", "false");
+    ask_before_merge(&t);
+    // An agent worked there, so there is something to merge.
+    {
+        let mut new = super::new_session(&t.f);
+        new.task_workspace_id = Some(t.tws[0]);
+        let c = t.f.db.lock().unwrap();
+        crate::session::lifecycle::create(&c, &new, now()).unwrap();
+    }
     let dir = t.worktrees[0].to_str().unwrap();
     t.repos[0]
         .git(["-C", dir, "checkout", "--quiet", "--detach"])
@@ -414,56 +495,279 @@ fn a_branch_nobody_could_read_is_never_merged_on_that_yes() {
         .git(["branch", "-m", "tako/shop-1", "away"])
         .unwrap();
     run(&t);
-    assert_eq!(delivery_status(&t), "awaiting_approval");
+    assert_eq!(delivery_status(&t), "failed");
+    assert_eq!(lifecycle(&t).0, LifecycleState::Blocked);
     t.repos[0]
         .git(["branch", "-m", "away", "tako/shop-1"])
         .unwrap();
-    approve(&t);
+    retry(&t);
     run(&t);
-    assert_eq!(questions(&t), ("pending".to_owned(), 2));
-    assert!(!main_has(&t.repos[0], "feature.txt"));
+    assert_eq!(delivery_status(&t), "awaiting_approval");
 
+    // Gone again after the question: the commit you approved is known, so it is merged.
     t.repos[0]
         .git(["branch", "-m", "tako/shop-1", "away"])
         .unwrap();
     approve(&t);
     run(&t);
-    assert!(main_has(&t.repos[0], "feature.txt"), "the commit is known");
+    assert!(main_has(&t.repos[0], "feature.txt"));
 }
 
-/// Between your yes and the merge there is no gap either: what is merged is the approved commit.
+fn retry(t: &Two) {
+    let bus = crate::bus::new(64);
+    crate::command::run(&t.f.db, &bus, &crate::command::tests::USER, |c| {
+        control::retry(c, "SHOP-1", now())
+    })
+    .unwrap();
+}
+
+/// The question says what trying the merge found, and the app reads the same as numbers.
 #[test]
-fn only_the_approved_commit_is_merged() {
+fn the_merge_question_says_what_was_tried() {
     let t = setup();
-    set(&t.f.db.lock().unwrap(), "automation.auto_merge", "false");
+    ask_before_merge(&t);
+    run(&t);
+    let c = t.f.db.lock().unwrap();
+    let rows = crate::approvals::list(&c, false).unwrap();
+    let body = rows[0].body.as_deref().unwrap();
+    assert!(
+        body.contains("merges cleanly into main") && body.contains("`git --version` passed"),
+        "{body}"
+    );
+    assert!(body.contains("1 commit, 1 file, +1 -0"), "{body}");
+    let m = &rows[0].merges;
+    assert_eq!(m.len(), 2);
+    assert_eq!(
+        (m[0].workspace.as_str(), m[0].into.as_str()),
+        ("Backend", "main")
+    );
+    assert_eq!((m[0].commits, m[0].files, m[0].added), (1, 1, 1));
+    assert_eq!(m[0].check.as_deref(), Some("git --version"));
+}
+
+/// The target branch moved after your yes: the merge is made on it and checked again.
+#[test]
+fn a_target_branch_that_moved_is_checked_again() {
+    let t = setup();
+    ask_before_merge(&t);
     run(&t);
     approve(&t);
-    let tips = pipeline::tips(&t.f.db).unwrap();
-    let plan = {
-        let mut conn = t.f.db.lock().unwrap();
-        let tx = conn.transaction().unwrap();
-        pipeline::gate(&tx, &tips, now()).unwrap();
-        tx.commit().unwrap();
-        let due = pipeline::due(&conn).unwrap();
-        pipeline::plan(&conn, due[0]).unwrap()
-    };
-    commit_in_worktree(&t, "late.txt");
-    let done = pipeline::execute(&t.layout, &plan, &|_| {});
-    assert!(done.failure.is_none());
-    assert!(main_has(&t.repos[0], "feature.txt"));
-    assert!(!main_has(&t.repos[0], "late.txt"));
-    let kept = t.repos[0].git(["show", "tako/shop-1:late.txt"]).unwrap();
-    assert_eq!(
-        kept.trim(),
-        "late",
-        "the branch stays, with the late commit"
+    t.repos[0].write_file("other.txt", "meanwhile\n").unwrap();
+    t.repos[0].commit_all("meanwhile").unwrap();
+    // The check would fail now, so it does run again.
+    set(
+        &t.f.db.lock().unwrap(),
+        "verify.command",
+        r#""git rev-parse --verify no-such-ref""#,
     );
+    run(&t);
+    assert_eq!(delivery_status(&t), "failed");
+    assert!(!main_has(&t.repos[0], "feature.txt"));
+    set(
+        &t.f.db.lock().unwrap(),
+        "verify.command",
+        r#""git --version""#,
+    );
+    retry(&t);
+    run(&t);
+    assert_eq!(delivery_status(&t), "done", "your yes still stands");
+    assert!(main_has(&t.repos[0], "feature.txt") && main_has(&t.repos[0], "other.txt"));
+}
+
+/// A deploy Tako was stopped in the middle of isn't repeated: you say whether it is.
+#[test]
+fn a_deploy_that_was_cut_off_waits_for_you() {
+    let t = setup();
+    set(
+        &t.f.db.lock().unwrap(),
+        "delivery.deploy_command",
+        r#""git tag deployed""#,
+    );
+    // Backend is deployed, Frontend was under way when the daemon went.
+    {
+        let bus = crate::bus::new(64);
+        let daemon = crate::command::Actor::daemon();
+        crate::command::run(&t.f.db, &bus, &daemon, |c| pipeline::begin(c, now())).unwrap();
+        let c = t.f.db.lock().unwrap();
+        c.execute(
+            "UPDATE delivery_step SET status = 'passed' WHERE step IN ('trial', 'merge')",
+            [],
+        )
+        .unwrap();
+        c.execute(
+            "UPDATE delivery_step SET status = 'running', detail_json = ?1 WHERE step = 'deploy'",
+            [serde_json::json!({
+                "done": { t.tws[0].to_string(): "be: deployed" },
+                "running": t.tws[1].to_string(),
+            })
+            .to_string()],
+        )
+        .unwrap();
+    }
+    run(&t);
+    assert_eq!(delivery_status(&t), "failed");
+    assert!(t.repos[1].git(["rev-parse", "deployed"]).is_err());
+    let why: String =
+        t.f.db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT reason FROM task_transition WHERE to_state = 'blocked'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+    assert!(
+        why.contains("Frontend") && why.contains("may or may not"),
+        "{why}"
+    );
+    retry(&t);
+    run(&t);
+    assert_eq!(delivery_status(&t), "done");
+    assert!(t.repos[1].git(["rev-parse", "deployed"]).is_ok());
+    assert!(
+        t.repos[0].git(["rev-parse", "deployed"]).is_err(),
+        "Backend was deployed already"
+    );
+}
+
+/// A merge that landed right before the daemon went is seen, not made twice.
+#[test]
+fn a_merge_that_landed_before_a_restart_counts() {
+    let t = setup();
+    run_until_merged(&t);
+    let landed = t.repos[0].git(["rev-parse", "main"]).unwrap();
+    run(&t);
+    assert_eq!(delivery_status(&t), "done");
+    assert_eq!(t.repos[0].git(["rev-parse", "main"]).unwrap(), landed);
+    let commit: String =
+        t.f.db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT merge_commit FROM task_workspace WHERE id = ?1",
+                [t.tws[0].to_string()],
+                |r| r.get(0),
+            )
+            .unwrap();
+    assert_eq!(commit, landed.trim());
+}
+
+/// Backend's merge moved main, and nothing after that was written down.
+fn run_until_merged(t: &Two) {
+    ask_before_merge(t);
+    run(t);
+    approve(t);
+    let bus = crate::bus::new(64);
+    let daemon = crate::command::Actor::daemon();
+    crate::command::run(&t.f.db, &bus, &daemon, |c| pipeline::gate(c, now())).unwrap();
+    t.repos[0]
+        .git(["merge", "--quiet", "--no-ff", "-m", "landed", "tako/shop-1"])
+        .unwrap();
+    let commit = t.repos[0].git(["rev-parse", "main"]).unwrap();
+    t.f.db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE delivery_step SET status = 'running', detail_json = ?2
+             WHERE step = 'merge' AND task_workspace_id = ?1",
+            params![
+                t.tws[0].to_string(),
+                serde_json::json!({ "landing": commit.trim() }).to_string()
+            ],
+        )
+        .unwrap();
+}
+
+/// Between your yes and the merge there is no gap either: what is merged is what was tried, and
+/// a later commit is tried and asked about first.
+#[test]
+fn only_what_was_tried_is_merged() {
+    let t = setup();
+    run(&t);
+    assert_eq!(delivery_status(&t), "done");
+
+    let t = setup();
+    ask_before_merge(&t);
+    run(&t);
+    approve(&t);
+    {
+        let bus = crate::bus::new(64);
+        let daemon = crate::command::Actor::daemon();
+        crate::command::run(&t.f.db, &bus, &daemon, |c| pipeline::gate(c, now())).unwrap();
+    }
+    commit_in_worktree(&t, "late.txt");
+    run(&t);
+    assert_eq!(delivery_status(&t), "awaiting_approval");
+    assert!(!main_has(&t.repos[0], "feature.txt"));
+}
+
+/// Rejecting a merge cancels the task and keeps its branch.
+#[test]
+fn a_rejected_merge_cancels_the_task_and_keeps_its_work() {
+    let t = setup();
+    ask_before_merge(&t);
+    run(&t);
+    t.f.db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE approval SET status = 'rejected', decided_at = 1",
+            [],
+        )
+        .unwrap();
+    run(&t);
+    assert_eq!(delivery_status(&t), "cancelled");
+    assert_eq!(lifecycle(&t).0, LifecycleState::Archived);
+    assert!(t.repos[0].git(["rev-parse", "tako/shop-1"]).is_ok());
+    assert!(t.worktrees[0].is_dir());
+}
+
+/// Nothing says how merges are checked: you are asked once, and your answer goes on.
+#[test]
+fn a_workspace_with_no_check_command_asks_for_one() {
+    let t = setup();
+    set(&t.f.db.lock().unwrap(), "verify.command", r#""""#);
+    run(&t);
+    assert_eq!(delivery_status(&t), "running");
+    let asked = || -> Vec<String> {
+        let c = t.f.db.lock().unwrap();
+        crate::approvals::list(&c, false)
+            .unwrap()
+            .into_iter()
+            .map(|r| r.title)
+            .collect()
+    };
+    assert_eq!(asked(), ["Which command checks Backend before a merge?"]);
+    assert!(pipeline::due(&t.f.db.lock().unwrap()).unwrap().is_empty());
+    let answer = |what: &str| {
+        let bus = crate::bus::new(64);
+        crate::command::run(&t.f.db, &bus, &crate::command::tests::USER, |c| {
+            let id: String = c.query_row(
+                "SELECT id FROM approval WHERE status = 'pending'",
+                [],
+                |r| r.get(0),
+            )?;
+            c.execute(
+                "UPDATE approval SET status = 'answered', answer = ?2, decided_at = 1 WHERE id = ?1",
+                params![id, what],
+            )?;
+            Ok(((), checkup::answered(c, id.parse()?, what)?))
+        })
+        .unwrap();
+    };
+    answer("git --version");
+    run(&t);
+    assert_eq!(asked(), ["Which command checks Frontend before a merge?"]);
+    answer("Nothing to run");
+    run(&t);
+    assert_eq!(delivery_status(&t), "done");
 }
 
 #[test]
 fn changes_requested_at_the_gate_opens_a_new_run() {
     let t = setup();
-    set(&t.f.db.lock().unwrap(), "automation.auto_merge", "false");
+    ask_before_merge(&t);
     {
         // The tracks need a workflow to resolve for the new run.
         let conn = t.f.db.lock().unwrap();

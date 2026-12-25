@@ -122,7 +122,8 @@ fn a_new_database_shows_every_builtin() {
     let go = keys.iter().find(|k| k.data.keys == "<leader> g t").unwrap();
     assert_eq!(go.data.args_json.as_deref(), Some(r#"{"screen":"tasks"}"#));
 
-    assert_eq!(setting(c, "automation.auto_merge"), Value::Bool(false));
+    assert_eq!(setting(c, "automation.autonomy"), "before_merge");
+    assert_eq!(setting(c, "automation.review_outside"), Value::Bool(true));
     assert_eq!(setting(c, "automation.max_parallel_tasks"), 2);
     assert_eq!(setting(c, "automation.max_active_stages"), 8);
     assert_eq!(setting(c, "ui.theme"), "tako-dark");

@@ -244,7 +244,7 @@ fn fields_are_edited_in_place(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     // v edits the picked workspace's verify command.
-    cx.simulate_keystrokes("v backspace backspace backspace backspace c h e c k enter");
+    cx.simulate_keystrokes("v m a k e space c h e c k enter");
     let Request::Setup(SetupCall::SetSetting(p)) = asked.try_recv().unwrap() else {
         panic!("not a setting");
     };

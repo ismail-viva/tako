@@ -98,7 +98,7 @@ fn task_rows(c: &Connection, filter: &str, arg: i64) -> Result<Vec<SummaryTask>>
         "SELECT t.id, t.project_id, t.key, t.title, t.lifecycle_state, t.priority, t.iteration,
            t.queued_at, t.completed_at, t.updated_at, t.created_at,
            t.needs_answer, t.progress, t.labels_json,
-           tt.code, tt.name, tt.icon, tt.color, ts.name, t.profile
+           tt.code, tt.name, tt.icon, tt.color, ts.name, t.profile, t.autonomy
          FROM task t JOIN project p ON p.id = t.project_id
            LEFT JOIN task_type tt ON tt.id = t.task_type_id
            LEFT JOIN task_source ts ON ts.id = t.source_id
@@ -136,6 +136,10 @@ fn task_rows(c: &Connection, filter: &str, arg: i64) -> Result<Vec<SummaryTask>>
             },
             source: r.get(18)?,
             profile: r.get(19)?,
+            autonomy: r.get(20)?,
+            delivery: None,
+            why: None,
+            asks: None,
             ai: false,
             waiting: false,
             tracks: Vec::new(),
@@ -147,7 +151,8 @@ fn task_rows(c: &Connection, filter: &str, arg: i64) -> Result<Vec<SummaryTask>>
         .enumerate()
         .map(|(i, t)| (t.id.clone(), i))
         .collect();
-    people_and_places(c, &at, &mut tasks)?;
+    let runs = people_and_places(c, &at, &mut tasks)?;
+    super::live::fill(c, &at, &mut tasks, &runs)?;
     let mut mark = |sql: &str, f: &dyn Fn(&mut SummaryTask, &rusqlite::Row<'_>) -> Read| {
         each(c, sql, |r| match at.get(r.get_ref(0)?.as_str()?) {
             Some(i) => f(&mut tasks[*i], r),
@@ -194,12 +199,12 @@ fn each(c: &Connection, sql: &str, mut f: impl FnMut(&rusqlite::Row<'_>) -> Read
 
 /// Each task's workspaces in the order they were added, its agents (leads first, then in the
 /// order they were assigned) and the tracks of its newest run, in workspace order. `at` says
-/// where a task is in `tasks`.
+/// where a task is in `tasks`. Answers those tracks' ids by task.
 fn people_and_places(
     c: &Connection,
     at: &HashMap<String, usize>,
     tasks: &mut [SummaryTask],
-) -> Read {
+) -> rusqlite::Result<HashMap<String, Vec<String>>> {
     let names = |sql: &str| -> rusqlite::Result<HashMap<String, String>> {
         let mut stmt = c.prepare(sql)?;
         let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
@@ -255,10 +260,10 @@ fn people_and_places(
         }
         Ok(())
     })?;
-    let mut tracks: Vec<Vec<(usize, SummaryTrack)>> = vec![Vec::new(); tasks.len()];
+    let mut tracks: Vec<Vec<(usize, String, SummaryTrack)>> = vec![Vec::new(); tasks.len()];
     each(
         c,
-        "SELECT run_id, task_workspace_id, ifnull(current_stage_key, ''), progress, status
+        "SELECT run_id, task_workspace_id, ifnull(current_stage_key, ''), progress, status, id
          FROM workspace_execution",
         |r| {
             let Some(&(i, place)) = places.get(r.get_ref(1)?.as_str()?) else {
@@ -271,17 +276,21 @@ fn people_and_places(
                     stage: r.get(2)?,
                     progress: r.get(3)?,
                     status: r.get(4)?,
+                    ..SummaryTrack::default()
                 };
-                tracks[i].push((place, track));
+                tracks[i].push((place, r.get(5)?, track));
             }
             Ok(())
         },
     )?;
+    let mut ids = HashMap::new();
     for (t, mut list) in tasks.iter_mut().zip(tracks) {
-        list.sort_by_key(|(place, _)| *place);
-        t.tracks = list.into_iter().map(|(_, track)| track).collect();
+        list.sort_by_key(|(place, ..)| *place);
+        let (own, shown) = list.into_iter().map(|(_, id, track)| (id, track)).unzip();
+        t.tracks = shown;
+        ids.insert(t.id.clone(), own);
     }
-    Ok(())
+    Ok(ids)
 }
 
 fn name(names: &HashMap<String, String>, id: &str) -> String {

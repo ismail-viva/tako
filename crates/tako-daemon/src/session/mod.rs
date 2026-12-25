@@ -55,6 +55,7 @@ pub(crate) mod tests {
 
     mod adapters;
     mod approvals;
+    mod control;
     mod flow;
     mod graphs;
     mod identity;

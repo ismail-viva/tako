@@ -60,6 +60,13 @@ enum Command {
     /// You: make a new task from a goal.
     #[command(subcommand)]
     Task(agent::plan::TaskCmd),
+    /// You: answer what a task asks: start it, approve its plan or merge, or try a stuck one
+    /// again; with --changes send it back, with --reject turn it down.
+    Approve(user::decide::Approve),
+    /// You: try a stuck task again where it stopped.
+    Retry(user::decide::Key),
+    /// You: stop a task's agents and take it off the board; its branches stay.
+    Cancel(user::decide::Key),
     /// Agent mode: finish or fail the workflow stage your session is running; you: approve or
     /// reject a stage that waits for you.
     #[command(subcommand)]
@@ -117,6 +124,9 @@ fn main() -> ExitCode {
         Command::Done(c) => agent::run(agent::AgentCommand::Done(c), cli.json),
         Command::Check(c) => agent::run(agent::AgentCommand::Check(c), cli.json),
         Command::Approval(c) => agent::run(agent::AgentCommand::Approval(c), cli.json),
+        Command::Approve(a) => user::decide::approve(&a, cli.json),
+        Command::Retry(a) => user::decide::retry(&a, cli.json),
+        Command::Cancel(a) => user::decide::cancel(&a, cli.json),
         other => user::run(other, cli.json),
     };
     match result {

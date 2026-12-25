@@ -436,6 +436,68 @@ pub struct TaskCreateParams {
     /// out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
+    /// When Tako asks you about it (`when_stuck`, `before_merge`, `every_step`); the project's
+    /// when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub autonomy: Option<String>,
+}
+
+/// [`ProjectOpen`]'s parameters.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectOpenParams {
+    /// The repository's folder.
+    pub path: String,
+}
+
+/// [`ProjectOpen`]'s answer: the project a folder is, and what Tako picked for it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProjectOpened {
+    /// The project's id.
+    pub project_id: String,
+    /// Its name.
+    pub name: String,
+    /// Its key prefix.
+    pub key_prefix: String,
+    /// The workspace's id.
+    pub workspace_id: String,
+    /// The branch work merges into.
+    pub branch: String,
+    /// The folder was a workspace already.
+    pub existing: bool,
+    /// What checks a merge, if anything says so.
+    pub check: Option<String>,
+    /// The file it was found in; none when you set it.
+    pub check_from: Option<String>,
+    /// The agent CLIs Tako knows, those of the team first.
+    pub clis: Vec<CliFound>,
+}
+
+/// One agent CLI on this machine, or not.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CliFound {
+    /// Its adapter's code.
+    pub code: String,
+    /// Its name.
+    pub name: String,
+    /// The program Tako looks for.
+    pub program: String,
+    /// Where it is; none when it isn't on PATH.
+    pub path: Option<String>,
+    /// An active agent runs on it.
+    pub used: bool,
+}
+
+/// [`TaskSendBack`]'s parameters.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskSendBackParams {
+    /// The task, by id or key.
+    pub id: String,
+    /// What must change.
+    pub note: String,
 }
 
 /// [`TaskRewrite`]'s parameters: hands a task that hasn't started to the Writer or the Analyst.
@@ -560,6 +622,42 @@ pub struct SummaryTask {
     /// Its workspace tracks in the newest run, in workspace order.
     #[serde(default)]
     pub tracks: Vec<SummaryTrack>,
+    /// Its delivery, once its tracks are done.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<SummaryDelivery>,
+    /// Why it stands where it does, in words: what it asks you, or what it waits for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+    /// The type of the oldest approval it waits for (`merge`, `problem`...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asks: Option<String>,
+    /// The autonomy level set on the task itself; none means its project's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub autonomy: Option<String>,
+}
+
+/// One stage or delivery step in a strip.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SummaryStage {
+    /// Its key.
+    pub key: String,
+    /// Its name.
+    pub name: String,
+    /// `todo`, `running`, `waiting` (for you), `done`, `skipped` or `failed`.
+    pub state: String,
+}
+
+/// A task's delivery on a card.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SummaryDelivery {
+    /// `pending`, `running`, `awaiting_approval`, `failed` or `done`.
+    pub status: String,
+    /// When it started, Unix ms.
+    pub since: Option<i64>,
+    /// Its steps: trial merge, your OK, merge, deploy and release, those it has.
+    pub steps: Vec<SummaryStage>,
+    /// What it is doing, in words; empty when nothing runs.
+    pub doing: String,
 }
 
 /// A task type's look on a card.
@@ -584,8 +682,23 @@ pub struct SummaryTrack {
     pub stage: String,
     /// Percent of its required stages done.
     pub progress: u32,
-    /// `pending`, `running`, `succeeded`, `failed`...
+    /// `pending`, `running`, `waiting`, `blocked`, `done`...
     pub status: String,
+    /// Every stage of its workflow, in order (only while the task is under way).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stages: Vec<SummaryStage>,
+    /// The agent at the current stage; empty when nobody is.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub agent: String,
+    /// That agent's session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+    /// When the current stage started, Unix ms.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<i64>,
+    /// The agent's latest step, in words.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub doing: String,
 }
 
 /// [`TaskIntake`]'s answer.
@@ -1068,6 +1181,15 @@ methods! {
     /// Opens the Writer (or the Analyst) on a task that hasn't started, in the session it wrote it
     /// in; answers with `key`, `agent`, `mode`, `session` and `handle`.
     TaskRewrite = "task.rewrite" (TaskRewriteParams) -> Value;
+    /// Makes a project of a git repository's folder, or finds the one it is in: name, key,
+    /// branch, team and check command are picked for you, and each can be changed later.
+    ProjectOpen = "project.open" (ProjectOpenParams) -> ProjectOpened;
+    /// Tries a blocked task again where it stopped.
+    TaskRetry = "task.retry" (IdParams) -> Value;
+    /// Sends a blocked task's work back to its developer with your note.
+    TaskSendBack = "task.send_back" (TaskSendBackParams) -> Value;
+    /// Stops a task's agents and takes it off the board; its branches stay.
+    TaskCancel = "task.cancel" (IdParams) -> Value;
     /// The dashboard's counts, read in one transaction.
     DashboardCounts = "dashboard.counts" (()) -> Counts;
     /// The dashboard's lists: tasks, approvals, sessions, recent activity and slots.

@@ -6,9 +6,10 @@
 //! submit` ([`submit`]): the proposal is
 //! checked, each field is recorded as an `intake_decision` (decided by the agent, with its reason and
 //! confidence), the task gets its text, type, priority, criteria, workspaces (workflow and stage agents
-//! per workspace, workspace order) and task dependencies, and it is routed: open questions or a
-//! confidence under [`CONFIDENT`] go to Backlog (Needs answer when there are questions); a source
-//! whose policies say `auto_approve` sends it to Ready; otherwise it stays in Inbox for you.
+//! per workspace, workspace order) and task dependencies, and it is routed: it goes to Ready by
+//! itself, unless it has open questions, it came from outside through a source you don't trust
+//! (`auto_approve` in its policies, `automation.review_outside`), or its autonomy asks at every
+//! step. Then it stays where it is and an approval asks you ([`super::asks::task`]).
 
 use std::collections::HashMap;
 
@@ -37,9 +38,6 @@ use super::intake::is_intake;
 use super::parent::move_task;
 use crate::command::Change;
 use crate::lifecycle::random_u128;
-
-/// Below this confidence a proposal goes to Backlog for review.
-pub(crate) const CONFIDENT: u8 = 60;
 
 fn bad(message: impl Into<String>) -> anyhow::Error {
     ErrorObject::new(ErrorCode::InvalidParams, message.into()).into()
@@ -777,41 +775,47 @@ pub(crate) fn submit(
         d.record(None, "open_questions", &json!(p.open_questions), None, at)?;
     }
 
-    // Routing.
-    let auto_approve: bool = c
+    // Routing: it starts by itself unless something is for you to say.
+    let (outside, trusted): (bool, bool) = c
         .query_row(
-            "SELECT ifnull(json_extract(s.policies_json, '$.auto_approve'), 0)
+            "SELECT s.kind <> 'manual', ifnull(json_extract(s.policies_json, '$.auto_approve'), 0)
              FROM task_source s JOIN task t ON t.source_id = s.id WHERE t.id = ?1",
             [task.id.to_string()],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?
-        .unwrap_or(false);
-    let review = !p.open_questions.is_empty() || p.confidence < CONFIDENT;
-    let event = if review {
-        Some(LifecycleEvent::Triage)
-    } else if auto_approve {
-        Some(LifecycleEvent::Approve)
-    } else {
-        None
-    };
-    let why = if p.open_questions.is_empty() {
-        format!("intake confidence {}", p.confidence)
-    } else {
-        match p.open_questions.len() {
-            1 => "1 open question".to_owned(),
-            n => format!("{n} open questions"),
-        }
-    };
-    if let Some(event) = event
-        && let Some(change) = move_task(c, task.id, event, TransitionActor::Rule, &why, at)?
-    {
-        changes.push(change);
-    }
+        .unwrap_or((false, false));
+    let strangers = outside
+        && !trusted
+        && super::queue::setting(c, project, "automation.review_outside")?
+            .as_bool()
+            .unwrap_or(true);
+    let every_step = super::autonomy::gates(c, &task.id.to_string())?.task;
     let mut flow = task_flow::flow(c, task.id)?.ok_or_else(|| anyhow!("no task {}", task.id))?;
-    if !p.open_questions.is_empty() && !flow.needs_answer {
-        flow.needs_answer = true;
-        task_flow::set_flow(c, task.id, &flow)?;
+    if !p.open_questions.is_empty() || strangers || every_step {
+        if !p.open_questions.is_empty() && !flow.needs_answer {
+            flow.needs_answer = true;
+            task_flow::set_flow(c, task.id, &flow)?;
+        }
+        changes.extend(super::asks::task(
+            c,
+            project,
+            task.id,
+            &p.open_questions,
+            at,
+        )?);
+    } else {
+        changes.extend(super::asks::forget_task(c, task.id, at)?);
+        let why = "written, and nothing is left to ask";
+        changes.extend(move_task(
+            c,
+            task.id,
+            LifecycleEvent::Approve,
+            TransitionActor::Rule,
+            why,
+            at,
+        )?);
+        flow = task_flow::flow(c, task.id)?.ok_or_else(|| anyhow!("no task {}", task.id))?;
     }
     let route = match flow.lifecycle_state {
         LifecycleState::Ready => "ready",

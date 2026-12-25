@@ -33,7 +33,8 @@ use tako_core::machine::lifecycle::{self, LifecycleEvent};
 use tako_core::status::{EntityType, MessageKind, StageStatus, TrackStatus, TransitionActor};
 use tako_core::workflow::handoff;
 use tako_core::workflow::{
-    Condition, END, FailureAction, Graph, Group, Profile, Stage, WorkflowDoc,
+    Condition, END, ExecutionMode, FailureAction, Graph, Group, Profile, Stage, StageType,
+    WorkflowDoc,
 };
 use tako_db::repo::execution::{AgentHandoff, StageExecution, WorkspaceExecution};
 use tako_db::repo::task_flow::{self, TaskTransition};
@@ -76,6 +77,8 @@ pub(crate) struct Finish {
     pub(crate) fields: BTreeMap<String, String>,
     /// What its worktree held when it ended.
     pub(crate) work: files::Work,
+    /// You ended it, at a manual stage.
+    pub(crate) yours: bool,
 }
 
 fn bad(message: impl Into<String>) -> anyhow::Error {
@@ -128,6 +131,190 @@ pub(crate) fn latest(
     let mut all = repo::list_by::<StageExecution>(c, "workspace_execution_id", &track)?;
     all.reverse();
     Ok(all)
+}
+
+/// When, and to which stage, a track was last sent back; what that stage is told.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Reopened {
+    pub(crate) at: UnixMs,
+    pub(crate) stage: String,
+    pub(crate) note: String,
+}
+
+/// Where the track was last sent back to, if it was.
+///
+/// # Errors
+///
+/// A database error, or no such track.
+pub(crate) fn reopened(c: &Connection, track: WorkspaceExecutionId) -> Result<Option<Reopened>> {
+    let row: (Option<i64>, Option<String>, String) = c.query_row(
+        "SELECT reopened_at, reopened_stage, reopen_note FROM workspace_execution WHERE id = ?1",
+        [track.to_string()],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    Ok(match row {
+        (Some(at), Some(stage), note) => Some(Reopened {
+            at: UnixMs::from_millis(at),
+            stage,
+            note,
+        }),
+        _ => None,
+    })
+}
+
+/// The attempts that count for where the track goes next, newest first: all of them, or those
+/// since it was sent back. The stages before that one in its group count as skipped then, so
+/// the group goes on from it.
+pub(crate) fn counted(
+    c: &Connection,
+    track: WorkspaceExecutionId,
+    graph: &Graph,
+) -> Result<Vec<Record<StageExecution>>> {
+    let mut all = latest(c, track)?;
+    let Some(back) = reopened(c, track)? else {
+        return Ok(all);
+    };
+    all.retain(|h| h.data.started_at.unwrap_or(h.created_at) >= back.at);
+    if let Some(group) = graph.group_of(&back.stage) {
+        let before = group.stages.iter().take_while(|m| **m != back.stage);
+        for (i, key) in before.enumerate().collect::<Vec<_>>().into_iter().rev() {
+            let id = StageExecutionId::from_parts(back.at, u128::try_from(i).unwrap_or(0));
+            all.push(Record {
+                id,
+                data: StageExecution {
+                    status: StageStatus::Skipped,
+                    started_at: Some(back.at),
+                    finished_at: Some(back.at),
+                    ..blank(track, key, 0)
+                },
+                created_at: back.at,
+                updated_at: back.at,
+            });
+        }
+    }
+    Ok(all)
+}
+
+/// The stage a track starts next: where the start edge points for a new track, else the node
+/// it waits on; in a group, the first stage not done since the track came into the group, or its
+/// first when all are (the group was sent round again). `None` when it has none.
+///
+/// # Errors
+///
+/// A database error.
+pub(crate) fn on_stage(
+    c: &Connection,
+    track: WorkspaceExecutionId,
+    graph: &Graph,
+) -> Result<Option<Stage>> {
+    let current: Option<String> = c.query_row(
+        "SELECT current_stage_key FROM workspace_execution WHERE id = ?1",
+        [track.to_string()],
+        |r| r.get(0),
+    )?;
+    let Some(node) = current.or_else(|| graph.start().map(str::to_owned)) else {
+        return Ok(None);
+    };
+    let Some(group) = graph.group(&node) else {
+        return Ok(graph.stage(&node).cloned());
+    };
+    let history = counted(c, track, graph)?;
+    let done = done_in_group(graph, group, &history);
+    let left = group.stages.iter().find(|m| !done.contains(&m.as_str()));
+    Ok(left
+        .or(group.stages.first())
+        .and_then(|k| graph.stage(k).cloned()))
+}
+
+/// An attempt nobody has started.
+fn blank(track: WorkspaceExecutionId, stage: &str, attempt: u32) -> StageExecution {
+    StageExecution {
+        workspace_execution_id: track,
+        stage_key: stage.to_owned(),
+        attempt,
+        agent_id: None,
+        session_id: None,
+        status: StageStatus::Pending,
+        result: None,
+        inputs_json: "{}".to_owned(),
+        outputs_json: "{}".to_owned(),
+        artifacts_json: "[]".to_owned(),
+        error: None,
+        started_at: None,
+        finished_at: None,
+        deadline_at: None,
+        received: String::new(),
+        start_commit: None,
+        end_commit: None,
+    }
+}
+
+/// The stage work that was sent back starts again at: the first Build stage, else the first Fix
+/// stage. `None` for a workflow with neither.
+pub(crate) fn rework_stage(graph: &Graph) -> Option<&Stage> {
+    let first = |ty: StageType| {
+        graph
+            .stages
+            .iter()
+            .find(|s| s.stage_type == ty && s.mode != ExecutionMode::Manual)
+    };
+    first(StageType::Build).or_else(|| first(StageType::Fix))
+}
+
+/// Sends the track to `stage` again in the same run: attempts still going are cancelled, tries
+/// and loops count from now on, and `note` is what the stage is told ([`brief::received`]).
+/// An empty note keeps the one the stage already had.
+///
+/// # Errors
+///
+/// A database error.
+pub(crate) fn reopen(
+    c: &Connection,
+    track: WorkspaceExecutionId,
+    stage: &str,
+    note: &str,
+    at: UnixMs,
+) -> Result<()> {
+    let (_, graph) = track_graph(c, track)?;
+    stage_of(&graph, stage)?;
+    let was = reopened(c, track)?.filter(|b| b.stage == stage);
+    let note = if note.trim().is_empty() {
+        was.map(|b| b.note).unwrap_or_default()
+    } else {
+        note.trim().to_owned()
+    };
+    cancel_open(c, track, "sent back", at)?;
+    c.execute(
+        "UPDATE workspace_execution SET status = 'running', current_stage_key = ?2,
+           finished_at = NULL, reopened_at = ?3, reopened_stage = ?2, reopen_note = ?4
+         WHERE id = ?1",
+        params![track.to_string(), stage, at.as_millis(), note],
+    )?;
+    let progress = progress(&graph, &latest(c, track)?, Some((stage, at)));
+    c.execute(
+        "UPDATE workspace_execution SET progress = ?2 WHERE id = ?1",
+        params![track.to_string(), progress],
+    )?;
+    Ok(())
+}
+
+/// Cancels every attempt of `track` that is still going.
+///
+/// # Errors
+///
+/// A database error.
+pub(crate) fn cancel_open(
+    c: &Connection,
+    track: WorkspaceExecutionId,
+    why: &str,
+    at: UnixMs,
+) -> Result<()> {
+    c.execute(
+        "UPDATE stage_execution SET status = 'cancelled', error = ?2, finished_at = ?3
+         WHERE workspace_execution_id = ?1 AND status IN ('pending', 'running', 'waiting')",
+        params![track.to_string(), why, at.as_millis()],
+    )?;
+    Ok(())
 }
 
 /// The members of `group` that are done since the track last came into the group: passed,
@@ -280,9 +467,14 @@ pub(crate) fn start(
         Scoped::Reuse { .. } => Vec::new(),
     };
     let inputs = inputs(&stage, &history)?;
-    let deadline = stage
-        .timeout_minutes
-        .map(|m| UnixMs::from_millis(at.as_millis() + i64::from(m) * 60_000));
+    // Every stage has a limit, so an agent that hangs at work is noticed.
+    let minutes = match stage.timeout_minutes {
+        Some(m) => i64::from(m),
+        None => super::queue::setting(c, new.project_id, "automation.stage_timeout_minutes")?
+            .as_i64()
+            .unwrap_or(120),
+    };
+    let deadline = Some(UnixMs::from_millis(at.as_millis() + minutes * 60_000));
     let id = StageExecutionId::from_parts(at, random_u128());
     let data = StageExecution {
         workspace_execution_id: track,
@@ -382,8 +574,50 @@ pub(crate) fn running_for(
     }
 }
 
-/// Percent of the graph's required stages with a passed attempt.
-fn progress(graph: &Graph, history: &[Record<StageExecution>]) -> u32 {
+/// Refuses a `done` or `fail` about a stage the agent hasn't been told of yet: its prompt still
+/// waits to be typed. That is an answer about the attempt before it (one that ran out of time or
+/// was cancelled, or was already reported), and must not end the new one.
+///
+/// # Errors
+///
+/// When the caller's running stage hasn't reached it, or a database error.
+pub(crate) fn told(c: &Connection, session: SessionId) -> Result<()> {
+    let Some(stage) = running_for(c, session)? else {
+        return Ok(());
+    };
+    let untold: bool = c.query_row(
+        "SELECT EXISTS (SELECT 1 FROM delivery d JOIN message m ON m.id = d.message_id
+           WHERE d.recipient_session_id = ?1 AND d.state = 'queued' AND m.kind = 'prompt'
+             AND m.created_at >= ?2)",
+        params![
+            session.to_string(),
+            stage.data.started_at.map_or(0, UnixMs::as_millis)
+        ],
+        |r| r.get(0),
+    )?;
+    if untold {
+        return Err(bad(format!(
+            "the stage you report on is over (it ran out of time, was sent back or was already \
+             reported). Your next one is {}: stop here and wait for its prompt",
+            stage.data.stage_key
+        )));
+    }
+    Ok(())
+}
+
+/// Percent of the graph's required stages with a passed attempt. For a track that was sent back,
+/// the stage it was sent to and the ones after it count only since then.
+fn progress(
+    graph: &Graph,
+    history: &[Record<StageExecution>],
+    back: Option<(&str, UnixMs)>,
+) -> u32 {
+    let place = |key: &str| graph.stages.iter().position(|s| s.key == key);
+    let counts = |h: &Record<StageExecution>| {
+        back.is_none_or(|(to, at)| {
+            h.data.started_at.unwrap_or(h.created_at) >= at || place(&h.data.stage_key) < place(to)
+        })
+    };
     let required: Vec<&Stage> = graph.stages.iter().filter(|s| !s.optional).collect();
     if required.is_empty() {
         return 100;
@@ -391,9 +625,9 @@ fn progress(graph: &Graph, history: &[Record<StageExecution>]) -> u32 {
     let done = required
         .iter()
         .filter(|s| {
-            history
-                .iter()
-                .any(|h| h.data.stage_key == s.key && h.data.status == StageStatus::Passed)
+            history.iter().any(|h| {
+                h.data.stage_key == s.key && h.data.status == StageStatus::Passed && counts(h)
+            })
         })
         .count();
     u32::try_from(done * 100 / required.len()).unwrap_or(100)
@@ -502,6 +736,17 @@ fn route(
         Ending::TimedOut => format!("{} timed out", stage.key),
         _ => format!("{} failed", stage.key),
     })
+}
+
+/// Where the track goes when you turn a manual stage down: its fail transition, or it blocks.
+/// Your no is never retried, and never skipped as if it were a yes.
+fn turned_down(
+    graph: &Graph,
+    stage: &Stage,
+    history: &[Record<StageExecution>],
+) -> Result<String, String> {
+    follow(graph, history, graph.node_of(&stage.key), &Condition::Fail)
+        .ok_or_else(|| format!("you turned {} down", stage.name))
 }
 
 /// The group of `stage` while stages of it are still to run: a group moves on only once every
@@ -631,6 +876,7 @@ pub(crate) fn settle(
     let f = Finish {
         passed,
         text: text.to_owned(),
+        yours: true,
         ..Finish::default()
     };
     close(c, stage, ending, &f, at)
@@ -646,7 +892,11 @@ pub(crate) fn expire(c: &Connection, at: UnixMs) -> Result<(Vec<Value>, Vec<Chan
     let ids: Vec<String> = c
         .prepare(
             "SELECT id FROM stage_execution WHERE status = 'running' \
-             AND deadline_at IS NOT NULL AND deadline_at <= ?1 ORDER BY id",
+             AND deadline_at IS NOT NULL AND deadline_at <= ?1
+             -- One that waits for your answer isn't late.
+             AND NOT EXISTS (SELECT 1 FROM approval a WHERE a.session_id = stage_execution.session_id
+                             AND a.status = 'pending' AND a.requested_by_agent_id IS NOT NULL)
+             ORDER BY id",
         )?
         .query_map([at.as_millis()], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
@@ -763,11 +1013,11 @@ pub(crate) fn skip(
     row.data.status = StageStatus::Skipped;
     row.data.finished_at = Some(at);
     repo::update(c, row.id, &row.data)?;
-    let history = latest(c, track)?;
+    let history = counted(c, track, &graph)?;
     let next = unfinished(&graph, &stage, &history)
         .or_else(|| graph.goes(graph.node_of(stage_key), &Condition::Pass))
         .unwrap_or_else(|| END.to_owned());
-    let answer = move_track(c, &graph, &row, &history, Ok(next), at)?;
+    let answer = move_track(c, &graph, &row, Ok(next), at)?;
     let change = stage_change(c, &row, "stage.skipped", &answer)?;
     Ok((answer, vec![change]))
 }
@@ -826,13 +1076,23 @@ fn close(
     repo::update(c, stage.id, &stage.data)?;
     files::keep(c, stage.id, &f.work.files, at)?;
 
-    let history = latest(c, track)?;
-    let routed = route(&graph, &def, &stage.data, ending, &history);
-    let mut answer = move_track(c, &graph, &stage, &history, routed.clone(), at)?;
+    let history = counted(c, track, &graph)?;
+    let routed = if f.yours && ending != Ending::Passed {
+        turned_down(&graph, &def, &history)
+    } else {
+        route(&graph, &def, &stage.data, ending, &history)
+    };
+    let mut answer = move_track(c, &graph, &stage, routed.clone(), at)?;
     let mut changes = Vec::new();
-    if let Err(reason) = &routed {
-        changes.extend(block_task(c, track, reason, at)?);
-        answer["reason"] = Value::String(reason.clone());
+    match &routed {
+        Err(reason) => {
+            changes.extend(block_task(c, track, reason, at)?);
+            answer["reason"] = Value::String(reason.clone());
+        }
+        Ok(_) if ending == Ending::Passed => {
+            changes.extend(super::asks::plan(c, &stage, &def, &f.text, at)?);
+        }
+        Ok(_) => {}
     }
     let action = match ending {
         Ending::Passed => "stage.passed",
@@ -848,7 +1108,6 @@ fn move_track(
     c: &Connection,
     graph: &Graph,
     stage: &Record<StageExecution>,
-    history: &[Record<StageExecution>],
     routed: Result<String, String>,
     at: UnixMs,
 ) -> Result<Value> {
@@ -865,7 +1124,9 @@ fn move_track(
     let progress = if status == TrackStatus::Done {
         100
     } else {
-        progress(graph, history)
+        let back = reopened(c, track)?;
+        let back = back.as_ref().map(|b| (b.stage.as_str(), b.at));
+        progress(graph, &latest(c, track)?, back)
     };
     c.execute(
         "UPDATE workspace_execution SET status = ?2, current_stage_key = ?3, progress = ?4, \
@@ -971,6 +1232,11 @@ fn block_task(
         entity_type: EntityType::Task,
         entity_id: task.to_string(),
         action: "task.lifecycle_changed",
-        data: Some(json!({ "from": from.as_str(), "to": to.as_str(), "reason": reason })),
+        // Agents of the project read events: the rest stays in the transition.
+        data: Some(json!({
+            "from": from.as_str(),
+            "to": to.as_str(),
+            "reason": reason.lines().next().unwrap_or_default(),
+        })),
     }])
 }

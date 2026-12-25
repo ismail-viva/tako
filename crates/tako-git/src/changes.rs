@@ -91,6 +91,34 @@ pub fn since(worktree: &Path, commit: &str) -> Result<Vec<Change>, GitError> {
     Ok(found.into_values().take(MAX_FILES).collect())
 }
 
+/// The files that differ between two commits, by path, at most [`MAX_FILES`].
+///
+/// # Errors
+///
+/// [`GitError`] when one of them isn't in the repo or git can't run.
+pub fn between(repo: &Path, from: &str, to: &str) -> Result<Vec<Change>, GitError> {
+    let (from, to) = (
+        crate::branch::resolve(repo, from)?,
+        crate::branch::resolve(repo, to)?,
+    );
+    let text = raw(
+        repo,
+        &[
+            "diff",
+            "--raw",
+            "--numstat",
+            "-z",
+            "--no-renames",
+            "--no-ext-diff",
+            "--no-textconv",
+            &from,
+            &to,
+            "--",
+        ],
+    )?;
+    Ok(parse(&text).into_values().take(MAX_FILES).collect())
+}
+
 pub(crate) fn raw(dir: &Path, args: &[&str]) -> Result<String, GitError> {
     let out = output(dir, args)?;
     if !out.status.success() {

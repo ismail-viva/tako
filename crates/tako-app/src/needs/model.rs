@@ -172,6 +172,9 @@ pub(crate) mod tests {
             created_at: at,
             notified_at: None,
             decided_at: None,
+            task_title: None,
+            merges: Vec::new(),
+            criteria: None,
         }
     }
 

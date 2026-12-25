@@ -8,8 +8,8 @@ use rusqlite::{Connection, OptionalExtension as _, ToSql, params};
 use serde_json::{Value, json};
 use tako_core::UnixMs;
 use tako_core::ids::{AssignmentId, StageExecutionId, TaskId, WorkspaceExecutionId};
-use tako_core::machine::lifecycle::{LifecycleEvent, LifecycleState, unblock_event};
-use tako_core::status::{EntityType, StageStatus, TransitionActor};
+use tako_core::machine::lifecycle::LifecycleState;
+use tako_core::status::{EntityType, StageStatus};
 use tako_core::workflow::handoff::START;
 use tako_core::workflow::{Graph, WorkflowDoc};
 use tako_db::repo::execution::StageExecution;
@@ -22,7 +22,7 @@ use tako_proto::detail::{
 use super::detail::rows;
 use crate::command::Change;
 use crate::lifecycle::{now, random_u128};
-use crate::orchestrator::{executor, parent::move_task};
+use crate::orchestrator::executor;
 
 /// What the detail adds for a workflow task.
 pub(crate) struct Flow {
@@ -248,17 +248,10 @@ pub(crate) fn action(c: &Connection, p: &StageActionParams) -> Result<(Value, Ve
             if p.action == "resume" && !open.is_empty() {
                 bail!("{stage} is already going; retry it to start it over");
             }
-            for mut a in open {
-                a.data.status = StageStatus::Cancelled;
-                a.data.error = Some("you retried the stage".to_owned());
-                a.data.finished_at = Some(at);
-                repo::update(c, a.id, &a.data)?;
-            }
-            c.execute(
-                "UPDATE workspace_execution SET status = 'running', current_stage_key = ?2,
-                   finished_at = NULL WHERE id = ?1",
-                params![track.to_string(), stage],
-            )?;
+            // A try of yours gives the stage its own tries back.
+            let first = graph.group(&stage).and_then(|g| g.stages.first());
+            let from = first.unwrap_or(&stage).clone();
+            executor::reopen(c, track, &from, "", at)?;
             let action = if p.action == "retry" {
                 "stage.retried"
             } else {
@@ -404,20 +397,7 @@ fn unblock(c: &Connection, task: &str, at: UnixMs) -> Result<Vec<Change>> {
     if still {
         return Ok(Vec::new());
     }
-    let event = flow
-        .blocked_from_state
-        .and_then(unblock_event)
-        .unwrap_or(LifecycleEvent::UnblockInProgress);
-    Ok(move_task(
-        c,
-        id,
-        event,
-        TransitionActor::Human,
-        "you resumed a stage",
-        at,
-    )?
-    .into_iter()
-    .collect())
+    crate::orchestrator::control::unblock(c, id, "you resumed a stage", at)
 }
 
 fn change(task: &str, action: &'static str, data: Value) -> Change {
