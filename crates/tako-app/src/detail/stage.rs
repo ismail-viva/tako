@@ -629,6 +629,9 @@ fn facts(
         if let (Some(id), Some(handle)) = (&a.session_id, &a.session) {
             out.push(fact("Session", handle.clone(), Named::Session(id.clone())));
         }
+        if let Some(model) = a.model.as_ref().filter(|_| a.session_id.is_some()) {
+            out.push(fact("Model", model.clone(), Named::Nothing));
+        }
         if let Some(start) = a.started_at {
             let time = match a.finished_at {
                 Some(end) => format!("{}, {}", took(start, end), ago(d.now, end)),

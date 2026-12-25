@@ -32,9 +32,10 @@ name = "default"
 body = """
 # Working with other agents
 You got only what this stage needs, and you own this stage alone. When something is missing, ask; don't guess.
-- `tako ask {{team.previous}} "question"` asks who had the work before you. `@lead` owns the approach; `tako who` lists everyone.
+- `tako ask {{team.previous}} "question"` asks who had the work before you. `@lead` owns the approach and can always be asked.
+- The workflow decides who else you may ask: `tako who` lists everyone on the task and marks them `can ask` or `reply only`. A refused message names who you may ask instead.
 - Ask for the one thing you need. Keep working: the answer arrives here as `[tako m12 from ...]`.
-- `tako reply m12 "..."` answers a message, yours or theirs, as often as it takes to settle it.
+- `tako reply m12 "..."` answers a message, yours or theirs, as often as it takes to settle it. A reply is always allowed, and whoever is asked must answer.
 - When asked, reply with what they need to act: the decision, the file and line, the command. Never your whole history. Then go back to your own work.
 - Messages never start, pass or fail a stage. Don't do another agent's work, and don't hand yours over.
 - `tako approval clarify "question"` asks the user what only they can answer; `tako approval blocker "why"` says you are stuck.

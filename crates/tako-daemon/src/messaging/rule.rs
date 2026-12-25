@@ -4,7 +4,7 @@
 //! none is left, naming who it may ask instead. A question from an Open stage is wrapped in the
 //! stage's Open template ([`wrap`]). A reply never comes here: it is always allowed.
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension as _};
 use tako_core::ids::SessionId;
 use tako_core::workflow::Graph;
 use tako_core::workflow::talk::{self, Allowed, Party};
@@ -172,6 +172,53 @@ fn reachable(
         }
     }
     Ok(out)
+}
+
+/// Says of each of `team` with an open session whether `me` may start a conversation with it
+/// (`tako who`). The caller and those without an open session are left unsaid.
+///
+/// # Errors
+///
+/// A database error, or a session id that doesn't parse.
+pub(crate) fn mark(
+    c: &Connection,
+    me: &str,
+    team: &mut [tako_proto::agent::Teammate],
+) -> anyhow::Result<()> {
+    let me: SessionId = me.parse()?;
+    let (from, graph) = side(c, me, true)?;
+    let Some(task) = from.task.clone() else {
+        return Ok(());
+    };
+    let mine = from.stages();
+    for mate in team.iter_mut().filter(|m| !m.me) {
+        let Some(handle) = &mate.handle else {
+            continue;
+        };
+        let open: Option<String> = c
+            .query_row(
+                "SELECT id FROM agent_session
+                 WHERE task_id = ?1 AND handle = ?2 AND closed_at IS NULL
+                 ORDER BY seq DESC LIMIT 1",
+                [task.as_str(), handle.as_str()],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(id) = open else {
+            continue;
+        };
+        let (to, _) = side(c, id.parse()?, false)?;
+        mate.can_ask = Some(
+            talk::may_message(
+                graph.as_ref(),
+                &from.party(&mine),
+                &to.party(&to.stages()),
+                false,
+            )
+            .is_ok(),
+        );
+    }
+    Ok(())
 }
 
 /// The recipients among `sessions` that `me` may message, and whether any of them is reached

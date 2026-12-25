@@ -42,6 +42,31 @@ pub(crate) struct Path {
     pub(crate) taken: u32,
     /// How often it may be taken.
     pub(crate) max: Option<u32>,
+    /// What it allows.
+    pub(crate) kind: Kind,
+}
+
+/// What a path allows between its two ends.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// The work goes on to the next stage's agent.
+    #[default]
+    HandOff,
+    /// As a hand-off, and the two may message each other.
+    Collaborate,
+    /// The next stage of a group: the same agent goes on in the same session.
+    Continue,
+}
+
+impl Kind {
+    /// The kind takod names.
+    pub(crate) fn of(name: &str) -> Self {
+        match name {
+            "collaborate" => Self::Collaborate,
+            "continue" => Self::Continue,
+            _ => Self::HandOff,
+        }
+    }
 }
 
 /// How far a path is.
@@ -73,7 +98,13 @@ impl Path {
             "fail" => "on fail".to_owned(),
             other => other.replace('_', " "),
         };
+        let kind = match self.kind {
+            Kind::HandOff => "",
+            Kind::Collaborate => "collaborate",
+            Kind::Continue => "same agent",
+        };
         match (on.is_empty(), count.is_empty()) {
+            (true, true) => kind.to_owned(),
             (true, _) => count,
             (false, true) => on,
             // Short on room: how often says more than when.
@@ -171,9 +202,23 @@ mod tests {
                 back,
                 taken,
                 max,
+                kind: Kind::HandOff,
             }
             .text()
         };
+        let kind = |kind, on: &str| {
+            Path {
+                on: on.into(),
+                kind,
+                ..Path::default()
+            }
+            .text()
+        };
+        assert_eq!(kind(Kind::Continue, "pass"), "same agent");
+        assert_eq!(kind(Kind::Collaborate, "pass"), "collaborate");
+        assert_eq!(kind(Kind::Collaborate, "fail"), "on fail");
+        assert_eq!(Kind::of("continue"), Kind::Continue);
+        assert_eq!(Kind::of(""), Kind::HandOff);
         assert_eq!(path("pass", false, 0, None), "");
         assert_eq!(path("pass", true, 0, Some(3)), "up to 3");
         assert_eq!(path("pass", true, 1, Some(3)), "1 of 3");

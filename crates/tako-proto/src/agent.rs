@@ -116,6 +116,11 @@ pub struct Teammate {
     pub assigned: bool,
     /// Whether this is the caller.
     pub me: bool,
+    /// Whether the caller's stage may start a conversation with it, as the task's workflow
+    /// has it (a reply is always allowed). None for the caller and for one with no open
+    /// session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub can_ask: Option<bool>,
 }
 
 /// Sends a message: to a handle (`vega@SHOP-42.fe`), `@code`, `@task`, `@workspace:be`,

@@ -408,6 +408,10 @@ pub struct DetailRun {
     pub status: String,
     /// Why it started (re-run, changes requested).
     pub reason: Option<String>,
+    /// The profile it runs on (`economy`, `balanced`, `performance`): which of the workflow's
+    /// graphs it follows and which of each agent's models it uses.
+    #[serde(default)]
+    pub profile: String,
     /// Unix ms.
     pub started_at: Option<i64>,
     /// Unix ms.
@@ -439,8 +443,8 @@ pub struct DetailTrack {
     /// The snapshotted graph's stages, in order.
     #[serde(default)]
     pub stages: Vec<DetailStage>,
-    /// Every edge of the graph, the pass edges that stage order implies included. A loop is one
-    /// that goes back to its own node or an earlier one.
+    /// Every edge of the graph but the one from the start, the steps inside a group included.
+    /// A loop is one that goes back to its own node or an earlier one.
     #[serde(default)]
     pub edges: Vec<DetailEdge>,
     /// Every attempt of every stage, oldest first.
@@ -466,7 +470,7 @@ pub struct DetailStage {
     pub optional: bool,
     /// Waits for you to start it.
     pub manual: bool,
-    /// The parallel group it runs in.
+    /// The group it is in: one role, one agent and one session for all its stages, in turn.
     pub group: Option<String>,
     /// Retries allowed on failure.
     pub retries: u32,
@@ -483,6 +487,10 @@ pub struct DetailEdge {
     pub on: String,
     /// How many times it may be taken.
     pub max_attempts: Option<u32>,
+    /// What it allows: `hand_off`, `collaborate`, or `continue` (the next stage of a group, by
+    /// the same agent in the same session).
+    #[serde(default)]
+    pub kind: String,
 }
 
 /// One attempt of a stage.
@@ -500,6 +508,9 @@ pub struct DetailAttempt {
     pub session_id: Option<String>,
     /// That session's handle (`nova@SHOP-42.be`).
     pub session: Option<String>,
+    /// The model that session's CLI was started with; none is the CLI's own default.
+    #[serde(default)]
+    pub model: Option<String>,
     /// `pending`, `running`, `waiting`, `passed`, `failed`, `skipped`, `cancelled`,
     /// `timed_out`.
     pub status: String,

@@ -661,11 +661,12 @@ pub(crate) mod tests {
             to: to.into(),
             on: on.into(),
             max_attempts: max,
+            kind: String::new(),
         }
     }
 
     /// A run that looped once: Build, Test failed, Fix, Test again (running); lint and docs
-    /// run in parallel.
+    /// are a group, done in turn by one agent.
     pub(crate) fn looping() -> Detail {
         let mut d = crate::detail::model::tests::full();
         d.now = 600_000;
@@ -674,6 +675,7 @@ pub(crate) mod tests {
                 id: "R2".into(),
                 run_no: 2,
                 status: "running".into(),
+                profile: "performance".into(),
                 tracks: vec![DetailTrack {
                     id: "WE1".into(),
                     workspace: "be".into(),
@@ -696,6 +698,10 @@ pub(crate) mod tests {
                         edge("test", "end", "pass", None),
                         edge("fix", "test", "pass", Some(3)),
                         edge("test", "fix", "fail", None),
+                        DetailEdge {
+                            kind: "continue".into(),
+                            ..edge("lint", "docs", "pass", None)
+                        },
                     ],
                     attempts: vec![
                         attempt("S1", "build", 1, "passed", "Nova"),
@@ -735,26 +741,29 @@ pub(crate) mod tests {
         let d = looping();
         let w = run_tab(&d, 0, None, None);
         let g = &w.graph;
-        assert_eq!(g.heads[0].note, "TDD v3");
+        assert_eq!(g.heads[0].note, "TDD v3 · Performance");
         assert_eq!(g.heads[0].name, "Backend");
         assert_eq!(g.nodes[w.at].name, "Test", "the one that runs");
         assert_eq!(g.nodes[3].sub, "Rex · 9m · ×2");
         assert_eq!(g.nodes[2].sub, "Skipped");
-        assert_eq!(g.lanes[0].units.len(), 4);
-        assert!(g.lanes[0].units[1].group);
+        // A group's stages are one after the other, joined by "same agent"; a path to the group
+        // reaches its first stage and a path from it leaves its last.
+        assert_eq!(g.lanes[0].units.len(), 5);
+        assert!(g.lanes[0].units.iter().all(|u| !u.group));
+        let ends: Vec<(usize, usize)> = g.lanes[0].links.iter().map(|l| (l.from, l.to)).collect();
+        assert_eq!(ends, [(0, 1), (2, 3), (4, 3), (3, 4), (1, 2)]);
         let words: Vec<String> = g.paths[0].iter().map(crate::flow::Path::text).collect();
-        assert_eq!(words, ["", "", "1 of 3", "on fail"]);
+        assert_eq!(words, ["", "", "1 of 3", "on fail", "same agent"]);
         let p = plan(&g.lanes, Direction::Across);
         let states: Vec<State> = p.wires.iter().map(|w| g.state(w)).collect();
         assert_eq!(
             states,
             [
                 State::Taken,
-                State::Taken,
-                State::Live,
                 State::Live,
                 State::Looped,
-                State::Failed
+                State::Failed,
+                State::Taken
             ]
         );
         // An old run without tracks, and a task without runs, have nothing to show.
@@ -956,7 +965,7 @@ pub(crate) mod tests {
         assert_eq!(on(cx), "build");
         cx.simulate_keystrokes("l");
         assert_eq!(on(cx), "lint");
-        cx.simulate_keystrokes("j");
+        cx.simulate_keystrokes("l");
         assert_eq!(on(cx), "docs");
         cx.simulate_keystrokes("l j");
         assert_eq!(on(cx), "fix");

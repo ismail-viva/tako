@@ -121,12 +121,23 @@ pub(crate) fn run(d: &Detail, r: &DetailRun) -> (Graph, Vec<Stop>) {
         g.heads.push(Head {
             code: Some(t.workspace.clone()),
             name: workspace_name(d, &t.workspace),
-            note: format!("{} v{}", t.workflow, t.version),
+            note: if r.profile.is_empty() {
+                format!("{} v{}", t.workflow, t.version)
+            } else {
+                format!(
+                    "{} v{} · {}",
+                    t.workflow,
+                    t.version,
+                    status_label(&r.profile)
+                )
+            },
             status: t.status.clone(),
         });
         let mut lane = Lane::default();
-        // The units' keys, and their stages' keys.
-        let mut keys: Vec<(&str, Vec<&str>)> = Vec::new();
+        // Each stage is a unit: a group's stages are done in turn by one agent, joined by
+        // "same agent" paths. A key (a stage's or a group's) with the unit a path to it
+        // reaches, the unit a path from it leaves, and its stages' keys.
+        let mut keys: Vec<(&str, usize, usize, Vec<&str>)> = Vec::new();
         for (si, s) in t.stages.iter().enumerate() {
             let node = g.nodes.len();
             stops.push((ti, si));
@@ -143,27 +154,29 @@ pub(crate) fn run(d: &Detail, r: &DetailRun) -> (Graph, Vec<Stop>) {
                     .filter(|a| !matches!(a.status.as_str(), "skipped" | "cancelled"))
                     .and_then(|a| a.agent.clone()),
             });
-            let key = s.group.as_deref().unwrap_or(&s.key);
-            match keys.iter().position(|(k, _)| *k == key) {
-                Some(u) => {
-                    lane.units[u].nodes.push(node);
-                    keys[u].1.push(&s.key);
-                }
-                None => {
-                    lane.units.push(Unit {
-                        nodes: vec![node],
-                        group: s.group.is_some(),
-                    });
-                    keys.push((key, vec![&s.key]));
+            let unit = lane.units.len();
+            lane.units.push(Unit {
+                nodes: vec![node],
+                group: false,
+            });
+            keys.push((&s.key, unit, unit, vec![&s.key]));
+            if let Some(group) = s.group.as_deref() {
+                match keys.iter_mut().find(|(k, ..)| *k == group) {
+                    Some(g) => {
+                        g.2 = unit;
+                        g.3.push(&s.key);
+                    }
+                    None => keys.push((group, unit, unit, vec![&s.key])),
                 }
             }
         }
         let mut paths = Vec::new();
-        let at = |key: &str| keys.iter().position(|(k, _)| *k == key);
+        let at = |key: &str| keys.iter().find(|(k, ..)| *k == key);
         for e in t.edges.iter().filter(|e| e.to != END) {
-            let (Some(from), Some(to)) = (at(&e.from), at(&e.to)) else {
+            let (Some(source), Some(target)) = (at(&e.from), at(&e.to)) else {
                 continue;
             };
+            let (from, to) = (source.2, target.1);
             lane.links.push(Link {
                 from,
                 to,
@@ -172,8 +185,9 @@ pub(crate) fn run(d: &Detail, r: &DetailRun) -> (Graph, Vec<Stop>) {
             paths.push(Path {
                 on: e.on.strip_prefix("result ").unwrap_or(&e.on).to_owned(),
                 back: to <= from,
-                taken: taken(t, &keys[from].1, &e.on),
+                taken: taken(t, &source.3, &e.on),
                 max: e.max_attempts,
+                kind: super::super::flow::Kind::of(&e.kind),
             });
         }
         g.lanes.push(lane);

@@ -45,7 +45,7 @@ pub(crate) fn read(c: &Connection, id: &str) -> Result<Flow> {
     let id = &id as &dyn ToSql;
     let mut runs: Vec<DetailRun> = rows(
         c,
-        "SELECT id, run_no, status, reason, started_at, finished_at FROM execution_run
+        "SELECT id, run_no, status, reason, profile, started_at, finished_at FROM execution_run
          WHERE task_id = ?1 ORDER BY run_no DESC",
         &[id],
     )?;
@@ -75,6 +75,7 @@ pub(crate) fn read(c: &Connection, id: &str) -> Result<Flow> {
                 c,
                 "SELECT s.id, s.stage_key, s.attempt, a.name AS agent, s.session_id,
                    (SELECT handle FROM agent_session WHERE id = s.session_id) AS session,
+                   (SELECT model FROM agent_session WHERE id = s.session_id) AS model,
                    s.status, s.result, s.inputs_json, s.outputs_json, s.artifacts_json, s.error,
                    s.started_at, s.finished_at, s.received, s.start_commit, s.end_commit
                  FROM stage_execution s LEFT JOIN agent a ON a.id = s.agent_id
@@ -187,15 +188,17 @@ fn shape(track: &mut DetailTrack, graph: &Graph) {
             retries: s.max_retries,
         })
         .collect();
-    // The start edge and the steps inside a group are not drawn.
+    // The start edge is not drawn.
     track.edges = graph
-        .flow()
+        .edges
+        .iter()
         .filter(|e| e.from != START)
         .map(|e| DetailEdge {
             from: e.from.clone(),
             to: e.to.clone(),
             on: e.on.to_string(),
             max_attempts: e.max_tries,
+            kind: e.kind.as_str().to_owned(),
         })
         .collect();
 }

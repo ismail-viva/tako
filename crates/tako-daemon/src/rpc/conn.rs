@@ -322,7 +322,12 @@ impl Conn {
                 let params: WhoParams = parse(params)?;
                 let db = std::sync::Arc::clone(&self.shared.db);
                 let found = tokio::task::spawn_blocking(move || {
-                    auth::who(&crate::command::lock(&db), &me, params)
+                    let conn = crate::command::lock(&db);
+                    let mut team = auth::who(&conn, &me, params)?;
+                    // Whom the caller's stage may ask, as its task's workflow has it.
+                    crate::messaging::rule::mark(&conn, &me.session_id, &mut team)
+                        .map_err(|e| internal(e.to_string()))?;
+                    Ok::<_, ErrorObject>(team)
                 })
                 .await
                 .map_err(|e| internal(e.to_string()))??;

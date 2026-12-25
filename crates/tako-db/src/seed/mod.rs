@@ -134,6 +134,12 @@ const SUPERSEDED: &[Shipped] = &[
     // Shorter prompts: every word of them is in every agent's context.
     ("prompt_template", "launch/default", 11949364899642465206),
     ("prompt_template", "recap/default", 16343843144871635064),
+    // The workflow decides whom an agent may ask; it used to be anyone on the task.
+    (
+        "prompt_template",
+        "collaboration/default",
+        139153053184894646,
+    ),
     ("cli_adapter", "claude", 9948504719771329083),
     ("cli_adapter", "codex", 5831082322099122304),
     ("cli_adapter", "gemini", 6638669106119831127),
@@ -547,5 +553,40 @@ mod tests {
         assert_eq!(get("dracula").data.tokens_json, r#"{"mine":1}"#);
         // And running again changes nothing.
         assert_eq!(seed_with(&conn, &shipped).unwrap(), 0);
+    }
+
+    /// An install that never edited the collaboration prompt gets the one that says the
+    /// workflow decides whom an agent may ask.
+    #[test]
+    fn an_unedited_collaboration_prompt_is_brought_up_to_date() {
+        let new = data::prompt_templates()
+            .unwrap()
+            .into_iter()
+            .find(|t| t.kind == PromptTemplateKind::Collaboration)
+            .unwrap();
+        let old: String = new
+            .body
+            .replace(
+                " and can always be asked.\n- The workflow decides who else you may ask: `tako who` lists everyone on the task and marks them `can ask` or `reply only`. A refused message names who you may ask instead.\n",
+                "; `tako who` lists everyone.\n",
+            )
+            .replace(
+                " A reply is always allowed, and whoever is asked must answer.",
+                "",
+            );
+        let dir = tempfile::tempdir().unwrap();
+        let conn = crate::open(&dir.path().join("t.db")).unwrap();
+        seed_builtins(&conn).unwrap();
+        let set = |body: &str| {
+            conn.execute(
+                "UPDATE prompt_template SET body = ?1 WHERE kind = 'collaboration'",
+                [body],
+            )
+            .unwrap();
+            seed_builtins(&conn).unwrap()
+        };
+        assert_eq!(set(&old), 1);
+        assert_eq!(set("mine"), 0);
+        assert_eq!(set(&new.body), 0);
     }
 }

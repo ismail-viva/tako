@@ -79,6 +79,11 @@ fn who_text(team: &[Teammate]) -> String {
         if !t.assigned {
             line.push_str("  unassigned");
         }
+        match t.can_ask {
+            Some(true) => line.push_str("  can ask"),
+            Some(false) => line.push_str("  reply only"),
+            None => {}
+        }
         let _ = writeln!(out, "{}", line.trim_end());
     }
     out
@@ -125,10 +130,24 @@ mod tests {
             status: None,
             assigned: false,
             me: false,
+            can_ask: None,
         };
         assert_eq!(
-            who_text(&[mate]),
+            who_text(std::slice::from_ref(&mate)),
             "  kai (web)  Kai  reviewer  not started  unassigned\n"
+        );
+        // Whom the caller's stage may ask, as the workflow has it.
+        let open = |can_ask| Teammate {
+            handle: Some("kai@SHOP-1.web".into()),
+            status: Some("working".into()),
+            assigned: true,
+            can_ask: Some(can_ask),
+            ..mate.clone()
+        };
+        assert_eq!(
+            who_text(&[open(true), open(false)]),
+            "  kai@SHOP-1.web  Kai  reviewer  working  can ask\n  \
+             kai@SHOP-1.web  Kai  reviewer  working  reply only\n"
         );
         assert_eq!(who_text(&[]), "no agents on this task\n");
     }

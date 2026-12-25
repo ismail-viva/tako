@@ -199,6 +199,7 @@ pub(crate) fn who(
                 me: r.get::<_, String>(6)? == me.agent_id,
                 handle: r.get(7)?,
                 status: r.get(8)?,
+                can_ask: None,
             })
         })
         .map_err(internal)?;

@@ -215,6 +215,45 @@ fn a_group_runs_in_one_session_and_a_way_back_starts_it_over() {
         plan.stage.data.received
     );
     assert_eq!(pasted(&conn, session).len(), 3);
+
+    // The task detail has the run's profile, each edge with its kind (the step inside the
+    // group too), the group on its stages with the group's role, and the session's model.
+    conn.execute(
+        "UPDATE agent_session SET model = 'big' WHERE id = ?1",
+        [session.to_string()],
+    )
+    .unwrap();
+    let flow = crate::commands::runs::read(&conn, &r.f.task.to_string()).unwrap();
+    assert_eq!(flow.runs[0].profile, "balanced");
+    let t = &flow.runs[0].tracks[0];
+    let edges: Vec<_> = t
+        .edges
+        .iter()
+        .map(|e| (e.from.as_str(), e.to.as_str(), e.kind.as_str()))
+        .collect();
+    assert_eq!(
+        edges,
+        [
+            ("plan", "build", "continue"),
+            ("make", "test", "collaborate"),
+            ("test", "make", "hand_off"),
+            ("test", "end", "hand_off"),
+        ]
+    );
+    let stages: Vec<_> = t
+        .stages
+        .iter()
+        .map(|s| (s.key.as_str(), s.group.as_deref(), s.role.as_deref()))
+        .collect();
+    assert_eq!(
+        stages,
+        [
+            ("plan", Some("make"), Some("developer")),
+            ("build", Some("make"), Some("developer")),
+            ("test", None, Some("tester")),
+        ]
+    );
+    assert_eq!(t.attempts[0].model.as_deref(), Some("big"));
 }
 
 fn handle(c: &Connection, id: SessionId) -> (SessionId, String) {
@@ -273,6 +312,37 @@ fn the_workflow_decides_who_an_agent_may_message() {
     // Anyone may ask the lead of their own workspace.
     let (kept, open) = rule::allow(&conn, rex, vec![handle(&conn, nova)]).unwrap();
     assert_eq!((kept.len(), open), (1, false));
+    // `tako who` says the same of each teammate with an open session, and nothing of the
+    // caller or of one who hasn't started.
+    let mate = |code: &str, handle: Option<&str>, me: bool| tako_proto::agent::Teammate {
+        code_name: code.into(),
+        agent: code.into(),
+        handle: handle.map(Into::into),
+        workspace: "Backend".into(),
+        role: String::new(),
+        lead: false,
+        status: None,
+        assigned: true,
+        me,
+        can_ask: None,
+    };
+    let asks = |c: &Connection, me: SessionId, mine: &str, other: &str| {
+        let mut team = vec![
+            mate("me", Some(mine), true),
+            mate("other", Some(other), false),
+            mate("kai", None, false),
+        ];
+        rule::mark(c, &me.to_string(), &mut team).unwrap();
+        team.iter().map(|m| m.can_ask).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        asks(&conn, rex, "rex@SHOP-1.be", "nova@SHOP-1.be"),
+        [None, Some(true), None]
+    );
+    assert_eq!(
+        asks(&conn, nova, "nova@SHOP-1.be", "rex@SHOP-1.be"),
+        [None, Some(false), None]
+    );
     // The lead has no edge to the tester: it can't start that conversation, and is told so.
     let e = rule::allow(&conn, nova, vec![handle(&conn, rex)]).unwrap_err();
     assert!(
