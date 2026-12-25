@@ -5,7 +5,7 @@ use std::collections::{HashMap, VecDeque};
 
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension as _, params};
-use tako_core::workflow::WorkflowGraph;
+use tako_core::workflow::{Profile, WorkflowDoc};
 use tako_proto::feed::{
     FeedApproval, FeedCall, FeedCheck, FeedCopy, FeedDetail, FeedMessage, FeedStage, FeedStep,
     FeedTools, LINE_MAX, TEXT_MAX, TOOLS_SPAN_MS,
@@ -278,23 +278,28 @@ impl<'c> Lookup<'c> {
     }
 
     fn track(&self, id: &str) -> Result<Track> {
-        let row: Option<(String, String)> = self
+        let row: Option<(String, String, String)> = self
             .c
             .prepare_cached(
-                "SELECT w.name, v.graph_json FROM workspace_execution we
+                "SELECT w.name, v.graph_json, er.profile FROM workspace_execution we
+                   JOIN execution_run er ON er.id = we.run_id
                    JOIN task_workspace tw ON tw.id = we.task_workspace_id
                    JOIN workspace w ON w.id = tw.workspace_id
                    JOIN workflow_version v ON v.id = we.workflow_version_id
                  WHERE we.id = ?1",
             )?
-            .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
             .optional()?;
-        let Some((workspace, graph)) = row else {
+        let Some((workspace, graph, profile)) = row else {
             return Ok(Track::default());
         };
         // A graph this version can't read only costs the entry its strip of stages.
-        let stages = WorkflowGraph::from_json(&graph)
-            .map(|g| g.stages.into_iter().map(|s| (s.key, s.name)).collect())
+        let profile: Profile = profile.parse().unwrap_or_default();
+        let stages = WorkflowDoc::from_json(&graph)
+            .map(|d| {
+                let stages = d.graph_for(profile).stages.iter();
+                stages.map(|s| (s.key.clone(), s.name.clone())).collect()
+            })
             .unwrap_or_default();
         let attempts = self
             .c

@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use rusqlite::{Connection, Row, params};
 use tako_core::tokens::{PROMPT_STEPS, Split};
-use tako_core::workflow::WorkflowGraph;
+use tako_core::workflow::{Profile, WorkflowDoc};
 
 use crate::DbError;
 
@@ -288,9 +288,11 @@ pub const RUN_LIMIT: i64 = 5_000;
 pub fn stage_runs(conn: &Connection, w: Window) -> Result<Vec<StageRun>, DbError> {
     let mut stmt = conn.prepare(
         "SELECT x.session_id, p.name, w.name, t.key, a.name, c.code, x.stage_key, we.workflow_version_id,
-           x.attempt, x.status, COALESCE(x.started_at, x.created_at) AS at, x.finished_at
+           x.attempt, x.status, COALESCE(x.started_at, x.created_at) AS at, x.finished_at,
+           er.profile
          FROM stage_execution x
          JOIN workspace_execution we ON we.id = x.workspace_execution_id
+         JOIN execution_run er ON er.id = we.run_id
          JOIN task_workspace tw ON tw.id = we.task_workspace_id
          JOIN workspace w ON w.id = tw.workspace_id
          JOIN task t ON t.id = tw.task_id
@@ -316,10 +318,11 @@ pub fn stage_runs(conn: &Connection, w: Window) -> Result<Vec<StageRun>, DbError
                 finished_at: r.get(11)?,
                 used: Vec::new(),
             };
-            Ok((run, r.get::<_, String>(7)?))
+            Ok((run, (r.get::<_, String>(7)?, r.get::<_, String>(12)?)))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut names: HashMap<String, HashMap<String, String>> = HashMap::new();
+    // The stage names of each version's graph for each profile a run used.
+    let mut names: HashMap<(String, String), HashMap<String, String>> = HashMap::new();
     let mut graph = conn.prepare("SELECT graph_json FROM workflow_version WHERE id = ?1")?;
     let mut stmt = conn.prepare(&format!(
         "SELECT {} FROM transcript_entry e
@@ -327,17 +330,22 @@ pub fn stage_runs(conn: &Connection, w: Window) -> Result<Vec<StageRun>, DbError
          GROUP BY e.model, band, split ORDER BY e.model, band",
         used_columns()
     ))?;
-    for (run, version) in &mut runs {
-        let version = &*version;
-        if !names.contains_key(version) {
+    for (run, ran) in &mut runs {
+        let ran = &*ran;
+        if !names.contains_key(ran) {
+            let (version, profile) = ran;
             let json: String = graph.query_row(params![version], |r| r.get(0))?;
+            let profile: Profile = profile.parse().unwrap_or_default();
             // A graph this version can't read only leaves its stages with their keys.
-            let stages = WorkflowGraph::from_json(&json)
-                .map(|g| g.stages.into_iter().map(|s| (s.key, s.name)).collect())
+            let stages = WorkflowDoc::from_json(&json)
+                .map(|d| {
+                    let stages = d.graph_for(profile).stages.iter();
+                    stages.map(|s| (s.key.clone(), s.name.clone())).collect()
+                })
                 .unwrap_or_default();
-            names.insert(version.clone(), stages);
+            names.insert(ran.clone(), stages);
         }
-        if let Some(name) = names.get(version).and_then(|n| n.get(&run.stage)) {
+        if let Some(name) = names.get(ran).and_then(|n| n.get(&run.stage)) {
             run.stage.clone_from(name);
         }
         let Some(session) = &run.session else {
