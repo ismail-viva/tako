@@ -61,7 +61,7 @@ pub(crate) fn state_file(paths: &Paths) -> PathBuf {
     paths.data_dir.join("app").join("shell.json")
 }
 
-/// The side panel's width; the Dashboard's is wider.
+/// The side panel's width.
 fn side_panel_width(mode: PanelMode) -> f32 {
     match mode {
         PanelMode::Full => 280.0,
@@ -198,9 +198,6 @@ impl TakoApp {
 
     /// ⌥⌘B.
     pub(crate) fn cycle_side_panel(&mut self, cx: &mut Context<Self>) {
-        if self.dashboard_unfold(cx) {
-            return;
-        }
         match self.shell.cycle_side_panel() {
             Some(mode) => {
                 self.save_shell();
@@ -208,13 +205,6 @@ impl TakoApp {
             }
             None => self.toast("This screen has no side panel".into(), cx),
         }
-    }
-
-    /// Shows the side panel in `mode`.
-    pub(crate) fn set_side_panel(&mut self, mode: PanelMode, cx: &mut Context<Self>) {
-        self.shell.side_panel = mode;
-        self.save_shell();
-        cx.notify();
     }
 
     /// Picks the project at `index` in the switcher.
@@ -285,13 +275,10 @@ impl TakoApp {
     }
 
     /// a, c or x: on Needs you its selected approval, on the Dashboard the selected task's, on a
-    /// task its stage that waits.
+    /// task what waits for you there.
     fn decide_key(&mut self, act: Act, cx: &mut Context<Self>) {
         if self.on_detail() {
-            // Only the Run tab's stage has something to decide here.
-            if act != Act::Changes {
-                self.detail_decide(act == Act::Approve, cx);
-            }
+            self.detail_decide(act, cx);
         } else if self.on_needs() {
             self.needs_decide(act, cx);
         } else if self.shell.destination == Destination::Dashboard && !self.on_detail() {
@@ -327,8 +314,6 @@ impl TakoApp {
         // Terminals need a small window's width more than the panel does.
         let width = f32::from(window.viewport_size().width);
         let narrow = width < crate::terminal::chrome::PANEL_ROOM;
-        self.dash.folded =
-            (crate::terminal::chrome::PANEL_ROOM..crate::dashboard::PANEL_ROOM).contains(&width);
         let crowded = self.on_terminal() && narrow;
         let side_panel = (to.has_side_panel()
             && !crowded
@@ -663,9 +648,7 @@ impl TakoApp {
 
     fn side_panel(&self, to: Destination, narrow: bool) -> impl IntoElement {
         let t = &self.theme;
-        // The Dashboard needs more room beside its panel than the other screens do.
-        let folded = to == Destination::Dashboard && self.dash.folded && !self.dash.panel_open;
-        let mode = panel_mode(self.shell.side_panel, narrow || folded);
+        let mode = panel_mode(self.shell.side_panel, narrow);
         let full = mode == PanelMode::Full;
         div()
             .id("side-panel")
@@ -680,11 +663,7 @@ impl TakoApp {
             .bg(t.glass.pane(t.c.win))
             .border_l_1()
             .border_color(hsla(t.c.line))
-            .when(to == Destination::Dashboard, |d| {
-                d.when(full, |d| d.items_start().w(px(300.0)))
-                    .child(self.dashboard_panel(full))
-            })
-            .when(full && to != Destination::Dashboard, |d| {
+            .when(full, |d| {
                 d.items_start()
                     .gap(px(12.0))
                     .child(
@@ -700,9 +679,7 @@ impl TakoApp {
                     )
                     .child(self.sessions_panel())
             })
-            .when(!full && to != Destination::Dashboard, |d| {
-                d.child(Icon::new(to.icon(), t.c.fg2))
-            })
+            .when(!full, |d| d.child(Icon::new(to.icon(), t.c.fg2)))
     }
 
     fn switcher(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -994,6 +971,7 @@ mod tests {
             assert_eq!(app.toast.as_deref(), Some("Sidebar: Full"));
         });
 
+        cx.simulate_keystrokes(&destination_key(Destination::Sessions));
         cx.simulate_keystrokes(&platform_keys("alt-cmd-b"));
         view.read_with(cx, |app, _| {
             assert_eq!(app.shell.side_panel, PanelMode::Icons);

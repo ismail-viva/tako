@@ -634,7 +634,8 @@ pub struct SummaryTask {
     /// Its workspace tracks in the newest run, in workspace order.
     #[serde(default)]
     pub tracks: Vec<SummaryTrack>,
-    /// Its delivery, once its tracks are done.
+    /// Its delivery, once its tracks are done; on a finished task only when its work was
+    /// merged, and without the steps.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery: Option<SummaryDelivery>,
     /// Why it stands where it does, in words: what it asks you, or what it waits for.

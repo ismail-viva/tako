@@ -359,7 +359,7 @@ impl TakoApp {
     /// form is being filled in.
     fn part_scroll(&mut self, by: isize, cx: &mut Context<Self>) -> bool {
         let handle = if let Some(d) = self.detail.as_ref().filter(|_| self.on_detail()) {
-            if d.tab.graph() {
+            if d.tab == crate::detail::runs::Tab::Progress {
                 return false;
             }
             d.reveal.handle().clone()

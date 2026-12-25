@@ -240,6 +240,61 @@ pub(crate) fn begin(c: &Connection, at: UnixMs) -> Result<(Vec<DeliveryRunId>, V
     Ok((started, changes))
 }
 
+/// The steps the delivery of `task` will have with the settings as they are, for its page:
+/// `trial`, `merge_approval`, `merge`, `deploy`, `release`.
+///
+/// # Errors
+///
+/// A database error, or no such task.
+pub(crate) fn planned(c: &Connection, task: TaskId) -> Result<Vec<String>> {
+    let id = task.to_string();
+    let (project, source): (String, Option<String>) = c.query_row(
+        "SELECT project_id, source_id FROM task WHERE id = ?1",
+        [&id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let project: ProjectId = project.parse()?;
+    let base = Context {
+        project: Some(project),
+        source: source.map(|s| s.parse()).transpose()?,
+        task: Some(task),
+        ..Context::default()
+    };
+    let set = |key: &str, ctx: Context| -> Result<bool> {
+        let v = lookup::get(c, key, ctx)?.value;
+        Ok(!v.as_str().unwrap_or_default().trim().is_empty())
+    };
+    let places: Vec<String> = c
+        .prepare_cached("SELECT workspace_id FROM task_workspace WHERE task_id = ?1")?
+        .query_map([&id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut deploy = false;
+    for ws in &places {
+        let ctx = Context {
+            workspace: Some(ws.parse()?),
+            ..base
+        };
+        deploy = deploy || set("delivery.deploy_command", ctx)?;
+    }
+    use DeliveryStepKind as K;
+    let mut out = vec![K::Trial];
+    if autonomy::gates(c, &id)?.merge {
+        out.push(K::MergeApproval);
+    }
+    out.push(K::Merge);
+    if deploy {
+        out.push(K::Deploy);
+    }
+    let whole = Context {
+        project: Some(project),
+        ..Context::default()
+    };
+    if set("delivery.release_tag", whole)? {
+        out.push(K::Release);
+    }
+    Ok(out.iter().map(|k| k.as_str().to_owned()).collect())
+}
+
 fn task_change(project: ProjectId, task: TaskId, action: &'static str, data: Value) -> Change {
     Change {
         project_id: Some(project),

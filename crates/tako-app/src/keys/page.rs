@@ -12,6 +12,7 @@ use super::bindings::Keymap;
 use super::registry::Command;
 use crate::app::TakoApp;
 use crate::detail::runs::Tab;
+use crate::live::Place;
 use crate::settings::model as settings;
 use crate::shell::nav::Destination;
 use crate::terminal::sessions::Zone;
@@ -47,13 +48,7 @@ const MOVE: H = Do(&["list.next", "list.prev"], "move");
 const PALETTE: H = Do(&["palette.open@global"], "commands");
 const J_K: &str = "j k";
 const TABS: H = Do(
-    &[
-        "task.tab:overview",
-        "task.tab:run",
-        "task.tab:delivery",
-        "task.tab:git",
-        "task.tab:activity",
-    ],
+    &["task.tab:overview", "task.tab:progress", "task.tab:changes"],
     "tabs",
 );
 const NEEDS: H = Do(&["task.needs"], "needs you");
@@ -88,61 +83,84 @@ const PALETTE_OPEN: &[H] = &[
     Fixed("esc", "close"),
 ];
 
-const RUN: &[H] = &[
-    Fixed("h j k l", "stage"),
-    Do(&["task.attempt:prev", "task.attempt:next"], "attempt"),
-    Do(&["task.run:prev", "task.run:next"], "run"),
-    Fixed("J K", "scroll"),
-    Do(&["task.retry"], "retry"),
-    Do(&["task.reassign"], "reassign"),
-    Do(&["task.skip"], "skip"),
-    Do(&["task.resume"], "resume"),
-    Do(&["task.brief"], "prompt"),
-    Do(&["task.turn"], "turn"),
-    Do(&["task.fit"], "fit"),
-    ZOOM,
-    NEEDS,
-    TABS,
-];
-/// The Run tab on a stage that waits for you: the decision comes first.
-const RUN_WAITS: &[H] = &[
+const STEP: H = Fixed("h l", "step");
+const DECIDE: [H; 3] = [
     Do(&["approval.approve"], "approve"),
-    Do(&["approval.deny"], "send back"),
-    Fixed("h j k l", "stage"),
-    Do(&["task.attempt:prev", "task.attempt:next"], "attempt"),
-    Do(&["task.run:prev", "task.run:next"], "run"),
-    Fixed("J K", "scroll"),
+    Do(&["approval.request_changes"], "send back"),
+    Do(&["approval.deny"], "reject"),
+];
+const TASK_LINE: &[H] = &[
+    STEP,
+    TABS,
+    Do(&["session.watch"], "watch"),
+    Do(&["task.view"], "graph"),
     Do(&["task.retry"], "retry"),
-    Do(&["task.reassign"], "reassign"),
+    Do(&["task.reassign"], "other agent"),
     Do(&["task.skip"], "skip"),
     Do(&["task.resume"], "resume"),
+    Do(&["task.attempt:prev", "task.attempt:next"], "attempt"),
+    Do(&["task.run:prev", "task.run:next"], "run"),
     Do(&["task.brief"], "prompt"),
-    Do(&["task.turn"], "turn"),
-    Do(&["task.fit"], "fit"),
-    ZOOM,
-    NEEDS,
-    TABS,
-];
-const DELIVERY: &[H] = &[
-    Fixed("h j k l", "step"),
+    Do(&["task.filter"], "filter"),
     Fixed("J K", "scroll"),
+    NEEDS,
+    Do(&["task.cancel"], "cancel task"),
+];
+const TASK_GRAPH: &[H] = &[
+    Fixed("h j k l", "step"),
+    TABS,
+    Do(&["session.watch"], "watch"),
+    Do(&["task.view"], "line"),
     Do(&["task.turn"], "turn"),
     Do(&["task.fit"], "fit"),
     ZOOM,
-    Do(&["approval.open"], "review"),
+    Do(&["task.retry"], "retry"),
+    Do(&["task.reassign"], "other agent"),
+    Do(&["task.skip"], "skip"),
+    Do(&["task.resume"], "resume"),
+    Do(&["task.attempt:prev", "task.attempt:next"], "attempt"),
+    Do(&["task.run:prev", "task.run:next"], "run"),
+    Do(&["task.brief"], "prompt"),
+    Fixed("J K", "scroll"),
     NEEDS,
+    Do(&["task.cancel"], "cancel task"),
+];
+/// The Progress tab on a step that waits for you: the decision comes first.
+const TASK_WAITS: &[H] = &[
+    DECIDE[0],
+    DECIDE[1],
+    DECIDE[2],
+    STEP,
     TABS,
+    Do(&["session.watch"], "watch"),
+    Do(&["task.view"], "line or graph"),
+    NEEDS,
+    Do(&["task.cancel"], "cancel task"),
 ];
 const OVERVIEW: &[H] = &[
     TABS,
-    Do(&["session.attach"], "attach"),
     Do(&["session.watch"], "watch"),
+    Do(&["session.attach"], "attach"),
     Do(&["session.shell"], "terminal"),
     Do(&["task.source"], "Markdown"),
     Do(&["task.rewrite"], "rewrite"),
+    Do(&["task.autonomy"], "when Tako asks"),
     NEEDS,
+    Do(&["task.cancel"], "cancel task"),
 ];
-const GIT: &[H] = &[
+/// The Overview of a task that waits for you.
+const OVERVIEW_WAITS: &[H] = &[
+    DECIDE[0],
+    DECIDE[1],
+    DECIDE[2],
+    TABS,
+    Do(&["session.watch"], "watch"),
+    Do(&["task.source"], "Markdown"),
+    Do(&["task.autonomy"], "when Tako asks"),
+    NEEDS,
+    Do(&["task.cancel"], "cancel task"),
+];
+const CHANGES: &[H] = &[
     Fixed(J_K, "commit"),
     Fixed("h l", "workspace"),
     Fixed("J K", "file"),
@@ -153,18 +171,11 @@ const GIT: &[H] = &[
     Do(&["worktree.reveal"], "worktree"),
     TABS,
 ];
-const TASK_ACTIVITY: &[H] = &[
-    TABS,
-    Do(&["task.filter"], "filter"),
-    Do(&["session.attach"], "attach"),
-    Do(&["session.watch"], "watch"),
-    Do(&["session.shell"], "terminal"),
-    NEEDS,
-];
 
 const DASHBOARD: &[H] = &[
     MOVE,
     Do(&["task.open"], "open"),
+    Do(&["session.watch"], "watch"),
     Do(&["approval.approve"], "approve"),
     Do(&["approval.request_changes"], "changes"),
     Do(&["approval.deny"], "deny"),
@@ -294,6 +305,8 @@ const TASK_LIST: &[H] = &[
     Do(&["board.toggle_view"], "board"),
     Do(&["list.filter"], "filter"),
     Do(&["list.sort"], "sort"),
+    Do(&["board.start"], "start"),
+    Do(&["board.backlog"], "to backlog"),
     Do(&["task.new"], "new task"),
     Do(&["session.attach"], "attach"),
 ];
@@ -303,6 +316,8 @@ const BOARD: &[H] = &[
     Do(&["task.open"], "open"),
     Do(&["board.toggle_view"], "list"),
     Do(&["list.filter"], "filter"),
+    Do(&["board.start"], "start"),
+    Do(&["board.backlog"], "to backlog"),
     Do(&["task.new"], "new task"),
     Fixed("drag", "move"),
 ];
@@ -569,17 +584,18 @@ const fn table(context: &'static str, hints: &'static [H]) -> Table {
     Table { context, hints }
 }
 
-/// A task tab's hints.
-pub(crate) fn of_tab(tab: Tab, waits: bool) -> Table {
+/// A task tab's hints: `waits` when something there waits for you, `graph` when Progress shows
+/// its graph.
+pub(crate) fn of_tab(tab: Tab, waits: bool, graph: bool) -> Table {
     table(
         "task",
         match tab {
-            Tab::Run if waits => RUN_WAITS,
-            Tab::Run => RUN,
-            Tab::Delivery => DELIVERY,
+            Tab::Progress if waits => TASK_WAITS,
+            Tab::Progress if graph => TASK_GRAPH,
+            Tab::Progress => TASK_LINE,
+            Tab::Overview if waits => OVERVIEW_WAITS,
             Tab::Overview => OVERVIEW,
-            Tab::Git => GIT,
-            Tab::Activity => TASK_ACTIVITY,
+            Tab::Changes => CHANGES,
         },
     )
 }
@@ -681,12 +697,11 @@ const LISTED: [&str; 5] = ["activity", "usage", "projects", "agents", "settings"
 /// The task tabs a command is only for; `None` when every tab has it.
 fn tabs_of(command: &str) -> Option<&'static [Tab]> {
     Some(match command {
-        "approval.approve" | "approval.deny" | "task.attempt" | "task.run" | "task.brief"
-        | "task.retry" | "task.reassign" | "task.skip" | "task.resume" => &[Tab::Run],
-        "task.turn" | "task.fit" | "task.zoom_in" | "task.zoom_out" => &[Tab::Run, Tab::Delivery],
+        "task.attempt" | "task.run" | "task.brief" | "task.retry" | "task.reassign"
+        | "task.skip" | "task.resume" | "task.view" | "task.turn" | "task.fit" | "task.zoom_in"
+        | "task.zoom_out" | "task.filter" => &[Tab::Progress],
         "task.source" => &[Tab::Overview],
-        "task.filter" => &[Tab::Activity],
-        "task.copy" | "task.copy_branch" | "task.stage" => &[Tab::Git],
+        "task.copy" | "task.copy_branch" | "task.stage" => &[Tab::Changes],
         _ => return None,
     })
 }
@@ -716,7 +731,7 @@ impl TakoApp {
     fn screen_table(&self) -> Table {
         if self.on_detail() {
             let tab = self.detail.as_ref().map(|d| d.tab).unwrap_or_default();
-            return of_tab(tab, self.stage_waits());
+            return of_tab(tab, self.page_waits(), self.on_graph());
         }
         match self.shell.destination {
             Destination::Dashboard => table("dashboard", DASHBOARD),
@@ -757,7 +772,13 @@ impl TakoApp {
     pub(crate) fn page_applies(&self, c: &Command) -> bool {
         if c.context == "task" {
             let tab = self.detail.as_ref().map(|d| d.tab).unwrap_or_default();
-            return tabs_of(c.command).is_none_or(|tabs| tabs.contains(&tab));
+            // The graph's own keys do nothing on the lines, and the other way round.
+            let own = match c.command {
+                "task.turn" | "task.fit" | "task.zoom_in" | "task.zoom_out" => self.on_graph(),
+                "task.filter" => !self.on_graph(),
+                _ => true,
+            };
+            return own && tabs_of(c.command).is_none_or(|tabs| tabs.contains(&tab));
         }
         // What a request can be answered with depends on what it asks.
         let asks = c.context == "approval" && c.command.starts_with("approval.");
@@ -793,6 +814,15 @@ impl TakoApp {
         let used = match area {
             "task" if self.on_detail() => self.detail_run(verb, arg, cx),
             _ if self.on_detail() => false,
+            "board" if self.on_tasks() && matches!(verb, "start" | "backlog") => {
+                let to = if verb == "start" {
+                    Place::Queued
+                } else {
+                    Place::Backlog
+                };
+                self.tasks_to(to, cx);
+                true
+            }
             "dashboard" if self.on_dashboard() && verb == "measure" => {
                 self.dash.by_tokens = !self.dash.by_tokens;
                 true
@@ -873,8 +903,11 @@ mod tests {
 
     fn tables() -> Vec<Table> {
         let mut all = others();
-        all.extend(Tab::ALL.map(|tab| of_tab(tab, false)));
-        all.push(of_tab(Tab::Run, true));
+        for tab in Tab::ALL {
+            all.extend(
+                [(false, false), (true, false), (false, true)].map(|(w, g)| of_tab(tab, w, g)),
+            );
+        }
         all.extend((0..settings::SECTIONS.len()).map(of_section));
         all
     }
@@ -919,8 +952,9 @@ mod tests {
     /// ever rejects or removes, on every screen and with both presets.
     #[test]
     fn a_approves_and_x_removes_everywhere() {
-        const REMOVES: [&str; 7] = [
+        const REMOVES: [&str; 8] = [
             "approval.deny",
+            "task.cancel",
             "task.archive",
             "projects.archive",
             "agents.archive",
@@ -936,7 +970,10 @@ mod tests {
                 }
                 for stroke in b.strokes() {
                     match stroke {
-                        "a" => assert!(b.command == "approval.approve", "{b:?}"),
+                        "a" => assert!(
+                            ["approval.approve", "board.start"].contains(&b.command.as_str()),
+                            "{b:?}"
+                        ),
                         "x" | "X" => assert!(REMOVES.contains(&b.command.as_str()), "{b:?}"),
                         _ => {}
                     }

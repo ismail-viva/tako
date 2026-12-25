@@ -460,6 +460,40 @@ fn a_late_report_does_not_end_the_next_stage() {
     assert_eq!(track.doing, "Running cargo test");
     assert!(track.since.is_some() && !track.agent.is_empty());
     assert_eq!(track.session, Some(session.to_string()));
+
+    // The task page gets the attempt's own steps, newest first: not what came before it.
+    {
+        let c = r.f.db.lock().unwrap();
+        for (seq, kind, summary, tool) in [
+            (2, "tool_call", "Edit src/a.rs", Some("Edit")),
+            (3, "assistant_text", "The export works.\nMore", None),
+            (4, "tool_result", "ok", None),
+        ] {
+            c.execute(
+                "INSERT INTO transcript_entry (id, session_id, seq, ts, kind, summary, tool_name)
+                 VALUES (?1, ?2, ?1, ?3, ?4, ?5, ?6)",
+                rusqlite::params![
+                    seq,
+                    session.to_string(),
+                    i64::from(now()) + i64::from(seq),
+                    kind,
+                    summary,
+                    tool
+                ],
+            )
+            .unwrap();
+        }
+        let of = tako_proto::detail::TaskRef {
+            task: r.f.task.to_string(),
+        };
+        let d = crate::commands::detail::detail(&c, &of).unwrap();
+        let steps = &d.runs[0].tracks[0].attempts[0].steps;
+        let said: Vec<_> = steps.iter().map(|s| (&*s.kind, &*s.text)).collect();
+        assert_eq!(
+            said,
+            [("say", "The export works."), ("edit", "Editing src/a.rs")]
+        );
+    }
     let told = || executor::told(&r.f.db.lock().unwrap(), session);
     assert!(told().is_err(), "its prompt still waits to be typed");
     write(&r, |c| {

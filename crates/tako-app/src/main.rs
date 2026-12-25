@@ -25,6 +25,7 @@ mod editor;
 mod flow;
 mod glass;
 mod keys;
+mod live;
 mod needs;
 mod new_task;
 mod parts;

@@ -8,11 +8,12 @@ use jiff::tz::TimeZone;
 use tako_proto::setup::{Summary, SummaryTask};
 
 use crate::components::badge::status_label;
+use crate::live::{self, Line, Place, Why};
 
 /// How many decisions, queued tasks and finished tasks show before "more" says the rest.
 pub(crate) const NEEDS_SHOWN: usize = 6;
 pub(crate) const LIST_SHOWN: usize = 5;
-/// How many sessions of one kind the side panel lists.
+/// How many agents the strip shows; more are idle ones, on Agents.
 pub(crate) const AGENTS_SHOWN: usize = 8;
 
 /// Something that waits for you: a pending approval.
@@ -38,22 +39,22 @@ pub(crate) struct NeedRow {
     pub(crate) late: bool,
 }
 
-/// One workspace's part of a running task.
+/// One line of a task on the Now list: a workspace's stages, or the delivery, and who does what.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Track {
-    /// The workspace's short code; empty for a task without tracks.
-    pub(crate) workspace: String,
-    /// The stage it is on, in words.
-    pub(crate) stage: String,
-    /// Percent of its required stages done.
-    pub(crate) progress: u32,
-    /// Its status, for the bar's colour.
-    pub(crate) status: String,
+    /// Its stages, agent and session.
+    pub(crate) line: Line,
+    /// What happens, in words: the agent's latest step, or what it asks.
+    pub(crate) doing: String,
+    /// It asks you something meanwhile.
+    pub(crate) asks: bool,
+    /// How long it has been at its stage; empty when nothing runs.
+    pub(crate) age: String,
 }
 
-/// A task agents are working on.
+/// A task under way.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RunRow {
+pub(crate) struct NowRow {
     /// Its id.
     pub(crate) id: String,
     /// `SHOP-42`.
@@ -62,34 +63,32 @@ pub(crate) struct RunRow {
     pub(crate) title: String,
     /// The task type's name and icon name, when it has one.
     pub(crate) kind: Option<(String, String)>,
-    /// Agent names, lead first.
-    pub(crate) agents: Vec<String>,
-    /// How long since it last changed.
-    pub(crate) age: String,
-    /// Its workspaces' tracks, one at least.
+    /// Its workspaces, one line at least.
     pub(crate) tracks: Vec<Track>,
 }
 
-/// Why a queued task isn't running.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Wait {
-    /// It starts when a slot is free.
-    Next,
-    /// Others are before it.
-    Queued,
-    /// It depends on a task that isn't done.
-    Task,
+/// What an agent is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum State {
+    /// Stopped at a question or a permission for you.
+    Waiting,
+    /// At work.
+    Working,
+    /// Nothing to do.
+    Idle,
 }
 
-impl Wait {
-    /// In words.
-    pub(crate) fn label(self) -> &'static str {
-        match self {
-            Self::Next => "Starts next",
-            Self::Queued => "Queued",
-            Self::Task => "Waits for a task",
-        }
-    }
+/// An agent in the strip on top.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AgentRow {
+    /// Its name.
+    pub(crate) name: String,
+    /// What it is up to.
+    pub(crate) state: State,
+    /// In words: `Editing src/export.rs`, `Waiting for you`, `Idle for 12m`.
+    pub(crate) doing: String,
+    /// The task it is on, by key; empty when idle.
+    pub(crate) task: String,
 }
 
 /// A queued task.
@@ -102,7 +101,7 @@ pub(crate) struct QueueRow {
     /// Title.
     pub(crate) title: String,
     /// What it waits for.
-    pub(crate) wait: Wait,
+    pub(crate) why: Why,
 }
 
 /// A task finished in the last seven days.
@@ -129,7 +128,7 @@ pub(crate) struct Stand {
     pub(crate) running: usize,
     /// Queued.
     pub(crate) queued: usize,
-    /// In the inbox or the backlog.
+    /// In the backlog.
     pub(crate) early: usize,
     /// Done in the last seven days.
     pub(crate) done: usize,
@@ -140,66 +139,6 @@ impl Stand {
     pub(crate) fn total(&self) -> usize {
         self.waiting + self.running + self.queued + self.early + self.done
     }
-}
-
-/// What a session is doing, as the side panel groups them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Doing {
-    /// Working.
-    Running,
-    /// Stopped at a question or a permission for you.
-    Waiting,
-    /// Open with nothing to do.
-    Idle,
-    /// Interrupted, stopped or failed.
-    Stopped,
-}
-
-impl Doing {
-    /// Every one, in the order they show.
-    pub(crate) const ALL: [Self; 4] = [Self::Running, Self::Waiting, Self::Idle, Self::Stopped];
-
-    fn of(status: &str) -> Self {
-        match status {
-            "running" | "starting" => Self::Running,
-            "waiting_approval" => Self::Waiting,
-            "interrupted" | "stopped" | "failed" => Self::Stopped,
-            _ => Self::Idle,
-        }
-    }
-
-    /// The group's heading.
-    pub(crate) fn label(self) -> &'static str {
-        match self {
-            Self::Running => "Running",
-            Self::Waiting => "Waiting for you",
-            Self::Idle => "Idle",
-            Self::Stopped => "Stopped",
-        }
-    }
-
-    /// The status whose colour it takes.
-    pub(crate) fn status(self) -> &'static str {
-        match self {
-            Self::Running => "running",
-            Self::Waiting => "waiting_approval",
-            Self::Idle => "idle",
-            Self::Stopped => "interrupted",
-        }
-    }
-}
-
-/// An open session in the side panel.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SessionRow {
-    /// `nova@SHOP-42.be`.
-    pub(crate) handle: String,
-    /// The task it works on.
-    pub(crate) note: String,
-    /// What it is doing.
-    pub(crate) doing: Doing,
-    /// How long since that last changed.
-    pub(crate) age: String,
 }
 
 /// What an activity line is about, for its icon and colour.
@@ -219,7 +158,7 @@ pub(crate) enum Mark {
     Other,
 }
 
-/// An activity line in the side panel.
+/// A line of the latest activity.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ActivityRow {
     /// Its place in the activity log.
@@ -242,7 +181,7 @@ pub(crate) struct Model {
     /// What waits for you, longest first (all of it).
     pub(crate) needs: Vec<NeedRow>,
     /// Tasks agents are working on.
-    pub(crate) running: Vec<RunRow>,
+    pub(crate) running: Vec<NowRow>,
     /// The first queued tasks, in queue order; none with only active tasks on show.
     pub(crate) queue: Vec<QueueRow>,
     /// The tasks finished last, newest first; none with only active tasks on show.
@@ -255,8 +194,8 @@ pub(crate) struct Model {
     pub(crate) done_days: [usize; 7],
     /// The middle time from created to done of those tasks.
     pub(crate) usual: Option<i64>,
-    /// Open sessions.
-    pub(crate) sessions: Vec<SessionRow>,
+    /// The team, those at work first.
+    pub(crate) agents: Vec<AgentRow>,
     /// Recent activity.
     pub(crate) activity: Vec<ActivityRow>,
     /// The project has no task at all (finished ones older than a week aside).
@@ -287,45 +226,16 @@ impl Model {
             task,
             need: false,
         };
-        self.needs_shown()
+        self.running
             .iter()
-            .map(|n| Stop {
+            .map(move |r| task(&*r.id, &*r.key))
+            .chain(self.needs_shown().iter().map(|n| Stop {
                 id: &n.id,
                 task: &n.task,
                 need: true,
-            })
-            .chain(self.running.iter().map(move |r| task(&*r.id, &*r.key)))
+            }))
             .chain(self.queue.iter().map(move |r| task(&*r.id, &*r.key)))
             .chain(self.done.iter().map(move |r| task(&*r.id, &*r.key)))
-    }
-
-    /// The open sessions doing `what`.
-    pub(crate) fn doing(&self, what: Doing) -> impl Iterator<Item = &SessionRow> {
-        self.sessions.iter().filter(move |s| s.doing == what)
-    }
-}
-
-/// The parts of a task's life the Dashboard tells apart.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Part {
-    Waiting,
-    Running,
-    Queued,
-    Early,
-    Done,
-}
-
-fn part_of(t: &SummaryTask) -> Option<Part> {
-    if t.pending > 0 {
-        return Some(Part::Waiting);
-    }
-    match t.lifecycle.as_str() {
-        "awaiting_approval" | "blocked" => Some(Part::Waiting),
-        "in_progress" => Some(Part::Running),
-        "ready" => Some(Part::Queued),
-        "inbox" | "backlog" => Some(Part::Early),
-        "done" => Some(Part::Done),
-        _ => None,
     }
 }
 
@@ -376,31 +286,125 @@ fn stage_words(key: &str) -> String {
     status_label(&key.replace('-', "_"))
 }
 
-fn tracks(t: &SummaryTask) -> Vec<Track> {
-    if t.tracks.is_empty() {
-        return vec![Track {
-            workspace: String::new(),
-            stage: "In progress".into(),
-            progress: t.progress.min(100),
-            status: "running".into(),
-        }];
-    }
-    t.tracks
+/// A question, permission or blocker: an agent stops at it, and the rest goes on.
+fn is_question(kind: &str) -> bool {
+    matches!(kind, "clarification" | "permission" | "blocker")
+}
+
+/// The lines of `t` on the Now list, with what its agents ask in place of their latest step.
+fn tracks(s: &Summary, t: &SummaryTask) -> Vec<Track> {
+    let mut asked: Vec<(&str, String)> = s
+        .approvals
         .iter()
-        .map(|k| Track {
-            workspace: k.workspace.clone(),
-            stage: if k.status == "done" {
-                "Done".into()
-            } else {
-                stage_words(&k.stage)
-            },
-            progress: k.progress.min(100),
-            status: match k.status.as_str() {
-                "waiting" => "awaiting_approval".into(),
-                other => other.to_owned(),
-            },
+        .rev()
+        .filter(|a| a.task_key.as_ref() == Some(&t.key) && is_question(&a.approval_type))
+        .map(|a| {
+            let said = match a.approval_type.as_str() {
+                "clarification" => format!("Asks: {}", a.title),
+                // Its title is a sentence about the agent already.
+                _ => a.title.clone(),
+            };
+            (a.from.as_deref().unwrap_or_default(), said)
+        })
+        .collect();
+    let mut lines = live::lines(t);
+    if lines.is_empty() {
+        lines.push(Line::default());
+    }
+    lines
+        .into_iter()
+        .map(|line| {
+            let mine = asked
+                .iter()
+                .position(|(from, _)| !line.agent.is_empty() && *from == line.agent)
+                .map(|i| asked.remove(i));
+            Track {
+                asks: mine.is_some(),
+                doing: match mine {
+                    Some((_, said)) => said,
+                    None if !line.doing.is_empty() => line.doing.clone(),
+                    None if line.agent.is_empty() => String::new(),
+                    None => format!("At {}", line.at()),
+                },
+                age: line.since.map(|at| span(s.now - at)).unwrap_or_default(),
+                line,
+            }
         })
         .collect()
+}
+
+/// The key in a session's handle: `nova@SHOP-42.be` is `SHOP-42`.
+fn key_of(handle: &str) -> &str {
+    let after = handle.split_once('@').map_or("", |(_, rest)| rest);
+    after.split('.').next().unwrap_or_default()
+}
+
+/// What each agent of `roster` (their names) does now in `project`, those at work first.
+pub(crate) fn agents(s: &Summary, project: Option<&str>, roster: &[String]) -> Vec<AgentRow> {
+    let mine = |p: &str| project.is_none_or(|want| want == p);
+    let at = |name: &str| {
+        s.tasks
+            .iter()
+            .filter(|t| mine(&t.project_id))
+            .flat_map(|t| t.tracks.iter().map(move |k| (t, k)))
+            .filter(|(_, k)| k.agent == name && k.status == "running")
+            .collect::<Vec<_>>()
+    };
+    let mut out: Vec<AgentRow> = roster
+        .iter()
+        .map(|name| {
+            let row = |state, doing: String, task: &str| AgentRow {
+                name: name.clone(),
+                state,
+                doing,
+                task: task.to_owned(),
+            };
+            let asks = s.approvals.iter().rev().find(|a| {
+                mine(&a.project_id)
+                    && a.from.as_ref() == Some(name)
+                    && is_question(&a.approval_type)
+            });
+            if let Some(a) = asks {
+                let task = a.task_key.as_deref().unwrap_or_default();
+                return row(State::Waiting, "Waiting for you".into(), task);
+            }
+            let work = at(name);
+            if let Some((t, k)) = work.first() {
+                let doing = if k.doing.is_empty() {
+                    let stage = k.stages.iter().find(|x| x.state == "running");
+                    format!("At {}", stage.map_or("work", |x| x.name.as_str()))
+                } else {
+                    k.doing.clone()
+                };
+                let more = work.iter().any(|(o, _)| o.key != t.key);
+                let task = if more {
+                    format!("{} and more", t.key)
+                } else {
+                    t.key.clone()
+                };
+                return row(State::Working, doing, &task);
+            }
+            let own = || {
+                s.sessions
+                    .iter()
+                    .filter(|x| mine(&x.project_id) && x.agent == *name)
+            };
+            // Outside a stage: writing a task, or a session you started.
+            if let Some(x) = own().find(|x| matches!(x.status.as_str(), "running" | "starting")) {
+                let doing = x.task_title.clone().unwrap_or_else(|| "Working".into());
+                return row(State::Working, doing, key_of(&x.handle));
+            }
+            let since = own().map(|x| x.updated_at).filter(|at| *at > 0).max();
+            let doing = match since.map(|at| s.now - at) {
+                Some(ms) if ms >= 60_000 => format!("Idle for {}", span(ms)),
+                _ => "Idle".into(),
+            };
+            row(State::Idle, doing, "")
+        })
+        .collect();
+    // Stable, so each part keeps the team's own order.
+    out.sort_by_key(|a| a.state == State::Idle);
+    out
 }
 
 /// How long ago `at` was, from `now`, both Unix ms.
@@ -587,9 +591,9 @@ pub(crate) fn build(s: &Summary, project: Option<&str>, active_only: bool, tz: &
     let mut stand = Stand::default();
     let mut done_days = [0; 7];
     for t in &tasks {
-        match part_of(t) {
-            Some(Part::Waiting) => stand.waiting += 1,
-            Some(Part::Running) => running.push(RunRow {
+        match live::place(t) {
+            Place::NeedsYou => stand.waiting += 1,
+            Place::Running => running.push(NowRow {
                 id: t.id.clone(),
                 key: t.key.clone(),
                 title: t.title.clone(),
@@ -597,20 +601,18 @@ pub(crate) fn build(s: &Summary, project: Option<&str>, active_only: bool, tz: &
                     .task_type
                     .as_ref()
                     .map(|k| (k.name.clone(), k.icon.clone())),
-                agents: t.agents.clone(),
-                age: age(s.now, t.updated_at),
-                tracks: tracks(t),
+                tracks: tracks(s, t),
             }),
-            Some(Part::Queued) => queued.push(*t),
-            Some(Part::Early) => stand.early += 1,
-            Some(Part::Done) => {
+            Place::Queued => queued.push(*t),
+            Place::Backlog => stand.early += 1,
+            Place::Done => {
                 let at = t.completed_at.unwrap_or(t.updated_at);
                 if let Some(d) = day_index(s.now, at, tz) {
                     done_days[d] += 1;
                     done.push((at, t));
                 }
             }
-            None => {}
+            Place::Archived => {}
         }
     }
     stand.running = running.len();
@@ -635,11 +637,7 @@ pub(crate) fn build(s: &Summary, project: Option<&str>, active_only: bool, tz: &
             id: t.id.clone(),
             key: t.key.clone(),
             title: t.title.clone(),
-            wait: match () {
-                () if t.waiting => Wait::Task,
-                () if next == Some(i) => Wait::Next,
-                () => Wait::Queued,
-            },
+            why: live::why(t, s.now, next == Some(i)),
         })
         .collect();
     let done = done
@@ -663,20 +661,6 @@ pub(crate) fn build(s: &Summary, project: Option<&str>, active_only: bool, tz: &
         .iter()
         .filter(|x| mine(&x.project_id))
         .fold((0, 0), |(u, m), x| (u + x.used, m + x.max));
-    let sessions = s
-        .sessions
-        .iter()
-        .filter(|x| mine(&x.project_id))
-        .map(|x| SessionRow {
-            handle: x.handle.clone(),
-            note: x
-                .task_title
-                .clone()
-                .unwrap_or_else(|| "Not on a task".into()),
-            doing: Doing::of(&x.status),
-            age: age(s.now, x.updated_at),
-        })
-        .collect();
     let activity = s
         .activity
         .iter()
@@ -705,7 +689,7 @@ pub(crate) fn build(s: &Summary, project: Option<&str>, active_only: bool, tz: &
         slots,
         done_days,
         usual,
-        sessions,
+        agents: Vec::new(),
         activity,
     }
 }
@@ -713,7 +697,8 @@ pub(crate) fn build(s: &Summary, project: Option<&str>, active_only: bool, tz: &
 #[cfg(test)]
 pub(crate) mod tests {
     use tako_proto::setup::{
-        SummaryActivity, SummaryApproval, SummarySession, SummarySlots, SummaryTask, SummaryTrack,
+        SummaryActivity, SummaryApproval, SummarySession, SummarySlots, SummaryStage, SummaryTask,
+        SummaryTrack,
     };
 
     use super::*;
@@ -850,17 +835,17 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn rows_go_from_what_waits_for_you_to_what_is_done() {
+    fn rows_go_from_what_runs_to_what_is_done() {
         let m = model("p1", false);
         assert_eq!(
             keys(&m),
             [
-                "SHOP-3", "SHOP-1", "SHOP-2", "SHOP-4", "SHOP-5", "SHOP-6", "SHOP-7"
+                "SHOP-2", "SHOP-3", "SHOP-1", "SHOP-4", "SHOP-5", "SHOP-6", "SHOP-7"
             ]
         );
         assert_eq!(m.stops().filter(|s| s.need).count(), 2);
-        assert_eq!(m.queue[0].wait, Wait::Next);
-        assert_eq!(m.queue[1].wait, Wait::Queued);
+        assert_eq!(m.queue[0].why.text, "Starts next");
+        assert_eq!(m.queue[1].why.text, "Starts when there is room");
         assert_eq!(
             (m.done[0].age.as_str(), m.done[1].age.as_str()),
             ("3h", "2d")
@@ -869,7 +854,7 @@ pub(crate) mod tests {
         assert!(!m.empty);
 
         let active = model("p1", true);
-        assert_eq!(keys(&active), ["SHOP-3", "SHOP-1", "SHOP-2"]);
+        assert_eq!(keys(&active), ["SHOP-2", "SHOP-3", "SHOP-1"]);
         assert_eq!(active.stand, m.stand, "the counts stay");
     }
 
@@ -891,7 +876,7 @@ pub(crate) mod tests {
         let blog = model("p2", false);
         assert_eq!(blog.stand.early, 1);
         assert_eq!(blog.slots, (0, 1));
-        assert!(blog.needs.is_empty() && blog.sessions.is_empty() && !blog.empty);
+        assert!(blog.needs.is_empty() && !blog.empty);
         assert_eq!(blog.activity.len(), 1);
         assert!(model("p3", false).empty);
     }
@@ -930,43 +915,98 @@ pub(crate) mod tests {
         );
     }
 
-    #[test]
-    fn a_running_task_shows_each_workspace() {
-        let m = model("p1", false);
-        assert_eq!(
-            m.running[0].tracks.len(),
-            1,
-            "no tracks: the task's own progress"
-        );
-        assert_eq!(m.running[0].tracks[0].progress, 33);
+    fn stage(name: &str, state: &str) -> SummaryStage {
+        SummaryStage {
+            key: name.to_lowercase(),
+            name: name.into(),
+            state: state.into(),
+        }
+    }
+
+    /// SHOP-2 with Nova at Build in `be` for 18 minutes and Orion at Test in `fe`, who asks.
+    fn working() -> Summary {
         let mut s = summary();
-        let track = |ws: &str, stage: &str, status: &str| SummaryTrack {
+        let track = |ws: &str, name: &str, agent: &str, doing: &str| SummaryTrack {
             workspace: ws.into(),
-            stage: stage.into(),
-            progress: 60,
-            status: status.into(),
+            status: "running".into(),
+            stages: vec![stage("Analyze", "done"), stage(name, "running")],
+            agent: agent.into(),
+            since: Some(82 * MIN),
+            doing: doing.into(),
             ..SummaryTrack::default()
         };
         s.tasks[1].tracks = vec![
-            track("be", "code_review", "running"),
-            track("fe", "test", "done"),
-            track("ops", "", "pending"),
-            track("db", "code_review", "waiting"),
+            track("be", "Build", "Nova", "Editing export.rs"),
+            track("fe", "Test", "Orion", ""),
         ];
-        let m = build(&s, Some("p1"), false, &TimeZone::UTC);
-        let words: Vec<_> = m.running[0]
+        s.approvals.push(SummaryApproval {
+            id: "a2".into(),
+            project_id: "p1".into(),
+            approval_type: "clarification".into(),
+            title: "Local dates or UTC?".into(),
+            task_key: Some("SHOP-2".into()),
+            from: Some("Orion".into()),
+            created_at: 100 * MIN - 6 * MIN,
+        });
+        s
+    }
+
+    #[test]
+    fn a_running_task_says_what_each_workspace_does() {
+        let m = model("p1", false);
+        let k = &m.running[0].tracks[0];
+        assert_eq!((k.line.at().as_str(), k.doing.as_str()), ("Starting", ""));
+        let m = build(&working(), Some("p1"), false, &TimeZone::UTC);
+        let said: Vec<_> = m.running[0]
             .tracks
             .iter()
-            .map(|t| (t.stage.as_str(), t.status.as_str()))
+            .map(|k| (k.line.at(), k.doing.as_str(), k.asks, k.age.as_str()))
             .collect();
         assert_eq!(
-            words,
+            said,
             [
-                ("Code review", "running"),
-                ("Done", "done"),
-                ("Starting", "pending"),
-                ("Code review", "awaiting_approval")
+                ("Build".to_owned(), "Editing export.rs", false, "18m"),
+                ("Test".to_owned(), "Asks: Local dates or UTC?", true, "18m"),
             ]
+        );
+    }
+
+    #[test]
+    fn the_team_says_what_it_does_now() {
+        let mut s = working();
+        s.sessions[1].agent = "Rex".into();
+        s.sessions[1].updated_at = 88 * MIN;
+        s.sessions.push(SummarySession {
+            project_id: "p1".into(),
+            handle: "atlas@SHOP-9.1".into(),
+            status: "running".into(),
+            agent: "Atlas".into(),
+            task_title: Some("Refunds".into()),
+            ..SummarySession::default()
+        });
+        let team: Vec<String> = ["Rex", "Nova", "Orion", "Atlas", "Iris"]
+            .map(str::to_owned)
+            .into();
+        let rows = agents(&s, Some("p1"), &team);
+        let said: Vec<_> = rows
+            .iter()
+            .map(|a| (&*a.name, a.state, &*a.doing, &*a.task))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                ("Nova", State::Working, "Editing export.rs", "SHOP-2"),
+                ("Orion", State::Waiting, "Waiting for you", "SHOP-2"),
+                ("Atlas", State::Working, "Refunds", "SHOP-9"),
+                ("Rex", State::Idle, "Idle for 12m", ""),
+                ("Iris", State::Idle, "Idle", ""),
+            ]
+        );
+        // Another project's work isn't this one's.
+        assert!(
+            agents(&s, Some("p2"), &team)
+                .iter()
+                .all(|a| a.state == State::Idle)
         );
     }
 
@@ -997,12 +1037,8 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_side_panel_groups_sessions_and_marks_activity() {
+    fn activity_lines_carry_what_they_are_about() {
         let m = model("p1", false);
-        assert_eq!(m.doing(Doing::Running).count(), 1);
-        assert_eq!(m.doing(Doing::Waiting).count(), 0);
-        let idle: Vec<_> = m.doing(Doing::Idle).map(|s| s.note.as_str()).collect();
-        assert_eq!(idle, ["Not on a task"]);
         assert_eq!(m.activity.len(), 1, "Blog's entry is left out");
         let a = &m.activity[0];
         assert_eq!((a.who.as_str(), a.age.as_str()), ("Nova", "1h"));

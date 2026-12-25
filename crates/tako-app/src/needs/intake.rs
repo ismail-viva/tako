@@ -8,15 +8,6 @@ use tako_proto::setup::IntakeView;
 
 use crate::components::origin::Origin;
 
-/// A lifecycle state's title (`ready` is `Ready`).
-#[must_use]
-pub(crate) fn state_title(state: &str) -> &'static str {
-    crate::tasks::model::COLUMNS
-        .iter()
-        .find(|(id, _)| *id == state)
-        .map_or("its next state", |(_, title)| title)
-}
-
 /// A value on the review card with where it came from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Field {
@@ -349,10 +340,5 @@ pub(crate) mod tests {
             r.workspaces[1].workflow.origin,
             Origin::Inherited("project + workspace".into())
         );
-    }
-
-    #[test]
-    fn states_have_their_columns_name() {
-        assert_eq!(state_title("ready"), "Ready");
     }
 }

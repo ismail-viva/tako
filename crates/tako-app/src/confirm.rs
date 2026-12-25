@@ -24,6 +24,11 @@ pub(crate) enum ConfirmAction {
         /// Its key.
         task: String,
     },
+    /// End a task for good.
+    CancelTask {
+        /// Its key.
+        key: String,
+    },
     /// Retry, skip or reassign a stage whose attempt is still going.
     Stage(tako_proto::detail::StageActionParams),
     /// Delete what is selected in the open workflow draft.
@@ -175,6 +180,7 @@ impl TakoApp {
             ConfirmAction::DropForm(OpenForm::Settings) => self.settings_close(cx),
             ConfirmAction::DropForm(OpenForm::Workflow) => self.workflows.form = None,
             ConfirmAction::Duplicate { approval, task } => self.review_archive(approval, task, cx),
+            ConfirmAction::CancelTask { key } => self.task_cancel_now(key, cx),
             ConfirmAction::Stage(params) => self.stage_send(params, cx),
             ConfirmAction::DeleteSelected => self.wf_delete(cx),
             ConfirmAction::DiscardDraft { id } => self.wf_discard(id, cx),
@@ -213,6 +219,9 @@ impl TakoApp {
         .on_cancel(move |_, cx| {
             let _gone = that.update(cx, |app, cx| app.confirm_cancel(cx));
         });
+        if matches!(c.action, ConfirmAction::CancelTask { .. }) {
+            dialog = dialog.keep("Keep it");
+        }
         if !c.danger {
             dialog = dialog.safe();
         }

@@ -1,7 +1,7 @@
-//! The Tasks screen's view model (steps 7.3 and 11.1): the board's eight lifecycle columns and
-//! the list's rows, built from takod's [`Board`] with the filters (project, type, workspace,
-//! priority, label, source, agent, text, active only) and the list's sort. Pure, so filtering, sorting and the queue moves are tested without a
-//! window.
+//! The Tasks screen's view model: the board's five columns (and Archived) and the list's rows,
+//! built from takod's [`Board`] with the filters (project, type, workspace, priority, label,
+//! source, agent, text, active only) and the list's sort; and what a card dropped on a column
+//! does. Pure, so filtering, sorting and the moves are tested without a window.
 
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -9,6 +9,7 @@ use std::rc::Rc;
 use tako_proto::setup::{Board, SummaryTask};
 
 use crate::dashboard::model::age;
+use crate::live::{self, Line, Place, Why};
 
 /// Board or list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -23,9 +24,9 @@ pub(crate) enum View {
 /// How the list is ordered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum Sort {
-    /// Grouped by stage, queue order inside each (as the board).
+    /// Grouped by column, queue order inside each (as the board).
     #[default]
-    Stage,
+    Column,
     /// Priority first (P0 on top), then queue order.
     Priority,
     /// Last changed first.
@@ -39,10 +40,10 @@ impl Sort {
     #[must_use]
     pub(crate) fn next(self) -> Self {
         match self {
-            Self::Stage => Self::Priority,
+            Self::Column => Self::Priority,
             Self::Priority => Self::Recent,
             Self::Recent => Self::Key,
-            Self::Key => Self::Stage,
+            Self::Key => Self::Column,
         }
     }
 
@@ -50,7 +51,7 @@ impl Sort {
     #[must_use]
     pub(crate) fn label(self) -> &'static str {
         match self {
-            Self::Stage => "Stage",
+            Self::Column => "Column",
             Self::Priority => "Priority",
             Self::Recent => "Recently changed",
             Self::Key => "Key",
@@ -83,31 +84,9 @@ pub(crate) struct Filters {
     pub(crate) archived: bool,
 }
 
-/// The board's columns, one per lifecycle state, in the order tasks move: id and heading.
-/// Workflow stages never become columns; they show on the cards.
-pub(crate) const COLUMNS: &[(&str, &str)] = &[
-    ("inbox", "Inbox"),
-    ("backlog", "Backlog"),
-    ("ready", "Ready"),
-    ("in_progress", "In Progress"),
-    ("awaiting_approval", "Awaiting Approval"),
-    ("blocked", "Blocked"),
-    ("done", "Done"),
-    ("archived", "Archived"),
-];
-
-/// Whether a task counts as active (A): agents are on it, or it waits on you.
-fn is_active(lifecycle: &str, needs_answer: bool) -> bool {
-    needs_answer || matches!(lifecycle, "in_progress" | "awaiting_approval" | "blocked")
-}
-
-/// The column a lifecycle state sits in.
-#[must_use]
-pub(crate) fn column_of(lifecycle: &str) -> usize {
-    COLUMNS
-        .iter()
-        .position(|(id, _)| *id == lifecycle)
-        .unwrap_or(0)
+/// Whether a task counts as active (A): agents are on it, or it waits for you.
+fn is_active(t: &SummaryTask) -> bool {
+    matches!(live::place(t), Place::Running | Place::NeedsYou)
 }
 
 /// A task type's look on a card.
@@ -121,19 +100,6 @@ pub(crate) struct TypeLook {
     pub(crate) color: String,
 }
 
-/// A workspace track on a card.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Track {
-    /// The workspace's short code.
-    pub(crate) workspace: String,
-    /// The stage it is on, in words (`Build`), or what it waits for.
-    pub(crate) stage: String,
-    /// Percent of its required stages done.
-    pub(crate) progress: u32,
-    /// `pending`, `running`, `waiting`, `blocked`, `done`, `failed`, `cancelled`.
-    pub(crate) status: String,
-}
-
 /// A stage key in words: `generate_tests` is `Generate tests`.
 #[must_use]
 pub(crate) fn stage_words(key: &str) -> String {
@@ -143,25 +109,6 @@ pub(crate) fn stage_words(key: &str) -> String {
         out.replace_range(..1, &up);
     }
     out
-}
-
-fn track(t: &tako_proto::setup::SummaryTrack) -> Track {
-    let stage = if t.stage.is_empty() {
-        match t.status.as_str() {
-            "done" => "Done".to_owned(),
-            "failed" => "Failed".to_owned(),
-            "cancelled" => "Cancelled".to_owned(),
-            _ => "Waiting".to_owned(),
-        }
-    } else {
-        stage_words(&t.stage)
-    };
-    Track {
-        workspace: t.workspace.clone(),
-        stage,
-        progress: t.progress.min(100),
-        status: t.status.clone(),
-    }
 }
 
 /// A task card or list row.
@@ -175,20 +122,20 @@ pub(crate) struct Card {
     pub(crate) key: String,
     /// Title.
     pub(crate) title: String,
-    /// The pill's words.
-    pub(crate) status_label: String,
-    /// Its lifecycle state, which picks its column.
+    /// Its column.
+    pub(crate) place: Place,
+    /// Its lifecycle state.
     pub(crate) lifecycle: String,
     /// Its type, when it has one.
     pub(crate) task_type: Option<TypeLook>,
-    /// Its workspace tracks, else none.
-    pub(crate) tracks: Vec<Track>,
+    /// Its stages by workspace, while it runs or waits for you.
+    pub(crate) lines: Vec<Line>,
     /// Intake (an agent) decided some of it: the AI badge.
     pub(crate) ai: bool,
     /// It waits for a task that isn't done: the lock.
     pub(crate) waiting: bool,
-    /// The Backlog "Needs answer" badge.
-    pub(crate) needs_answer: bool,
+    /// An agent asks you something while the rest goes on.
+    pub(crate) asks: bool,
     /// Its labels.
     pub(crate) labels: Vec<String>,
     /// The source it came from.
@@ -201,12 +148,10 @@ pub(crate) struct Card {
     pub(crate) workspaces: Vec<String>,
     /// Agent names, lead first.
     pub(crate) agents: Vec<String>,
-    /// One line on where it stands.
-    pub(crate) meta: String,
+    /// Why it is where it is.
+    pub(crate) why: Why,
     /// Since the last change: `4m`.
     pub(crate) age: String,
-    /// Overall progress in percent: the workflow's.
-    pub(crate) progress: Option<u32>,
     /// In its project's queue (Ready), so it can be moved there.
     pub(crate) queued: bool,
     updated_at: i64,
@@ -215,19 +160,17 @@ pub(crate) struct Card {
 /// A board column.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Column {
-    /// The lifecycle state it is named for (`ready`).
-    pub(crate) id: &'static str,
-    /// `Ready`.
-    pub(crate) label: &'static str,
+    /// Which one.
+    pub(crate) place: Place,
     /// Its cards, in queue order.
     pub(crate) cards: Vec<Rc<Card>>,
 }
 
-/// A list line: a stage heading or a row (an index into [`Model::rows`]).
+/// A list line: a heading or a row (an index into [`Model::rows`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Item {
-    /// A stage heading: the column's index and its row count.
-    Heading(usize, usize),
+    /// A column's heading: which one and its row count.
+    Heading(Place, usize),
     /// A row.
     Row(usize),
 }
@@ -239,7 +182,7 @@ pub(crate) struct Model {
     pub(crate) columns: Vec<Column>,
     /// The list's rows, sorted.
     pub(crate) rows: Vec<Rc<Card>>,
-    /// The list's lines (headings only when sorted by stage).
+    /// The list's lines (headings only when sorted by column).
     pub(crate) items: Vec<Item>,
     /// Tasks shown.
     pub(crate) shown: usize,
@@ -278,61 +221,37 @@ impl Model {
     }
 }
 
-fn line(t: &SummaryTask, queued: bool) -> String {
-    if t.needs_answer {
-        return "needs your answer".to_owned();
-    }
-    if t.pending > 0 {
-        return if t.pending == 1 {
-            "1 waiting on you".to_owned()
-        } else {
-            format!("{} waiting on you", t.pending)
-        };
-    }
-    let kind = t.task_type.as_ref().map_or("Task", |ty| ty.name.as_str());
-    if queued {
-        return format!("queued · {kind}");
-    }
-    if let Some(source) = &t.source {
-        return format!("{kind} · {source}");
-    }
-    kind.to_owned()
-}
-
-fn card(t: &SummaryTask, now: i64, meta: String) -> Card {
-    let queued = is_queued(t);
-    let lifecycle = t.lifecycle.clone();
-    let progress =
-        (lifecycle == "in_progress" || !t.tracks.is_empty()).then_some(t.progress.min(100));
-    let status_label = COLUMNS
-        .get(column_of(&lifecycle))
-        .map_or_else(String::new, |(_, l)| (*l).to_owned());
+fn card(t: &SummaryTask, now: i64, why: Why) -> Card {
+    let place = live::place(t);
     Card {
         id: t.id.clone(),
         project_id: t.project_id.clone(),
         key: t.key.clone(),
         title: t.title.clone(),
-        status_label,
-        lifecycle,
+        place,
+        lifecycle: t.lifecycle.clone(),
         task_type: t.task_type.as_ref().map(|ty| TypeLook {
             name: ty.name.clone(),
             icon: ty.icon.clone(),
             color: ty.color.clone(),
         }),
-        tracks: t.tracks.iter().map(track).collect(),
+        lines: if matches!(place, Place::Running | Place::NeedsYou) {
+            live::lines(t)
+        } else {
+            Vec::new()
+        },
         ai: t.ai,
         waiting: t.waiting,
-        needs_answer: t.needs_answer,
+        asks: place == Place::Running && (t.asks.is_some() || t.needs_answer),
         labels: t.labels.clone(),
         source: t.source.clone(),
         priority: t.priority,
         profile: t.profile.clone(),
         workspaces: t.workspaces.clone(),
         agents: t.agents.clone(),
-        meta,
+        why,
         age: age(now, t.updated_at),
-        progress,
-        queued,
+        queued: is_queued(t),
         updated_at: t.updated_at,
     }
 }
@@ -349,7 +268,7 @@ fn is_queued(t: &SummaryTask) -> bool {
 /// Whether `t` passes the filters other than the query. Checked before a card is built, so a
 /// narrow filter builds few.
 fn passes(t: &SummaryTask, f: &Filters) -> bool {
-    if f.active_only && !is_active(&t.lifecycle, t.needs_answer) {
+    if f.active_only && !is_active(t) {
         return false;
     }
     if f.priority.is_some_and(|p| t.priority != p) {
@@ -401,7 +320,7 @@ fn key_number(key: &str) -> u64 {
 }
 
 /// Builds the screen for `project` (none: every project). takod sends tasks in queue order,
-/// which the board and the stage sort keep.
+/// which the board and the sort by column keep.
 #[must_use]
 pub(crate) fn build(board: &Board, project: Option<&str>, f: &Filters, sort: Sort) -> Model {
     let scoped: Vec<&SummaryTask> = board
@@ -423,45 +342,55 @@ pub(crate) fn build(board: &Board, project: Option<&str>, f: &Filters, sort: Sor
     let workspaces = choices(&|t| t.workspaces.iter().map(String::as_str).collect());
     let labels = choices(&|t| t.labels.iter().map(String::as_str).collect());
     let sources = choices(&|t| t.source.iter().map(String::as_str).collect());
-    let active = scoped
-        .iter()
-        .filter(|t| is_active(&t.lifecycle, t.needs_answer))
-        .count();
+    let active = scoped.iter().filter(|t| is_active(t)).count();
+    // The first of each project's queue that waits for nothing.
+    let mut next: Vec<(&str, &str)> = Vec::new();
+    for t in &board.tasks {
+        if is_queued(t) && !t.waiting && !next.iter().any(|(p, _)| *p == t.project_id) {
+            next.push((&t.project_id, &t.id));
+        }
+    }
     let q = f.query.trim().to_lowercase();
     let cards: Vec<Rc<Card>> = scoped
         .iter()
         .filter(|t| passes(t, f))
         .filter_map(|t| {
             // The query matches the key, the title or the card line (lower-cased once above).
-            let meta = line(t, is_queued(t));
+            let first = next.iter().any(|(_, id)| *id == t.id);
+            let why = live::why(t, board.now, first);
             let found = q.is_empty() || holds(&t.key, &q) || holds(&t.title, &q);
-            (found || holds(&meta, &q)).then(|| Rc::new(card(t, board.now, meta)))
+            (found || holds(&why.text, &q)).then(|| Rc::new(card(t, board.now, why)))
         })
         .collect();
-    let mut columns: Vec<Column> = COLUMNS
+    let mut columns: Vec<Column> = Place::ALL
         .iter()
-        .filter(|(id, _)| f.archived || *id != "archived")
-        .map(|(id, label)| Column {
-            id,
-            label,
+        .filter(|p| f.archived || **p != Place::Archived)
+        .map(|p| Column {
+            place: *p,
             cards: Vec::new(),
         })
         .collect();
-    let all = (sort != Sort::Stage).then(|| cards.clone());
+    let all = (sort != Sort::Column).then(|| cards.clone());
     for c in cards {
-        if let Some(col) = columns.get_mut(column_of(&c.lifecycle)) {
+        if let Some(col) = columns.iter_mut().find(|x| x.place == c.place) {
             col.cards.push(c);
         }
     }
+    // What was finished or put away last comes first.
+    for col in &mut columns {
+        if matches!(col.place, Place::Done | Place::Archived) {
+            col.cards.sort_by_key(|c| std::cmp::Reverse(c.updated_at));
+        }
+    }
     let (rows, items) = match sort {
-        Sort::Stage => {
+        Sort::Column => {
             let mut rows = Vec::new();
             let mut items = Vec::new();
-            for (ci, col) in columns.iter().enumerate() {
+            for col in &columns {
                 if col.cards.is_empty() {
                     continue;
                 }
-                items.push(Item::Heading(ci, col.cards.len()));
+                items.push(Item::Heading(col.place, col.cards.len()));
                 for c in &col.cards {
                     items.push(Item::Row(rows.len()));
                     rows.push(c.clone());
@@ -525,7 +454,7 @@ pub(crate) fn filters_set(f: &Filters, sort: Sort) -> usize {
         f.workspace.is_some(),
         f.label.is_some(),
         f.source.is_some(),
-        sort != Sort::Stage,
+        sort != Sort::Column,
     ]
     .into_iter()
     .filter(|on| *on)
@@ -579,13 +508,75 @@ pub(crate) fn step(
     })
 }
 
-/// The `before` of dropping `dragged` on `target` (a card), or on a column's empty space
+/// What a drop does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Drop {
+    /// Nothing: it is there already.
+    Stay,
+    /// Into the queue: it starts when there is room.
+    Start,
+    /// Back to the backlog.
+    Defer,
+    /// To another place in the queue: before this task, or last.
+    Queue(Option<String>),
+}
+
+/// What dropping `dragged` on the column `to` does, on its card `target` or on its empty space.
+/// Tako moves tasks itself as the work goes on; you start them and take them back.
+///
+/// # Errors
+///
+/// Why it can't go there.
+pub(crate) fn drop_on(
+    board: &Board,
+    dragged: &str,
+    to: Place,
+    target: Option<&str>,
+) -> Result<Drop, String> {
+    let find = |id: &str| board.tasks.iter().find(|t| t.id == id);
+    let task = find(dragged).ok_or("it isn't on the board any more")?;
+    let from = live::place(task);
+    let written = matches!(task.lifecycle.as_str(), "inbox" | "backlog");
+    if from == Place::Queued && to == Place::Queued {
+        return Ok(match drop_before(board, dragged, target)? {
+            Some(before) => Drop::Queue(before),
+            None => Drop::Stay,
+        });
+    }
+    if from == to {
+        return Ok(Drop::Stay);
+    }
+    Err(match (from, to) {
+        (_, Place::Queued) if written => return Ok(Drop::Start),
+        (Place::Queued, Place::Backlog) => return Ok(Drop::Defer),
+        (Place::NeedsYou, Place::Backlog) if written => return Ok(Drop::Defer),
+        (Place::Backlog, Place::Running) => {
+            "put it in Queued: it starts by itself when there is room".into()
+        }
+        (Place::Queued, Place::Running) => match &task.why {
+            Some(why) if task.waiting => format!("it can't start yet. {why}"),
+            _ => "it starts by itself when there is room".into(),
+        },
+        (Place::Running, Place::Backlog | Place::Queued) => {
+            "agents are at work on it. Cancel it on its page to stop them".into()
+        }
+        (Place::NeedsYou, Place::Backlog | Place::Queued | Place::Running) => {
+            "it waits for your answer. Open it to decide".into()
+        }
+        (Place::Done | Place::Archived, _) if to != Place::Archived => "it is finished".into(),
+        (_, Place::NeedsYou) => "tasks come here by themselves when they need you".into(),
+        (_, Place::Archived) => "archive it with its key instead".into(),
+        _ => "it is done once its work is finished and merged".into(),
+    })
+}
+
+/// The `before` of dropping `dragged` on `target` (a card), or on the queue's empty space
 /// (none: last). Dropping a task on itself is no move.
 ///
 /// # Errors
 ///
 /// When either task isn't queued, or they're in different projects.
-pub(crate) fn drop_before(
+fn drop_before(
     board: &Board,
     dragged: &str,
     target: Option<&str>,
@@ -697,25 +688,25 @@ pub(crate) mod tests {
                 task("S-5", "done", 3),
             ],
         };
-        let m = build(&b, Some("P1"), &Filters::default(), Sort::Stage);
-        assert_eq!(m.columns.len(), COLUMNS.len() - 1, "Archived is hidden");
-        let col = |id: &str| keys(&m.columns.iter().find(|c| c.id == id).unwrap().cards).join(",");
-        assert_eq!(col("ready"), "S-1,S-3");
-        assert_eq!(col("in_progress"), "S-2,S-4");
-        assert_eq!(col("done"), "S-5");
+        let m = build(&b, Some("P1"), &Filters::default(), Sort::Column);
+        assert_eq!(m.columns.len(), 5, "Archived is hidden");
+        let col = |p| keys(&m.columns.iter().find(|c| c.place == p).unwrap().cards).join(",");
+        assert_eq!(col(Place::Queued), "S-1,S-3");
+        assert_eq!(col(Place::Running), "S-2,S-4");
+        assert_eq!(col(Place::Done), "S-5");
         assert!(m.columns[0].cards.is_empty());
-        assert!(m.columns[2].cards.iter().all(|c| c.queued));
-        // The list sorted by stage has a heading per column with tasks, then its rows.
+        assert!(m.columns[1].cards.iter().all(|c| c.queued));
+        // The list sorted by column has a heading per column with tasks, then its rows.
         assert_eq!(
             m.items,
             [
-                Item::Heading(2, 2),
+                Item::Heading(Place::Queued, 2),
                 Item::Row(0),
                 Item::Row(1),
-                Item::Heading(3, 2),
+                Item::Heading(Place::Running, 2),
                 Item::Row(2),
                 Item::Row(3),
-                Item::Heading(6, 1),
+                Item::Heading(Place::Done, 1),
                 Item::Row(4),
             ]
         );
@@ -726,7 +717,7 @@ pub(crate) mod tests {
     #[test]
     fn filters_narrow_by_project_type_workspace_priority_label_source_agent_text_and_activity() {
         let b = seeded(100);
-        let all = |f: &Filters| build(&b, Some("P1"), f, Sort::Stage);
+        let all = |f: &Filters| build(&b, Some("P1"), f, Sort::Column);
         let base = all(&Filters::default());
         assert_eq!(base.shown, 90, "P2 tasks are another project's");
         assert!(base.rows.iter().all(|c| c.project_id == "P1"));
@@ -737,10 +728,13 @@ pub(crate) mod tests {
                 all_projects: true,
                 ..Filters::default()
             },
-            Sort::Stage,
+            Sort::Column,
         );
         assert_eq!(every.shown, 100);
-        assert_eq!(build(&b, None, &Filters::default(), Sort::Stage).shown, 100);
+        assert_eq!(
+            build(&b, None, &Filters::default(), Sort::Column).shown,
+            100
+        );
 
         let p = all(&Filters {
             priority: Some(0),
@@ -797,7 +791,7 @@ pub(crate) mod tests {
         assert!(
             act.rows
                 .iter()
-                .all(|c| is_active(&c.lifecycle, c.needs_answer))
+                .all(|c| matches!(c.place, Place::Running | Place::NeedsYou))
         );
         // Filters stack.
         let both = all(&Filters {
@@ -838,13 +832,9 @@ pub(crate) mod tests {
                 .windows(2)
                 .all(|w| key_number(&w[0].key) > key_number(&w[1].key))
         );
-        let s = by(Sort::Stage);
-        assert!(
-            s.rows
-                .windows(2)
-                .all(|w| column_of(&w[0].lifecycle) <= column_of(&w[1].lifecycle))
-        );
-        assert_eq!(Sort::Stage.next().next().next().next(), Sort::Stage);
+        let s = by(Sort::Column);
+        assert!(s.rows.windows(2).all(|w| w[0].place <= w[1].place));
+        assert_eq!(Sort::Column.next().next().next().next(), Sort::Column);
     }
 
     #[test]
@@ -910,11 +900,11 @@ pub(crate) mod tests {
             let best = (0..5)
                 .map(|i| {
                     let sort = [
-                        Sort::Stage,
+                        Sort::Column,
                         Sort::Priority,
                         Sort::Recent,
                         Sort::Key,
-                        Sort::Stage,
+                        Sort::Column,
                     ][i];
                     let t = std::time::Instant::now();
                     let m = build(&b, None, &f, sort);
@@ -933,11 +923,11 @@ pub(crate) mod tests {
     #[test]
     fn filters_menu_counts_what_differs_from_the_defaults() {
         let mut f = Filters::default();
-        assert_eq!(filters_set(&f, Sort::Stage), 0);
+        assert_eq!(filters_set(&f, Sort::Column), 0);
         f.query = "shop".to_owned();
         f.active_only = true;
         assert_eq!(
-            filters_set(&f, Sort::Stage),
+            filters_set(&f, Sort::Column),
             0,
             "the toolbar shows these itself"
         );
@@ -947,68 +937,123 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn workflow_cards_show_type_tracks_progress_and_flags() {
-        use tako_proto::setup::{SummaryTrack, SummaryType};
+    fn cards_say_why_they_are_where_they_are() {
+        use tako_proto::setup::{SummaryStage, SummaryTrack, SummaryType};
         let mut w = task("S-1", "in_progress", 1);
-        w.progress = 55;
         w.ai = true;
-        w.waiting = true;
         w.task_type = Some(SummaryType {
             code: "feature".into(),
             name: "Feature".into(),
             icon: "sparkles".into(),
             color: "#3fcad8".into(),
         });
-        w.tracks = vec![
-            SummaryTrack {
-                workspace: "BE".into(),
-                stage: "generate_tests".into(),
-                progress: 60,
-                status: "running".into(),
-                ..SummaryTrack::default()
-            },
-            SummaryTrack {
-                workspace: "FE".into(),
-                stage: String::new(),
-                progress: 0,
-                status: "waiting".into(),
-                ..SummaryTrack::default()
-            },
-        ];
+        w.tracks = vec![SummaryTrack {
+            workspace: "BE".into(),
+            status: "running".into(),
+            agent: "Developer".into(),
+            stages: vec![SummaryStage {
+                key: "build".into(),
+                name: "Build".into(),
+                state: "running".into(),
+            }],
+            ..SummaryTrack::default()
+        }];
+        let mut asks = w.clone();
+        (asks.id, asks.key) = ("id-S-5".into(), "S-5".into());
+        asks.asks = Some("clarification".into());
         let mut q = task("S-2", "backlog", 2);
         q.needs_answer = true;
+        let mut dep = task("S-6", "ready", 1);
+        (dep.waiting, dep.why) = (true, Some("Waits for S-1".into()));
         let b = Board {
             seq: 1,
             now: 0,
-            tasks: vec![w, q, task("S-3", "archived", 2), task("S-4", "ready", 2)],
+            tasks: vec![
+                w,
+                asks,
+                q,
+                dep,
+                task("S-3", "archived", 2),
+                task("S-4", "ready", 2),
+                task("S-7", "ready", 2),
+            ],
         };
-        let hidden = build(&b, Some("P1"), &Filters::default(), Sort::Stage);
-        assert_eq!((hidden.columns.len(), hidden.shown), (7, 3));
+        let hidden = build(&b, Some("P1"), &Filters::default(), Sort::Column);
+        assert_eq!((hidden.columns.len(), hidden.shown), (5, 6));
         let shown = Filters {
             archived: true,
             ..Filters::default()
         };
-        let m = build(&b, Some("P1"), &shown, Sort::Stage);
-        let col = |id: &str| m.columns.iter().find(|c| c.id == id).unwrap().cards.clone();
-        let c = &col("in_progress")[0];
-        assert_eq!(c.key, "S-1");
-        assert_eq!(c.status_label, "In Progress");
-        assert_eq!(c.progress, Some(55));
-        assert!(c.ai && c.waiting && !c.needs_answer);
-        assert_eq!(c.task_type.as_ref().unwrap().icon, "sparkles");
-        let tracks: Vec<_> = c
-            .tracks
-            .iter()
-            .map(|t| (t.workspace.as_str(), t.stage.as_str(), t.progress))
-            .collect();
-        assert_eq!(tracks, [("BE", "Generate tests", 60), ("FE", "Waiting", 0)]);
-        let q = &col("backlog")[0];
-        assert!(q.needs_answer);
-        assert_eq!(q.meta, "needs your answer");
-        assert_eq!(col("archived")[0].key, "S-3");
-        assert_eq!(col("ready")[0].key, "S-4");
-        assert_eq!(m.columns.len(), 8);
-        // Active: in progress, and the question waiting on you.
-        assert_eq!(m.active, 2);
+        let m = build(&b, Some("P1"), &shown, Sort::Column);
+        let said = |p| -> Vec<(String, String)> {
+            let col = m.columns.iter().find(|c| c.place == p).unwrap();
+            let one = |c: &Rc<Card>| (c.key.clone(), c.why.text.clone());
+            col.cards.iter().map(one).collect()
+        };
+        let say = |k: &str, w: &str| (k.to_owned(), w.to_owned());
+        assert_eq!(
+            said(Place::Running),
+            [
+                say("S-1", "Build, Developer"),
+                say("S-5", "Developer asks a question")
+            ]
+        );
+        assert_eq!(said(Place::NeedsYou), [say("S-2", "Asks a question")]);
+        assert_eq!(
+            said(Place::Queued),
+            [
+                say("S-6", "Waits for S-1"),
+                say("S-4", "Starts next"),
+                say("S-7", "Starts when there is room")
+            ]
+        );
+        assert_eq!(said(Place::Archived)[0].0, "S-3");
+        let run = &m.columns[2].cards;
+        assert!(!run[0].asks && run[1].asks && run[0].ai);
+        assert_eq!(run[0].lines[0].steps.len(), 1);
+        // Active: what runs, and what waits for you.
+        assert_eq!(m.active, 3);
+        // The filter reads the line too.
+        let find = Filters {
+            query: "waits for s-1".into(),
+            ..Filters::default()
+        };
+        assert_eq!(build(&b, None, &find, Sort::Column).rows[0].key, "S-6");
+    }
+
+    #[test]
+    fn a_drop_starts_defers_or_says_why_not() {
+        let mut review = task("S-5", "inbox", 1);
+        review.asks = Some("task".into());
+        let mut dep = task("S-6", "ready", 3);
+        (dep.waiting, dep.why) = (true, Some("Waits for S-3".into()));
+        let b = Board {
+            seq: 1,
+            now: 0,
+            tasks: vec![
+                task("S-1", "backlog", 1),
+                task("S-2", "ready", 1),
+                task("S-3", "in_progress", 1),
+                task("S-4", "done", 1),
+                review,
+                dep,
+            ],
+        };
+        let on = |key: &str, to| drop_on(&b, &format!("id-{key}"), to, None);
+        assert_eq!(on("S-1", Place::Queued), Ok(Drop::Start));
+        assert_eq!(on("S-5", Place::Queued), Ok(Drop::Start));
+        assert_eq!(on("S-2", Place::Backlog), Ok(Drop::Defer));
+        assert_eq!(on("S-5", Place::Backlog), Ok(Drop::Defer));
+        assert_eq!(on("S-2", Place::Queued), Ok(Drop::Queue(None)));
+        assert_eq!(on("S-3", Place::Running), Ok(Drop::Stay));
+        let no = |key, to| on(key, to).unwrap_err();
+        assert!(no("S-1", Place::Running).contains("put it in Queued"));
+        assert!(no("S-2", Place::Running).contains("when there is room"));
+        assert!(no("S-6", Place::Running).contains("Waits for S-3"));
+        assert!(no("S-3", Place::Backlog).contains("Cancel it"));
+        assert!(no("S-3", Place::Done).contains("once"));
+        assert!(no("S-1", Place::NeedsYou).contains("by themselves"));
+        assert!(no("S-4", Place::Queued).contains("finished"));
+        assert!(no("S-5", Place::Running).contains("Open it"));
     }
 }

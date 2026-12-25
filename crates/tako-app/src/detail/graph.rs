@@ -1,7 +1,9 @@
 //! The task page's graphs: a run's tracks and a delivery's steps as one [`Graph`] each, with
 //! what each node stands for. Pure, so it is tested without a window.
 
-use tako_proto::detail::{Detail, DetailAttempt, DetailDeliveryStep, DetailRun, DetailTrack};
+use tako_proto::detail::{
+    Detail, DetailAttempt, DetailDelivery, DetailDeliveryStep, DetailRun, DetailTrack,
+};
 
 use crate::components::badge::status_label;
 use crate::flow::layout::{Lane, Link, Unit};
@@ -196,22 +198,86 @@ pub(crate) fn run(d: &Detail, r: &DetailRun) -> (Graph, Vec<Stop>) {
     (g, stops)
 }
 
-/// A delivery step's name.
+/// A delivery step's name, with its workspace where the task has several.
 pub(super) fn step_name(d: &Detail, s: &DetailDeliveryStep) -> String {
-    match (s.step.as_str(), s.workspace.as_deref()) {
-        ("changes_ready", Some(code)) => format!("{} ready", workspace_name(d, code)),
-        (step, Some(code)) => format!("{} {}", status_label(step), workspace_name(d, code)),
-        (step, _) => status_label(step),
+    let name = match s.step.as_str() {
+        "changes_ready" => "Changes ready".to_owned(),
+        "trial" => "Trial merge".to_owned(),
+        "merge_approval" => "Your OK".to_owned(),
+        "cleanup" => "Clean up".to_owned(),
+        "complete" => "Done".to_owned(),
+        step => status_label(step),
+    };
+    match s.workspace.as_deref() {
+        Some(code) if d.workspaces.len() > 1 => format!("{name}, {}", workspace_name(d, code)),
+        _ => name,
     }
 }
 
+/// The steps that say how far a delivery is; the others are Tako's own bookkeeping.
+pub(super) fn telling_step(step: &str) -> bool {
+    matches!(
+        step,
+        "trial" | "merge_approval" | "merge" | "deploy" | "release"
+    )
+}
+
+/// The newest delivery, or the one to come with nothing done yet: a delivery whose work was sent
+/// back is history once the stages run again.
+pub(crate) fn delivery_of(d: &Detail) -> Option<DetailDelivery> {
+    let working = d.runs.first().is_some_and(|r| r.status == "running");
+    let over = |x: &DetailDelivery| working || x.status == "cancelled";
+    if let Some(x) = d.delivery.as_ref().filter(|x| !over(x)) {
+        return Some(x.clone());
+    }
+    if d.planned.is_empty() {
+        return None;
+    }
+    let mut steps = Vec::new();
+    for step in &d.planned {
+        let one = |workspace: Option<String>, target_branch| DetailDeliveryStep {
+            step: step.clone(),
+            workspace,
+            status: "pending".into(),
+            detail_json: "{}".into(),
+            target_branch,
+            ..DetailDeliveryStep::default()
+        };
+        if matches!(step.as_str(), "trial" | "merge") && !d.workspaces.is_empty() {
+            for w in &d.workspaces {
+                steps.push(one(Some(w.code.clone()), w.base_branch.clone()));
+            }
+        } else {
+            steps.push(one(None, None));
+        }
+    }
+    Some(DetailDelivery {
+        status: "pending".into(),
+        steps,
+        ..DetailDelivery::default()
+    })
+}
+
+/// `a` with `b`'s lanes under its own.
+pub(super) fn joined(mut a: Graph, b: Graph) -> Graph {
+    let by = a.nodes.len();
+    a.lanes.extend(b.lanes.into_iter().map(|mut lane| {
+        for n in lane.units.iter_mut().flat_map(|u| &mut u.nodes) {
+            *n += by;
+        }
+        lane
+    }));
+    a.nodes.extend(b.nodes);
+    a.heads.extend(b.heads);
+    a.paths.extend(b.paths);
+    a
+}
+
 /// A delivery step's status as the graph shows it: the merge approval waits for you.
-pub(super) fn step_status(d: &Detail, s: &DetailDeliveryStep) -> String {
+pub(super) fn step_status(run: &DetailDelivery, s: &DetailDeliveryStep) -> String {
     let waits = s.step == "merge_approval"
         && !matches!(s.status.as_str(), "passed" | "failed" | "skipped")
-        && d.delivery
-            .as_ref()
-            .is_some_and(|r| r.status == "awaiting_approval");
+        && run.status == "awaiting_approval";
     match s.status.as_str() {
         _ if waits => "waiting".into(),
         "pending" => "not_started".into(),
@@ -219,20 +285,21 @@ pub(super) fn step_status(d: &Detail, s: &DetailDeliveryStep) -> String {
     }
 }
 
-/// The newest delivery's steps, one after the other, the workspaces' merges side by side.
-pub(crate) fn delivery(d: &Detail) -> Graph {
-    let Some(run) = &d.delivery else {
-        return Graph::default();
-    };
+/// A delivery's steps, one after the other, the workspaces' merges side by side.
+pub(crate) fn delivery(d: &Detail, run: &DetailDelivery) -> Graph {
     let mut g = Graph::default();
     let mut lane = Lane::default();
     let mut last: Option<&str> = None;
     for s in &run.steps {
-        let status = step_status(d, s);
+        let status = step_status(run, s);
         let sub = match status.as_str() {
             "waiting" => "Waits for you".into(),
             "not_started" if s.step == "merge_approval" => "Your decision".into(),
-            "not_started" => "Next: Tako".into(),
+            "not_started" => match (&s.target_branch, s.step.as_str()) {
+                (Some(branch), "merge") => format!("into {branch}"),
+                (Some(branch), "trial") => format!("on {branch}"),
+                _ => "Tako".into(),
+            },
             "passed" if s.step == "merge_approval" => "You approved".into(),
             other => match (s.started_at, s.finished_at) {
                 (Some(a), Some(b)) => format!("{} · {}", status_label(other), took(a, b)),
@@ -281,7 +348,7 @@ pub(crate) fn delivery(d: &Detail) -> Graph {
     targets.dedup();
     g.heads.push(Head {
         code: None,
-        name: "Whole task".into(),
+        name: "Delivery".into(),
         note: if targets.is_empty() {
             String::new()
         } else {

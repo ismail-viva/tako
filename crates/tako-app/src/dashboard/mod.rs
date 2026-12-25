@@ -1,16 +1,17 @@
-//! The Dashboard: the numbers that matter on top, then what needs you with its answers, the work
-//! in progress, up next and finished, the last seven days and where the tasks stand; beside
-//! them the agents and the latest activity. It reads takod's `dashboard.summary`, re-read on
-//! every event, and one `usage.report` for the week, asked again as it ages.
+//! The Dashboard: the team on top, then the tasks under way beside what needs you with its
+//! answers; under them the numbers that matter, up next and finished, the last seven days,
+//! where the tasks stand and the latest activity. It reads takod's `dashboard.summary`, re-read
+//! on every event, and one `usage.report` for the week, asked again as it ages.
 //!
-//! Keys (the `dashboard` context): j/k or the arrows move over the decisions and the tasks,
-//! Enter opens, A shows only active tasks, a, c and x decide (see [`crate::needs`]), 1 to 9
+//! Keys (the `dashboard` context): j/k or the arrows move over the tasks and the decisions,
+//! Enter opens, w watches the selected task's agents, A shows only active tasks, a, c and x decide (see [`crate::needs`]), 1 to 9
 //! pick a question's option, h and l pick the chart's day and m what it measures.
 
 mod chart;
+mod latest;
 mod lists;
 pub(crate) mod model;
-mod panel;
+mod now;
 mod tiles;
 pub(crate) mod work;
 
@@ -44,8 +45,6 @@ use crate::theme::Theme;
 use crate::usage::model::Tab;
 use crate::usage::{card, now_ms};
 
-/// The window width under which the side panel starts as its rail.
-pub(crate) const PANEL_ROOM: f32 = 1440.0;
 /// How long the week's usage is shown before it is asked for again.
 const USAGE_AGE: i64 = 30_000;
 
@@ -60,10 +59,6 @@ pub(crate) struct DashState {
     pub(crate) by_tokens: bool,
     /// The picked option of the selected question.
     pub(crate) option: usize,
-    /// The window is so narrow that the side panel shows as its rail unless opened.
-    pub(crate) folded: bool,
-    /// The panel was opened in such a window.
-    pub(crate) panel_open: bool,
     /// What was asked of takod last, and when.
     asked: Option<(ReportParams, i64)>,
     /// Its last answer.
@@ -79,8 +74,6 @@ impl Default for DashState {
             day: 6,
             by_tokens: false,
             option: 0,
-            folded: false,
-            panel_open: false,
             asked: None,
             usage: None,
             clock: None,
@@ -127,7 +120,30 @@ impl TakoApp {
         let summary = self.store.summary.as_ref()?;
         let project = self.current_project().map(|p| p.id.as_str());
         let (_, tz) = self.dash.time();
-        Some(model::build(summary, project, self.active_only, &tz))
+        let mut m = model::build(summary, project, self.active_only, &tz);
+        m.agents = model::agents(summary, project, &self.team());
+        Some(m)
+    }
+
+    /// The names of the agents that can take work, as Agents lists them; from the open sessions
+    /// until those are read.
+    fn team(&self) -> Vec<String> {
+        let text = |a: &serde_json::Value, k: &str| a[k].as_str().unwrap_or_default().to_owned();
+        if let Some(setup) = &self.store.setup {
+            return setup
+                .agents
+                .iter()
+                .filter(|a| text(a, "status") == "active")
+                .map(|a| text(a, "name"))
+                .collect();
+        }
+        let mut names: Vec<String> = Vec::new();
+        for s in self.store.summary.iter().flat_map(|s| &s.sessions) {
+            if !names.contains(&s.agent) {
+                names.push(s.agent.clone());
+            }
+        }
+        names
     }
 
     /// The week's agent time and tokens, once takod has answered.
@@ -169,7 +185,8 @@ impl TakoApp {
         cx.notify();
     }
 
-    /// The selected row's place: where its id is now, else the place it had.
+    /// The selected row's place: where its id is now, else the place it had. Until you pick,
+    /// what has waited for you longest.
     fn dashboard_selected(&self, m: &Model) -> Option<usize> {
         let n = m.stops().count();
         let known = self
@@ -177,7 +194,11 @@ impl TakoApp {
             .selected
             .as_deref()
             .and_then(|id| m.stops().position(|s| s.id == id));
-        (n > 0).then(|| known.unwrap_or(self.dash_sel).min(n - 1))
+        let first = || match self.dash.selected {
+            Some(_) => self.dash_sel,
+            None => m.stops().position(|s| s.need).unwrap_or(0),
+        };
+        (n > 0).then(|| known.unwrap_or_else(first).min(n - 1))
     }
 
     /// Runs `f` on the selected row.
@@ -308,17 +329,18 @@ impl TakoApp {
         true
     }
 
-    /// ⌥⌘B in a window that folds the panel by itself opens it; false when that isn't so.
-    pub(crate) fn dashboard_unfold(&mut self, cx: &mut Context<Self>) -> bool {
-        let folded = self.on_dashboard()
-            && self.dash.folded
-            && !self.dash.panel_open
-            && self.shell.side_panel == crate::shell::state::PanelMode::Full;
-        if folded {
-            self.dash.panel_open = true;
-            cx.notify();
+    /// Watch on a row: its running session as a page, or the task's agents when that one is gone.
+    pub(crate) fn dashboard_watch(
+        &mut self,
+        task: &str,
+        session: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        let found = session.and_then(|id| self.store.finder.rows.iter().find(|r| r.id == id));
+        match found.map(|r| (r.id.clone(), r.handle.clone())) {
+            Some((id, handle)) => self.open_page(id, handle, cx),
+            None => self.watch_task(task, cx),
         }
-        folded
     }
 
     /// The main area.
@@ -340,44 +362,58 @@ impl TakoApp {
             .pt(px(20.0))
             .px(px(20.0))
             .pb(px(28.0))
-            .child(tiles::tiles(self, &m, work.as_ref()));
+            .children(self.dash_team(&m));
         if m.empty {
             return page
+                .child(tiles::tiles(self, &m, work.as_ref()))
                 .child(first_task(&t, self.keys_of("task.new")))
                 .into_any_element();
         }
-        // j and k go down the left column first, then on to what finished on the right.
+        // j and k go down what runs, then what needs you, then the lists under them.
         let mut rows = Rows::new(self.dashboard_selected(&m));
-        let left = column(1.55, 460.0)
-            .child(self.dash_needs(&m, &mut rows))
-            .child(self.dash_running(&m, &mut rows))
+        let quiet = m.running.is_empty() && m.needs.is_empty();
+        let top = if quiet {
+            now::all_quiet(&t, &m, self.keys_of("task.new")).into_any_element()
+        } else {
+            let now = self.dash_now(&m, &mut rows);
+            let needs = self.dash_needs(&m, &mut rows);
+            pair()
+                .child(column(1.55, 500.0).child(now))
+                .child(column(1.0, 330.0).child(needs))
+                .into_any_element()
+        };
+        let left = column(1.0, 330.0)
             .when(!m.queue.is_empty(), |d| {
                 d.child(self.dash_queue(&m, &mut rows))
-            });
-        let right = column(1.0, 320.0)
-            .child(chart::week(self, work.as_ref()))
-            .child(chart::stand(&t, &m.stand))
+            })
             .when(!m.done.is_empty(), |d| {
                 d.child(self.dash_done(&m, &mut rows))
-            });
+            })
+            .child(chart::stand(&t, &m.stand));
+        let right = column(1.0, 330.0)
+            .child(chart::week(self, work.as_ref()))
+            .when(!m.activity.is_empty(), |d| d.child(self.dash_activity(&m)));
         page.when(self.active_only, |d| {
             d.child(active_chip(&t, self.keys_of("filter.active_only"), cx))
         })
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .items_start()
-                .gap(px(14.0))
-                .child(left)
-                .child(right),
-        )
+        .child(top)
+        .child(tiles::tiles(self, &m, work.as_ref()))
+        .child(pair().child(left).child(right))
         .into_any_element()
     }
 }
 
-/// One of the page's two columns: they stand one over the other where both don't fit.
+/// Two columns beside each other, one over the other where both don't fit.
+fn pair() -> gpui::Div {
+    div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_start()
+        .gap(px(14.0))
+}
+
+/// One of two columns.
 fn column(grow: f32, least: f32) -> gpui::Div {
     div()
         .flex()

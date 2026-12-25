@@ -1,5 +1,5 @@
-//! The Dashboard's lists: what needs you with its answers and buttons, the tasks in progress
-//! by workspace, what comes up next and what finished lately.
+//! The Dashboard's lists: what needs you with its answers and buttons, what comes up next and
+//! what finished lately.
 
 use std::sync::Arc;
 
@@ -9,14 +9,15 @@ use gpui::{
     SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 
-use super::model::{DoneRow, Model, NeedRow, QueueRow, RunRow, Track, Wait};
+use super::model::{DoneRow, Model, NeedRow, QueueRow};
 use super::{counted, more};
 use crate::app::TakoApp;
 use crate::components::badge::Kbd;
 use crate::components::button::{Button, ButtonKind};
-use crate::components::icon::{Glyph, Icon, path, type_glyph};
+use crate::components::icon::{Glyph, Icon, path};
 use crate::components::tooltip::Tooltip;
 use crate::components::{hsla, wash};
+use crate::live::Tone;
 use crate::needs::model::{Act, buttons};
 use crate::needs::type_icon;
 use crate::refs::with_app;
@@ -26,9 +27,10 @@ use crate::usage::card;
 
 /// A row's place among those j and k stop at, and whether it is the selected one.
 #[derive(Debug, Clone, Copy)]
-struct At {
+pub(super) struct At {
     index: usize,
-    on: bool,
+    /// It is selected.
+    pub(super) on: bool,
 }
 
 /// Counts the rows on show as they are drawn.
@@ -43,7 +45,8 @@ impl Rows {
         Self { next: 0, selected }
     }
 
-    fn at(&mut self) -> At {
+    /// The next row.
+    pub(super) fn at(&mut self) -> At {
         let index = self.next;
         self.next += 1;
         At {
@@ -53,15 +56,15 @@ impl Rows {
     }
 }
 
-fn list() -> gpui::Div {
+pub(super) fn list() -> gpui::Div {
     div().flex().flex_col().gap(px(2.0)).px(px(6.0)).pb(px(6.0))
 }
 
-fn head(d: gpui::Div) -> gpui::Div {
+pub(super) fn head(d: gpui::Div) -> gpui::Div {
     d.px(px(14.0)).pt(px(12.0)).pb(px(8.0))
 }
 
-fn mono(t: &Theme, s: &str) -> gpui::Div {
+pub(super) fn mono(t: &Theme, s: &str) -> gpui::Div {
     div()
         .flex_none()
         .font(t.fonts.mono.clone())
@@ -70,7 +73,7 @@ fn mono(t: &Theme, s: &str) -> gpui::Div {
         .child(s.to_owned())
 }
 
-fn name(s: &str) -> gpui::Div {
+pub(super) fn name(s: &str) -> gpui::Div {
     div()
         .flex_1()
         .min_w_0()
@@ -88,18 +91,9 @@ fn meta(t: &Theme, on: bool, s: impl Into<SharedString>) -> gpui::Div {
         .child(s.into())
 }
 
-fn line(t: &Theme, s: &str) -> gpui::Div {
-    div()
-        .px(px(8.0))
-        .pb(px(8.0))
-        .text_size(px(12.0))
-        .text_color(hsla(t.c.fg3))
-        .child(s.to_owned())
-}
-
 impl TakoApp {
     /// The box of a row: a click selects it, a second opens it.
-    fn dash_row(&self, id: &str, at: At) -> gpui::Stateful<gpui::Div> {
+    pub(super) fn dash_row(&self, id: &str, at: At) -> gpui::Stateful<gpui::Div> {
         let c = &self.theme.c;
         let picked = id.to_owned();
         let selector = format!("dash-row-{}", at.index);
@@ -309,140 +303,6 @@ impl TakoApp {
             .into_any_element()
     }
 
-    /// The tasks agents are working on, each with its workspaces' progress.
-    pub(super) fn dash_running(&self, m: &Model, rows: &mut Rows) -> AnyElement {
-        let t = &self.theme;
-        let mut items = Vec::new();
-        for r in &m.running {
-            let at = rows.at();
-            items.push(self.run_row(r, at));
-        }
-        let none = match m.queue.first() {
-            _ if !items.is_empty() => None,
-            Some(_) => Some("Nothing is running. The queue starts when a slot is free."),
-            None => Some("Nothing is running."),
-        };
-        card(t)
-            .child(head(counted(
-                t,
-                path::PLAY,
-                t.c.blue,
-                "In progress",
-                m.running.len(),
-            )))
-            .child(list().children(none.map(|s| line(t, s))).children(items))
-            .into_any_element()
-    }
-
-    fn run_row(&self, r: &RunRow, at: At) -> AnyElement {
-        let t = &self.theme;
-        let (kind, icon) = r
-            .kind
-            .as_ref()
-            .map_or(("Task", path::TASKS), |(name, icon)| {
-                (name.as_str(), type_glyph(icon))
-            });
-        let faces = r.agents.iter().take(4).enumerate().map(|(i, a)| {
-            div().when(i > 0, |d| d.ml(px(-5.0))).child(self.agent_link(
-                format!("dash-agent-{}-{a}", r.id),
-                a,
-                Some(&r.key),
-                self.agent_avatar(a, 20.0),
-            ))
-        });
-        let soft = if at.on { t.c.fg2 } else { t.c.fg3 };
-        self.dash_row(&r.id, at)
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .px(px(8.0))
-            .py(px(8.0))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(9.0))
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("dash-type-{}", r.id)))
-                            .tooltip(Tooltip::text(t, kind.to_owned()))
-                            .child(Icon::new(icon, soft).size(14.0)),
-                    )
-                    .child(mono(t, &r.key))
-                    .child(name(&r.title))
-                    .child(div().flex().flex_none().flex_row().children(faces))
-                    .child(meta(t, at.on, r.age.clone()).w(px(28.0)).text_right()),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .gap_x(px(18.0))
-                    .gap_y(px(6.0))
-                    .pl(px(23.0))
-                    .children(r.tracks.iter().map(|k| self.track(k, at.on))),
-            )
-            .into_any_element()
-    }
-
-    /// One workspace's stage, bar and percentage.
-    fn track(&self, k: &Track, on: bool) -> AnyElement {
-        let t = &self.theme;
-        let c = t.status_color(&k.status);
-        #[allow(clippy::cast_precision_loss)]
-        let part = gpui::relative(k.progress as f32 / 100.0);
-        div()
-            .flex_1()
-            .min_w(px(200.0))
-            .max_w(px(420.0))
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(8.0))
-            .text_size(px(12.0))
-            .when(!k.workspace.is_empty(), |d| {
-                let c = self.ws_color_of(&k.workspace).unwrap_or(t.c.fg2);
-                d.child(
-                    div()
-                        .flex_none()
-                        .px(px(6.0))
-                        .rounded(px(4.0))
-                        .bg(wash(c, 0.14))
-                        .font(t.fonts.mono.clone())
-                        .text_size(px(11.0))
-                        .line_height(px(18.0))
-                        .text_color(hsla(c))
-                        .child(k.workspace.clone()),
-                )
-            })
-            .child(
-                div()
-                    .w(px(78.0))
-                    .flex_none()
-                    .truncate()
-                    .text_color(hsla(t.c.fg2))
-                    .child(k.stage.clone()),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .h(px(5.0))
-                    .rounded(px(3.0))
-                    .overflow_hidden()
-                    .bg(wash(c, 0.22))
-                    .child(div().h_full().w(part).rounded(px(3.0)).bg(hsla(c))),
-            )
-            .child(
-                meta(t, on, format!("{}%", k.progress))
-                    .w(px(34.0))
-                    .text_right(),
-            )
-            .into_any_element()
-    }
-
     /// The queue's first tasks and what each waits for.
     pub(super) fn dash_queue(&self, m: &Model, rows: &mut Rows) -> AnyElement {
         let t = &self.theme;
@@ -468,10 +328,10 @@ impl TakoApp {
 
     fn queue_row(&self, i: usize, r: &QueueRow, at: At) -> AnyElement {
         let t = &self.theme;
-        let (icon, c) = match r.wait {
-            Wait::Next => (path::PLAY, t.c.blue),
-            Wait::Queued => (path::CLOCK, if at.on { t.c.fg2 } else { t.c.fg3 }),
-            Wait::Task => (path::LOCK, if at.on { t.c.fg2 } else { t.c.fg3 }),
+        let c = match r.why.tone {
+            Tone::Work => t.c.blue,
+            _ if at.on => t.c.fg2,
+            _ => t.c.fg3,
         };
         self.dash_row(&r.id, at)
             .flex()
@@ -496,8 +356,8 @@ impl TakoApp {
                     .gap(px(5.0))
                     .text_size(px(12.0))
                     .text_color(hsla(c))
-                    .child(Icon::new(icon, c).size(12.0))
-                    .child(r.wait.label()),
+                    .children(r.why.icon.map(|g| Icon::new(g, c).size(12.0)))
+                    .child(r.why.text.clone()),
             )
             .into_any_element()
     }

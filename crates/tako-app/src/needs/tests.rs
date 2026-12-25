@@ -298,7 +298,7 @@ fn a_merge_reads_its_task_and_d_opens_the_changes(cx: &mut TestAppContext) {
     );
     view.read_with(cx, |app, _| {
         let d = app.detail.as_ref().unwrap();
-        assert!(app.on_detail() && d.tab == crate::detail::runs::Tab::Git);
+        assert!(app.on_detail() && d.tab == crate::detail::runs::Tab::Changes);
     });
 }
 

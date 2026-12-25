@@ -170,6 +170,11 @@ pub(crate) fn detail(c: &Connection, p: &TaskRef) -> Result<Detail> {
     if task.blocked_reason.is_none() {
         task.blocked_reason = super::live::blocked_reason(c, &task.id)?;
     }
+    let planned = if matches!(task.status.as_str(), "done" | "archived") {
+        Vec::new()
+    } else {
+        crate::orchestrator::pipeline::planned(c, task.id.parse()?)?
+    };
     Ok(Detail {
         seq: seq(c)?,
         now: now().into(),
@@ -185,6 +190,7 @@ pub(crate) fn detail(c: &Connection, p: &TaskRef) -> Result<Detail> {
         timeline,
         runs: flow.runs,
         delivery: flow.delivery,
+        planned,
         transitions: flow.transitions,
         decisions: flow.decisions,
     })
@@ -304,9 +310,9 @@ mod tests {
                VALUES ('A1', 'Nova', 'nova', 'developer', 1, '{adapter}', 'shared');
              UPDATE task SET lead_agent_id = 'A1' WHERE id = '{t}';
              INSERT INTO workspace (id, project_id, name, short_code, color, description, path, default_branch)
-               VALUES ('W1', '{p}', 'Backend', 'be', '#3366ff', '', '/be', 'main');
+               VALUES ('01JBWQ9ZTGM1H6D5S3E8R4V2W1', '{p}', 'Backend', 'be', '#3366ff', '', '/be', 'main');
              INSERT INTO task_workspace (id, task_id, workspace_id, branch, base_commit, worktree_mode)
-               VALUES ('TW1', '{t}', 'W1', 'tako/shop-1', 'c0', 'shared');
+               VALUES ('TW1', '{t}', '01JBWQ9ZTGM1H6D5S3E8R4V2W1', 'tako/shop-1', 'c0', 'shared');
              INSERT INTO task_workspace_agent (id, task_workspace_id, agent_id, role, is_lead)
                VALUES ('X1', 'TW1', 'A1', 'developer', 1);
              INSERT INTO task (id, project_id, key, title, lifecycle_state, priority, branch_name)

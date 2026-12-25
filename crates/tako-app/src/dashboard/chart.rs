@@ -252,10 +252,10 @@ fn swatch(c: Hsla) -> gpui::Div {
 /// One bar cut by where the project's tasks stand, over its legend.
 pub(super) fn stand(t: &Arc<Theme>, s: &Stand) -> AnyElement {
     let all = [
-        ("Waiting for you", s.waiting, hsla(t.c.orange)),
-        ("In progress", s.running, hsla(t.c.blue)),
+        ("Needs you", s.waiting, hsla(t.c.orange)),
+        ("Running", s.running, hsla(t.c.blue)),
         ("Queued", s.queued, wash(t.c.fg3, 0.8)),
-        ("Inbox and backlog", s.early, wash(t.c.fg3, 0.4)),
+        ("Backlog", s.early, wash(t.c.fg3, 0.4)),
         ("Done this week", s.done, hsla(t.c.green)),
     ];
     let bar = all.iter().filter(|(_, n, _)| *n > 0).map(|(name, n, c)| {

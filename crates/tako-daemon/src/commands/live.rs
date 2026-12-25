@@ -8,6 +8,7 @@ use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension as _, params};
 use tako_core::ids::WorkspaceExecutionId;
 use tako_core::status::{StageStatus, TrackStatus};
+use tako_proto::detail::{DetailAttempt, DetailStep};
 use tako_proto::setup::{SummaryDelivery, SummaryStage, SummaryTask, SummaryTrack};
 
 use crate::orchestrator::executor;
@@ -30,30 +31,84 @@ fn cut(text: &str) -> String {
 
 /// A tool call in words: `Editing src/export.rs`, `Running cargo test`.
 fn tool_words(tool: &str, file: Option<&str>, summary: &str) -> String {
+    tool_step(tool, file, summary).1
+}
+
+/// A tool call as a kind of step and its words.
+fn tool_step(tool: &str, file: Option<&str>, summary: &str) -> (&'static str, String) {
     let name = tool.rsplit("__").next().unwrap_or(tool).to_lowercase();
     // The adapters put the call's main argument after the tool's name.
     let what = summary
         .strip_prefix(tool)
         .unwrap_or(summary)
         .trim_start_matches([':', ' ', '(']);
-    let target = file.map_or(what, |f| f);
-    let verb = match name.as_str() {
+    let target = file.filter(|f| !f.is_empty()).unwrap_or(what);
+    let (kind, verb) = match name.as_str() {
         "edit" | "multiedit" | "write" | "write_file" | "replace" | "apply_patch"
-        | "notebookedit" => "Editing",
-        "read" | "read_file" | "view" | "notebookread" => "Reading",
-        "bash" | "shell" | "exec_command" | "run_shell_command" | "local_shell" => "Running",
-        "grep" | "glob" | "search" | "search_file_content" | "ls" | "list_directory" => "Searching",
-        "webfetch" | "websearch" | "web_fetch" | "google_web_search" => "Looking up",
-        "todowrite" | "update_plan" | "taskcreate" | "taskupdate" => {
-            return "Planning its next steps".to_owned();
+        | "notebookedit" => ("edit", "Editing"),
+        "read" | "read_file" | "view" | "notebookread" => ("read", "Reading"),
+        "bash" | "shell" | "exec_command" | "run_shell_command" | "local_shell" => {
+            ("run", "Running")
         }
-        "task" | "agent" => return "Working with a helper".to_owned(),
-        _ => "Using",
+        "grep" | "glob" | "search" | "search_file_content" | "ls" | "list_directory" => {
+            ("search", "Searching")
+        }
+        "webfetch" | "websearch" | "web_fetch" | "google_web_search" => ("search", "Looking up"),
+        "todowrite" | "update_plan" | "taskcreate" | "taskupdate" => {
+            return ("plan", "Planning its next steps".to_owned());
+        }
+        "task" | "agent" => return ("tool", "Working with a helper".to_owned()),
+        _ => ("tool", "Using"),
     };
     if verb == "Using" || target.is_empty() {
-        return cut(&format!("{verb} {tool}"));
+        return (kind, cut(&format!("{verb} {tool}")));
     }
-    cut(&format!("{verb} {target}"))
+    (kind, cut(&format!("{verb} {target}")))
+}
+
+/// How many steps of an attempt the task page gets.
+const STEPS: i64 = 12;
+
+/// Fills in the latest steps of each stage's newest attempt, for the task page.
+///
+/// # Errors
+///
+/// A database error.
+pub(super) fn steps_of(c: &Connection, attempts: &mut [DetailAttempt]) -> Result<()> {
+    let mut stmt = c.prepare_cached(
+        "SELECT ts, tool_name, file_path, summary FROM transcript_entry
+         WHERE session_id = ?1 AND kind IN ('tool_call', 'assistant_text')
+           AND ts BETWEEN ?2 AND ?3 ORDER BY seq DESC LIMIT ?4",
+    )?;
+    let mut seen: Vec<String> = Vec::new();
+    for a in attempts.iter_mut().rev() {
+        if seen.contains(&a.stage_key) {
+            continue;
+        }
+        seen.push(a.stage_key.clone());
+        let (Some(session), Some(from)) = (&a.session_id, a.started_at) else {
+            continue;
+        };
+        let rows = stmt.query_map(
+            params![session, from, a.finished_at.unwrap_or(i64::MAX), STEPS],
+            |r| {
+                let (tool, file): (Option<String>, Option<String>) = (r.get(1)?, r.get(2)?);
+                let summary: String = r.get(3)?;
+                let (kind, text) = match &tool {
+                    Some(tool) => tool_step(tool, file.as_deref(), &summary),
+                    None => ("say", cut(&summary)),
+                };
+                Ok(DetailStep {
+                    at: r.get(0)?,
+                    kind: kind.to_owned(),
+                    text,
+                })
+            },
+        )?;
+        a.steps = rows.collect::<rusqlite::Result<_>>()?;
+        a.steps.retain(|s| !s.text.is_empty());
+    }
+    Ok(())
 }
 
 /// What `session` did last: its own status line, or its newest step, whichever is newer.
@@ -292,6 +347,30 @@ fn reasons(c: &Connection, at: &HashMap<String, usize>, tasks: &mut [SummaryTask
     Ok(())
 }
 
+/// Tells the finished tasks whose work was merged from those that had nothing to merge: they
+/// get their delivery, without its steps.
+fn merged(c: &Connection, at: &HashMap<String, usize>, tasks: &mut [SummaryTask]) -> Result<()> {
+    let mut stmt = c.prepare(
+        "SELECT DISTINCT d.task_id, d.started_at FROM delivery_run d
+         JOIN delivery_step s ON s.delivery_run_id = d.id
+         WHERE d.status = 'done' AND s.step = 'merge' AND s.status = 'passed'",
+    )?;
+    let mut rows = stmt.query([])?;
+    while let Some(r) = rows.next()? {
+        if let Some(i) = at.get(r.get_ref(0)?.as_str()?)
+            && tasks[*i].lifecycle == "done"
+        {
+            tasks[*i].delivery = Some(SummaryDelivery {
+                status: "done".to_owned(),
+                since: r.get(1)?,
+                steps: Vec::new(),
+                doing: String::new(),
+            });
+        }
+    }
+    Ok(())
+}
+
 /// Fills in the live parts of `tasks`; `at` says where each is. Only tasks under way are read
 /// closely, so thousands of finished ones cost nothing.
 ///
@@ -305,6 +384,7 @@ pub(super) fn fill(
     runs: &HashMap<String, Vec<String>>,
 ) -> Result<()> {
     reasons(c, at, tasks)?;
+    merged(c, at, tasks)?;
     for t in tasks {
         if !matches!(
             t.lifecycle.as_str(),
@@ -358,6 +438,7 @@ mod tests {
                 "Bash: cargo test -p x",
                 "Running cargo test -p x",
             ),
+            ("Bash", Some(""), "Bash: make", "Running make"),
             ("Read", Some("a.md"), "", "Reading a.md"),
             (
                 "mcp__docs__search",

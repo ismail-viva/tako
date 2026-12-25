@@ -10,7 +10,7 @@ use gpui::{
 };
 
 use super::lists::need_icon;
-use super::model::{Doing, Model, span};
+use super::model::{Model, State, span};
 use super::work::Work;
 use super::{count, title};
 use crate::app::TakoApp;
@@ -137,8 +137,14 @@ fn needs(t: &Arc<Theme>, m: &Model) -> AnyElement {
 fn running(t: &Arc<Theme>, m: &Model) -> AnyElement {
     let (used, max) = m.slots;
     let (busy, held) = (
-        m.doing(Doing::Running).count(),
-        m.doing(Doing::Waiting).count(),
+        m.agents
+            .iter()
+            .filter(|a| a.state == State::Working)
+            .count(),
+        m.agents
+            .iter()
+            .filter(|a| a.state == State::Waiting)
+            .count(),
     );
     let blue = hsla(t.c.blue);
     let rest = hsla(t.c.line2);

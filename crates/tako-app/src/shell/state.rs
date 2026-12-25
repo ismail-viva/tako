@@ -172,6 +172,7 @@ mod tests {
     #[test]
     fn only_screens_with_a_side_panel_cycle_it() {
         let mut s = ShellState::default();
+        assert!(s.go(Destination::Sessions));
         assert_eq!(s.cycle_side_panel(), Some(PanelMode::Icons));
         assert!(s.go(Destination::Tasks));
         assert!(!s.go(Destination::Tasks));
