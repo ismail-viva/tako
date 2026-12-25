@@ -1,12 +1,15 @@
-//! `archive.set`: archives a project, agent, task, task type, workflow, agent CLI or prompt
+//! `archive.set`: archives a project, workspace, agent, task, task type, workflow, agent CLI or prompt
 //! template, or brings it back.
+
+use std::path::Path;
 
 use anyhow::{Result, anyhow, bail};
 use rusqlite::{Connection, OptionalExtension as _, params};
 use serde_json::{Value, json};
-use tako_core::ids::TaskId;
+use tako_core::ids::{TaskId, WorkspaceId};
 use tako_core::machine::lifecycle::LifecycleEvent;
-use tako_core::status::{EntityType, TransitionActor};
+use tako_core::status::{EntityType, TransitionActor, WorkspaceStatus};
+use tako_db::repo::{self, workspace::Workspace};
 use tako_proto::setup::{ArchiveSetParams, IdParams};
 
 use super::{agent, flow, project};
@@ -19,6 +22,7 @@ pub(super) fn set(c: &Connection, p: &ArchiveSetParams) -> Result<(Value, Vec<Ch
     // `table` reaches the SQL below only as one of these literals.
     let (table, entity, action) = match (p.table.as_str(), p.archived) {
         ("task", _) => return task(c, p),
+        ("workspace", _) => return workspace(c, p),
         ("project", true) => return project::archive(c, id),
         ("agent", true) => return agent::retire(c, id),
         ("task_type", true) => return flow::type_archive(c, &id),
@@ -83,6 +87,55 @@ pub(super) fn set(c: &Connection, p: &ArchiveSetParams) -> Result<(Value, Vec<Ch
     let change = Change {
         project_id: None,
         entity_type: entity,
+        entity_id: p.id.clone(),
+        action,
+        data: Some(row.clone()),
+    };
+    Ok((row, vec![change]))
+}
+
+/// An archived workspace takes no new work. One that a task still uses stays: the task would go
+/// on in a workspace nothing shows any more.
+fn workspace(c: &Connection, p: &ArchiveSetParams) -> Result<(Value, Vec<Change>)> {
+    let id: WorkspaceId = p.id.parse()?;
+    let w = repo::get::<Workspace>(c, id)?.ok_or_else(|| anyhow!("no workspace {}", p.id))?;
+    let name = w.data.name;
+    let was = w.data.status == WorkspaceStatus::Archived;
+    if was == p.archived {
+        bail!("{name} is {} archived", if was { "already" } else { "not" });
+    }
+    if p.archived {
+        let used = c
+            .prepare(
+                "SELECT t.key FROM task_workspace tw JOIN task t ON t.id = tw.task_id
+                 WHERE tw.workspace_id = ?1 AND t.lifecycle_state NOT IN ('done', 'archived')
+                 ORDER BY t.rowid",
+            )?
+            .query_map([&p.id], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if let Some(first) = used.first() {
+            let more = match used.len() - 1 {
+                0 => String::new(),
+                n => format!(" and {n} more"),
+            };
+            bail!("{first}{more} still uses {name}: finish or archive it first");
+        }
+    }
+    let (status, action) = if p.archived {
+        ("archived", "workspace.archived")
+    } else if Path::new(&w.data.path).exists() {
+        ("active", "workspace.unarchived")
+    } else {
+        ("missing", "workspace.unarchived")
+    };
+    c.execute(
+        "UPDATE workspace SET status = ?2 WHERE id = ?1",
+        params![p.id, status],
+    )?;
+    let row = json!({ "id": p.id, "name": name, "archived": p.archived });
+    let change = Change {
+        project_id: Some(w.data.project_id),
+        entity_type: EntityType::Workspace,
         entity_id: p.id.clone(),
         action,
         data: Some(row.clone()),
@@ -183,6 +236,50 @@ mod tests {
             assert!(set_to(&c, table, &id, true).is_err(), "built-in {table}");
         }
         assert!(set_to(&c, "setting", "x", true).is_err());
+    }
+
+    #[test]
+    fn a_workspace_archives_once_no_open_task_uses_it() {
+        let f = crate::command::tests::fx();
+        let c = f.db.lock().unwrap();
+        let (ws, dir) = ("01ARZ3NDEKTSV4RRFFQ69G5FAX", tempfile::tempdir().unwrap());
+        c.execute(
+            "INSERT INTO workspace (id, project_id, name, short_code, color, description, path,
+                                    default_branch)
+             VALUES (?1, ?2, 'Web', 'web', '#112233', '', ?3, 'main')",
+            params![ws, f.project.to_string(), dir.path().to_str()],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO task_workspace (id, task_id, workspace_id, worktree_mode, branch,
+                                         base_commit)
+             VALUES ('01ARZ3NDEKTSV4RRFFQ69G5FAY', ?1, ?2, 'shared', 'tako/shop-1', 'abc')",
+            params![f.task.to_string(), ws],
+        )
+        .unwrap();
+        let status = || -> String {
+            c.query_row("SELECT status FROM workspace WHERE id = ?1", [ws], |r| {
+                r.get(0)
+            })
+            .unwrap()
+        };
+        let refused = set_to(&c, "workspace", ws, true).unwrap_err().to_string();
+        assert!(refused.contains("still uses Web"), "{refused}");
+        c.execute(
+            "UPDATE task SET lifecycle_state = 'done', completed_at = 5",
+            [],
+        )
+        .unwrap();
+        assert_eq!(set_to(&c, "workspace", ws, true).unwrap().len(), 1);
+        assert_eq!(status(), "archived");
+        assert!(set_to(&c, "workspace", ws, true).is_err(), "already");
+        set_to(&c, "workspace", ws, false).unwrap();
+        assert_eq!(status(), "active");
+        // Its folder went away while it was archived.
+        set_to(&c, "workspace", ws, true).unwrap();
+        drop(dir);
+        set_to(&c, "workspace", ws, false).unwrap();
+        assert_eq!(status(), "missing");
     }
 
     #[test]
