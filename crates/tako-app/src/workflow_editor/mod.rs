@@ -9,6 +9,7 @@
 pub(crate) mod fields;
 pub(crate) mod keys;
 pub(crate) mod layout;
+pub(crate) mod lists;
 pub(crate) mod model;
 pub(crate) mod view;
 

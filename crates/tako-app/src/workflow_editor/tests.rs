@@ -8,7 +8,7 @@ use tako_proto::setup::{WorkflowDryRunParams, WorkflowView};
 
 use super::model::Sel;
 use crate::app::TakoApp;
-use crate::connection::{Control, Request};
+use crate::connection::{Control, Request, SetupCall};
 use crate::shell::nav::Destination;
 use crate::store::{Setup, Update};
 use crate::workflows::Call;
@@ -395,4 +395,124 @@ fn a_read_after_a_save_keeps_your_place(cx: &mut TestAppContext) {
         assert!(app.toast_error.as_deref().unwrap().contains("Not saved"));
     });
     draw(cx);
+}
+
+/// Under the workflows: a built-in role is read only and is duplicated into a form; a new
+/// stage type is typed, checked and sent; takod's refusal stays in the form and its yes closes
+/// it; your own is edited and archived after asking.
+#[gpui::test]
+fn roles_and_stage_types_are_made_copied_and_archived(cx: &mut TestAppContext) {
+    let (view, cx, mut asked) = open(cx);
+    view.update(cx, |app, cx| {
+        let mut setup = (**app.store.setup.as_ref().unwrap()).clone();
+        setup.roles = vec![
+            json!({"id": "r1", "code": "lead", "name": "Lead", "description": "Goes first", "is_builtin": 1, "sort": 1, "archived_at": null}),
+            json!({"id": "r9", "code": "security", "name": "Security", "description": "", "is_builtin": 0, "sort": 0, "archived_at": null}),
+        ];
+        app.store.apply(Update::Setup(Box::new(setup)));
+        app.store.link = crate::store::Link::Live {
+            daemon_version: "test".into(),
+        };
+        cx.notify();
+    });
+    draw(cx);
+    // Rows: two workflows, then Lead (built in) and Security (yours), then the stage types.
+    cx.simulate_keystrokes("j j enter");
+    view.read_with(cx, |app, _| {
+        assert!(app.toast.as_deref().unwrap().contains("read only"));
+        assert!(app.workflows.form.is_none());
+    });
+    cx.simulate_keystrokes("u");
+    view.read_with(cx, |app, _| {
+        let form = app.workflows.form.as_ref().unwrap();
+        assert_eq!(form.title(), "New role");
+        assert_eq!(form.code(), "lead_copy");
+    });
+    draw(cx);
+    cx.simulate_keystrokes("escape j enter");
+    view.read_with(cx, |app, _| {
+        assert_eq!(app.workflows.form.as_ref().unwrap().title(), "Edit role");
+    });
+    cx.simulate_keystrokes("space 2 ctrl-enter");
+    let Request::Setup(SetupCall::UpdateRole(p)) = next(&mut asked) else {
+        panic!("not a role update")
+    };
+    assert_eq!(
+        (p.id.as_str(), &p.fields["name"]),
+        ("r9", &json!("Security 2"))
+    );
+    view.update(cx, |app, cx| {
+        app.setup_done(Ok("Role Security 2 saved".into()), cx)
+    });
+    view.read_with(cx, |app, _| assert!(app.workflows.form.is_none()));
+
+    // A new stage type, from a stage type's row.
+    cx.simulate_keystrokes("j n");
+    view.read_with(cx, |app, _| {
+        assert_eq!(
+            app.workflows.form.as_ref().unwrap().title(),
+            "New stage type"
+        );
+    });
+    // No name yet: refused in the form, nothing sent.
+    cx.simulate_keystrokes("ctrl-enter");
+    view.read_with(cx, |app, _| {
+        assert!(app.workflows.form.as_ref().unwrap().error.is_some());
+    });
+    cx.simulate_input("Spike");
+    cx.simulate_keystrokes("tab tab");
+    cx.simulate_input("Try it quickly");
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("and say what you learned");
+    cx.simulate_keystrokes("tab");
+    cx.simulate_input("finding!: What you learned");
+    draw(cx);
+    cx.simulate_keystrokes("ctrl-enter");
+    let Request::Setup(SetupCall::CreateStageType(p)) = next(&mut asked) else {
+        panic!("not a new stage type")
+    };
+    assert_eq!(p.fields["code"], "spike");
+    assert_eq!(
+        p.fields["guidance"],
+        "Try it quickly\nand say what you learned"
+    );
+    assert_eq!(p.fields["passes_json"][0]["required"], true);
+    view.update(cx, |app, cx| {
+        app.setup_done(Err("there is already a stage type \"spike\"".into()), cx);
+    });
+    view.read_with(cx, |app, _| {
+        let form = app.workflows.form.as_ref().unwrap();
+        assert!(form.error.as_deref().unwrap().contains("already"));
+        assert!(!form.sending);
+    });
+    cx.simulate_keystrokes("ctrl-enter");
+    assert!(matches!(
+        next(&mut asked),
+        Request::Setup(SetupCall::CreateStageType(_))
+    ));
+    view.update(cx, |app, cx| {
+        app.setup_done(Ok("Stage type Spike created".into()), cx);
+        // takod's rows now have it: the list moves to it.
+        let mut setup = (**app.store.setup.as_ref().unwrap()).clone();
+        setup.stage_types = vec![json!({"id": "t1", "code": "spike", "name": "Spike", "guidance": "", "passes_json": "[]", "archived_at": null})];
+        app.store.apply(Update::Setup(Box::new(setup)));
+        cx.notify();
+    });
+    draw(cx);
+    view.read_with(cx, |app, _| {
+        assert!(app.workflows.form.is_none());
+        assert_eq!(app.wf_item().unwrap().code, "spike");
+    });
+    cx.simulate_keystrokes("x");
+    view.read_with(cx, |app, _| {
+        let asked = app.confirm.as_ref().unwrap();
+        assert!(asked.title.contains("Spike"));
+    });
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        next(&mut asked),
+        Request::Setup(SetupCall::ArchiveStageType(tako_proto::setup::IdParams {
+            id: "t1".into()
+        }))
+    );
 }

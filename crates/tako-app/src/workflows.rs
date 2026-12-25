@@ -7,9 +7,14 @@
 //! tracks keep the version they started on. The dry run walks the graph on show as a sample
 //! task would.
 //!
-//! Keys in the list: j k move, Enter opens a workflow, u and U make a global or project copy,
-//! x archives a workflow or brings it back. The editor's keys are in
-//! [`crate::workflow_editor::keys`].
+//! Under the workflows the list has the roles and the stage types a graph may name
+//! ([`crate::workflow_editor::lists`]): Tako's own are read only, yours are made, copied,
+//! changed and archived here.
+//!
+//! Keys in the list: j k move, Enter opens a workflow or one of your roles or stage types, u
+//! and U make a global or project copy of a workflow, u a copy of a role or stage type, n a new
+//! one, x archives. In the form Tab moves, Ctrl+Enter saves and Esc closes. The editor's keys
+//! are in [`crate::workflow_editor::keys`].
 
 use std::sync::Arc;
 
@@ -23,14 +28,18 @@ use tako_proto::setup::{DryRun, WorkflowDuplicateParams, WorkflowSaveParams, Wor
 
 use crate::app::TakoApp;
 use crate::components::badge::{StatusBadge, status_label};
+use crate::components::button::{Button, ButtonKind};
 use crate::components::card::Card;
 use crate::components::icon::{Icon, path};
 use crate::components::{hsla, wash};
 use crate::confirm::{Confirm, ConfirmAction};
 use crate::connection::Request;
+use crate::connection::SetupCall;
 use crate::keys::TextForm;
+use crate::new_task::text_box;
 use crate::selection::SelectText as _;
 use crate::theme::Theme;
+use crate::workflow_editor::lists::{self, Item, ItemForm, What};
 use crate::workflow_editor::model::Editor;
 
 /// A call the pane sends.
@@ -84,6 +93,25 @@ pub(crate) struct WorkflowsUi {
     pub(crate) canvas: crate::components::reveal::Reveal,
     /// Keeps the end of a template being typed in view.
     pub(crate) text: crate::components::reveal::Reveal,
+    /// The open form of a role or stage type.
+    pub(crate) form: Option<ItemForm>,
+    /// The role or stage type to select once takod's rows have it (the one just made).
+    pub(crate) pick: Option<(What, String)>,
+}
+
+/// A text field of one line, for the clipboard keys.
+struct OneLine<'a>(&'a mut String);
+
+impl TextForm for OneLine<'_> {
+    fn type_text(&mut self, text: &str) {
+        self.0.push_str(&text.replace(['\n', '\r'], " "));
+    }
+    fn field_text(&self) -> Option<String> {
+        Some(self.0.clone())
+    }
+    fn clear_field(&mut self) {
+        self.0.clear();
+    }
 }
 
 /// Text of several lines being typed, for the clipboard keys and the editor.
@@ -167,12 +195,212 @@ impl TakoApp {
             .unwrap_or_default()
     }
 
+    /// The roles and stage types under the workflows, in list order.
+    pub(crate) fn wf_items(&self) -> Vec<Item> {
+        self.store.setup.as_ref().map_or_else(Vec::new, |s| {
+            let mut all = lists::roles(s, self.show_archived);
+            all.extend(lists::stage_types(s, self.show_archived));
+            all
+        })
+    }
+
+    /// The list's row: the one just made once it is there, else the one moved to.
+    pub(crate) fn wf_row(&self) -> usize {
+        let flows = self.wf_entries().len();
+        let made = self.workflows.pick.as_ref().and_then(|(what, code)| {
+            self.wf_items()
+                .iter()
+                .position(|i| i.what == *what && &i.code == code)
+        });
+        let rows = flows + self.wf_items().len();
+        made.map_or(self.workflows.row, |i| flows + i)
+            .min(rows.saturating_sub(1))
+    }
+
+    /// The role or stage type the list's row is on.
+    pub(crate) fn wf_item(&self) -> Option<Item> {
+        let at = self.wf_row().checked_sub(self.wf_entries().len())?;
+        self.wf_items().into_iter().nth(at)
+    }
+
+    /// Opens the form of a new role or stage type: a copy of the row's when `copy`.
+    fn wf_new_item(&mut self, copy: bool, cx: &mut Context<Self>) {
+        let Some(item) = self.wf_item() else {
+            self.toast("Move to a role or a stage type first".into(), cx);
+            return;
+        };
+        self.workflows.form = Some(if copy {
+            ItemForm::copy(&item)
+        } else {
+            ItemForm::new(item.what)
+        });
+        cx.notify();
+    }
+
+    /// Opens the form that changes the row's role or stage type, when it is yours.
+    fn wf_edit_item(&mut self, cx: &mut Context<Self>) {
+        let Some(item) = self.wf_item() else {
+            return;
+        };
+        if item.builtin {
+            self.toast(
+                format!(
+                    "{} is built in and read only: u makes your own copy",
+                    item.name
+                ),
+                cx,
+            );
+        } else if item.archived {
+            self.toast(format!("{} is archived", item.name), cx);
+        } else {
+            self.workflows.form = Some(ItemForm::edit(&item));
+        }
+        cx.notify();
+    }
+
+    /// Asks before archiving the row's role or stage type.
+    fn wf_archive_item(&mut self, cx: &mut Context<Self>) {
+        let Some(item) = self.wf_item() else {
+            return;
+        };
+        if item.builtin {
+            self.toast(format!("{} is built in and stays", item.name), cx);
+            return;
+        }
+        if item.archived {
+            self.toast(format!("{} is already archived", item.name), cx);
+            return;
+        }
+        self.ask(
+            Confirm {
+                title: format!("Archive the {} {}?", item.what.noun(), item.name).into(),
+                body: "Workflows can no longer pick it. takod refuses while an agent or a \
+                       workflow still names it."
+                    .into(),
+                label: "Archive".into(),
+                danger: true,
+                action: ConfirmAction::Setup(lists::archive_call(&item)),
+            },
+            cx,
+        );
+    }
+
+    /// Checks the open form and sends it.
+    pub(crate) fn wf_form_save(&mut self, cx: &mut Context<Self>) {
+        let Some(form) = self.workflows.form.as_mut().filter(|f| !f.sending) else {
+            return;
+        };
+        match form.call() {
+            Ok(call) => {
+                form.error = None;
+                let made = matches!(
+                    call,
+                    SetupCall::CreateRole(_) | SetupCall::CreateStageType(_)
+                )
+                .then(|| (form.what, form.code()));
+                form.sending = true;
+                if self.projects_send(call, cx) {
+                    self.workflows.pick = made;
+                } else if let Some(form) = self.workflows.form.as_mut() {
+                    form.sending = false;
+                }
+            }
+            Err((field, why)) => {
+                if let Some(i) = form.fields.iter().position(|(f, _)| *f == field) {
+                    form.focus = i;
+                }
+                form.error = Some(why);
+            }
+        }
+        cx.notify();
+    }
+
+    /// takod's answer while the form waits for one; true when it was the form's.
+    pub(crate) fn wf_form_done(
+        &mut self,
+        result: &Result<String, String>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(form) = self.workflows.form.as_mut().filter(|f| f.sending) else {
+            return false;
+        };
+        form.sending = false;
+        match result {
+            Ok(text) => {
+                self.workflows.form = None;
+                self.toast(text.clone(), cx);
+            }
+            Err(why) => {
+                form.error = Some(why.clone());
+                self.workflows.pick = None;
+            }
+        }
+        cx.notify();
+        true
+    }
+
+    /// A key while the form is open: all of them are the form's.
+    fn wf_form_key(&mut self, ks: &Keystroke, cx: &mut Context<Self>) {
+        let m = ks.modifiers;
+        let Some(form) = self.workflows.form.as_mut() else {
+            return;
+        };
+        if form.sending {
+            return;
+        }
+        let several = form.focused().multiline();
+        if let Some(text) = form.text_mut() {
+            let used = if several {
+                crate::keys::form_clipboard(&mut Typing(text), ks, cx)
+            } else {
+                crate::keys::form_clipboard(&mut OneLine(text), ks, cx)
+            };
+            if used {
+                cx.notify();
+                return;
+            }
+        }
+        match ks.key.as_str() {
+            "escape" => self.workflows.form = None,
+            "enter" if m.control || m.platform => self.wf_form_save(cx),
+            "tab" => form.step(if m.shift { -1 } else { 1 }),
+            "up" if !several => form.step(-1),
+            "down" if !several => form.step(1),
+            "enter" if several => {
+                if let Some(text) = form.text_mut() {
+                    text.push('\n');
+                }
+            }
+            "enter" => {
+                if form.focus + 1 == form.fields.len() {
+                    self.wf_form_save(cx);
+                } else {
+                    form.step(1);
+                }
+            }
+            "backspace" => {
+                if let Some(text) = form.text_mut() {
+                    text.pop();
+                }
+            }
+            _ => {
+                if let Some(ch) = crate::keys::typed(ks) {
+                    form.error = None;
+                    if let Some(text) = form.text_mut() {
+                        text.push_str(ch);
+                    }
+                }
+            }
+        }
+        cx.notify();
+    }
+
     /// The workflow the archive key acts on: the open one in the editor, else the list's row.
     pub(crate) fn wf_chosen(&self) -> Option<Entry> {
         let list = self.wf_entries();
         match self.workflows.open.as_ref() {
             Some(open) if self.workflows.editing => list.into_iter().find(|e| e.id == open.id),
-            _ => list.into_iter().nth(self.workflows.row),
+            _ => list.into_iter().nth(self.wf_row()),
         }
     }
 
@@ -325,19 +553,31 @@ impl TakoApp {
         if self.workflows.editing {
             return self.editor_key(ks, cx);
         }
+        if self.workflows.form.is_some() {
+            self.wf_form_key(ks, cx);
+            return true;
+        }
         let m = ks.modifiers;
         if m.platform || m.control {
             return false;
         }
+        // The row just made is where the keys go on from.
+        self.workflows.row = self.wf_row();
+        self.workflows.pick = None;
         if let Some(by) = crate::keys::list_step(ks) {
-            let n = self.wf_entries().len();
+            let n = self.wf_entries().len() + self.wf_items().len();
             self.workflows.row = crate::keys::wrap(self.workflows.row, by, n);
             self.settings_ui.reveal.follow(by);
             cx.notify();
             return true;
         }
         let typed = crate::keys::plain_key(ks).unwrap_or_else(|| ks.key.clone());
+        let item = self.wf_item().is_some();
         match typed.as_str() {
+            "enter" | "l" | "right" if item => self.wf_edit_item(cx),
+            "u" if item => self.wf_new_item(true, cx),
+            "x" if item => self.wf_archive_item(cx),
+            "n" => self.wf_new_item(false, cx),
             "enter" | "l" | "right" => self.wf_open(cx),
             "u" => self.wf_use_template(false, cx),
             "U" => self.wf_use_template(true, cx),
@@ -385,8 +625,9 @@ impl TakoApp {
         let list = self.wf_entries();
         let c = &t.c;
         let focused_list = !self.workflows.editing;
+        let at = self.wf_row();
         let row = |i: usize, e: &Entry| {
-            let on = i == self.workflows.row;
+            let on = i == at;
             div()
                 .id(("wf", i))
                 .children(self.settings_ui.reveal.mark(on && focused_list))
@@ -395,6 +636,7 @@ impl TakoApp {
                 .items_center()
                 .gap(px(8.0))
                 .h(px(30.0))
+                .flex_none()
                 .px(px(8.0))
                 .rounded(px(6.0))
                 .cursor_pointer()
@@ -430,7 +672,67 @@ impl TakoApp {
                 )
                 .on_click(cx.listener(move |app, _, _, cx| {
                     app.workflows.row = i;
+                    app.workflows.pick = None;
+                    app.workflows.form = None;
                     app.wf_open(cx);
+                }))
+        };
+        let items = self.wf_items();
+        let first_item = list.len();
+        let item_row = |n: usize, item: &Item| {
+            let i = first_item + n;
+            let on = i == at;
+            div()
+                .id(("wf-item", i))
+                .children(self.settings_ui.reveal.mark(on && focused_list))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .h(px(30.0))
+                .flex_none()
+                .px(px(8.0))
+                .rounded(px(6.0))
+                .cursor_pointer()
+                .when(on, |d| d.bg(hsla(c.sel)))
+                .when(!on, |d| d.hover(|s| s.bg(hsla(c.hover))))
+                .child(match item.what {
+                    What::Role => div()
+                        .w(px(13.0))
+                        .flex()
+                        .justify_center()
+                        .child(div().size(px(7.0)).rounded_full().bg(hsla(
+                            crate::workflow_editor::view::role_color(t, &item.code),
+                        )))
+                        .into_any_element(),
+                    What::StageType => Icon::new(path::GRIP, c.fg3).size(13.0).into_any_element(),
+                })
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(12.5))
+                        .text_color(hsla(c.fg))
+                        .child(item.name.clone()),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .text_color(hsla(c.fg3))
+                        .child(if item.archived {
+                            "Archived"
+                        } else if item.builtin {
+                            "Built-in"
+                        } else {
+                            "Yours"
+                        }),
+                )
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.workflows.row = i;
+                    app.workflows.pick = None;
+                    app.workflows.form = None;
+                    cx.notify();
                 }))
         };
         let templates = list.iter().enumerate().filter(|(_, e)| e.builtin);
@@ -441,6 +743,7 @@ impl TakoApp {
             .collect();
         let caption = |text: &'static str| {
             div()
+                .flex_none()
                 .px(px(8.0))
                 .pt(px(6.0))
                 .pb(px(2.0))
@@ -455,8 +758,13 @@ impl TakoApp {
             return self.editor_view(t, open, ed, cx);
         }
         let left = div()
+            .id("wf-list")
             .w(px(260.0))
             .flex_none()
+            .h_full()
+            .overflow_y_scroll()
+            .track_scroll(self.settings_ui.reveal.handle())
+            .pb(px(22.0))
             .flex()
             .flex_col()
             .gap(px(1.0))
@@ -475,23 +783,290 @@ impl TakoApp {
                         ),
                 )
             })
-            .children(yours.into_iter().map(|(i, e)| row(i, e)));
-        let right = Card::new(t)
-            .child(
-                div()
-                    .text_size(px(12.5))
-                    .text_color(hsla(c.fg2))
-                    .whitespace_normal()
-                    .child("Press Enter on a workflow to open it. Built-in workflows are read only: u makes a global copy, U one for the current project."),
+            .children(yours.into_iter().map(|(i, e)| row(i, e)))
+            .child(caption("Roles"))
+            .children(
+                items
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, i)| i.what == What::Role)
+                    .map(|(n, i)| item_row(n, i)),
             )
-            .into_any_element();
+            .child(caption("Stage types"))
+            .children(
+                items
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, i)| i.what == What::StageType)
+                    .map(|(n, i)| item_row(n, i)),
+            );
+        let right = match (&self.workflows.form, self.wf_item()) {
+            (Some(form), _) => self.wf_form_view(t, form, cx),
+            (None, Some(item)) => self.wf_item_view(t, &item, cx),
+            (None, None) => Card::new(t)
+                .child(
+                    div()
+                        .text_size(px(12.5))
+                        .text_color(hsla(c.fg2))
+                        .whitespace_normal()
+                        .child("Press Enter on a workflow to open it. Built-in workflows are read only: u makes a global copy, U one for the current project."),
+                )
+                .into_any_element(),
+        };
         div()
+            .size_full()
             .flex()
             .flex_row()
             .items_start()
             .gap(px(14.0))
             .child(left)
-            .child(div().flex_1().min_w_0().child(right))
+            .child(
+                div()
+                    .id("wf-detail")
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .overflow_y_scroll()
+                    .pb(px(22.0))
+                    .child(right),
+            )
+            .into_any_element()
+    }
+}
+
+impl TakoApp {
+    /// A role or stage type, read only, with what can be done to it.
+    fn wf_item_view(&self, t: &Arc<Theme>, item: &Item, cx: &mut Context<Self>) -> AnyElement {
+        let c = &t.c;
+        let part = |label: &'static str, body: &str, mono: bool| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(hsla(c.fg3))
+                        .child(label),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.5))
+                        .text_color(hsla(if body.is_empty() { c.fg3 } else { c.fg }))
+                        .when(mono, |d| d.font(t.fonts.mono.clone()))
+                        .whitespace_normal()
+                        .child(if body.is_empty() {
+                            "Nothing written".to_owned()
+                        } else {
+                            body.to_owned()
+                        }),
+                )
+        };
+        let noun = item.what.noun();
+        let note = match (item.builtin, item.what) {
+            (true, What::Role) => {
+                "A built-in role: read only. Duplicate it to start a role of your own."
+            }
+            (true, What::StageType) => {
+                "A built-in stage type: read only. Duplicate it to start one of your own."
+            }
+            (false, What::Role) => {
+                "Your role. A stage or group picks it, and the agent with this role does the work."
+            }
+            (false, What::StageType) => {
+                "Your stage type. It is in the editor's palette under Stages."
+            }
+        };
+        let mut buttons = div().flex().flex_row().flex_wrap().gap(px(8.0));
+        if !item.builtin && !item.archived {
+            buttons = buttons.child(
+                Button::new(t, "wf-item-edit", "Edit")
+                    .kind(ButtonKind::Primary)
+                    .icon(path::EDIT)
+                    .shortcut("⏎")
+                    .on_click(cx.listener(|app, _, _, cx| app.wf_edit_item(cx))),
+            );
+        }
+        buttons = buttons
+            .child(
+                Button::new(t, "wf-item-copy", "Duplicate")
+                    .kind(ButtonKind::Secondary)
+                    .icon(path::LAYERS)
+                    .shortcut("u")
+                    .on_click(cx.listener(|app, _, _, cx| app.wf_new_item(true, cx))),
+            )
+            .child(
+                Button::new(t, "wf-item-new", format!("New {noun}"))
+                    .kind(ButtonKind::Secondary)
+                    .icon(path::PLUS)
+                    .shortcut("n")
+                    .on_click(cx.listener(|app, _, _, cx| app.wf_new_item(false, cx))),
+            );
+        if !item.builtin && !item.archived {
+            buttons = buttons.child(
+                Button::new(t, "wf-item-archive", "Archive")
+                    .kind(ButtonKind::Plain)
+                    .shortcut("x")
+                    .on_click(cx.listener(|app, _, _, cx| app.wf_archive_item(cx))),
+            );
+        }
+        let mut card = Card::new(t)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .text_size(px(15.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(hsla(c.fg))
+                            .child(item.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .px(px(6.0))
+                            .rounded(px(4.0))
+                            .bg(hsla(c.hover))
+                            .font(t.fonts.mono.clone())
+                            .text_size(px(11.0))
+                            .text_color(hsla(c.fg2))
+                            .child(item.code.clone()),
+                    )
+                    .child(div().text_size(px(11.0)).text_color(hsla(c.fg3)).child(
+                        if item.archived {
+                            "Archived"
+                        } else if item.builtin {
+                            "Built-in, read only"
+                        } else {
+                            "Yours"
+                        },
+                    )),
+            )
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .text_color(hsla(c.fg3))
+                    .whitespace_normal()
+                    .child(note),
+            );
+        match item.what {
+            What::Role => card = card.child(part("DESCRIPTION", &item.about, false)),
+            What::StageType if !item.builtin => {
+                card = card.child(part("GUIDANCE", &item.about, false)).child(part(
+                    "PASSES ON",
+                    &item.passes,
+                    true,
+                ));
+            }
+            What::StageType => {}
+        }
+        card.child(buttons).into_any_element()
+    }
+
+    /// The form of a new or changed role or stage type.
+    fn wf_form_view(&self, t: &Arc<Theme>, form: &ItemForm, cx: &mut Context<Self>) -> AnyElement {
+        let c = &t.c;
+        let rows = form.fields.iter().enumerate().map(|(i, (field, text))| {
+            let on = i == form.focus;
+            let (label, hint) = form.label(*field);
+            let note = match field {
+                lists::Field::Code => "Workflows store it, so it never changes",
+                lists::Field::Passes => {
+                    "One field a line, as key: what to write in it. A ! after the key makes it \
+                     required."
+                }
+                _ => "",
+            };
+            div()
+                .id(("wf-form-field", i))
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .cursor_pointer()
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    if let Some(form) = app.workflows.form.as_mut() {
+                        form.focus = i;
+                    }
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(hsla(if on { c.fg2 } else { c.fg3 }))
+                                .child(label.to_uppercase()),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .text_color(hsla(c.fg3))
+                                .child(note),
+                        ),
+                )
+                .child(
+                    div()
+                        .when(
+                            matches!(field, lists::Field::Code | lists::Field::Passes),
+                            |d| d.font(t.fonts.mono.clone()),
+                        )
+                        .child(text_box(t, text, hint, on, field.multiline())),
+                )
+        });
+        let saving = form.sending;
+        Card::new(t)
+            .child(
+                div()
+                    .text_size(px(15.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(hsla(c.fg))
+                    .child(form.title()),
+            )
+            .children(rows)
+            .children(form.error.as_ref().map(|e| {
+                div()
+                    .text_size(px(12.0))
+                    .text_color(hsla(c.red))
+                    .whitespace_normal()
+                    .child(SharedString::from(e.clone()))
+            }))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        Button::new(t, "wf-form-save", if saving { "Saving…" } else { "Save" })
+                            .kind(ButtonKind::Primary)
+                            .disabled(saving)
+                            .shortcut("Ctrl+⏎")
+                            .on_click(cx.listener(|app, _, _, cx| app.wf_form_save(cx))),
+                    )
+                    .child(
+                        Button::new(t, "wf-form-cancel", "Cancel")
+                            .kind(ButtonKind::Secondary)
+                            .shortcut("esc")
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.workflows.form = None;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(hsla(c.fg3))
+                            .child("Tab moves between fields"),
+                    ),
+            )
             .into_any_element()
     }
 }

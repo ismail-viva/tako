@@ -788,7 +788,22 @@ impl TakoApp {
                         .child(section.desc),
                 ),
         );
-        let main = {
+        // The Workflows list keeps its heading and the selected row's card in place: the list
+        // and the card scroll by themselves (the list tracks the reveal handle).
+        let main = if at == model::WORKFLOWS && !self.workflows.editing {
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .gap(px(14.0))
+                .max_w(px(1120.0))
+                .px(px(PAD))
+                .pt(px(22.0))
+                .child(header)
+                .children(scope)
+                .child(div().flex_1().min_h_0().child(body))
+                .into_any_element()
+        } else {
             div()
                 .id("settings-main")
                 .size_full()

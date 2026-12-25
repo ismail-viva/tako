@@ -166,6 +166,18 @@ impl TakoApp {
         if self.on_settings() && self.settings_ui.recording.is_some() {
             return None;
         }
+        if self.on_workflows()
+            && !self.workflows.editing
+            && let Some(form) = self.workflows.form.as_mut().filter(|f| !f.sending)
+        {
+            let several = form.focused().multiline();
+            let text = form.text_mut()?;
+            return Some(if several {
+                f(Place::Handoff, &mut Typing(text))
+            } else {
+                f(Place::Stage, &mut Line(text))
+            });
+        }
         let several = self.wf_field().is_some_and(|f| f.multiline());
         if self.on_workflows()
             && let Some(text) = self.workflows.typing.as_mut()

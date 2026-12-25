@@ -154,6 +154,18 @@ pub(crate) enum SetupCall {
     UpdateAgent(UpdateParams),
     /// `agent.reset`: a built-in agent as Tako ships it.
     ResetAgent(IdParams),
+    /// `role.create`.
+    CreateRole(CreateParams),
+    /// `role.update`.
+    UpdateRole(UpdateParams),
+    /// `role.archive`.
+    ArchiveRole(IdParams),
+    /// `stage_type.create`.
+    CreateStageType(CreateParams),
+    /// `stage_type.update`.
+    UpdateStageType(UpdateParams),
+    /// `stage_type.archive`.
+    ArchiveStageType(IdParams),
     /// `template.create`.
     CreateTemplate(CreateParams),
     /// `template.update`.
@@ -1010,6 +1022,30 @@ async fn one_call(client: &mut Client, call: SetupCall) -> Result<String, String
             .call::<AgentReset>(&p)
             .await
             .map(|r| format!("{} is back as built in", text(&r, "name"))),
+        SetupCall::CreateRole(p) => client
+            .call::<tako_proto::setup::RoleCreate>(&p)
+            .await
+            .map(|r| format!("Role {} created", text(&r, "name"))),
+        SetupCall::UpdateRole(p) => client
+            .call::<tako_proto::setup::RoleUpdate>(&p)
+            .await
+            .map(|r| format!("Role {} saved", text(&r, "name"))),
+        SetupCall::ArchiveRole(p) => client
+            .call::<tako_proto::setup::RoleArchive>(&p)
+            .await
+            .map(|r| format!("Role {} archived", text(&r, "name"))),
+        SetupCall::CreateStageType(p) => client
+            .call::<tako_proto::setup::StageTypeCreate>(&p)
+            .await
+            .map(|r| format!("Stage type {} created", text(&r, "name"))),
+        SetupCall::UpdateStageType(p) => client
+            .call::<tako_proto::setup::StageTypeUpdate>(&p)
+            .await
+            .map(|r| format!("Stage type {} saved", text(&r, "name"))),
+        SetupCall::ArchiveStageType(p) => client
+            .call::<tako_proto::setup::StageTypeArchive>(&p)
+            .await
+            .map(|r| format!("Stage type {} archived", text(&r, "name"))),
         SetupCall::CreateTemplate(p) => client
             .call::<TemplateCreate>(&p)
             .await

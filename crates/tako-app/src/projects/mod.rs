@@ -158,6 +158,7 @@ impl TakoApp {
         self.settings_refresh_daemon();
         if self.usage_prices_done(&result, cx)
             || self.agents_done(&result, cx)
+            || self.wf_form_done(&result, cx)
             || self.settings_done(&result, cx)
         {
             return;
