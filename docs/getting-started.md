@@ -13,6 +13,7 @@ This guide sets up Tako in the app, with no commands, and takes one manual task 
 | **Workflow** | A versioned list of **stages** (Analyze, Plan, Build, Test, Review, Validate, Fix...) with roles, retries, optional stages and what happens on pass or fail. |
 | **Track** | A task's path through its workflow in one workspace. A task on be and fe has two tracks that run side by side. |
 | **Session** | An agent's terminal for one task, workspace and agent. Its later stages reuse it; a different agent gets a written handoff. |
+| **Profile** | Economy, Balanced or Performance: how thorough a task's workflow is, and which model its agents use. |
 | **Delivery** | What happens once every track is done: merge approval, merge and verify, health check, deploy, release tag, cleanup. |
 
 ## Example: a Shop project from setup to Done
@@ -97,15 +98,16 @@ Every task runs on a workflow. In **Settings › Automation**, leave **Merge wit
 off, so every merge waits for you.
 
 **Pick or make a workflow.** Open **Settings › Workflows**. For a feature, the built-in **Standard
-Development** runs:
+Development** runs, on the Balanced profile:
 
-> Analyze → Plan → Build → Test → Review → Validate, where a failed Test or Review goes back to
-> Build (up to three times).
+> Analyze and Plan (the Lead, in one session) → Build → Test → Review → Validate, where a failed
+> Test, Review or Validate goes back to Build (up to two times each).
+
+Economy is shorter and Performance checks more; the tabs above the graph show each.
 
 To shape it for Shop, select it and press `U` for a copy in this project. Open the copy and, for
-example, select Review and raise its retry limit or set a timeout, or press `a` to add a stage.
-Press `t` for a dry run that shows the path a sample task would take, then Ctrl+Enter (Cmd+Enter
-on a Mac) to publish it as version 1.
+example, select Review and set a timeout, or press `a` to add a stage after it. Press `t` for a dry
+run that shows the path a sample task would take, then Ctrl+Enter (Cmd+Enter on a Mac) to publish it.
 
 **Map the task type to it.** Open **Settings › Task types**, select **Feature**, and pick your copy
 at the Shop level. You can also give be or fe a workflow of its own at the workspace level.
@@ -131,6 +133,7 @@ Press **Ctrl+N** (Cmd+N on a Mac) anywhere.
 | --- | --- |
 | Task | Add CSV export to the reports page: an endpoint that streams the report as CSV, and an Export button that downloads it |
 | Workspaces | be and fe (Space toggles a chip), or leave "Let the Writer choose" |
+| Profile | Leave it on the project's, or pick Economy, Balanced or Performance for this task |
 | How to write it | Rewrite, or Goal to be asked about it first |
 | Priority | P1 |
 
@@ -187,8 +190,8 @@ A typical run of the Standard workflow:
 | Review | Lyra approves | Lyra approves |
 | Validate | Waits until both tracks get here, then checks the change as a whole | |
 
-Each agent works in its own session, reused for its later stages, and gets the earlier stages'
-outputs plus a handoff note when the work changes hands.
+Each agent works in its own session, reused for its later stages. When the work changes hands, the
+next agent gets the goal, the criteria and what the stage before passed on.
 
 **Watch it:**
 

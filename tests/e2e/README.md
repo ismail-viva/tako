@@ -66,8 +66,8 @@ params = { id = "SHOP-1", action = "approve" }  # workflow_mapping.set, stage.ac
 
 `workflow_two_repos.toml` runs one task on the workflow engine across two repos with
 the agents in `agents/flow-*.toml`: AI intake, your Inbox approval, both tracks in
-parallel, a handoff at every change of agent, a failed Test sent back to Build and
-retried, one session per task + workspace + agent, and delivery merging both repos
+parallel on the built-in Generic workflow, a handoff at every change of agent, a failed Test
+sent back to Build and retried, Test and Validate as one group, one session per task + workspace + agent, and delivery merging both repos
 after your merge approval. `workflow_inheritance.toml` needs no agents: it checks
 which level picks each task workspace's workflow (source, workspace, project, then
 the task type's global default) as mappings are added. Neither touches the network:

@@ -218,10 +218,10 @@ says what waits for you, and n goes to it.
 
 - **Overview**: the goal, acceptance criteria (ticked from the newest checks), check results,
   handoffs and notes, with each workspace's progress at the side. m shows the task's Markdown source.
-- **Run**: the workflow as a graph, one lane per workspace, with stages that run together in one
+- **Run**: the graph of the run's profile, one lane per workspace, with a group's stages in one
   frame and every path between stages, the ones that send work back included. Click a stage, or move
-  with h, j, k and l, to read it beside the graph: its agent, times, commits, the files it changed,
-  its checks, output, the handoff note it got and, with i, everything it received.
+  with h, j, k and l, to read it beside the graph: its agent, model, times, commits, the files it
+  changed, its checks, output, the handoff note it got and, with i, everything it received.
 - **Delivery**: the same graph for changes ready, merge approval, merge, deploy, release, cleanup
   and complete.
 - **Git**: each workspace's branch, with the branch and commit it started from, how far that branch
@@ -619,6 +619,8 @@ Click an agent's avatar (or press a) to give it another: the built-in agents' si
 own. Upload image takes a PNG, JPEG or WebP, or drop one on the popup; Tako keeps the middle
 square in the `avatars` folder next to its database. Backups hold the database alone, so copy that
 folder too when you move to another computer. An
+agent has a model, and an Economy and a Performance one for tasks on those
+[profiles](workflows.md#three-graphs-one-per-profile); left empty, it uses its model for all three. An
 agent's colour can be one of the named ones or any other: Custom on Profile, or `C`, opens a
 chart of colours and a field for a hex like `#FFB01F`. The avatar tries each colour on as you
 pick, and Enter saves it.
@@ -672,7 +674,8 @@ and Shift+R puts them all back after you confirm.
 Themes picks the theme, or light and dark themes that follow
 the system, and the accent colour. Automation holds the merge switch (merge without your approval) and
 the limits, each with its range: tasks running at once per project and workflow stages running
-at once. Switch the scope between Global and the current project with g; each row says whether
+at once. Below them is the profile new tasks run on (Economy, Balanced or Performance), which picks
+each workflow's graph and each agent's model. Switch the scope between Global and the current project with g; each row says whether
 its value is set globally or for this project. Raising tasks running at once starts a waiting
 task straight away.
 
@@ -699,7 +702,7 @@ find box) copies it, or types it at the caret while you edit.
 In the edit form the preview follows as you type. Type `{{` in the body to list the variables
 that fit; keep typing to narrow the list and press Tab to complete the first. A mistyped
 variable is marked in red and can't be saved: Tako names the one you most likely meant, and
-`⌥⏎` writes it. A workflow's handoff templates complete variables the same way.
+`⌥⏎` writes it. The templates of a workflow's edges complete placeholders the same way.
 
 ![Settings: Agent CLIs](screenshots/settings-clis.png)
 
@@ -792,36 +795,44 @@ fields are left out.
 
 ### Workflows
 
-Workflows lists the built-in templates (read only) and your own workflows. Enter opens one: its
-stages as cards on the left and the selected stage's settings on the right (name, type, agent
-role, whether it starts by itself, optional, instructions, success criteria, retry limit, timeout,
-what happens on failure and what it passes on). On a template, u makes a global copy and U one for the current
-project. In your own workflow, j and k pick a stage, Tab picks a setting, ← and → change it and
-Enter types a new name, role, instructions or criteria (separate criteria with ;). a adds a
-stage, c copies it, x deletes it (Tako asks first) and Alt+↑ or Alt+↓ moves it. Every change is
-kept as a draft; Ctrl+Enter (Cmd+Enter on a Mac) publishes it as the next version, which new
-runs use. Tasks already running keep the version they started on. t shows a dry run: the stages
-a sample task goes through when every stage passes and when the first one that can fail fails
-once, with any problem that would stop the publish. D duplicates the workflow and X drops the
-draft (Tako asks first).
+![Workflow editor](screenshots/settings-workflows.png)
 
-Ctrl+Shift+G (Cmd+Shift+G on a Mac), or Graph above the stages, shows the same workflow as a
-graph: one box per stage or group of stages that run together, in run order, with each box's
-branches and loops listed under it. ← and → move between boxes, ↓ and ↑ pick one of its edges,
-and Enter goes back to the list to edit that stage. g runs the box together with the next one,
-Shift+G splits a group again, e adds an edge (on fail first), and on a picked edge ← → change
-where it goes, c changes when it is taken (on pass, on fail or on a named result) and − + change
-a loop's limit. a adds an approval gate after the box and x deletes the picked edge or stage
-(Tako asks first). Switching between list and graph never changes the workflow.
+Workflows lists the built-in workflows (read only), your own, and below them the roles and stage
+types a workflow may name. What it all means is in
+[Workflows](workflows.md#three-graphs-one-per-profile). Enter opens a workflow in the editor: the
+three profiles as tabs, the graph, and under it what you can add and the settings of what you
+selected.
 
-Ctrl+Shift+H (Cmd+Shift+H on a Mac), or Handoffs above the stages, shows what each stage receives
-from the one before it, one row for every way into a stage. j and k pick a row, p picks its
-template (Agent Collaboration, the default, then Whole task and Summary only), Tab goes to the
-context list, and Space there switches a piece of context on or off. e edits the template's text
-(`{{` lists the placeholders, the arrows pick one and Tab completes it; Shift+Enter starts a new
-line, Enter saves, Esc drops it) and r goes back to the default. On a built-in workflow the first
-change makes your own copy and is made there.
-The preview shows what the agent reads. See [Handoffs](workflows.md#handoffs).
+On the list, `n` makes a new role or stage type, `u` copies the selected row (`U` copies a workflow
+for the current project), Enter opens a workflow or edits a role or type of yours, and `x` archives
+it after asking.
+
+| Key | In the editor |
+| --- | --- |
+| h j k l, arrows | Move through stages, groups and edges |
+| Enter, Tab | Go to the settings of what is selected; Esc goes back |
+| a | Add a stage after it |
+| e | Start an edge; move to where it ends and press Enter |
+| Space, then g | Mark stages, then group them |
+| G | Split the group |
+| x | Delete it (Tako asks first) |
+| Alt+← Alt+→ | Move a stage or group earlier or later |
+| [ ] | The profile before or after |
+| = | Make this profile the same as Balanced, or give it its own graph |
+| t | Dry run of the graph on show |
+| Ctrl+Enter | Publish (Cmd+Enter on a Mac) |
+| u, U | Duplicate the workflow, for everything or for this project |
+| X | Drop the draft (Tako asks first) |
+
+In the settings, j and k or Tab pick a field, h and l change it, and Enter types into it: Enter
+saves, Shift+Enter starts a new line and Esc drops the text. In a template, `{{` lists the
+placeholders and Tab completes one, `p` shows it as the agent reads it and `r` brings Tako's own text
+back.
+
+Every change is kept as a draft. Publishing makes it the next version, which new runs use; tasks
+already running keep the version they started on. If something would stop it from running, Tako says
+what and goes there. The letters can be changed in Keybindings, under Workflow editor; moving,
+Enter, Tab and Esc are fixed.
 
 ## On your desktop
 

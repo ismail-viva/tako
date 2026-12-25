@@ -85,11 +85,14 @@ A workflow is the list of steps a task goes through. Tako has eight ready to use
 | Workflow | Steps |
 | --- | --- |
 | **Standard Development** | Analyze → Plan → Build → Test → Review → Validate |
-| **Bug Fix** | Analyze Bug → Reproduce → Generate Regression Test → Fix → Test → Review |
-| **Quick Task** | Analyze → Build → Test → Validate |
+| **Bug Fix** | Analyze Bug → Reproduce → Regression Test → Fix → Test → Review |
+| **Quick Task** | Analyze → Build → Validate |
 
-Copy one and change it, or build your own: add, remove or move steps, choose who does each step, and
-decide what happens when a step fails. See [Workflows](docs/workflows.md).
+Each comes in three sizes, which a task's **profile** picks: **Economy** for small work, **Balanced**
+for most, and **Performance** for hard or risky work, with a model of your choice for each.
+
+Copy one and change it in the graph editor, or build your own: add, remove or move steps, choose who
+does each step, what the next one is told, and what happens when a step fails. See [Workflows](docs/workflows.md).
 
 ### 4. The delivery pipeline finishes the job
 

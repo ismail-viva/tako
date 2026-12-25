@@ -22,6 +22,10 @@ Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
 
+### Workflow graphs per profile - 2026-12-25 - see the step report for the commit - no tag
+Verified: cargo xtask ci and the benchmarks on Linux; CI on Linux, Windows and macOS; /security-review of everything before the built-in workflows were redrawn, and a second read of the whole branch by another reviewer whose eight findings are fixed; the editor, agents and new task pages used under Xvfb. New tests: the graph rules and the built-ins against their approved drawings (tako-core), graphs, groups, retries and messaging (takod), the editor's rules; e2e workflow_profiles, workflow_groups, workflow_messaging.
+Notes: decisions are in docs/adr/0004-workflow-graphs-per-profile.md, use in docs/workflows.md. Migrations 0031 to 0033 (one-way). Ismail approved the drawings of the eight built-in workflows first. Format 1 is only read (`workflow/format1.rs`). Not there yet: un-archiving a role or stage type, roles and stage types in the settings export. Not tested: real agent CLIs, macOS and Windows windows.
+
 ### Activity redesign - 2026-12-24 - see the step report for the commit - no tag
 Verified: fmt, clippy, nextest, the e2e scenarios, doc tests and cargo deny on Linux; the daemon's load test (the feed takes about 5 ms with 5,000 tasks); /security-review; used under Xvfb with sample data in Tako Dark, Tako Light and Nord, from 420 to 1440 px wide. New tests: activity story, model and view, and the feed's details and tool calls in takod.
 Notes: Ismail approved the design first ("Approved"). `activity.feed` answers more, with no schema change: `commands/activity_detail.rs` adds a message's text, a check's output, an approval's options and a stage's place in its workflow, and with `tools` what agents did lately from their transcripts. `activity/story.rs` turns the feed into sentences; `bar.rs` and `line.rs` draw them. The cards and the search cover the newest 1,000 events. Not tested: macOS and Windows windows, real agent CLIs.

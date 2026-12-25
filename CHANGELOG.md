@@ -4,6 +4,21 @@ What changed in each version of Tako. The newest comes first.
 
 ## Unreleased
 
+### Workflows
+
+- **Three sizes of every workflow.** A task's profile, Economy, Balanced or Performance, picks the graph
+  it runs and the model of each agent. Set it on a task, for a project or for everything.
+- **A graph editor.** Settings, Workflows shows a workflow as it runs: stages, groups one agent does in
+  one session, and every path between them, with the text the next agent gets. Its keys can be changed.
+- **The eight built-in workflows are drawn anew.** A failed check now goes back to be fixed in all of
+  them but PR Review, where the problems go into the feedback. Your copies and running tasks keep
+  what they had.
+- **Agents ask who they work with.** An agent may message the agents its workflow connects it to, and its
+  Lead. A reply is always allowed.
+- **Your own roles and stage types,** listed under the workflows.
+- **One way:** the database moves up at the first start (migrations 31 to 33), so an older Tako can't
+  open it afterwards.
+
 ### Watch mode
 
 - **One way to read a session.** The separate transcript screen is gone: every session, running or

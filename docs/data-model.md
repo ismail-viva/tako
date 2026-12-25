@@ -8,7 +8,10 @@ The tables the workflow engine adds (migrations 0006 to 0009 in `crates/tako-db/
 | --- | --- |
 | `task_type` | Kinds of work (feature, bug fix, chore...): name, icon, colour, default workflow, required workspaces, custom fields. Built-ins are seeded from tako-core. |
 | `workflow_definition` | A workflow by name, global or project-scoped, with its current published version. One built-in definition per template. |
-| `workflow_version` | One immutable version of a definition's graph (stages and transitions as JSON): draft, published or retired. |
+| `workflow_version` | One immutable version of a definition's document (`graph_json`): draft, published or retired. Format 2 holds a `balanced` graph and optional `economy` and `performance` ones, each with stages, groups and edges ([ADR 4](adr/0004-workflow-graphs-per-profile.md)). Versions stored in format 1 are never rewritten: they are read as format 2. |
+| `role` (0031) | The roles an agent or a stage can have, by code: the built-in ones and yours. `agent.role`, `task_workspace_agent.role` and `project_role_default.role` refer to it. |
+| `stage_type` (0031) | Your own stage types: code, name, guidance and the fields such a stage passes on. The built-in types are in tako-core. |
+| `agent.model_economy`, `model_performance` (0031) | An agent's model on those profiles; empty means `model`, the Balanced one. |
 | `workflow_mapping` | Which workflow a task type uses at a level: `source`, `project_workspace`, `workspace` or `project`. |
 | `setting` | Gains the `source` and `task` scopes, so a setting resolves from the most specific scope that sets it (task, source, agent, workspace, project, then global). |
 
@@ -23,6 +26,7 @@ The tables the workflow engine adds (migrations 0006 to 0009 in `crates/tako-db/
 | `task_transition` | Every lifecycle move: from, to, event, who (you, an agent, a rule, the scheduler, a source or a migration) and why. |
 | `intake_decision` | Each field intake decided (type, workspaces, workflow, agents, priority...), by the agent or by you, with reason and confidence. Your newest decision wins. |
 | `intake_decision` field `request` | The words a task was made from, kept when the Writer rewrites it. |
+| `task.profile` (0031) | The profile you set for the task; empty means its project's, then the global setting `automation.profile`. |
 | `task.create_mode` (0017) | How the task gets written: `rewrite` (the Writer) or `goal` (the Analyst asks first). |
 | `task_workspace.workflow_override_id`, `depends_on_task_workspace_id`, `target_branch`, `recommended_by` | Per-workspace override, the workspace it waits for, where it merges, and who picked it. |
 
@@ -30,7 +34,7 @@ The tables the workflow engine adds (migrations 0006 to 0009 in `crates/tako-db/
 
 | Table | Holds |
 | --- | --- |
-| `execution_run` | One attempt at the whole task (a new one after you request changes). At most one active run per task. |
+| `execution_run` | One attempt at the whole task (a new one after you request changes). At most one active run per task. `profile` (0031) is the one it started on and keeps. |
 | `workspace_execution` | A track: one task workspace in a run, with the workflow version it snapshotted, the level it resolved from, status, progress and current stage. |
 | `stage_execution` | One attempt of one stage on a track: agent, session, inputs, outputs, artifacts, result, deadline, and the handoff it received (0023). Retries and loops add attempts. |
 | `stage_execution.start_commit`, `end_commit` (0026) | The commit the worktree was on when the attempt started and when it ended. |
@@ -44,7 +48,7 @@ The tables the workflow engine adds (migrations 0006 to 0009 in `crates/tako-db/
 | `delivery_step` | One step of a delivery run (changes ready, merge approval, a merge per workspace, deploy, release, cleanup, complete) with its result. |
 | `work_item.stage_execution_id`, `check_run.stage_execution_id` | The stage that made the item or check (a check belongs to the stage its session was running). |
 | `approval.stage_execution_id` (0013) | The waiting attempt of a manual stage (Human Approval) that a `work` approval asks you about; deciding the approval ends the attempt. |
-| `agent_session` | Now unique per live task + workspace + agent, so stages reuse one session. Every session works in the task's worktree for its workspace (`worktree_mode` is `shared`; migration 0014 retired `own`, per-agent branches). |
+| `agent_session` | Now unique per live task + workspace + agent, so stages reuse one session. Every session works in the task's worktree for its workspace (`worktree_mode` is `shared`; migration 0014 retired `own`, per-agent branches). `model` (0032) is the one it was created with and keeps when it resumes. |
 
 | `message.kind` (0016) | `message` between agents and you, `prompt` for a job Tako types whole into a session (kept until it is delivered, so a restart never loses it), `nudge` for a reminder. |
 
@@ -63,6 +67,8 @@ Migration 0025 rebuilt `prompt_template` so its kind takes `collaboration`, the 
 Migration 0020 added `archived_at` to `cli_adapter` and `prompt_template`. `archive.set` sets and clears it, as it does for `project`, `task_type` and `workflow_definition`; an archived agent is `status = 'retired'` and an archived task is in the `archived` lifecycle state.
 
 ## The old pipeline retired (0012)
+
+Migration 0033 added `workflow` to the places a keybinding can work in, for the workflow editor.
 
 Migration 0030 removed the shortcuts of the separate transcript screen (`session.transcript`, `watch.filter_tool`, `watch.filter_path`, and `h`, `l`, `o` and `x` in Watch). The next start adds the new ones: `g g`, `G`, `g T` and `g f`.
 

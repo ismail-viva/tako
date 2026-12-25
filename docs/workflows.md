@@ -59,12 +59,13 @@ later never overwrites a written task.
 
 Approve a task and nothing else needs a click, except the approvals the workflow itself has:
 
-1. The **Lead** goes first in every built-in workflow (PR Review starts with the Reviewer). In
-   your own workflows, the first stage goes to the role you gave it.
+1. The first stage starts with the role the workflow gives it. In most built-in workflows that is
+   the **Lead**; PR Review starts with the Reviewer, and the Economy ones mostly with the
+   Developer.
 2. Each stage's agent gets its job typed into its session: its own rules, the stage's
    instructions and success criteria, what this stage receives (see
-   [Handoffs](#handoffs)), how to work with the other agents (see
-   [Agent collaboration](#agent-collaboration)), and what to pass on and how to finish.
+   [What a stage receives](#what-a-stage-receives)), how to work with the other agents (see
+   [Who may ask whom](#who-may-ask-whom)), and what to pass on and how to finish.
 3. `tako stage done` passes its summary and named fields on, and Tako starts the next stage's
    agent.
 
@@ -95,8 +96,8 @@ previous one's commits. Delivery merges the task branch; there are no per-agent 
 
 A Human Approval stage asks you in Needs you as soon as its track reaches it; no agent runs it.
 Approving passes the stage with your note as its summary and the track goes on. Requesting
-changes or rejecting fails it: the workflow retries it, follows its fail path (for example back to
-Build) or blocks the task. An optional one (as in PR Review) can also be skipped with `x`.
+changes or rejecting fails it: the workflow retries it, follows its edge on fail (for example back
+to Build) or blocks the task. An optional one (as in PR Review) can also be skipped with `x`.
 
 Your yes to a merge is for the commits the question names. If an agent commits after it was asked,
 Tako merges nothing and asks you again about the newer commits.
@@ -106,44 +107,100 @@ For a hands-off flow: a source set to auto approve, a workflow without Human App
 
 ## Workflows in depth
 
+### Three graphs, one per profile
+
+A workflow holds up to three graphs, and the task's **profile** picks one:
+
+| Profile | For | What it changes |
+| --- | --- | --- |
+| **Economy** | Small or cheap work | Fewer agents and one more try after a failure |
+| **Balanced** | Most work, and the default | Each role does its part, with two more tries |
+| **Performance** | Hard or risky work | More checks, three more tries, and a Reviewer who may ask anyone on the task |
+
+A profile without its own graph uses the Balanced one. The profile also picks the model: every agent
+has a model, and an Economy and a Performance one if you set them (**Agents**, Model and CLI).
+
+Set the profile on a new task or on the task's page. Without one, a task uses its project's, then
+the global one (**Settings › Automation**, Profile for new tasks). A run keeps the profile, the
+workflow version and the models it started with.
+
 ### Built-in workflows
 
-| Workflow | Stages | Default for |
-| --- | --- | --- |
-| Standard Development | Analyze → Plan → Build → Test → Review → Validate | Feature |
-| TDD | Analyze → Generate Tests → Build → Test → Fix (optional) → Review | Test |
-| Bug Fix | Analyze Bug → Reproduce → Generate Regression Test → Fix → Test → Review (optional) | Bug Fix |
-| Debug | Analyze → Reproduce → Investigate → Fix → Validate | Debug |
-| Refactoring | Analyze → Plan → Build → Test → Review | Refactor |
-| PR Review | Analyze Changes → Review Code → Run Checks (optional) → Generate Feedback → Human Approval (optional) | Code Review |
-| Quick Task | Analyze → Build → Test (optional) → Validate | Hotfix, Documentation, Chore, Research |
-| Generic | Analyze → Build → Test → Validate | Anything else |
+Square brackets are a [group](#groups): one agent does those stages in one session. `*` marks an
+[Open stage](#who-may-ask-whom).
 
-### The builder
+| Workflow | Default for | Economy | Balanced | Performance |
+| --- | --- | --- | --- | --- |
+| Standard Development | Feature | [Analyze, Build] → Review | [Analyze, Plan] → Build → Test → Review → Validate | [Analyze, Plan] → Build → Test → Review* → Validate |
+| TDD | Test | [Write Tests, Build] → Test | Analyze → Write Tests → Build → Test → Review | [Analyze, Plan] → Write Tests → Build → Test → Review* → Validate |
+| Bug Fix | Bug Fix | [Reproduce, Regression Test] → Fix → Test | Analyze Bug → [Reproduce, Regression Test] → Fix → Test → Review (optional) | Analyze Bug → [Reproduce, Regression Test] → Fix → Test → Review* → Validate |
+| Debug | Debug | [Reproduce, Investigate, Fix] → Validate | Analyze → Reproduce → [Investigate, Fix] → Validate | Analyze → Reproduce → [Investigate*, Fix] → Test → Review* → Validate |
+| Refactoring | Refactor | [Analyze, Build] → Test | [Analyze, Plan] → Build → Test → Review | [Analyze, Plan] → Pin Behaviour → Build → Test → Review* |
+| PR Review | Code Review | [Analyze Changes, Review Code, Write Feedback] → Human Approval (optional) | [Analyze Changes, Review Code] → Run Checks (optional) → Write Feedback → Human Approval (optional) | As Balanced, with a Second Review* by the Lead before the feedback |
+| Quick Task | Hotfix, Documentation, Chore, Research | Build → Validate | [Analyze, Build] → Validate | [Analyze, Build] → Review* → Validate |
+| Generic | Anything else | [Analyze, Build] → Validate | Analyze → Build → [Test, Validate] | [Analyze, Plan] → Build → Test → Review* → Validate |
 
-In **Settings › Workflows**, templates are read only: `u` makes a global copy and `U` a copy for
-the current project.
+A failed check goes back to Build, or to a Fix stage that returns to the check, as often as the
+profile allows; then the task is blocked and asks you. PR Review is different: what is wrong with
+the pull request goes into the feedback and fails nothing.
 
-- **List view:** stages as cards, and the selected stage's settings: name, type, agent role,
-  whether it starts by itself, optional, instructions, success criteria, retry limit, timeout and
-  what happens on failure and what it passes on. `a` adds a stage, `c` copies, `x` deletes, `Alt+↑` `Alt+↓` move it.
-- **Graph view** (Ctrl+Shift+G, Cmd+Shift+G on a Mac): one box per stage or group of stages that
-  run together. `g` runs a box together with the next, `e` adds a branch (on pass, on fail or on a
-  named result), `−` `+` change a loop's limit, and `a` adds an approval gate after the box.
-- **Handoffs** (Ctrl+Shift+H, Cmd+Shift+H on a Mac): what each stage receives from the one before
-  it. See [Handoffs](#handoffs).
-- **Dry run** (`t`): the path a sample task takes when every stage passes, and when the first
-  stage that can fail fails once.
-- **Publish** (Ctrl+Enter): edits stay a draft until you publish them as the next version. New
-  runs use the newest version; running tasks keep theirs.
+When a new version of Tako draws a built-in workflow anew, new tasks use the new drawing. Your copies
+and the tasks already running keep theirs.
 
-Every key is in [Using Tako › Workflows](using-tako.md#workflows).
+### Stages, groups and edges
 
-### Handoffs
+- **Stage:** one step with a type (Analyze, Plan, Build, Test, Review, Validate, Fix, Human
+  Approval... or [your own](#roles-and-stage-types-of-your-own)), a role, instructions, what makes it
+  done, retries, a timeout and what it passes on. An optional stage can be skipped, by you or when
+  it fails.
+- <a id="groups"></a>**Group:** stages one agent does in order, in one session. Nothing is handed
+  over inside it; before each next stage the agent gets a short **Continue** note. A group has one
+  role and moves on when its last stage is done. Work sent back to a group starts at its first stage.
+- **Edge:** where the work goes next, and what the next stage receives.
 
-A handoff is what a stage receives when it starts. Every way into a stage has its own: Build →
-Test on pass, Test → Build on fail, and the start of the workflow into its first stage. The stage
-gets what that handoff's template shows, and nothing else about the task or the other stages.
+| Edge | What it does |
+| --- | --- |
+| Hand-off | Gives the work to the next stage |
+| Collaborate | The same, and both agents may ask each other while the task is open |
+| Continue | The next stage inside a group |
+
+Every edge is taken **on pass**, **on fail** or on a **named result** (`tako stage done "..."
+--result needs_fix`), and can have a maximum of tries. When the tries are used up and nothing else
+fits, the task is blocked and asks you.
+
+A Validate stage that ends a workflow waits until every workspace of the task has got that far, so
+it checks the change as a whole.
+
+### The editor
+
+![A workflow in the editor](screenshots/settings-workflows.png)
+
+**Settings › Workflows** lists the workflows, then the roles and stage types they may name. Enter
+opens a workflow. Built-in ones are read only: `u` makes a global copy and `U` a copy for the current
+project.
+
+- **The tabs** are the three profiles. `=` makes a profile the same as Balanced, or gives it its own
+  graph to change.
+- **The graph** is where you add stages (`a`) and edges (`e`), group stages (Space marks them, `g`
+  groups, `G` ungroups) and delete (`x`). The palette under it does the same with the mouse.
+- **The panel beside the palette** holds what you selected: a stage, a group or an edge with its
+  template.
+- **Dry run** (`t`) walks the graph of the profile on show, once with every stage passing and once
+  with a failure.
+- **Publish** (Ctrl+Enter) makes your draft the next version. Tako refuses a workflow that can't run
+  and takes you to the first problem: a stage nothing leads to, an edge without a template, a role
+  that doesn't exist.
+
+Every change is saved as a draft at once. New runs use the newest published version; running tasks
+keep theirs. Every key is in [Using Tako › Workflows](using-tako.md#workflows).
+
+A workflow you made before Tako had profiles opens as a Balanced graph, with the other two the same
+as it. Nothing about it changes until you publish.
+
+### What a stage receives
+
+A stage gets what the template of the edge into it says, and nothing else about the task or the
+other stages. Each edge has its own template, and it can't be empty.
 
 **What a stage passes on.** Every stage passes on its summary, plus named fields. Set them in the
 stage's **Passes on** setting as `key: what to write`, separated with `;`, with `!` after the key
@@ -158,66 +215,68 @@ The agent is told which fields there are and fills them in:
 them, Analyze passes on files and must_not_break, Plan steps and tests, Generate Tests tests,
 Build and Fix changes and how_to_test, Test checked, and Review notes, none of them required.
 
-**What the next stage receives.** Open a workflow and pick **Handoffs** (Ctrl+Shift+H). Pick a
-handoff, then choose its template (`p` goes to the next one, or click it):
+**Tako's own template.** A new edge starts with it, and it follows when you change what the stage
+before passes on. It is short on purpose:
 
-| Template | The stage receives |
+| Stage | Receives |
 | --- | --- |
-| Agent Collaboration (the default) | The goal, the criteria and what the agent before chose to pass on. It asks the other agents for anything else (see [Agent collaboration](#agent-collaboration)) |
-| Whole task | Every field of the task, and what the agent before passed on |
-| Summary only | Only what the agent before passed on |
+| The first one | The whole task and its other workspaces |
+| Every later one | Title, goal, acceptance criteria and pinned notes, and what the stage before passed on, or why it failed |
+| Review | Also the branch to read |
+| Validate | Also the definition of done and the other workspaces |
+| Human Approval | No task fields, only what the stages passed on |
+| The next one in a group | Only the Continue note: it is the same session |
 
-To go further, switch single pieces of context on or off, or press `e` and write the text
-yourself: typing `{{` lists the placeholders that fit, the arrows pick one and Tab completes it.
-The preview shows the result with sample values. A built-in workflow is read only, so your first
-change makes your own copy of it and is made there. Templates are part of the workflow: they stay
-a draft until you publish (Ctrl+Enter), and running tasks keep theirs. Tasks use your copy once a
-task type, a project or a workspace names it (see
-[How a task picks its workflow](#how-a-task-picks-its-workflow)).
+A stage that is retried gets the same again and why it failed. Some stages of the built-in workflows
+also hear from an earlier one, such as Build from Analyze and Plan. Anything else an agent needs, it
+asks for.
+
+**Your own words.** Select the edge, go to its template and press Enter. Typing `{{` lists the
+placeholders that fit, the arrows pick one and Tab completes it. `p` shows it as the agent will
+read it, with sample values, and `r` brings Tako's own text back.
 
 | Placeholder | What it stands for |
 | --- | --- |
 | `{{task.title}}`, `{{task.goal}}`, `{{task.acceptance_criteria}}`... | One field of the task: key, title, type, priority, description, goal, scope, acceptance_criteria, definition_of_done, risks, pinned_notes |
 | `{{task.ask}}` | The goals, or the description when there are none |
 | `{{task.brief}}` | The whole task |
-| `{{from.summary}}`, `{{from.how_to_test}}`... | What the stage before said: name, agent, summary, failure, artifacts, result, and each field it passes on |
+| `{{prev.summary}}`, `{{prev.how_to_test}}`... | What the stage or group before said: stage, agent, summary, failure, artifacts, result, and each field it passes on |
 | `{{stages.plan.summary}}`... | The same for any stage, by its key |
 | `{{stage.name}}`, `{{stage.attempt}}`, `{{stage.last_failure}}` | This stage, and why it failed last time |
+| `{{agent.name}}`, `{{agent.handle}}`, `{{agent.role}}` | The agent receiving it |
+| `{{next.stage}}`, `{{next.agent}}` | The stage or group the edge leads to, and who runs it |
+| `{{team.workspace}}`, `{{team.full}}` | Every agent on the task, in this workspace or in all of them, with role and handle |
 | `{{workflow.stages}}`, `{{workflow.others}}` | Every stage and how it stands; the task's other workspaces |
 | `{{workspace.name}}`, `path`, `branch`, `base`; `{{project.name}}` | Where the work is |
 
 A paragraph whose placeholders are all empty is left out with its heading, so one template can
-cover a stage that sometimes has nothing to say. A stage that runs together with others in a group
-hands over with them: `{{from.summary}}` then has a line for each.
-
-**Agent Collaboration**, the default, is short on purpose: the agent
-that finishes a stage decides what the next one needs and writes it in its summary and fields.
-
-| Stage | Receives |
-| --- | --- |
-| The first one | The whole task and its other workspaces |
-| Every later one | Title, goal, acceptance criteria and pinned notes |
-| Review | Also the branch to read |
-| Validate | Also the definition of done and the other workspaces |
-| Human Approval | No task fields, only what the stages passed on |
-
-Every later stage also gets what the stage before it passed on (or why it failed), and what the
-stages named in its **inputs** passed on: in the built-in workflows Build names Analyze and Plan.
-A stage that is retried gets the same handoff again and why it failed. Anything else an agent
-needs, it asks for.
+cover a stage that sometimes has nothing to say. After a group, `{{prev.summary}}` has a line for
+each of its stages.
 
 The Run tab shows what each stage **Received**, word for word.
 
 The Launch prompt template no longer holds the task. If you made your own Launch template with
 `{{task.brief}}` in it, every stage still gets the whole task until you take that out.
 
-### Agent collaboration
+### Who may ask whom
 
-Every stage's prompt, in every workflow, holds the **Agent Collaboration** template (Settings ›
-Prompt templates). It tells the agent how to work with the others:
+The workflow decides who an agent may message on its own (`tako ask`, `tako send`). The first rule
+that fits wins:
 
-- Either agent can start: `tako ask <handle> "question"` or `tako send`, to the agent who had the
-  work before (`{{team.previous}}`), `@lead`, or anyone `tako who` lists.
+1. Only agents on the same task, never another task's.
+2. **A reply is always allowed**, and whoever is asked must answer.
+3. An **Open stage** may ask anyone on the task, in every workspace. Its question comes in the
+   stage's own template, so the other agent sees who asks and why.
+4. Stages joined by a **Collaborate** edge may ask each other.
+5. The Leads of a task's workspaces may ask each other.
+6. Anyone may ask the Lead of their own workspace.
+
+Everything else is refused, and the agent is told who it may ask instead. `tako who` lists everyone
+on the task, marked `can ask` or `reply only`.
+
+Every stage's prompt also holds the **Agent Collaboration** template (Settings › Prompt templates),
+which tells the agent how to work with the others:
+
 - Nothing waits: the question is typed into the other agent's session at its next idle prompt,
   and the answer comes back the same way. `tako reply m12 "..."` goes on for as many rounds as it
   takes.
@@ -229,6 +288,19 @@ Prompt templates). It tells the agent how to work with the others:
 An agent whose stage is done keeps its session until the task is delivered, so it can still
 answer. Write your own template of this kind and make it active to change how your agents talk;
 `template.collaboration` picks one per project or per agent.
+
+### Roles and stage types of your own
+
+Below the workflows, `n` makes a new role or stage type, `u` a copy, Enter changes one of yours and
+`x` archives it. The built-in ones are read only.
+
+- **A role** has a name and a description. Give it to an agent (**Agents**) and to the stages it
+  should run.
+- **A stage type** has what an agent on such a stage is told to do, and the fields it passes on. A
+  stage takes the fields when you give it the type; later changes to the type's fields don't reach
+  stages you already have.
+
+One that an agent, an assignment or a workflow still names can't be archived.
 
 ### How a task picks its workflow
 

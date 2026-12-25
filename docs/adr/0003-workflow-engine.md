@@ -4,7 +4,7 @@ Date: 2026-12-20
 
 ## Status
 
-Accepted. Built in steps 9.1 to 13.1 of the multi-workspace flow plan (2026-12-19 to 2026-12-20); the end-to-end scenarios `workflow_two_repos` and `workflow_inheritance` run it in CI on Linux, Windows and macOS.
+Accepted. Built in steps 9.1 to 13.1 of the multi-workspace flow plan (2026-12-19 to 2026-12-20); the end-to-end scenarios `workflow_two_repos` and `workflow_inheritance` run it in CI on Linux, Windows and macOS. The graph format, transitions and handoffs below were replaced on 2026-12-25 by [ADR 4](0004-workflow-graphs-per-profile.md).
 
 ## Context
 

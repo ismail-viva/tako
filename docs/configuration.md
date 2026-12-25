@@ -29,7 +29,7 @@ the project's three tabs: Overview, Sources and Delivery.
   OpenCode, omp and pi are built in; `t` test launches one, and you can edit, duplicate or add
   CLIs.
 - **Agents** (Ctrl+8): your team, shared by all projects. `n` adds an agent with a name, role
-  (planner, developer, tester, reviewer, designer or custom) and CLI. Its tabs set the model,
+  (built in or your own) and CLI. Its sections set the model, an Economy and a Performance model,
   extra arguments, rules, whether it may message you and how many sessions it may run at once. `d` disables an
   agent so it gets no new work.
 - **Built-in agents:** Lead, Writer, Analyst, Developer, Tester and Reviewer come with Tako, so a
@@ -45,14 +45,17 @@ the project's three tabs: Overview, Sources and Delivery.
 | Merge without my approval | off | Skips the merge approval |
 | Tasks running at once | 2 | Per project: a task holds a slot while its run is going; the next Ready task waits for one |
 | Workflow stages at once | 8 | Across all projects |
+| Profile for new tasks | balanced | Which graph of each workflow and which model of each agent a task uses; per project, and a task can set its own |
 
 ## Task types and workflows
 
 - **Settings › Task types:** the types tasks can have (Feature, Bug Fix, Debug, Refactor, Hotfix,
   Code Review, Documentation, Test, Chore, Research, or your own), and the workflow each type uses
   globally, per project, per workspace and per source.
-- **Settings › Workflows:** the built-in workflows and your own, with the builder, graph view,
-  dry run and versioned publishing. See [Workflows](workflows.md#workflows-in-depth).
+- **Settings › Workflows:** the built-in workflows and your own, in an editor with one graph per
+  profile, a dry run and versioned publishing, and your own roles and stage types. See
+  [Workflows](workflows.md#workflows-in-depth). Roles and stage types aren't in `tako config export`
+  yet.
 
 ## Delivery
 

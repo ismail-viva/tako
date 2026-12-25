@@ -3,7 +3,8 @@
 Tako is a Rust workspace: a GPUI desktop app (`tako-app`), its own daemon (`takod`) that owns
 every agent terminal and the SQLite database, and the `tako` CLI. [CLAUDE.md](../CLAUDE.md) has
 the crate map, architecture and conventions; [ADR 0002](adr/0002-stack.md) explains the stack and
-[ADR 0003](adr/0003-workflow-engine.md) the workflow engine.
+[ADR 0003](adr/0003-workflow-engine.md) the workflow engine and
+[ADR 0004](adr/0004-workflow-graphs-per-profile.md) its graphs per profile.
 
 ## Build
 

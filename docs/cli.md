@@ -47,6 +47,7 @@ as TOML, and `tako config import FILE` applies such a file (`--dry-run` shows th
 | `automation.auto_merge` | `false` | Skip the merge approval |
 | `automation.max_active_stages` | `8` | Workflow stages running at once, across all projects |
 | `automation.max_parallel_tasks` | `2` | Tasks running at once per project |
+| `automation.profile` | `balanced` | Profile new tasks run on: `economy`, `balanced` or `performance` |
 | `automation.notify_on` | approval, blocker, clarification, failure | What gets a system notification |
 | `verify.command` | `make test` | Verification in the merged checkout, per workspace |
 | `delivery.health_command` | empty | Health check after the merge |
@@ -66,7 +67,7 @@ override one repo (not the release tag).
 | `tako project create name=… key_prefix=…` | Create a project (`tako project list` lists them) |
 | `tako workspace add --project P --name N --short-code C PATH` | Add a repo to a project |
 | `tako agent list` | List agents (and create, update or retire them) |
-| `tako task new --project P "goal" [--ask]` | Create a task; the Writer completes it, or with `--ask` the Analyst asks you first |
+| `tako task new --project P "goal" [--ask] [--profile NAME]` | Create a task; the Writer completes it, or with `--ask` the Analyst asks you first. `--profile` is economy, balanced or performance |
 | `tako task rewrite KEY ["what to change"] [--ask]` | Have a task that hasn't started rewritten |
 | `tako stage approve\|reject KEY [--workspace W] [--note TEXT]` | Decide a Human Approval stage that waits for you |
 | `tako config get`, `set`, `export`, `import` | Settings and the config file |
@@ -79,11 +80,11 @@ Agents run these inside their Tako session, which gives them their own token.
 
 | Command | Does |
 | --- | --- |
-| `tako whoami`, `tako who` | This session, and the team on its task |
+| `tako whoami`, `tako who` | This session, and the team on its task: whom it can ask, and whom it can only reply to |
 | `tako intake submit JSON` | Submit the written task: title, description, goals, criteria, type, workspaces, workflow and agents, priority, questions |
 | `tako stage done TEXT [--pass KEY=TEXT] [--result NAME] [--artifact PATH]` | Finish the running workflow stage; `--pass` fills in a field the stage passes on |
-| `tako stage fail TEXT` | Fail it; the workflow retries or follows its fail path |
-| `tako send`, `ask`, `inbox`, `ack`, `reply` | Messages between agents and you |
+| `tako stage fail TEXT` | Fail it; the workflow retries it or follows its edge on fail |
+| `tako send`, `ask`, `inbox`, `ack`, `reply` | Messages between agents and you; the workflow decides [who may ask whom](workflows.md#who-may-ask-whom) |
 | `tako status`, `note`, `done` | Progress notes |
 | `tako check pass\|fail` | Record a check result (test, build, lint, review) on the task |
 | `tako approval clarify\|blocker` | Ask you a question, or raise a blocker, while a stage runs |
