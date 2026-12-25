@@ -49,7 +49,7 @@ pub(crate) fn read(c: &Connection, id: &str) -> Result<Flow> {
          WHERE task_id = ?1 ORDER BY run_no DESC",
         &[id],
     )?;
-    for run in &mut runs {
+    for (i, run) in runs.iter_mut().enumerate() {
         let profile = executor::run_profile(c, &run.id)?;
         let run_id = &run.id as &dyn ToSql;
         let mut tracks: Vec<(DetailTrack, String)> = rows::<TrackRow>(
@@ -92,6 +92,9 @@ pub(crate) fn read(c: &Connection, id: &str) -> Result<Flow> {
                 if let Some(a) = track.attempts.iter_mut().find(|a| a.id == f.owner) {
                     a.files.push(f.file);
                 }
+            }
+            if i == 0 {
+                super::live::steps_of(c, &mut track.attempts)?;
             }
             track.handoffs = rows(
                 c,

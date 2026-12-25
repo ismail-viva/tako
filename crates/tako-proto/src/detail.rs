@@ -362,6 +362,10 @@ pub struct Detail {
     /// Its newest delivery run's steps, in pipeline order.
     #[serde(default)]
     pub delivery: Option<DetailDelivery>,
+    /// The steps its delivery will have (`trial`, `merge_approval`, `merge`, `deploy`,
+    /// `release`), as the settings are now; empty once it is over.
+    #[serde(default)]
+    pub planned: Vec<String>,
     /// Its lifecycle moves, newest first.
     #[serde(default)]
     pub transitions: Vec<DetailTransition>,
@@ -513,6 +517,21 @@ pub struct DetailAttempt {
     /// The files it changed, by path.
     #[serde(default)]
     pub files: Vec<DetailFile>,
+    /// The agent's latest steps in it, newest first: only for each stage's newest attempt in
+    /// the newest run.
+    #[serde(default)]
+    pub steps: Vec<DetailStep>,
+}
+
+/// One step of an agent, in words.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DetailStep {
+    /// Unix ms.
+    pub at: i64,
+    /// `edit`, `read`, `run`, `search`, `plan`, `tool` or `say`.
+    pub kind: String,
+    /// `Editing src/export.rs`.
+    pub text: String,
 }
 
 /// A file a stage attempt changed.

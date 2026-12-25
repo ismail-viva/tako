@@ -382,7 +382,13 @@ fn a_branch_does_not_choose_its_own_check() {
 #[test]
 fn the_merge_approval_gate_waits_for_you() {
     let t = setup();
+    let planned = || {
+        let c = t.f.db.lock().unwrap();
+        pipeline::planned(&c, t.f.task).unwrap()
+    };
+    assert_eq!(planned(), ["trial", "merge"]);
     ask_before_merge(&t);
+    assert_eq!(planned(), ["trial", "merge_approval", "merge"]);
     run(&t);
     assert_eq!(delivery_status(&t), "awaiting_approval");
     assert_eq!(lifecycle(&t).0, LifecycleState::AwaitingApproval);
@@ -417,6 +423,11 @@ fn the_merge_approval_gate_waits_for_you() {
     assert_eq!(delivery_status(&t), "done");
     assert!(steps(&t).contains(&"merge_approval=passed".to_owned()));
     assert_eq!(lifecycle(&t).0, LifecycleState::Done);
+    let shown = crate::commands::dashboard::summary(&t.f.db.lock().unwrap())
+        .unwrap()
+        .tasks
+        .remove(0);
+    assert_eq!(shown.delivery.unwrap().status, "done", "it was merged");
 }
 
 /// The newest merge question's status, and how many there are.
