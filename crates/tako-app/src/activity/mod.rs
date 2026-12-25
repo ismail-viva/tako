@@ -529,6 +529,7 @@ impl TakoApp {
                         "No activity yet",
                         "Everything agents, Tako and you do shows here as it happens.",
                     )
+                    .action(self.first_step(cx))
                 } else {
                     StateView::empty(
                         &t,

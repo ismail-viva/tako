@@ -415,18 +415,21 @@ impl TakoApp {
         };
         let selected = self.tasks_selected(&m).map(|c| c.id.clone());
         let body = if m.shown == 0 {
-            let (head, text) = if self.tasks.filters == Filters::default() {
-                (
+            if self.tasks.filters == Filters::default() {
+                StateView::empty(
+                    &t,
                     "No tasks yet",
-                    crate::shell::actions::key("Press ⌘N to add one.", "Press ⌃N to add one."),
+                    "Say what you want done. Agents plan it, build it and check it.",
                 )
+                .action(self.first_step(cx))
             } else {
-                (
+                StateView::empty(
+                    &t,
                     "No task matches",
                     "Change the filters, or press Escape while typing to clear the text.",
                 )
-            };
-            StateView::empty(&t, head, text).into_any_element()
+            }
+            .into_any_element()
         } else {
             match self.tasks.view {
                 View::Board => self.board(&t, &m, selected.as_deref(), cx),
@@ -447,8 +450,14 @@ impl TakoApp {
     /// for the rest, the count and New task.
     fn toolbar(&self, t: &Arc<Theme>, m: &Model, cx: &mut Context<Self>) -> impl IntoElement {
         let f = &self.tasks.filters;
+        // The empty board has the one main button in its middle.
+        let empty = m.shown == 0 && *f == Filters::default();
         let new_task = Button::new(t, "tasks-new", "New task")
-            .kind(ButtonKind::Primary)
+            .kind(if empty {
+                ButtonKind::Secondary
+            } else {
+                ButtonKind::Primary
+            })
             .icon(path::PLUS)
             .shortcut(self.key_hint("task.new").unwrap_or_else(|| "n".to_owned()))
             .on_click(|_, window, cx| {

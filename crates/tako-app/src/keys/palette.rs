@@ -84,7 +84,10 @@ pub(crate) fn items(
             group: c.group,
             label: c.title.to_owned(),
             hint: String::new(),
-            keys: map.hint(&c.id()),
+            // A section's digit only works in Settings.
+            keys: map
+                .hint(&c.id())
+                .filter(|_| c.command != "settings.open" || contexts.contains(&"settings")),
             icon: command_icon(c),
             run: Run::Command(c),
         })
@@ -159,6 +162,9 @@ pub(crate) fn command_icon(c: &Command) -> Glyph {
         "archive.toggle" | "task.archive" => Some(path::ARCHIVE),
         "sidebar.cycle" => Some(path::SIDE_LEFT),
         "inspector.cycle" => Some(path::SIDE_RIGHT),
+        "project.open" | "start.pick" => Some(path::FOLDER_OPEN),
+        "start.path" => Some(path::PENCIL),
+        "settings.open" => Some(path::SETTINGS),
         "project.switch" => Some(path::PROJECTS),
         "daemon.start" => Some(path::SERVER),
         "app.about" => Some(path::INFO),

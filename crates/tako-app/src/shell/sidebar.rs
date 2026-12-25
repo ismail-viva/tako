@@ -31,6 +31,10 @@ impl TakoApp {
     /// narrow window: first its labels go, then it opens over the page from its button.
     pub(crate) fn sidebar_mode(&self) -> PanelMode {
         use crate::needs::page::{FULL_SIDEBAR, PHONE};
+        // The first run is a window of its own: there is nothing to go to yet.
+        if self.on_start() && self.no_projects() {
+            return PanelMode::Hidden;
+        }
         let chosen = self.shell.sidebar;
         if !self.on_needs() {
             return chosen;
@@ -410,7 +414,7 @@ impl TakoApp {
                     }
                 ),
             ),
-            None => ("No project".into(), "Click to add one".into()),
+            None => ("No project".into(), "Open a folder".into()),
         };
         let open = self.switcher_open;
         div().px(px(10.0)).pb(px(6.0)).child(
@@ -433,7 +437,7 @@ impl TakoApp {
                 ))
                 .on_click(cx.listener(|app, _, window, cx| {
                     if app.store.projects.is_empty() {
-                        app.add_project(cx);
+                        app.open_start(cx);
                     } else if app.switcher_open {
                         app.switcher_open = false;
                         cx.notify();

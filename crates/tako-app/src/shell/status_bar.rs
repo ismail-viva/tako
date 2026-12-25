@@ -19,7 +19,7 @@ pub(crate) const HEIGHT: f32 = 28.0;
 fn mode(app: &TakoApp) -> (&'static str, Option<u32>) {
     if app.embedded().is_some() {
         ("EDITOR", Some(0x001F_8A3B))
-    } else if app.new_task.is_some() {
+    } else if app.task_form().is_some() {
         ("NEW TASK", Some(0x006B_55D0))
     } else if app.picker.is_some() {
         ("PICK", Some(0x006B_55D0))
@@ -74,7 +74,8 @@ impl TakoApp {
             .child(pill);
         // The leader works in none of these.
         let taken = self.field_edit.is_some()
-            || self.new_task.is_some()
+            || self.task_form().is_some()
+            || self.start.path.is_some()
             || self.palette.is_some()
             || self.picker.is_some()
             || self.term_typing();

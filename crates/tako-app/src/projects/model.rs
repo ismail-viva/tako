@@ -253,24 +253,6 @@ pub(crate) struct Detail {
     pub(crate) roles: Vec<RoleRow>,
 }
 
-impl Detail {
-    /// The placeholder the details view shows while a new project is filled in (empty id).
-    pub(crate) fn blank() -> Self {
-        Self {
-            id: String::new(),
-            name: String::new(),
-            archived: false,
-            key: String::new(),
-            description: String::new(),
-            lead: None,
-            parallel: 1,
-            workspaces: vec![],
-            agents: vec![],
-            roles: vec![],
-        }
-    }
-}
-
 /// A setting's value at a scope, from its row's `value_json`.
 fn setting(setup: &Setup, key: &str, scope: &str, scope_id: Option<&str>) -> Option<Value> {
     setup
@@ -542,7 +524,7 @@ impl Field {
             Self::WorkspaceName => "From the folder name, like Backend",
             Self::ShortCode => "From the name, like be",
             Self::Branch => "The repo's default branch",
-            Self::Verify => "Command that must pass before merge, like cargo test",
+            Self::Verify => "Tako finds it in the repo, like cargo test",
             Self::About => "The Writer reads this to pick workspaces",
             Self::TargetBranch => "Empty: the branch above",
             Self::Health => "None, e.g. ./scripts/smoke",
@@ -569,8 +551,6 @@ impl Field {
 /// Which form is open.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum FormKind {
-    /// A new project.
-    NewProject,
     /// A project's name and description.
     EditProject {
         /// The project.
@@ -623,22 +603,18 @@ pub(crate) struct Form {
 }
 
 impl Form {
-    /// A new project form.
-    pub(crate) fn new_project() -> Self {
-        Self::with(
-            FormKind::NewProject,
-            &[Field::Name, Field::KeyPrefix, Field::Description],
-        )
-    }
-
-    /// A form for a project's name and description.
-    pub(crate) fn edit_project(d: &Detail) -> Self {
-        let mut f = Self::with(
-            FormKind::EditProject { id: d.id.clone() },
-            &[Field::Name, Field::Description],
-        );
-        f.fields[0].1.clone_from(&d.name);
-        f.fields[1].1.clone_from(&d.description);
+    /// A form for a project's name and description, and for its key prefix with `keyed` (no
+    /// task has a key yet).
+    pub(crate) fn edit_project(d: &Detail, keyed: bool) -> Self {
+        let fields: &[Field] = if keyed {
+            &[Field::Name, Field::KeyPrefix, Field::Description]
+        } else {
+            &[Field::Name, Field::Description]
+        };
+        let mut f = Self::with(FormKind::EditProject { id: d.id.clone() }, fields);
+        f.set(Field::Name, &d.name);
+        f.set(Field::KeyPrefix, &d.key);
+        f.set(Field::Description, &d.description);
         f
     }
 
@@ -803,25 +779,6 @@ impl Form {
         let name = get(Field::Name);
         let description = get(Field::Description);
         match &self.kind {
-            FormKind::NewProject => {
-                if name.is_empty() {
-                    return Err(bad(Field::Name, "A project needs a name."));
-                }
-                let key = get(Field::KeyPrefix);
-                if key.parse::<KeyPrefix>().is_err() {
-                    return Err(bad(
-                        Field::KeyPrefix,
-                        "Use a capital letter, then capitals or digits (at most 10), like SHOP.",
-                    ));
-                }
-                let mut fields = Map::new();
-                fields.insert("name".into(), json!(name));
-                fields.insert("key_prefix".into(), json!(key));
-                if !description.is_empty() {
-                    fields.insert("description".into(), json!(description));
-                }
-                Ok(SetupCall::CreateProject(CreateParams { fields }))
-            }
             FormKind::EditProject { id } => {
                 if name.is_empty() {
                     return Err(bad(Field::Name, "A project needs a name."));
@@ -829,6 +786,16 @@ impl Form {
                 let mut fields = Map::new();
                 fields.insert("name".into(), json!(name));
                 fields.insert("description".into(), json!(description));
+                if self.fields.iter().any(|(f, _)| *f == Field::KeyPrefix) {
+                    let key = get(Field::KeyPrefix);
+                    if key.parse::<KeyPrefix>().is_err() {
+                        return Err(bad(
+                            Field::KeyPrefix,
+                            "Use a capital letter, then capitals or digits (at most 10), like SHOP.",
+                        ));
+                    }
+                    fields.insert("key_prefix".into(), json!(key));
+                }
                 Ok(SetupCall::UpdateProject(UpdateParams {
                     id: id.clone(),
                     fields,
@@ -900,7 +867,8 @@ impl Form {
         if !target.is_empty() && !is_branch_name(&target) {
             return Err(bad(Field::TargetBranch, "That isn't a branch name."));
         }
-        if get(Field::Verify).is_empty() {
+        // One that was never set stays so: Tako finds the command in the repository.
+        if get(Field::Verify).is_empty() && changed(Field::Verify) {
             return Err(bad(
                 Field::Verify,
                 "Give a command that must pass, like cargo test.",
@@ -1115,27 +1083,23 @@ mod tests {
     }
 
     #[test]
-    fn a_new_project_needs_a_name_and_a_key_prefix() {
-        let empty = Form::new_project();
-        assert_eq!(empty.validate().unwrap_err().field, Field::Name);
-        for bad in ["", "1SHOP", "SHOP-1", "TOOLONGPREFIX"] {
-            let f = form(
-                Form::new_project(),
-                &[(Field::Name, "Shop"), (Field::KeyPrefix, bad)],
-            );
-            assert_eq!(f.validate().unwrap_err().field, Field::KeyPrefix, "{bad}");
-        }
-        // Typing a key prefix is upper case.
-        let f = form(
-            Form::new_project(),
-            &[(Field::Name, " Shop "), (Field::KeyPrefix, "shop2")],
-        );
-        let SetupCall::CreateProject(p) = f.validate().unwrap() else {
-            panic!("not a create");
+    fn a_projects_key_changes_only_before_its_first_task() {
+        let d = shop();
+        let open = |keyed| Form::edit_project(&d, keyed);
+        let Ok(SetupCall::UpdateProject(p)) = open(false).validate() else {
+            panic!("not an update");
         };
-        assert_eq!(p.fields["name"], "Shop");
-        assert_eq!(p.fields["key_prefix"], "SHOP2");
-        assert!(!p.fields.contains_key("description"));
+        assert!(!p.fields.contains_key("key_prefix"));
+        let mut f = open(true);
+        f.set(Field::KeyPrefix, "S-1");
+        assert_eq!(f.validate().unwrap_err().field, Field::KeyPrefix);
+        f.set(Field::KeyPrefix, "WEB");
+        let Ok(SetupCall::UpdateProject(p)) = f.validate() else {
+            panic!("not an update");
+        };
+        assert_eq!(p.fields["key_prefix"], "WEB");
+        f.set(Field::Name, "  ");
+        assert_eq!(f.validate().unwrap_err().field, Field::Name);
     }
 
     #[test]

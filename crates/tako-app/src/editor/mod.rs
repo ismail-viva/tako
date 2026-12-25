@@ -139,7 +139,7 @@ impl TakoApp {
         {
             return None;
         }
-        if let Some(form) = self.new_task.as_mut() {
+        if let Some(form) = self.task_form_mut() {
             return (!form.submitting).then(|| f(Place::NewTask, form));
         }
         if let Some(p) = self.palette.as_mut() {

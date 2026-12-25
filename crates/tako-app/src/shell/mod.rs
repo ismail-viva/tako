@@ -133,6 +133,7 @@ impl TakoApp {
     pub(crate) fn go(&mut self, to: Destination, cx: &mut Context<Self>) {
         self.switcher_open = false;
         self.picked = None;
+        self.start.left();
         self.parts.reset();
         // A half-typed workflow field never follows you to another screen: it would take
         // every key there, with nothing on show to say so.
@@ -173,6 +174,7 @@ impl TakoApp {
             self.switcher_open = false;
             self.workflows.typing = None;
             self.sessions.from = None;
+            self.start.left();
             self.detail = None;
             self.parts.reset();
             self.save_shell();
@@ -223,9 +225,10 @@ impl TakoApp {
     pub(crate) fn pick_project(&mut self, index: usize, cx: &mut Context<Self>) {
         self.switcher_open = false;
         if self.store.projects.is_empty() {
-            self.add_project(cx);
+            self.open_start(cx);
         } else if let Some(p) = self.store.projects.get(index) {
             self.shell.project = Some(p.id.clone());
+            self.shell.task_project = None;
             self.save_shell();
         }
         cx.notify();
@@ -278,7 +281,7 @@ impl TakoApp {
         }
     }
 
-    fn save_shell(&self) {
+    pub(crate) fn save_shell(&self) {
         if let Some(path) = &self.shell_file
             && let Err(e) = self.shell.save(path)
         {
@@ -324,8 +327,6 @@ impl TakoApp {
         self.parts.begin();
         crate::selection::begin_frame(hsla(t.c.accent).opacity(0.35), cx);
         let to = self.shell.destination;
-        // New task shows in place of the screen it was opened on.
-        let main = self.new_task_view(cx).unwrap_or(main);
         // Terminals need a small window's width more than the panel does.
         let width = f32::from(window.viewport_size().width);
         let narrow = width < crate::terminal::chrome::PANEL_ROOM;
@@ -335,6 +336,9 @@ impl TakoApp {
         let side_panel = (to.has_side_panel()
             && !crowded
             && !self.on_detail()
+            && !self.on_start()
+            && !self.on_ready()
+            && !(self.on_terminal() && self.no_sessions())
             && self.shell.side_panel != PanelMode::Hidden)
             .then(|| {
                 let panel = div()
@@ -371,6 +375,8 @@ impl TakoApp {
                     if self.embedded().is_some() {
                         // Over any screen, whose own keys must not run.
                         "terminal_insert"
+                    } else if self.on_start() || self.on_ready() {
+                        "start"
                     } else if self.on_detail() {
                         "task"
                     } else if self.term_typing() {
@@ -603,6 +609,9 @@ impl TakoApp {
             .child(body)
             .child(self.status_bar(cx))
             .children(chrome::resize_edges(window));
+        if let Some(panel) = self.new_task_view(cx) {
+            root = root.child(panel);
+        }
         if self.switcher_open {
             root = root.child(self.switcher(cx));
         }
@@ -722,7 +731,7 @@ impl TakoApp {
         let t = &self.theme;
         let current = self.current_project().map(|p| p.id.clone());
         let items: Vec<MenuItem> = if self.store.projects.is_empty() {
-            vec![MenuItem::action("Add a project…")]
+            vec![MenuItem::action("Open a project folder…")]
         } else {
             self.store
                 .projects

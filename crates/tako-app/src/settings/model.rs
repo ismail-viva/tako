@@ -12,6 +12,8 @@ use crate::store::Setup;
 /// One entry of the section list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Section {
+    /// Its name in `settings.open`.
+    pub(crate) code: &'static str,
     /// What the list and the heading say.
     pub(crate) name: &'static str,
     /// The line under the heading.
@@ -21,46 +23,56 @@ pub(crate) struct Section {
 /// Settings' sections, the everyday ones first ([`GROUPS`]). What belongs to one project (its sources and delivery) is on Projects.
 pub(crate) const SECTIONS: [Section; 10] = [
     Section {
+        code: "general",
         name: "General",
         desc: "Text, the window, and how Tako starts. Changes apply at once.",
     },
     Section {
+        code: "automation",
         name: "Automation",
-        desc: "How far Tako goes before it asks you. Pick a scope to override the global defaults.",
+        desc: "How far Tako goes before it asks you. A project can have its own, and so can a task.",
     },
     Section {
+        code: "sessions",
         name: "Sessions",
         desc: "How agent sessions resume and when Tako calls a session failed.",
     },
     Section {
+        code: "keybindings",
         name: "Keybindings",
         desc: "Every action, the keys that run it, and where. Changes apply at once.",
     },
     Section {
+        code: "themes",
         name: "Themes",
         desc: "How Tako looks. Move over a theme to preview it, press Enter to use it.",
     },
     Section {
+        code: "data",
         name: "Data and daemon",
         desc: "The background daemon, your backups, and everything Tako stores.",
     },
     Section {
+        code: "task_types",
         name: "Task types",
         desc: "What kind of work a task is, and which workflow each kind runs at every level. \
                Built-ins can be edited but not archived; a project row with the same code \
                overrides the global one.",
     },
     Section {
+        code: "workflows",
         name: "Workflows",
         desc: "The stages a task's workspace goes through, as one graph per profile. Built-in \
                workflows are read only: make a copy, edit its draft, then publish. Running \
                tasks keep the version they started on.",
     },
     Section {
+        code: "templates",
         name: "Prompt templates",
         desc: "What Tako tells an agent, and when. Each moment sends one template: the one in use.",
     },
     Section {
+        code: "clis",
         name: "Agent CLIs",
         desc: "How the daemon drives each coding agent: launch and resume commands, the \
                patterns it watches for and where transcripts live.",
@@ -109,12 +121,50 @@ pub(crate) enum Kind {
         /// How much − and + move it.
         by: i64,
     },
+    /// A number that goes through a list of sensible values, said in words.
+    Steps(&'static [i64], Unit),
+    /// A switch: whether the list the key holds has this value.
+    Has(&'static str),
     /// One of a fixed list (takod's choices), cycled.
     Choice(&'static [&'static str]),
     /// A font installed on the system (or bundled), picked from a list.
     Font,
     /// One line of text, edited in a small form.
     Text,
+}
+
+/// What a [`Kind::Steps`] number counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Unit {
+    /// How often something is done.
+    Times,
+    /// Minutes, said in hours from one on.
+    Minutes,
+    /// Days, said in years from one on; 0 is for ever.
+    Days,
+}
+
+/// `n` in words: `2 times`, `1.5 hours`, `90 days`.
+#[must_use]
+pub(crate) fn said(n: i64, unit: Unit) -> String {
+    let of = |n: i64, one: &str| {
+        if n == 1 {
+            format!("1 {one}")
+        } else {
+            format!("{n} {one}s")
+        }
+    };
+    match unit {
+        Unit::Times if n == 0 => "Never".into(),
+        Unit::Times => of(n, "time"),
+        Unit::Minutes if n < 60 => of(n, "minute"),
+        Unit::Minutes if n % 60 == 0 => of(n / 60, "hour"),
+        Unit::Minutes if n % 30 == 0 => format!("{}.5 hours", n / 60),
+        Unit::Minutes => format!("{} h {} min", n / 60, n % 60),
+        Unit::Days if n == 0 => "For ever".into(),
+        Unit::Days if n % 365 == 0 => of(n / 365, "year"),
+        Unit::Days => of(n, "day"),
+    }
 }
 
 /// A setting the screen edits; `default` is takod's schema default, as JSON.
@@ -217,14 +267,60 @@ pub(crate) const APP: [Key; 2] = [
     ),
 ];
 
-/// Automation: the policy switches.
-pub(crate) const POLICY: [Key; 1] = [key(
+/// Automation: when Tako asks you, drawn as three cards.
+pub(crate) const AUTONOMY: [Key; 1] = [key(
     "automation.autonomy",
     "When Tako asks you",
     "Only when agents are stuck, before each merge, or at every step",
     Kind::Choice(&["when_stuck", "before_merge", "every_step"]),
     r#""before_merge""#,
 )];
+
+/// Automation: what else decides whether you hear of a task.
+pub(crate) const HEAR: [Key; 4] = [
+    key(
+        "automation.review_outside",
+        "Review tasks from outside",
+        "GitHub, GitLab, Planio and Slack tasks wait for you, unless you trust the source.",
+        Kind::Bool,
+        "true",
+    ),
+    key(
+        "automation.notify_on",
+        "Tell me when a task is done",
+        "A system notification, besides everything that needs you.",
+        Kind::Has("done"),
+        r#"["approval","blocker","clarification","done"]"#,
+    ),
+    key(
+        "automation.send_backs",
+        "Fix a failed merge or check by itself",
+        "How often it goes back to the developer before you hear of it.",
+        Kind::Steps(&[0, 1, 2, 3, 4, 5], Unit::Times),
+        "2",
+    ),
+    key(
+        "automation.stage_timeout_minutes",
+        "Stage time limit",
+        "A stage that runs longer is stopped and tried again.",
+        Kind::Steps(
+            &[
+                5, 10, 15, 30, 45, 60, 90, 120, 180, 240, 360, 480, 720, 1440,
+            ],
+            Unit::Minutes,
+        ),
+        "120",
+    ),
+];
+
+/// Data and daemon: how long the old stays.
+pub(crate) const KEEP: Key = key(
+    "data.keep_days",
+    "Keep old data for",
+    "Activity, transcripts of finished tasks and automatic backups. Tasks and token counts stay.",
+    Kind::Steps(&[7, 14, 30, 60, 90, 180, 365, 730, 3650, 0], Unit::Days),
+    "90",
+);
 
 /// Automation: the profile new tasks run on.
 pub(crate) const PROFILE: [Key; 1] = [key(
@@ -368,9 +464,10 @@ pub(crate) fn groups(at: usize) -> Vec<(&'static str, &'static str, &'static [Ke
             ("Startup and notifications", "", &APP),
         ],
         AUTOMATION => vec![
-            ("Policy", "space flips", &POLICY),
-            ("Limits", "− + change", &LIMITS),
-            ("Profile", "space or a click changes", &PROFILE),
+            ("When Tako asks you", "", &AUTONOMY),
+            ("More", "", &HEAR),
+            ("Limits", "", &LIMITS),
+            ("Profile", "", &PROFILE),
         ],
         DELIVERY => vec![
             ("Pipeline", "enter edits", &PIPELINE),
@@ -387,6 +484,15 @@ pub(crate) fn keys(at: usize) -> Vec<Key> {
         .into_iter()
         .flat_map(|(_, _, k)| k.iter().copied())
         .collect()
+}
+
+/// What the setting `key` is called here; `None` for one no screen shows by name.
+pub(crate) fn title_of(name: &str) -> Option<&'static str> {
+    (0..=DELIVERY)
+        .flat_map(keys)
+        .chain([KEEP])
+        .find(|k| k.key == name)
+        .map(|k| k.title)
 }
 
 /// Where a setting is written: everywhere, or one project.
@@ -476,12 +582,45 @@ pub(crate) fn set(key: &str, scope: &Scope, value: Value) -> SetupCall {
 
 /// A number moved by `delta`, kept inside the key's limits; `None` when nothing changes.
 pub(crate) fn step(value: &Value, kind: Kind, delta: i64) -> Option<Value> {
-    let Kind::Int { min, max, by } = kind else {
-        return None;
+    let (now, to) = match kind {
+        Kind::Int { min, max, by } => {
+            let now = value.as_i64().unwrap_or(min);
+            let to = now.saturating_add(delta.saturating_mul(by)).clamp(min, max);
+            (now, to)
+        }
+        Kind::Steps(list, _) => {
+            let now = value.as_i64().unwrap_or_default();
+            // A value set elsewhere sits between two steps.
+            let at = list.iter().position(|n| *n == now);
+            let above = || list.iter().position(|n| *n > now).unwrap_or(list.len());
+            let to = match (at, delta > 0) {
+                (Some(i), true) => (i + 1).min(list.len().saturating_sub(1)),
+                (Some(i), false) => i.saturating_sub(1),
+                (None, true) => above().min(list.len().saturating_sub(1)),
+                (None, false) => above().saturating_sub(1),
+            };
+            (now, list.get(to).copied().unwrap_or(now))
+        }
+        _ => return None,
     };
-    let now = value.as_i64().unwrap_or(min);
-    let to = now.saturating_add(delta.saturating_mul(by)).clamp(min, max);
     (to != now).then(|| json!(to))
+}
+
+/// The list `value` with `item` in it, or without it.
+pub(crate) fn with_item(value: &Value, item: &str, on: bool) -> Value {
+    let mut list: Vec<Value> = value.as_array().cloned().unwrap_or_default();
+    list.retain(|v| v.as_str() != Some(item));
+    if on {
+        list.push(json!(item));
+    }
+    json!(list)
+}
+
+/// Whether the list `value` has `item`.
+pub(crate) fn has_item(value: &Value, item: &str) -> bool {
+    value
+        .as_array()
+        .is_some_and(|l| l.iter().any(|v| v.as_str() == Some(item)))
 }
 
 /// The item after (or before) `now` in `list`, wrapping.
@@ -1508,6 +1647,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn stepped_numbers_go_through_their_list_and_read_as_words() {
+        let time = HEAR[3].kind;
+        assert_eq!(step(&json!(120), time, 1), Some(json!(180)));
+        assert_eq!(step(&json!(120), time, -1), Some(json!(90)));
+        assert_eq!(step(&json!(1440), time, 1), None);
+        // Set to something else from the CLI: the next step either way.
+        assert_eq!(step(&json!(100), time, 1), Some(json!(120)));
+        assert_eq!(step(&json!(100), time, -1), Some(json!(90)));
+        // For ever comes after the longest time.
+        assert_eq!(step(&json!(3650), KEEP.kind, 1), Some(json!(0)));
+        assert_eq!(step(&json!(0), KEEP.kind, -1), Some(json!(3650)));
+        for (n, unit, words) in [
+            (0, Unit::Times, "Never"),
+            (1, Unit::Times, "1 time"),
+            (2, Unit::Times, "2 times"),
+            (45, Unit::Minutes, "45 minutes"),
+            (60, Unit::Minutes, "1 hour"),
+            (90, Unit::Minutes, "1.5 hours"),
+            (100, Unit::Minutes, "1 h 40 min"),
+            (90, Unit::Days, "90 days"),
+            (730, Unit::Days, "2 years"),
+            (0, Unit::Days, "For ever"),
+        ] {
+            assert_eq!(said(n, unit), words);
+        }
+    }
+
+    #[test]
+    fn a_switch_over_a_list_leaves_the_rest_of_it() {
+        let list = json!(["approval", "done"]);
+        assert!(has_item(&list, "done"));
+        assert_eq!(with_item(&list, "done", false), json!(["approval"]));
+        assert_eq!(with_item(&list, "done", true), list);
+    }
+
+    #[test]
     fn a_browsed_program_replaces_only_the_first_word() {
         assert_eq!(
             with_program("claude --model {model} {args}", "/opt/bin/claude"),
@@ -1555,7 +1730,7 @@ mod tests {
             (json!(3), Source::Global)
         );
         assert_eq!(
-            resolve(&s, &POLICY[0], &p1),
+            resolve(&s, &AUTONOMY[0], &p1),
             (json!("before_merge"), Source::Default),
             "no row: the schema default"
         );

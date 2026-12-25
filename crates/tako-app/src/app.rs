@@ -345,7 +345,9 @@ pub(crate) struct TakoApp {
     pub(crate) leader: Option<Vec<String>>,
     /// Where the which-key panel is scrolled to, in a window too small for all of it.
     pub(crate) leader_scroll: gpui::ScrollHandle,
-    /// The New task overlay, while open.
+    /// Opening a project folder, and the page of the project just opened.
+    pub(crate) start: crate::start::StartState,
+    /// The New task panel, while open.
     pub(crate) new_task: Option<crate::new_task::model::NewTaskForm>,
     /// The Dashboard's selected task row.
     pub(crate) dash_sel: usize,
@@ -419,6 +421,10 @@ impl TakoApp {
                 let alive = this.update_in(cx, |app, window, cx| {
                     if let Update::TaskCreated(result) = update {
                         app.task_created(result, cx);
+                        return;
+                    }
+                    if let Update::ProjectOpened(result) = update {
+                        app.project_opened(result, cx);
                         return;
                     }
                     if let Update::TaskChanged(result) = update {
@@ -505,7 +511,11 @@ impl TakoApp {
                         app.watch_result(&params, result, cx);
                         return;
                     }
-                    if matches!(update, Update::Connected { .. }) {
+                    if let Update::Connected { counts, .. } = &update {
+                        // Without a project the app opens on how to add one, wherever you left it.
+                        if app.store.counts.is_none() && counts.projects == 0 {
+                            app.shell.destination = Destination::Dashboard;
+                        }
                         app.term_reconnected();
                     }
                     let look = matches!(update, Update::Look(_));
@@ -650,6 +660,7 @@ impl TakoApp {
             parts: crate::parts::Parts::default(),
             leader: None,
             leader_scroll: gpui::ScrollHandle::new(),
+            start: crate::start::StartState::default(),
             new_task: None,
             dash_sel: 0,
             dash_reveal: crate::components::reveal::Reveal::default(),
@@ -887,6 +898,7 @@ impl Render for TakoApp {
         }
         let size = window.viewport_size();
         (self.width, self.height) = (size.width.into(), size.height.into());
+        self.start_sync(cx);
         let t = Arc::clone(&self.theme);
         let to = self.shell.destination;
         let main = match self.store.screen() {
@@ -902,6 +914,8 @@ impl Render for TakoApp {
             )
             .action(self.start_button(cx))
             .into_any_element(),
+            Screen::Counts(_) | Screen::Empty if self.on_start() => self.start_view(cx),
+            Screen::Counts(_) | Screen::Empty if self.on_ready() => self.ready_view(cx),
             Screen::Counts(_) | Screen::Empty if self.on_detail() => self.detail_view(cx),
             Screen::Counts(_) | Screen::Empty if to == Destination::Tasks => self.tasks_view(cx),
             Screen::Counts(_) | Screen::Empty if to == Destination::Inbox => self.inbox_view(cx),
@@ -923,13 +937,7 @@ impl Render for TakoApp {
                 self.terminal_view(window, cx)
             }
             _ if to != Destination::Dashboard => self.placeholder(to),
-            Screen::Empty => StateView::empty(
-                &t,
-                "Nothing here yet",
-                "Create a project with `tako project create`, then add a task.",
-            )
-            .into_any_element(),
-            Screen::Counts(_) => div()
+            Screen::Counts(_) | Screen::Empty => div()
                 .flex()
                 .flex_col()
                 .size_full()

@@ -184,7 +184,7 @@ impl TakoApp {
             || self.field_edit.is_some()
             || self.avatar_open()
             || self.picker.is_some()
-            || self.new_task.is_some()
+            || self.task_form().is_some()
             || self.palette.is_some()
             || self.leader.is_some()
             || (self.inbox_edit.is_some() && self.on_inbox())

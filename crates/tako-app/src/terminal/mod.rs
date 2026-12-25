@@ -1491,6 +1491,11 @@ impl TakoApp {
         self.term_scroll(i, lines, at, e.modifiers.shift, cx);
     }
 
+    /// Whether there is no session to show, open or listed.
+    pub(crate) fn no_sessions(&self) -> bool {
+        self.sessions.cur().is_none() && self.store.finder.rows.is_empty()
+    }
+
     /// The Sessions screen with its pane, or how to open one.
     pub(crate) fn terminal_view(
         &mut self,
@@ -1498,6 +1503,15 @@ impl TakoApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = std::sync::Arc::clone(&self.theme);
+        if self.no_sessions() {
+            return crate::components::feedback::StateView::empty(
+                &t,
+                "No sessions yet",
+                "Each agent works in its own terminal. They open here once a task runs.",
+            )
+            .action(self.first_step(cx))
+            .into_any_element();
+        }
         let c = &t.c;
         let room = window.viewport_size();
         let fit = chrome::Fit::of(room.width.into(), room.height.into(), self.sides_width());

@@ -65,10 +65,53 @@ const EMBEDDED: &[H] = &[if cfg!(target_os = "macos") {
     Fixed("⌃⇧C ⌃⇧V", "copy, paste")
 }];
 const NEW_TASK: &[H] = &[
-    Fixed("⌘⏎", "create"),
-    Fixed("esc", "cancel"),
-    Fixed("tab", "next field"),
+    Fixed("⌘⏎", "start"),
+    Fixed("tab", "next"),
+    Fixed("esc", "close"),
     Do(&["field.editor@global"], "your editor"),
+];
+/// New task on one of its chips.
+const NEW_TASK_CHIP: &[H] = &[
+    Fixed("⌘⏎", "start"),
+    Fixed("tab", "next"),
+    Fixed("esc", "back to the text"),
+];
+/// New task on when Tako asks you.
+const NEW_TASK_LEVEL: &[H] = &[
+    Fixed("⌘⏎", "start"),
+    Fixed("1–3", "when to ask"),
+    Fixed("tab", "next"),
+    Fixed("esc", "back to the text"),
+];
+/// The page of a project just opened.
+const READY: &[H] = &[
+    Fixed("⌘⏎", "start the task"),
+    Fixed("tab", "next field"),
+    Fixed("esc", "to the Dashboard"),
+    Do(&["field.editor@global"], "your editor"),
+    PALETTE,
+];
+/// The page's rows of what Tako picked.
+const READY_ROWS: &[H] = &[
+    Fixed("↑ ↓", "row"),
+    Fixed("⏎", "change"),
+    Fixed("esc", "back to the task"),
+    PALETTE,
+];
+const START: &[H] = &[
+    Do(&["start.pick"], "open folder"),
+    Do(&["start.path"], "type a path"),
+    PALETTE,
+];
+/// The path has the keys.
+const START_PATH: &[H] = &[
+    Fixed("⏎", "open"),
+    if cfg!(target_os = "macos") {
+        Fixed("⌘O", "browse")
+    } else {
+        Fixed("⌃O", "browse")
+    },
+    Fixed("esc", "back"),
 ];
 const PICKER: &[H] = &[
     Fixed(J_K, "move"),
@@ -332,7 +375,7 @@ const USAGE: &[H] = &[
 const PROJECT: &[H] = &[
     Fixed(J_K, "project"),
     Do(&["projects.next_tab"], "next tab"),
-    Do(&["projects.new"], "new project"),
+    Do(&["projects.new"], "open a folder"),
     Do(&["projects.workspace"], "add workspace"),
     Do(&["projects.edit"], "edit"),
     Do(&["projects.more", "projects.fewer"], "tasks at once"),
@@ -425,6 +468,7 @@ const THEMES: &[H] = &[
 ];
 const DATA: &[H] = &[
     Fixed(J_K, "backup"),
+    Fixed("- +", "keep for"),
     Do(&["settings.backup"], "back up"),
     Fixed("⏎", "restore"),
     Do(&["settings.remove"], "delete"),
@@ -604,8 +648,8 @@ pub(crate) fn shown(table: Table, map: &Keymap) -> Vec<Shown> {
 }
 
 /// The contexts whose commands do something only where the screen's table lists them.
-const LISTED: [&str; 6] = [
-    "inbox", "activity", "usage", "projects", "agents", "settings",
+const LISTED: [&str; 7] = [
+    "start", "inbox", "activity", "usage", "projects", "agents", "settings",
 ];
 
 /// The task tabs a command is only for; `None` when every tab has it.
@@ -627,8 +671,16 @@ impl TakoApp {
         if self.embedded().is_some() {
             return table("global", EMBEDDED);
         }
-        if self.new_task.is_some() {
-            return table("global", NEW_TASK);
+        if let Some(form) = &self.new_task {
+            use crate::new_task::model::Field;
+            return table(
+                "global",
+                match form.focus {
+                    Field::Goal => NEW_TASK,
+                    Field::Autonomy => NEW_TASK_LEVEL,
+                    _ => NEW_TASK_CHIP,
+                },
+            );
         }
         if self.picker.is_some() {
             return table("global", PICKER);
@@ -644,6 +696,14 @@ impl TakoApp {
 
     /// The hints of the screen itself, whatever is open over it.
     fn screen_table(&self) -> Table {
+        if self.on_start() {
+            let typing = self.start.path.is_some();
+            return table("start", if typing { START_PATH } else { START });
+        }
+        if let Some(ready) = self.ready() {
+            let rows = ready.row.is_some();
+            return table("global", if rows { READY_ROWS } else { READY });
+        }
         if self.on_detail() {
             let tab = self.detail.as_ref().map(|d| d.tab).unwrap_or_default();
             return of_tab(tab, self.stage_waits());
@@ -664,6 +724,7 @@ impl TakoApp {
             }
             Destination::Tasks => table("task_list", BOARD),
             Destination::Inbox => table("inbox", INBOX),
+            Destination::Sessions if self.no_sessions() => table("terminal", NEEDS_NONE),
             Destination::Sessions if self.term_typing() => table("terminal", TYPING),
             Destination::Sessions if self.sessions.zone == Zone::Modes => table("terminal", MODES),
             Destination::Sessions if self.pane_reading() => table("watch", READING),
@@ -721,6 +782,15 @@ impl TakoApp {
         let Some((area, verb)) = command.split_once('.') else {
             return false;
         };
+        match (area, verb) {
+            ("project", "open") => {
+                self.open_start(cx);
+                return true;
+            }
+            ("settings", "open") => return self.open_section(arg, cx),
+            ("start", _) => return self.on_start() && self.start_run(verb, cx),
+            _ => {}
+        }
         let used = match area {
             "task" if self.on_detail() => self.detail_run(verb, arg, cx),
             _ if self.on_detail() => false,
@@ -751,10 +821,22 @@ impl TakoApp {
 /// Tables that aren't picked by a value a test can count through.
 #[cfg(test)]
 fn others() -> Vec<Table> {
-    let mut all: Vec<Table> = [EMBEDDED, NEW_TASK, PICKER, AVATARS, PALETTE_OPEN]
-        .map(|h| table("global", h))
-        .into();
+    let mut all: Vec<Table> = [
+        EMBEDDED,
+        NEW_TASK,
+        NEW_TASK_CHIP,
+        NEW_TASK_LEVEL,
+        READY,
+        READY_ROWS,
+        PICKER,
+        AVATARS,
+        PALETTE_OPEN,
+    ]
+    .map(|h| table("global", h))
+    .into();
     all.extend([
+        table("start", START),
+        table("start", START_PATH),
         table("dashboard", DASHBOARD),
         table("task_list", TASK_LIST),
         table("task_list", BOARD),

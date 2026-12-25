@@ -91,6 +91,9 @@ common = [
   { context = "usage", keys = "b", command = "usage.group" },
   { context = "usage", keys = "c", command = "usage.prices" },
   { context = "usage", keys = "e", command = "usage.export" },
+  # Opening a project folder: the first run, and Open a project folder later on.
+  { context = "start", keys = "o", command = "start.pick" },
+  { context = "start", keys = "p", command = "start.path" },
   # Projects: its three tabs share these; [ ], 1 to 9 and Enter are fixed.
   { context = "projects", keys = "t", command = "projects.next_tab" },
   { context = "projects", keys = "n", command = "projects.new" },
@@ -120,7 +123,18 @@ common = [
   { context = "agents", keys = "d", command = "agents.disable" },
   { context = "agents", keys = "b", command = "agents.reset" },
   { context = "agents", keys = "x", command = "agents.archive" },
-  # Settings: one key does the same kind of thing in every section.
+  # Settings: one key does the same kind of thing in every section. The sections go by digit;
+  # 0 is the first row of a list on every screen, so the tenth has a letter.
+  { context = "settings", keys = "1", command = "settings.open", args = { section = "general" } },
+  { context = "settings", keys = "2", command = "settings.open", args = { section = "automation" } },
+  { context = "settings", keys = "3", command = "settings.open", args = { section = "sessions" } },
+  { context = "settings", keys = "4", command = "settings.open", args = { section = "keybindings" } },
+  { context = "settings", keys = "5", command = "settings.open", args = { section = "themes" } },
+  { context = "settings", keys = "6", command = "settings.open", args = { section = "data" } },
+  { context = "settings", keys = "7", command = "settings.open", args = { section = "task_types" } },
+  { context = "settings", keys = "8", command = "settings.open", args = { section = "workflows" } },
+  { context = "settings", keys = "9", command = "settings.open", args = { section = "templates" } },
+  { context = "settings", keys = "C", command = "settings.open", args = { section = "clis" } },
   { context = "settings", keys = "n", command = "settings.new" },
   { context = "settings", keys = "e", command = "settings.edit" },
   { context = "settings", keys = "d", command = "settings.duplicate" },
@@ -178,6 +192,7 @@ common = [
 vim = [
   { context = "global", keys = "<leader> k", command = "palette.open" },
   { context = "global", keys = "<leader> n", command = "task.new" },
+  { context = "global", keys = "<leader> O", command = "project.open" },
   { context = "global", keys = "<leader> i", command = "nav.go", args = { screen = "inbox" } },
   { context = "global", keys = "<leader> e", command = "nav.go", args = { screen = "activity" } },
   { context = "global", keys = "<leader> y", command = "theme.pick" },
