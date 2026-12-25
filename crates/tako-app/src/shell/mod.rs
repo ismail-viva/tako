@@ -551,6 +551,7 @@ impl TakoApp {
         }));
         root = self.session_actions(root, cx);
         root = self.watch_actions(root, cx);
+        root = self.workflow_actions(root, cx);
         let over = self.sidebar_over();
         let body = div()
             .flex_1()

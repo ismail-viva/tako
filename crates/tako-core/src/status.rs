@@ -602,6 +602,8 @@ string_enums! {
         Terminal => "terminal",
         Watch => "watch",
         Approval => "approval",
+        /// The workflow editor (Settings, Workflows, an open workflow).
+        Workflow => "workflow",
     }
 
     /// Whether a theme is dark or light.
@@ -772,7 +774,7 @@ mod tests {
         ),
         (
             "keybinding.context",
-            "global, dashboard, task_list, task, terminal, watch, approval",
+            "global, dashboard, task_list, task, terminal, watch, approval, workflow",
         ),
         ("theme.base", "dark, light"),
     ];

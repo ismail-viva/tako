@@ -223,6 +223,42 @@ actions!(
         WatchOnlyFailed,
         /// Watch: answer the agent from the page (a).
         WatchAnswer,
+        /// Workflow editor: add a stage after the selection (a).
+        WorkflowAddStage,
+        /// Workflow editor: start an edge at the selection (e).
+        WorkflowAddEdge,
+        /// Workflow editor: mark the stage for a group (space).
+        WorkflowMark,
+        /// Workflow editor: group the marked stages (g).
+        WorkflowGroup,
+        /// Workflow editor: ungroup (G).
+        WorkflowUngroup,
+        /// Workflow editor: delete the selection (x).
+        WorkflowDelete,
+        /// Workflow editor: move the stage earlier (alt-left).
+        WorkflowMoveEarlier,
+        /// Workflow editor: move the stage later (alt-right).
+        WorkflowMoveLater,
+        /// Workflow editor: the profile before ([).
+        WorkflowProfilePrev,
+        /// Workflow editor: the next profile (]).
+        WorkflowProfileNext,
+        /// Workflow editor: use the Balanced graph on this profile, or its own (=).
+        WorkflowSameAsBalanced,
+        /// Workflow editor: dry run (t).
+        WorkflowDryRun,
+        /// Workflow editor: a global copy (u).
+        WorkflowDuplicate,
+        /// Workflow editor: a copy for the current project (U).
+        WorkflowDuplicateProject,
+        /// Workflow editor: drop the draft (X).
+        WorkflowDiscardDraft,
+        /// Workflow editor: publish (cmd-enter).
+        WorkflowPublish,
+        /// Workflow editor: the template as its receiver reads it (p).
+        WorkflowPreviewTemplate,
+        /// Workflow editor: put the built-in template back (r).
+        WorkflowBuiltinTemplate,
     ]
 );
 

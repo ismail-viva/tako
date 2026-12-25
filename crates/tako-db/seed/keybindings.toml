@@ -7,6 +7,26 @@
 # keybinding contexts have no slot for those screens yet, so they are not seeded.
 
 common = [
+  # The workflow editor (Settings, Workflows, an open workflow). Moving (h j k l, the arrows),
+  # Enter, Tab and Esc are fixed there.
+  { context = "workflow", keys = "a", command = "workflow.add_stage" },
+  { context = "workflow", keys = "e", command = "workflow.add_edge" },
+  { context = "workflow", keys = "space", command = "workflow.mark" },
+  { context = "workflow", keys = "g", command = "workflow.group" },
+  { context = "workflow", keys = "G", command = "workflow.ungroup" },
+  { context = "workflow", keys = "x", command = "workflow.delete" },
+  { context = "workflow", keys = "alt-left", command = "workflow.move", args = { direction = "earlier" } },
+  { context = "workflow", keys = "alt-right", command = "workflow.move", args = { direction = "later" } },
+  { context = "workflow", keys = "[", command = "workflow.profile", args = { direction = "prev" } },
+  { context = "workflow", keys = "]", command = "workflow.profile", args = { direction = "next" } },
+  { context = "workflow", keys = "=", command = "workflow.same_as_balanced" },
+  { context = "workflow", keys = "t", command = "workflow.dry_run" },
+  { context = "workflow", keys = "u", command = "workflow.duplicate", args = { scope = "global" } },
+  { context = "workflow", keys = "U", command = "workflow.duplicate", args = { scope = "project" } },
+  { context = "workflow", keys = "X", command = "workflow.discard_draft" },
+  { context = "workflow", keys = "cmd-enter", command = "workflow.publish" },
+  { context = "workflow", keys = "p", command = "workflow.preview_template" },
+  { context = "workflow", keys = "r", command = "workflow.builtin_template" },
   # Watch: the keys of a pane that shows its session as a page (w on Sessions). The Sessions
   # screen's own keys work around them.
   { context = "watch", keys = "f", command = "watch.pick_kinds" },

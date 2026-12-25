@@ -541,9 +541,12 @@ impl TakoApp {
 
     /// The keybinding contexts of the screen on show, for its own keys: a pane's page reads
     /// the Watch keys before the Sessions screen's.
-    fn page_contexts(&self) -> Vec<&'static str> {
+    pub(crate) fn page_contexts(&self) -> Vec<&'static str> {
         if self.on_detail() {
             return vec!["task"];
+        }
+        if self.on_workflows() && self.workflows.editing {
+            return vec!["workflow"];
         }
         let page = self.pane_reading().then_some("watch");
         let screen = self.shell.destination.key_context();

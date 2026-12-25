@@ -275,6 +275,15 @@ impl Keymap {
             .any(|b| b.context == context && b.command == command && b.is_stroke(ks))
     }
 
+    /// The command the single stroke `ks` runs in `context`, if the app has it.
+    #[must_use]
+    pub(crate) fn stroke(&self, ks: &gpui::Keystroke, context: &str) -> Option<&'static Command> {
+        self.bindings
+            .iter()
+            .filter(|b| b.context == context && b.is_stroke(ks))
+            .find_map(Binding::target)
+    }
+
     /// Where the single stroke `ks` moves the keys to, on every screen (`pane.focus`).
     #[must_use]
     pub(crate) fn part_direction(&self, ks: &gpui::Keystroke) -> Option<Direction> {

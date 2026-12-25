@@ -95,11 +95,52 @@ fn caption(t: &Theme, text: &'static str, note: &str) -> Div {
         )
 }
 
+/// A stage as assistive tech reads it: its name, type and role, and what else is true of it.
+pub(crate) fn stage_label(g: &Graph, key: &str) -> String {
+    let Some(s) = g.stage(key) else {
+        return format!("Stage {key}");
+    };
+    let role = match (g.group_of(key), &s.role) {
+        (Some(group), _) => format!(", role {} from its group", group.role),
+        (None, Some(role)) => format!(", role {role}"),
+        (None, None) => ", no role yet".to_owned(),
+    };
+    let open = if s.open { ", open" } else { "" };
+    format!("Stage {}, {}{role}{open}", s.name, s.stage_type.title())
+}
+
+/// An edge as assistive tech reads it: its kind, both ends, when it is taken and its tries.
+pub(crate) fn edge_label(g: &Graph, e: &Edge) -> String {
+    let tries = e
+        .max_tries
+        .map(|n| format!(", at most {n} times"))
+        .unwrap_or_default();
+    let template = if e.template.trim().is_empty() && e.to != END {
+        ", no template yet"
+    } else {
+        ""
+    };
+    format!(
+        "{} edge from {} to {}, {}{tries}{template}",
+        e.kind.title(),
+        g.node_name(&e.from),
+        g.node_name(&e.to),
+        match &e.on {
+            Condition::Pass => "on pass".to_owned(),
+            Condition::Fail => "on fail".to_owned(),
+            Condition::Result(name) => format!("on the result {name}"),
+        },
+    )
+}
+
 /// A choice among a few: pressed when `on`.
 fn chip(t: &Theme, id: (&'static str, usize), label: String, on: bool) -> Stateful<Div> {
     let c = &t.c;
     div()
         .id(id)
+        .role(gpui::Role::Button)
+        .aria_label(label.clone())
+        .aria_selected(on)
         .h(px(26.0))
         .px(px(10.0))
         .flex()
@@ -192,6 +233,13 @@ fn place(r: &Rect, z: f32) -> Div {
 
 impl TakoApp {
     /// The editor of the open workflow.
+    /// The keys an editor command is on, as the app shows them; empty when it has none.
+    pub(crate) fn wf_key(&self, command: &str) -> String {
+        self.keymap
+            .hint(&format!("{command}@workflow"))
+            .unwrap_or_default()
+    }
+
     pub(crate) fn editor_view(
         &self,
         t: &Arc<Theme>,
@@ -251,13 +299,18 @@ impl TakoApp {
                     .child(inspector.flex_1().min_w_0()),
             )
         };
-        let hint = |keys: &'static [&'static str], what: &'static str| {
+        let key = |id: &str| self.wf_key(id);
+        let hint = |keys: &[String], what: &'static str| {
             div()
                 .flex()
                 .flex_row()
                 .items_center()
                 .gap(px(4.0))
-                .children(keys.iter().map(|k| Kbd::new(t, *k)))
+                .children(
+                    keys.iter()
+                        .filter(|k| !k.is_empty())
+                        .map(|k| Kbd::new(t, k.clone())),
+                )
                 .child(what)
         };
         let hints = div()
@@ -268,14 +321,23 @@ impl TakoApp {
             .gap(px(12.0))
             .text_size(px(11.0))
             .text_color(hsla(c.fg3))
-            .child(hint(&["h", "j", "k", "l"], "move"))
-            .child(hint(&["⏎"], "edit"))
-            .child(hint(&["space"], "mark for a group"))
-            .child(hint(&["[", "]"], "profile"))
-            .child(hint(&["="], "same as Balanced"))
-            .child(hint(&["u"], "duplicate workflow"))
-            .child(hint(&["x"], "delete"))
-            .child(hint(&["esc"], "back"));
+            .child(hint(&["h", "j", "k", "l"].map(String::from), "move"))
+            .child(hint(&["⏎".to_owned()], "edit"))
+            .child(hint(&[key("workflow.mark")], "mark for a group"))
+            .child(hint(
+                &[key("workflow.profile:prev"), key("workflow.profile:next")],
+                "profile",
+            ))
+            .child(hint(
+                &[key("workflow.same_as_balanced")],
+                "same as Balanced",
+            ))
+            .child(hint(
+                &[key("workflow.duplicate:global")],
+                "duplicate workflow",
+            ))
+            .child(hint(&[key("workflow.delete")], "delete"))
+            .child(hint(&["esc".to_owned()], "back"));
         page.child(measure)
             .child(body)
             .child(hints)
@@ -319,6 +381,8 @@ impl TakoApp {
             .child(
                 div()
                     .id("wf-back")
+                    .role(gpui::Role::Button)
+                    .aria_label("Back to the workflows")
                     .flex()
                     .flex_row()
                     .items_center()
@@ -388,6 +452,13 @@ impl TakoApp {
                 let same = p != Profile::Balanced && ed.same_as_balanced(p);
                 div()
                     .id(("wf-profile", i))
+                    .role(gpui::Role::Tab)
+                    .aria_label(if same {
+                        format!("{} graph, same as Balanced", profile_title(p))
+                    } else {
+                        format!("{} graph", profile_title(p))
+                    })
+                    .aria_selected(on)
                     .h(px(28.0))
                     .px(px(12.0))
                     .flex()
@@ -423,17 +494,13 @@ impl TakoApp {
             Button::new(t, "wf-use", "Duplicate")
                 .kind(ButtonKind::Primary)
                 .icon(path::PLUS)
-                .shortcut("u")
+                .shortcut(self.wf_key("workflow.duplicate:global"))
                 .on_click(cx.listener(|app, _, _, cx| app.wf_use_template(false, cx)))
         } else {
             Button::new(t, "wf-publish", "Publish")
                 .kind(ButtonKind::Primary)
                 .icon(path::CHECK)
-                .shortcut(if cfg!(target_os = "macos") {
-                    "⌘⏎"
-                } else {
-                    "Ctrl+⏎"
-                })
+                .shortcut(self.wf_key("workflow.publish"))
                 .disabled(!open.is_draft || !blockers.is_empty())
                 .on_click(cx.listener(|app, _, _, cx| app.wf_publish(cx)))
         };
@@ -456,7 +523,7 @@ impl TakoApp {
                         Button::new(t, "wf-dry", "Dry run")
                             .kind(ButtonKind::Secondary)
                             .icon(path::PLAY)
-                            .shortcut("t")
+                            .shortcut(self.wf_key("workflow.dry_run"))
                             .on_click(cx.listener(|app, _, _, cx| app.wf_dry_run(cx))),
                     )
                     .child(publish),
@@ -507,7 +574,7 @@ impl TakoApp {
                         },
                     )
                     .kind(ButtonKind::Secondary)
-                    .shortcut("=")
+                    .shortcut(self.wf_key("workflow.same_as_balanced"))
                     .on_click(cx.listener(move |app, _, _, cx| app.wf_same(!same, cx))),
                 )
             })
@@ -525,6 +592,8 @@ impl TakoApp {
         let row = |id: (&'static str, usize), lead: AnyElement, label: String| {
             div()
                 .id(id)
+                .role(gpui::Role::Button)
+                .aria_label(format!("Add {label}"))
                 .h(px(27.0))
                 .px(px(8.0))
                 .flex()
@@ -710,11 +779,11 @@ impl TakoApp {
                 .iter()
                 .any(|b| b.profile == ed.profile && b.at.as_ref() == Some(sel))
         };
-        let tool = |id: &'static str, label: &'static str, key: &'static str, glyph: Glyph| {
+        let tool = |id: &'static str, label: &'static str, command: &str, glyph: Glyph| {
             Button::new(t, id, label)
                 .kind(ButtonKind::Secondary)
                 .icon(glyph)
-                .shortcut(key)
+                .shortcut(self.wf_key(command))
                 .height(Some(28.0))
         };
         let toolbar = div()
@@ -737,19 +806,19 @@ impl TakoApp {
                     .child(format!("{} graph", profile_title(ed.profile))),
             )
             .child(
-                tool("wf-add-stage", "Stage", "a", path::PLUS)
+                tool("wf-add-stage", "Stage", "workflow.add_stage", path::PLUS)
                     .on_click(cx.listener(|app, _, _, cx| app.wf_add_stage(None, cx))),
             )
             .child(
-                tool("wf-add-edge", "Edge", "e", path::BRANCH)
+                tool("wf-add-edge", "Edge", "workflow.add_edge", path::BRANCH)
                     .on_click(cx.listener(|app, _, _, cx| app.wf_begin_edge(cx))),
             )
             .child(
-                tool("wf-group", "Group", "g", path::LAYERS)
+                tool("wf-group", "Group", "workflow.group", path::LAYERS)
                     .on_click(cx.listener(|app, _, _, cx| app.wf_group(cx))),
             )
             .child(
-                tool("wf-ungroup", "Ungroup", "G", path::CLOSE)
+                tool("wf-ungroup", "Ungroup", "workflow.ungroup", path::CLOSE)
                     .on_click(cx.listener(|app, _, _, cx| app.wf_ungroup(cx))),
             );
 
@@ -769,6 +838,12 @@ impl TakoApp {
             };
             place(r, z)
                 .id(("wf-group-frame", i))
+                .role(gpui::Role::Group)
+                .aria_label(format!(
+                    "Group {}, role {role}, one agent and one session",
+                    g.node_name(key)
+                ))
+                .aria_selected(on)
                 .rounded(px(12.0))
                 .border_1()
                 .when(on || from, |d| d.border_2())
@@ -817,6 +892,9 @@ impl TakoApp {
             };
             place(r, z)
                 .id(("wf-stage-box", i))
+                .role(gpui::Role::Button)
+                .aria_label(stage_label(g, key))
+                .aria_selected(on || marked)
                 .flex()
                 .flex_col()
                 .justify_center()
@@ -922,6 +1000,9 @@ impl TakoApp {
                 };
                 place(&r, z)
                     .id(("wf-edge-badge", i))
+                    .role(gpui::Role::Button)
+                    .aria_label(edge_label(g, e))
+                    .aria_selected(on)
                     .flex()
                     .flex_row()
                     .items_center()
@@ -1100,7 +1181,13 @@ impl TakoApp {
             return line(
                 path::LOCK,
                 c.fg3,
-                "A built-in workflow is read only. Duplicate it (u) to change the copy.".into(),
+                match self.wf_key("workflow.duplicate:global").as_str() {
+                    "" => "A built-in workflow is read only. Duplicate it to change the copy."
+                        .to_owned(),
+                    key => format!(
+                        "A built-in workflow is read only. Duplicate it ({key}) to change the copy."
+                    ),
+                },
             )
             .into_any_element();
         }
@@ -1477,7 +1564,7 @@ impl TakoApp {
                             )
                             .kind(ButtonKind::Secondary)
                             .icon(path::EYE)
-                            .shortcut("p")
+                            .shortcut(self.wf_key("workflow.preview_template"))
                             .height(Some(28.0))
                             .on_click(cx.listener(
                                 move |app, _, _, cx| {
@@ -1493,7 +1580,7 @@ impl TakoApp {
                             Button::new(t, ("wf-builtin", i), "Use the built-in template")
                                 .kind(ButtonKind::Secondary)
                                 .icon(path::UNDO)
-                                .shortcut("r")
+                                .shortcut(self.wf_key("workflow.builtin_template"))
                                 .height(Some(28.0))
                                 .on_click(cx.listener(move |app, _, _, cx| {
                                     app.wf_focus(i, false, cx);
@@ -1560,6 +1647,9 @@ impl TakoApp {
                     };
                     div()
                         .id(("wf-field", i))
+                        .role(gpui::Role::Button)
+                        .aria_label(f.label())
+                        .aria_selected(on)
                         .flex()
                         .flex_row()
                         .items_start()
@@ -1705,7 +1795,7 @@ impl TakoApp {
                     Button::new(t, "wf-ungroup-here", "Ungroup")
                         .kind(ButtonKind::Secondary)
                         .icon(path::CLOSE)
-                        .shortcut("G")
+                        .shortcut(self.wf_key("workflow.ungroup"))
                         .height(Some(28.0))
                         .on_click(cx.listener(|app, _, _, cx| app.wf_ungroup(cx))),
                 ),

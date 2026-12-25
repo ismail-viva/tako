@@ -54,6 +54,8 @@ pub(crate) enum Purpose {
     Sessions,
     /// Typing into a terminal.
     Terminal,
+    /// Changing a workflow's graph in the editor.
+    Workflows,
     /// Files, editors and the clipboard.
     Files,
     /// The app itself, its windows and the daemon.
@@ -74,6 +76,7 @@ impl Purpose {
             | ("board", "column_next" | "column_prev")
             | ("session", "next" | "prev")
             | ("watch", "next_tab" | "prev_tab")
+            | ("workflow", "profile")
             | ("terminal", "scroll") => Self::Moving,
             ("list" | "filter" | "palette" | "leader", _)
             | ("archive", "toggle")
@@ -82,11 +85,13 @@ impl Purpose {
             | ("watch", "search" | "next_failed" | "only_failed" | "pick_kinds") => Self::Finding,
             ("layout" | "pane" | "sidebar" | "inspector" | "theme" | "keys", _)
             | ("board", "toggle_view")
-            | ("watch", "toggle_view" | "toggle_fold" | "follow_live") => Self::View,
+            | ("watch", "toggle_view" | "toggle_fold" | "follow_live")
+            | ("workflow", "preview_template" | "dry_run") => Self::View,
             ("task", _) => Self::Tasks,
             ("approval", _) => Self::Approvals,
             ("session", _) | ("watch", "answer") => Self::Sessions,
             ("terminal", _) => Self::Terminal,
+            ("workflow", _) => Self::Workflows,
             ("field" | "worktree", _) | ("watch", "copy_entry" | "open_file") => Self::Files,
             ("app" | "window" | "daemon", _) => Self::App,
             _ => Self::Other,
@@ -102,6 +107,7 @@ impl Purpose {
             Self::Approvals => "Approvals",
             Self::Sessions => "Agents and sessions",
             Self::Terminal => "Terminal",
+            Self::Workflows => "Editing the workflow",
             Self::Files => "Files and copying",
             Self::App => "Tako and its window",
             Self::Other => "Other",
@@ -117,6 +123,7 @@ impl Purpose {
             Self::Approvals => path::CHECK,
             Self::Sessions => path::ROBOT,
             Self::Terminal => path::KEYBOARD,
+            Self::Workflows => path::BRANCH,
             Self::Files => path::DOC,
             Self::App => path::TAKO,
             Self::Other => path::MORE,
@@ -331,6 +338,7 @@ pub(crate) fn place_label(ctx: &str) -> String {
     match ctx {
         "global" => "Everywhere".into(),
         "task_list" => "Task list".into(),
+        "workflow" => "Workflow editor".into(),
         other => {
             let mut s = other.replace('_', " ");
             if let Some(f) = s.get(..1) {

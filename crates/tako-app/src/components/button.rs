@@ -79,7 +79,9 @@ impl Button {
     /// Shows a shortcut keycap after the label.
     #[must_use]
     pub(crate) fn shortcut(mut self, keys: impl Into<SharedString>) -> Self {
-        self.shortcut = Some(keys.into());
+        let keys = keys.into();
+        // A command without keys shows none.
+        self.shortcut = (!keys.is_empty()).then_some(keys);
         self
     }
 
@@ -133,6 +135,9 @@ impl RenderOnce for Button {
         };
         let mut el = div()
             .id(self.id)
+            .role(gpui::Role::Button)
+            .aria_label(self.label.clone())
+            .when_some(self.shortcut.clone(), |d, keys| d.aria_keyshortcuts(keys))
             .flex()
             .flex_row()
             .flex_none()

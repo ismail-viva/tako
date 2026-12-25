@@ -516,3 +516,68 @@ fn roles_and_stage_types_are_made_copied_and_archived(cx: &mut TestAppContext) {
         }))
     );
 }
+
+/// The editor's keys come from the keybindings: with "add a stage" moved from a to n, n adds
+/// the stage and a does nothing; its command also runs as an action, as the palette sends it.
+#[gpui::test]
+fn the_editors_keys_can_be_rebound(cx: &mut TestAppContext) {
+    use crate::keys::bindings::{Binding, Keymap};
+
+    let (view, cx, mut asked) = open(cx);
+    let mut rows: Vec<Binding> = Keymap::builtin("vim").bindings().to_vec();
+    let row = rows
+        .iter_mut()
+        .find(|b| b.context == "workflow" && b.command == "workflow.add_stage")
+        .expect("the editor's keys are seeded");
+    assert_eq!(row.keys, "a");
+    row.keys = "n".into();
+    view.update(cx, |app, cx| {
+        app.set_keymap(Keymap::load(rows, "space"), cx);
+        assert_eq!(app.page_contexts(), Vec::<&str>::new());
+    });
+    open_ours(&view, cx, &mut asked);
+    view.read_with(cx, |app, _| {
+        assert_eq!(app.page_contexts(), ["workflow"]);
+        // The buttons show the keys as they are now.
+        assert_eq!(app.wf_key("workflow.add_stage"), "n");
+        assert_eq!(app.wf_key("workflow.ungroup"), "G");
+    });
+
+    cx.simulate_keystrokes("a");
+    assert!(asked.try_recv().is_err());
+    cx.simulate_keystrokes("n");
+    let graph = saved(&mut asked);
+    assert_eq!(graph["balanced"]["stages"].as_array().unwrap().len(), 4);
+
+    cx.dispatch_action(crate::shell::actions::WorkflowAddStage);
+    let graph = saved(&mut asked);
+    assert_eq!(graph["balanced"]["stages"].as_array().unwrap().len(), 5);
+}
+
+/// What assistive tech reads for a stage and for an edge.
+#[test]
+fn stages_and_edges_have_spoken_labels() {
+    use tako_core::workflow::{Condition, EdgeKind};
+
+    let mut d = doc();
+    let g = &mut d.balanced;
+    assert_eq!(
+        super::view::stage_label(g, "test"),
+        "Stage Test, Test, role tester"
+    );
+    assert_eq!(super::view::stage_label(g, "gone"), "Stage gone");
+    let at = g
+        .edges
+        .iter()
+        .position(|e| e.from == "build" && e.to == "test")
+        .unwrap();
+    let mut e = g.edges[at].clone();
+    e.kind = EdgeKind::Collaborate;
+    e.on = Condition::Fail;
+    e.max_tries = Some(3);
+    e.template = String::new();
+    assert_eq!(
+        super::view::edge_label(g, &e),
+        "Collaborate edge from Build to Test, on fail, at most 3 times, no template yet"
+    );
+}

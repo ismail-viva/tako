@@ -27,6 +27,13 @@ use crate::shell::actions::{
     SessionToggle, SessionWatch, StopSession, TerminalCopy, TerminalInsert, TerminalLeave,
     TerminalPaste, TerminalSearch,
 };
+use crate::shell::actions::{
+    WorkflowAddEdge, WorkflowAddStage, WorkflowBuiltinTemplate, WorkflowDelete,
+    WorkflowDiscardDraft, WorkflowDryRun, WorkflowDuplicate, WorkflowDuplicateProject,
+    WorkflowGroup, WorkflowMark, WorkflowMoveEarlier, WorkflowMoveLater, WorkflowPreviewTemplate,
+    WorkflowProfileNext, WorkflowProfilePrev, WorkflowPublish, WorkflowSameAsBalanced,
+    WorkflowUngroup,
+};
 use crate::shell::nav::Destination;
 
 /// One command.
@@ -687,6 +694,105 @@ pub(crate) const COMMANDS: &[Command] = &[
     on("watch", "list.prev", "Scroll up", || Box::new(ListPrev)),
     on("watch", "list.first", "First entry", || Box::new(ListFirst)),
     on("watch", "list.last", "Last entry", || Box::new(ListLast)),
+    on("workflow", "workflow.add_stage", "Add a stage", || {
+        Box::new(WorkflowAddStage)
+    }),
+    on("workflow", "workflow.add_edge", "Add an edge", || {
+        Box::new(WorkflowAddEdge)
+    }),
+    on(
+        "workflow",
+        "workflow.mark",
+        "Mark the stage for a group",
+        || Box::new(WorkflowMark),
+    ),
+    on(
+        "workflow",
+        "workflow.group",
+        "Group the marked stages",
+        || Box::new(WorkflowGroup),
+    ),
+    on("workflow", "workflow.ungroup", "Ungroup", || {
+        Box::new(WorkflowUngroup)
+    }),
+    on(
+        "workflow",
+        "workflow.delete",
+        "Delete the selection",
+        || Box::new(WorkflowDelete),
+    ),
+    with(
+        "workflow",
+        "workflow.move",
+        ("direction", "earlier"),
+        "Move the stage earlier",
+        || Box::new(WorkflowMoveEarlier),
+    ),
+    with(
+        "workflow",
+        "workflow.move",
+        ("direction", "later"),
+        "Move the stage later",
+        || Box::new(WorkflowMoveLater),
+    ),
+    with(
+        "workflow",
+        "workflow.profile",
+        ("direction", "prev"),
+        "The profile before",
+        || Box::new(WorkflowProfilePrev),
+    ),
+    with(
+        "workflow",
+        "workflow.profile",
+        ("direction", "next"),
+        "The next profile",
+        || Box::new(WorkflowProfileNext),
+    ),
+    on(
+        "workflow",
+        "workflow.same_as_balanced",
+        "Use the Balanced graph, or its own",
+        || Box::new(WorkflowSameAsBalanced),
+    ),
+    on("workflow", "workflow.dry_run", "Dry run", || {
+        Box::new(WorkflowDryRun)
+    }),
+    with(
+        "workflow",
+        "workflow.duplicate",
+        ("scope", "global"),
+        "Duplicate the workflow",
+        || Box::new(WorkflowDuplicate),
+    ),
+    with(
+        "workflow",
+        "workflow.duplicate",
+        ("scope", "project"),
+        "Duplicate it for this project",
+        || Box::new(WorkflowDuplicateProject),
+    ),
+    on(
+        "workflow",
+        "workflow.discard_draft",
+        "Drop the draft",
+        || Box::new(WorkflowDiscardDraft),
+    ),
+    on("workflow", "workflow.publish", "Publish", || {
+        Box::new(WorkflowPublish)
+    }),
+    on(
+        "workflow",
+        "workflow.preview_template",
+        "Preview the template",
+        || Box::new(WorkflowPreviewTemplate),
+    ),
+    on(
+        "workflow",
+        "workflow.builtin_template",
+        "Use the built-in template",
+        || Box::new(WorkflowBuiltinTemplate),
+    ),
 ];
 
 /// The registry entry a keybinding row names, if the app has that command yet.

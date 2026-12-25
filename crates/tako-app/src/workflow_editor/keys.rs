@@ -7,12 +7,16 @@
 //! its own graph, t runs the dry run, Ctrl+Enter (Cmd+Enter on a Mac) publishes, u and U
 //! duplicate the workflow, X drops the draft, Esc goes back to the list.
 //!
+//! Moving, Enter, Tab and Esc are fixed. The rest are the keybindings' `workflow` rows, so
+//! Settings, Keybindings can move them; the letters here are the ones Tako starts with, as are
+//! p and r below.
+//!
 //! In the inspector: j k or Tab pick a field, h l change it, Enter types into a text field
 //! (`{{` lists the placeholders a template can hold, Tab completes one, Shift+Enter is a new
 //! line, Enter saves, Esc drops the text), p shows a template as its receiver reads it, r
 //! puts Tako's own template back, Esc goes back to the graph.
 
-use gpui::{Context, Keystroke};
+use gpui::{Context, InteractiveElement as _, Keystroke};
 use tako_core::workflow::edge;
 use tako_core::workflow::{Profile, StageType};
 
@@ -634,58 +638,134 @@ impl TakoApp {
                 Some(f) => self.wf_step(f, false, cx),
                 None => {}
             },
-            ("p", _) if field.is_some_and(Field::template) => {
-                self.workflows.preview = !self.workflows.preview;
-            }
-            ("r", _) if field.is_some_and(Field::template) => self.wf_builtin_template(cx),
             _ => return false,
         }
         cx.notify();
         true
     }
 
-    /// A key in the editor; true when it was used.
+    /// Turns to the profile before (`by` -1) or after the one on show.
+    fn wf_turn(&mut self, by: isize, cx: &mut Context<Self>) {
+        let profile = self.workflows.ed.as_ref().map(|ed| ed.profile);
+        let at = PROFILES
+            .iter()
+            .position(|p| Some(*p) == profile)
+            .unwrap_or(1);
+        self.wf_show(PROFILES[crate::keys::wrap(at, by, PROFILES.len())], cx);
+    }
+
+    /// Shows the selected template as its receiver reads it, or as written again.
+    fn wf_toggle_preview(&mut self, cx: &mut Context<Self>) {
+        if self.workflows.inspecting && self.wf_field().is_some_and(Field::template) {
+            self.workflows.preview = !self.workflows.preview;
+            cx.notify();
+        }
+    }
+
+    /// Puts the built-in template back in the selected template field.
+    fn wf_reset_template(&mut self, cx: &mut Context<Self>) {
+        if self.workflows.inspecting && self.wf_field().is_some_and(Field::template) {
+            self.wf_builtin_template(cx);
+        }
+    }
+
+    /// Whether the editor is on show and no field is being typed: where its commands run.
+    fn wf_commands_on(&self) -> bool {
+        self.on_workflows()
+            && self.workflows.editing
+            && self.workflows.typing.is_none()
+            && self.workflows.ed.is_some()
+    }
+
+    /// The editor's actions, for the palette and the leader's panel; the keys themselves are
+    /// read by [`Self::editor_key`].
+    pub(crate) fn workflow_actions(
+        &self,
+        mut root: gpui::Stateful<gpui::Div>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        use crate::shell::actions as act;
+        macro_rules! on {
+            ($action:ty, $id:literal) => {
+                root = root.on_action(cx.listener(|app, _: &$action, _, cx| {
+                    if app.wf_commands_on()
+                        && let Some((_, run)) = EDITOR_KEYS.iter().find(|(id, _)| *id == $id)
+                    {
+                        run(app, cx);
+                        cx.notify();
+                    }
+                }));
+            };
+        }
+        on!(act::WorkflowAddStage, "workflow.add_stage");
+        on!(act::WorkflowAddEdge, "workflow.add_edge");
+        on!(act::WorkflowMark, "workflow.mark");
+        on!(act::WorkflowGroup, "workflow.group");
+        on!(act::WorkflowUngroup, "workflow.ungroup");
+        on!(act::WorkflowDelete, "workflow.delete");
+        on!(act::WorkflowMoveEarlier, "workflow.move:earlier");
+        on!(act::WorkflowMoveLater, "workflow.move:later");
+        on!(act::WorkflowProfilePrev, "workflow.profile:prev");
+        on!(act::WorkflowProfileNext, "workflow.profile:next");
+        on!(act::WorkflowSameAsBalanced, "workflow.same_as_balanced");
+        on!(act::WorkflowDryRun, "workflow.dry_run");
+        on!(act::WorkflowDuplicate, "workflow.duplicate:global");
+        on!(act::WorkflowDuplicateProject, "workflow.duplicate:project");
+        on!(act::WorkflowDiscardDraft, "workflow.discard_draft");
+        on!(act::WorkflowPublish, "workflow.publish");
+        on!(act::WorkflowPreviewTemplate, "workflow.preview_template");
+        on!(act::WorkflowBuiltinTemplate, "workflow.builtin_template");
+        root
+    }
+
+    /// What the stroke `ks` runs in the editor, as the keybindings have it.
+    fn wf_bound(&self, ks: &Keystroke) -> Option<Run> {
+        let command = self.keymap.stroke(ks, "workflow")?;
+        let id = command.id();
+        let id = id.strip_suffix("@workflow").unwrap_or(&id);
+        EDITOR_KEYS
+            .iter()
+            .find(|(known, _)| *known == id)
+            .map(|(_, run)| *run)
+    }
+
+    /// A key in the editor; true when it was used. Moving, Enter, Tab and Esc are fixed; the
+    /// rest is read from the keybindings' `workflow` rows, so it can be rebound.
     pub(crate) fn editor_key(&mut self, ks: &Keystroke, cx: &mut Context<Self>) -> bool {
         if self.workflows.typing.is_some() && self.wf_typing_key(ks, cx) {
             return true;
         }
-        let m = ks.modifiers;
-        if (m.platform || m.control) && ks.key == "enter" {
-            self.wf_publish(cx);
-            return true;
-        }
-        if m.platform || m.control {
+        if self.workflows.typing.is_some() {
             return false;
         }
-        // What the key types (G, X, [), else its name (enter, left).
-        let typed = crate::keys::plain_key(ks).unwrap_or_else(|| ks.key.clone());
-        let k = typed.as_str();
-        if self.workflows.inspecting && self.wf_inspector_key(ks, cx) {
+        let m = ks.modifiers;
+        let command = m.platform || m.control;
+        if !command && self.workflows.inspecting && self.wf_inspector_key(ks, cx) {
             return true;
         }
-        let profile = self.workflows.ed.as_ref().map(|ed| ed.profile);
-        let turn = |by: usize| {
-            let at = PROFILES
-                .iter()
-                .position(|p| Some(*p) == profile)
-                .unwrap_or(1);
-            PROFILES[(at + by) % PROFILES.len()]
-        };
-        match (k, m.alt) {
-            ("escape", _) => {
+        if let Some(run) = self.wf_bound(ks) {
+            run(self, cx);
+            cx.notify();
+            return true;
+        }
+        if command || m.alt {
+            return false;
+        }
+        // What the key types, else its name (enter, left).
+        let typed = crate::keys::plain_key(ks).unwrap_or_else(|| ks.key.clone());
+        match typed.as_str() {
+            "escape" => {
                 if self.workflows.edge_from.take().is_none()
                     && std::mem::take(&mut self.workflows.marked).is_empty()
                 {
                     self.wf_close(cx);
                 }
             }
-            ("left" | "up", true) => self.wf_change(cx, |ed| ed.reorder(true)),
-            ("right" | "down", true) => self.wf_change(cx, |ed| ed.reorder(false)),
-            ("h" | "left", false) => self.wf_move((-1.0, 0.0), cx),
-            ("l" | "right", false) => self.wf_move((1.0, 0.0), cx),
-            ("j" | "down", false) => self.wf_move((0.0, 1.0), cx),
-            ("k" | "up", false) => self.wf_move((0.0, -1.0), cx),
-            ("enter" | "tab", _) => {
+            "h" | "left" => self.wf_move((-1.0, 0.0), cx),
+            "l" | "right" => self.wf_move((1.0, 0.0), cx),
+            "j" | "down" => self.wf_move((0.0, 1.0), cx),
+            "k" | "up" => self.wf_move((0.0, -1.0), cx),
+            "enter" | "tab" => {
                 let sel = self.workflows.ed.as_ref().and_then(|ed| ed.sel.clone());
                 match (sel, self.workflows.edge_from.is_some()) {
                     (Some(sel @ (Sel::Stage(_) | Sel::Group(_))), true) => self.wf_pick(sel, cx),
@@ -697,32 +777,53 @@ impl TakoApp {
                     (None, _) => self.wf_move((1.0, 0.0), cx),
                 }
             }
-            ("a", _) => self.wf_add_stage(None, cx),
-            ("e", _) => self.wf_begin_edge(cx),
-            ("space", _) => self.wf_mark(cx),
-            ("g", _) => self.wf_group(cx),
-            ("G", _) => self.wf_ungroup(cx),
-            ("x", _) => self.wf_ask_delete(cx),
-            ("[", _) => self.wf_show(turn(PROFILES.len() - 1), cx),
-            ("]", _) => self.wf_show(turn(1), cx),
-            ("=", _) => {
-                let same = self
-                    .workflows
-                    .ed
-                    .as_ref()
-                    .is_some_and(|ed| ed.same_as_balanced(ed.profile));
-                self.wf_same(!same, cx);
-            }
-            ("t", _) => self.wf_dry_run(cx),
-            ("u", _) => self.wf_use_template(false, cx),
-            ("U", _) => self.wf_use_template(true, cx),
-            ("X", _) => self.wf_ask_discard(cx),
             _ => return false,
         }
         cx.notify();
         true
     }
 }
+
+/// What an editor command does.
+type Run = fn(&mut TakoApp, &mut Context<TakoApp>);
+
+/// What the editor does for each of its commands, by the command's id (its name, then `:` and
+/// its argument when it has one).
+const EDITOR_KEYS: [(&str, Run); 18] = [
+    ("workflow.add_stage", |a, cx| a.wf_add_stage(None, cx)),
+    ("workflow.add_edge", |a, cx| a.wf_begin_edge(cx)),
+    ("workflow.mark", |a, cx| a.wf_mark(cx)),
+    ("workflow.group", |a, cx| a.wf_group(cx)),
+    ("workflow.ungroup", |a, cx| a.wf_ungroup(cx)),
+    ("workflow.delete", |a, cx| a.wf_ask_delete(cx)),
+    ("workflow.move:earlier", |a, cx| {
+        a.wf_change(cx, |ed| ed.reorder(true));
+    }),
+    ("workflow.move:later", |a, cx| {
+        a.wf_change(cx, |ed| ed.reorder(false));
+    }),
+    ("workflow.profile:prev", |a, cx| a.wf_turn(-1, cx)),
+    ("workflow.profile:next", |a, cx| a.wf_turn(1, cx)),
+    ("workflow.same_as_balanced", |a, cx| {
+        let same = a
+            .workflows
+            .ed
+            .as_ref()
+            .is_some_and(|ed| ed.same_as_balanced(ed.profile));
+        a.wf_same(!same, cx);
+    }),
+    ("workflow.dry_run", |a, cx| a.wf_dry_run(cx)),
+    ("workflow.duplicate:global", |a, cx| {
+        a.wf_use_template(false, cx);
+    }),
+    ("workflow.duplicate:project", |a, cx| {
+        a.wf_use_template(true, cx);
+    }),
+    ("workflow.discard_draft", |a, cx| a.wf_ask_discard(cx)),
+    ("workflow.publish", |a, cx| a.wf_publish(cx)),
+    ("workflow.preview_template", |a, cx| a.wf_toggle_preview(cx)),
+    ("workflow.builtin_template", |a, cx| a.wf_reset_template(cx)),
+];
 
 /// The built-in stage types the palette offers, in the order a workflow usually has them.
 pub(crate) const PALETTE_TYPES: [StageType; 7] = [

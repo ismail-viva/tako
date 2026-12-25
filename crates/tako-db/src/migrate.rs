@@ -184,6 +184,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "session_model",
         sql: include_str!("../migrations/0032_session_model.sql"),
     },
+    Migration {
+        version: 33,
+        name: "workflow_key_context",
+        sql: include_str!("../migrations/0033_workflow_key_context.sql"),
+    },
 ];
 
 /// The current time in unix ms, as SQL.

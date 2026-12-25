@@ -563,8 +563,8 @@ fn activity_entry(seq: i64) -> ActivityLog {
 fn all_47_tables_exist_strict_with_their_triggers() {
     let db = db();
     let c = &db.conn;
-    assert_eq!(migrate::latest_version(), 32);
-    assert_eq!(migrate::current_version(c).unwrap(), 32);
+    assert_eq!(migrate::latest_version(), 33);
+    assert_eq!(migrate::current_version(c).unwrap(), 33);
     let mut stmt = c
         .prepare(
             "SELECT name FROM pragma_table_list \
@@ -1355,7 +1355,10 @@ fn migration_31_keeps_agents_assignments_and_runs() {
         (w, run)
     };
     let c = tako_db::open(&path).unwrap();
-    assert_eq!(migrate::current_version(&c).unwrap(), 32);
+    assert_eq!(
+        migrate::current_version(&c).unwrap(),
+        migrate::latest_version()
+    );
     let agent = repo::get::<Agent>(&c, w.f.agent).unwrap().unwrap().data;
     assert_eq!(agent.role.as_str(), "custom");
     assert_eq!(agent.model.as_deref(), Some("opus"));
@@ -1649,4 +1652,55 @@ fn usage_sums_tokens_by_model_and_prompt_length() {
         transcript::last_model(c, s).unwrap().as_deref(),
         Some("haiku")
     );
+}
+
+/// 0033: a database made before the workflow editor's keys refuses a `workflow` keybinding;
+/// after the upgrade it takes one, and the rows it had are all still there.
+#[test]
+fn migration_33_lets_keybindings_name_the_workflow_editor() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tako.db");
+    let insert = "INSERT INTO keybinding (id, context, keys, command, is_builtin)
+                  VALUES ('k-new', 'workflow', 'a', 'workflow.add_stage', 1)";
+    {
+        let mut conn = Connection::open(&path).unwrap();
+        tako_db::conn::configure(&conn).unwrap();
+        for m in &migrate::MIGRATIONS[..32] {
+            // As the list of places was before this migration.
+            let sql = migrate::expand(m).unwrap().replace(", 'workflow'", "");
+            let tx = conn.transaction().unwrap();
+            tx.execute_batch(&sql).unwrap();
+            tx.pragma_update(None, "user_version", m.version).unwrap();
+            tx.commit().unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO keybinding (id, context, keys, command, is_builtin, disabled)
+             VALUES ('k-old', 'watch', 'f', 'watch.follow_live', 0, 1)",
+        )
+        .unwrap();
+        assert!(conn.execute_batch(insert).is_err());
+    }
+    let c = tako_db::open(&path).unwrap();
+    assert_eq!(
+        migrate::current_version(&c).unwrap(),
+        migrate::latest_version()
+    );
+    c.execute_batch(insert).unwrap();
+    let kept: (String, String, bool) = c
+        .query_row(
+            "SELECT context, command, disabled FROM keybinding WHERE id = 'k-old'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(kept, ("watch".into(), "watch.follow_live".into(), true));
+    // The trigger came back with the table.
+    let triggers: i64 = c
+        .query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'keybinding'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(triggers, 1);
 }

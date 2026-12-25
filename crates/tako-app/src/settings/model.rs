@@ -1409,7 +1409,7 @@ pub(crate) fn key_rows(setup: &Setup) -> Vec<KeyRow> {
 }
 
 /// Contexts in the order the filter shows them; others follow by name.
-pub(crate) const KEY_CONTEXTS: [&str; 7] = [
+pub(crate) const KEY_CONTEXTS: [&str; 8] = [
     "global",
     "dashboard",
     "task_list",
@@ -1417,6 +1417,7 @@ pub(crate) const KEY_CONTEXTS: [&str; 7] = [
     "approval",
     "watch",
     "terminal",
+    "workflow",
 ];
 
 /// A global setting's value as stored, if set.
