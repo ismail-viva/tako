@@ -4,13 +4,13 @@
 
 use std::path::Path;
 
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
 use rusqlite::{Connection, OptionalExtension as _, params};
 use serde_json::{Value, json};
 use tako_config::lookup::{self, Context};
 use tako_core::ids::{ProjectId, WorkspaceId};
 use tako_core::status::{ActivityActor, EntityType};
-use tako_git::RepoInfo;
+use tako_git::{GitError, RepoInfo};
 use tako_proto::setup::{
     CliFound, CreateParams, Fields, ProjectOpenParams, ProjectOpened, WorkspaceAddParams,
 };
@@ -37,7 +37,7 @@ pub(super) fn open(shared: &Shared, params: Option<Value>) -> Result<Value> {
         }
         _ => Path::new(typed).to_path_buf(),
     };
-    let repo = tako_git::repo_info(&path)?;
+    let repo = tako_git::repo_info(&path).map_err(|e| in_plain_words(e, &path))?;
     let actor = Actor {
         kind: ActivityActor::User,
         id: None,
@@ -46,6 +46,22 @@ pub(super) fn open(shared: &Shared, params: Option<Value>) -> Result<Value> {
         let (opened, changes) = open_repo(c, &repo)?;
         Ok((json!(opened), changes))
     })
+}
+
+/// Why a folder can't be opened, and what to do about it.
+fn in_plain_words(e: GitError, path: &Path) -> anyhow::Error {
+    let shown = path.display();
+    match e {
+        GitError::Path { .. } => anyhow!("There is no folder at {shown}."),
+        GitError::NotARepo(_) => {
+            anyhow!("{shown} isn’t a git repository. Run `git init` in it, or open another folder.")
+        }
+        GitError::NotTop { top, .. } => anyhow!(
+            "{shown} is inside a git repository. Open its top folder, {}.",
+            top.display()
+        ),
+        e => e.into(),
+    }
 }
 
 fn open_repo(c: &Connection, repo: &RepoInfo) -> Result<(ProjectOpened, Vec<Change>)> {
@@ -118,12 +134,25 @@ fn open_repo(c: &Connection, repo: &RepoInfo) -> Result<(ProjectOpened, Vec<Chan
     Ok((opened, changes))
 }
 
-/// `shop-api` as `Shop Api`.
+/// Words of a folder's name that are written in capitals.
+const CAPITALS: [&str; 12] = [
+    "ai", "api", "aws", "cli", "css", "db", "html", "http", "ios", "sdk", "sql", "ui",
+];
+
+/// `shop-api` as `Shop API`.
 fn title(folder: &str) -> String {
     let words: Vec<String> = folder
         .split(|ch: char| !ch.is_alphanumeric())
         .filter(|w| !w.is_empty())
         .map(|w| {
+            let lower = w.to_lowercase();
+            if CAPITALS.contains(&lower.as_str()) {
+                return if lower == "ios" {
+                    "iOS".to_owned()
+                } else {
+                    lower.to_uppercase()
+                };
+            }
             let mut letters = w.chars();
             letters.next().map_or_else(String::new, |f| {
                 f.to_uppercase().collect::<String>() + letters.as_str()
@@ -264,7 +293,7 @@ mod tests {
         let (a, changes) = open_repo(&c, &repo).unwrap();
         assert_eq!(
             (a.name.as_str(), a.key_prefix.as_str(), a.branch.as_str()),
-            ("Shop Api", "SA", "main")
+            ("Shop API", "SA", "main")
         );
         assert_eq!(a.check.as_deref(), Some("cargo test"));
         assert_eq!(a.check_from.as_deref(), Some("Cargo.toml"));
@@ -281,8 +310,52 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_that_cannot_be_opened_says_why() {
+        let dir = tempfile::tempdir().unwrap();
+        let why = |path: &Path| {
+            let e = tako_git::repo_info(path).unwrap_err();
+            in_plain_words(e, path).to_string()
+        };
+        assert!(why(dir.path()).ends_with("or open another folder."));
+        assert!(why(&dir.path().join("gone")).starts_with("There is no folder at"));
+    }
+
+    /// The picked key can change until a task has one.
+    #[test]
+    fn a_key_changes_until_there_is_a_task() {
+        let f = crate::command::tests::fx();
+        let c = f.db.lock().unwrap();
+        let (id, key): (String, String) = c
+            .query_row("SELECT id, key_prefix FROM project", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        let rename = |key: &str| {
+            let fields = Fields::from_iter([("key_prefix".to_owned(), json!(key))]);
+            project::update(
+                &c,
+                tako_proto::setup::UpdateParams {
+                    id: id.clone(),
+                    fields,
+                },
+            )
+        };
+        let tasks: i64 = c
+            .query_row("SELECT count(*) FROM task", [], |r| r.get(0))
+            .unwrap();
+        assert!(tasks > 0, "the fixture has a task");
+        let e = rename("WEB").unwrap_err().to_string();
+        assert!(e.contains("the prefix stays"), "{e}");
+        assert!(rename(&key).is_ok());
+        c.execute_batch("PRAGMA foreign_keys = OFF; DELETE FROM task;")
+            .unwrap();
+        assert!(rename("WEB").is_ok());
+    }
+
+    #[test]
     fn names_and_keys_come_from_the_folder() {
-        assert_eq!(title("shop-api"), "Shop Api");
+        assert_eq!(title("shop-api"), "Shop API");
+        assert_eq!(title("notes_ios"), "Notes iOS");
         assert_eq!(title("tako"), "Tako");
         assert_eq!(title("--"), "Project");
         let f = crate::command::tests::fx();

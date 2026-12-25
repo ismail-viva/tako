@@ -1111,8 +1111,8 @@ methods! {
     /// Creates a project: `name`, `key_prefix` (unique), `description`,
     /// `lead_agent_id`, and `max_parallel_tasks` (stored as the project's setting).
     ProjectCreate = "project.create" (CreateParams) -> Value;
-    /// Changes a project's `name`, `description`, `lead_agent_id` or
-    /// `max_parallel_tasks`. The key prefix never changes.
+    /// Changes a project's `name`, `description`, `lead_agent_id` or `max_parallel_tasks`, and
+    /// its `key_prefix` until a task has a key.
     ProjectUpdate = "project.update" (UpdateParams) -> Value;
     /// Archives a project (soft delete).
     ProjectArchive = "project.archive" (IdParams) -> Value;

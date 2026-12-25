@@ -647,7 +647,7 @@ mod tests {
             call(
                 &s,
                 "project.update",
-                json!({"id": pid, "fields": {"key_prefix": "NEW"}})
+                json!({"id": pid, "fields": {"archived_at": 5}})
             )
             .is_err()
         );
