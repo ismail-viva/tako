@@ -52,6 +52,7 @@ impl Env {
                 tako_testkit::path_without_agents(&self.home.path().join("stubs")).unwrap(),
             )
             .env_remove("TAKO_TOKEN")
+            .env_remove("TAKO_SESSION_ID")
             .env_remove("EDITOR")
             .env_remove("VISUAL")
             .timeout(std::time::Duration::from_secs(60));
@@ -158,6 +159,73 @@ fn help_for_every_command() {
         let name = format!("help_tako_{}", args.join("_"));
         insta::assert_snapshot!(name, String::from_utf8(out.stdout).unwrap());
     }
+}
+
+/// A stand-in for tako-app that leaves a file when it is opened.
+#[cfg(unix)]
+fn stub_app(env: &Env) -> (PathBuf, PathBuf) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (app, opened) = (
+        env.repos.path().join("app"),
+        env.repos.path().join("opened"),
+    );
+    let script = format!(
+        "#!/bin/sh\necho \"$#\" > '{0}.tmp'\nmv '{0}.tmp' '{0}'\n",
+        p(&opened)
+    );
+    std::fs::write(&app, script).unwrap();
+    std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o755)).unwrap();
+    (app, opened)
+}
+
+#[cfg(unix)]
+#[test]
+fn tako_alone_opens_the_app() {
+    let env = Env::new();
+    let (app, opened) = stub_app(&env);
+    let out = env
+        .tako(&[])
+        .env("TAKO_APP", &app)
+        .env("DISPLAY", ":0")
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    assert!(out.stdout.is_empty() && out.stderr.is_empty(), "{out:?}");
+    let started = std::time::Instant::now();
+    while !opened.exists() {
+        assert!(started.elapsed().as_secs() < 30, "the app wasn't opened");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(std::fs::read_to_string(&opened).unwrap(), "0\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn tako_alone_opens_no_window_for_an_agent_or_a_mistake() {
+    let env = Env::new();
+    let (app, opened) = stub_app(&env);
+    let run = |args: &[&str], vars: &[(&str, &str)]| {
+        let mut cmd = env.tako(args);
+        cmd.env("TAKO_APP", &app).env("DISPLAY", ":0");
+        for (name, value) in vars {
+            cmd.env(name, value);
+        }
+        let out = cmd.assert().failure().code(1).get_output().clone();
+        String::from_utf8(out.stderr).unwrap()
+    };
+    // Inside an agent's session: the commands, as before.
+    for name in ["TAKO_TOKEN", "TAKO_SESSION_ID"] {
+        assert!(run(&[], &[(name, "x")]).contains("Usage: tako"));
+    }
+    assert!(run(&["--json"], &[]).contains("say which command"));
+    let gone = env.repos.path().join("gone");
+    assert!(run(&[], &[("TAKO_APP", p(&gone))]).contains("can't find tako-app"));
+    assert!(run(&[], &[("TAKO_APP", "false")]).contains("didn't open"));
+    #[cfg(target_os = "linux")]
+    assert!(run(&[], &[("DISPLAY", ""), ("WAYLAND_DISPLAY", "")]).contains("no screen"));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(!opened.exists(), "a window would have opened");
 }
 
 #[test]

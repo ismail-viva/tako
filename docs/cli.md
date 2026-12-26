@@ -1,7 +1,10 @@
 # The tako CLI
 
-Use `tako` to script a setup, to run Tako without the app, or to see what agents call in their sessions.
+`tako` alone opens the app, or brings it to the front, and gives you the terminal back. With a command it
+is the command line. Use that to script a setup, to run Tako without the app, or to see what agents call in their sessions.
 For the app, start with the [README](../README.md).
+
+Inside an agent's session `tako` alone lists the commands and opens nothing.
 
 `tako --help` and `tako <command> --help` list every flag, and `--json` prints results as JSON.
 

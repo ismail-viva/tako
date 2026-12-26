@@ -40,4 +40,4 @@ if ldd "$lib/tako-app" 2>/dev/null | grep -q 'not found'; then
     ldd "$lib/tako-app" | grep 'not found'
     exit 1
 fi
-echo "Tako is installed. Open it from your launcher, or run $bin/tako-app"
+echo "Tako is installed. Open it from your launcher, or run $bin/tako"

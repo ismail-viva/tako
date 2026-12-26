@@ -51,6 +51,36 @@ pub(crate) fn run(command: Command, json: bool) -> Result<()> {
     })
 }
 
+/// `tako` alone: opens the app, or brings it to the front, and gives the terminal back.
+pub(crate) fn open_app() -> Result<()> {
+    // Without a screen GPUI runs on with no window, and nobody would know.
+    let set = |name| std::env::var_os(name).is_some_and(|v| !v.is_empty());
+    if cfg!(target_os = "linux") && !set("DISPLAY") && !set("WAYLAND_DISPLAY") {
+        bail!("there is no screen to open the app on; `tako --help` lists what works without it");
+    }
+    let path = tako_client::launch::app_path();
+    let mut app = match tako_client::launch::open_app(&path) {
+        Ok(app) => app,
+        Err(tako_client::launch::LaunchError::Spawn { source, .. })
+            if source.kind() == std::io::ErrorKind::NotFound =>
+        {
+            bail!("can't find tako-app, which belongs beside this `tako`; install Tako again")
+        }
+        Err(e) => return Err(e.into()),
+    };
+    // One that can't start (a library is missing) ends at once, with nobody to read why.
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    match app.try_wait()? {
+        Some(status) if !status.success() => {
+            bail!(
+                "the app didn't open ({status}); run {} to see why",
+                path.display()
+            )
+        }
+        _ => Ok(()),
+    }
+}
+
 /// `tako task new "goal"`: a new task that the Writer picks up.
 pub(crate) fn task_new(a: &crate::agent::plan::NewArgs, json: bool) -> Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread()

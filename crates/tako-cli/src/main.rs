@@ -1,6 +1,6 @@
-//! tako, the Tako command line. The user side sets Tako up from a terminal (projects,
-//! workspaces, agents, config, the daemon); agent mode (`TAKO_TOKEN` set) runs
-//! inside an agent's session (`whoami`, `who`, `send`, `ask`, `inbox`, `ack`, `reply`, `task`,
+//! tako, the Tako command line. Alone it opens the app. With a command, the user side sets Tako
+//! up from a terminal (projects, workspaces, agents, config, the daemon); agent mode
+//! (`TAKO_TOKEN` set) runs inside an agent's session (`whoami`, `who`, `send`, `ask`, `inbox`, `ack`, `reply`, `task`,
 //! `work`, `assign`, `unassign`, `note`, `status`, `done`). Every command takes `--json`;
 //! exit codes follow the data model (2 unknown handle, 3 timeout, 4 bad token, 5 not assigned)
 //! plus 1 for any other error.
@@ -10,18 +10,19 @@ mod user;
 
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand};
+use clap::error::ErrorKind;
+use clap::{CommandFactory as _, Parser, Subcommand};
 
-/// Set up and drive Tako from a terminal.
+/// `tako` alone opens the app. With a command it sets up and drives Tako from a terminal.
 #[derive(Debug, Parser)]
 // bin_name: help says `tako`, not `tako.exe`, on Windows.
-#[command(name = "tako", bin_name = "tako", version, about)]
+#[command(name = "tako", bin_name = "tako", version)]
 struct Cli {
     /// Print results as JSON.
     #[arg(long, global = true)]
     json: bool,
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -97,7 +98,10 @@ fn main() -> ExitCode {
             return ExitCode::from(u8::from(e.use_stderr()));
         }
     };
-    let result = match cli.command {
+    let Some(command) = cli.command else {
+        return without_command();
+    };
+    let result = match command {
         Command::Whoami(c) => agent::run(agent::AgentCommand::Whoami(c), cli.json),
         Command::Who(c) => agent::run(agent::AgentCommand::Who(c), cli.json),
         Command::Send(c) => agent::run(agent::AgentCommand::Send(c), cli.json),
@@ -110,10 +114,7 @@ fn main() -> ExitCode {
         Command::Stage(
             agent::stage::StageCmd::Approve(ref a) | agent::stage::StageCmd::Reject(ref a),
         ) => user::stage_decide(
-            matches!(
-                cli.command,
-                Command::Stage(agent::stage::StageCmd::Approve(_))
-            ),
+            matches!(command, Command::Stage(agent::stage::StageCmd::Approve(_))),
             a,
             cli.json,
         ),
@@ -129,6 +130,11 @@ fn main() -> ExitCode {
         Command::Cancel(a) => user::decide::cancel(&a, cli.json),
         other => user::run(other, cli.json),
     };
+    exit(result)
+}
+
+/// Prints what went wrong, and the exit code for it.
+fn exit(result: anyhow::Result<()>) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -139,6 +145,30 @@ fn main() -> ExitCode {
             ExitCode::from(code)
         }
     }
+}
+
+/// `tako` alone opens the app. An agent's session gets the commands instead, so an agent that
+/// tries `tako` never puts a window in front of you; and an option with no command, such as
+/// `tako --json`, is a mistake.
+fn without_command() -> ExitCode {
+    let mut cli = Cli::command();
+    if std::env::args_os().len() > 1 {
+        let missing = "say which command: `tako --help` lists them, and `tako` alone opens the app";
+        let _printed = cli.error(ErrorKind::MissingSubcommand, missing).print();
+        return ExitCode::FAILURE;
+    }
+    if in_agent_session() {
+        eprintln!("{}", cli.render_help());
+        return ExitCode::FAILURE;
+    }
+    exit(user::open_app())
+}
+
+/// Whether an agent's session runs this: takod gives it these.
+fn in_agent_session() -> bool {
+    ["TAKO_TOKEN", "TAKO_SESSION_ID"]
+        .into_iter()
+        .any(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty()))
 }
 
 #[cfg(test)]

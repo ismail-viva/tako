@@ -7,7 +7,7 @@ From an open Tako to a merged task, with no commands. To install Tako, see the
 
 ### 1. Open your project folder
 
-Start Tako and press `o` to choose the folder, or `p` to type its path. It must be a git repo.
+Start Tako (from your launcher, or `tako` in a terminal) and press `o` to choose the folder, or `p` to type its path. It must be a git repo.
 
 ![The first run](screenshots/first-run.png)
 

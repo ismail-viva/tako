@@ -14,7 +14,7 @@ also `libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libfreetype-dev libfontc
 
 ```sh
 cargo build --release
-./target/release/tako-app
+./target/release/tako      # opens the app; tako-app does too, and stays in the terminal
 ```
 
 ## Test
@@ -40,7 +40,7 @@ Commits, and a change is done only when `cargo xtask ci` passes on Linux, Window
 | macOS | `Tako-<version>.dmg`, one app for Apple silicon and Intel | Xcode's tools and both Rust targets (`rustup target add x86_64-apple-darwin aarch64-apple-darwin`) |
 | Windows | `Tako-<version>-setup.exe`, for your own user, and a `.zip` | [Inno Setup 6](https://jrsoftware.org/isinfo.php) |
 
-`tako-app`, `takod` and `tako` always lie in one folder. The packages hold Tako's
+`tako-app`, `takod` and `tako` always lie in one folder: `tako` opens the `tako-app` beside it. The packages hold Tako's
 [license](../LICENSE) and those of everything built in (`THIRD-PARTY.txt`).
 
 On GitHub, run the **CI** workflow by hand with **installers** on. It builds all three, installs

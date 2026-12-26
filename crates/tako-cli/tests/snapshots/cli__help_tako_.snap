@@ -2,9 +2,9 @@
 source: crates/tako-cli/tests/cli.rs
 expression: "String::from_utf8(out.stdout).unwrap()"
 ---
-tako, the Tako command line for users and agents
+`tako` alone opens the app. With a command it sets up and drives Tako from a terminal
 
-Usage: tako [OPTIONS] <COMMAND>
+Usage: tako [OPTIONS] [COMMAND]
 
 Commands:
   project    Projects

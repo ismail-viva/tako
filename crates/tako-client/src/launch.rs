@@ -1,4 +1,4 @@
-//! Finding and starting takod, shared by the `tako` CLI and the app.
+//! Finding and starting takod, shared by the `tako` CLI and the app; and the app, for `tako`.
 
 use std::io::{BufRead as _, BufReader};
 use std::path::{Path, PathBuf};
@@ -54,7 +54,18 @@ pub fn takod_path() -> PathBuf {
     if let Some(path) = std::env::var_os("TAKO_DAEMON") {
         return path.into();
     }
-    let name = format!("takod{}", std::env::consts::EXE_SUFFIX);
+    beside("takod")
+}
+
+/// tako-app: `TAKO_APP`, else the one beside this binary, else `tako-app` on the PATH.
+#[must_use]
+pub fn app_path() -> PathBuf {
+    std::env::var_os("TAKO_APP").map_or_else(|| beside("tako-app"), PathBuf::from)
+}
+
+/// The program `name` beside this binary, else just its name, for the PATH.
+fn beside(name: &str) -> PathBuf {
+    let name = format!("{name}{}", std::env::consts::EXE_SUFFIX);
     std::env::current_exe()
         .ok()
         // On a Mac this is the link `tako` was started by, not the program in the app's bundle.
@@ -153,8 +164,6 @@ fn spawn_takod(
     exe: &std::path::Path,
     home: Option<&std::path::Path>,
 ) -> Result<Child, LaunchError> {
-    #[cfg(windows)]
-    keep_std_handles_to_self();
     let mut cmd = Command::new(exe);
     if let Some(home) = home {
         cmd.env(crate::paths::HOME_ENV, home);
@@ -167,6 +176,23 @@ fn spawn_takod(
             cmd.env("PATH", path);
         }
     }
+    detached(cmd)
+}
+
+/// Opens the app at `exe` ([`app_path`]) and doesn't wait for it: it goes on when this process
+/// and its terminal are gone. An app that is already running comes to the front instead.
+///
+/// # Errors
+///
+/// [`LaunchError::Spawn`].
+pub fn open_app(exe: &Path) -> Result<Child, LaunchError> {
+    detached(Command::new(exe))
+}
+
+/// Starts `cmd` in the background, detached from this process's terminal and stdio.
+fn detached(mut cmd: Command) -> Result<Child, LaunchError> {
+    #[cfg(windows)]
+    keep_std_handles_to_self();
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -185,7 +211,7 @@ fn spawn_takod(
         );
     }
     cmd.spawn().map_err(|source| LaunchError::Spawn {
-        path: exe.display().to_string(),
+        path: cmd.get_program().to_string_lossy().into_owned(),
         source,
     })
 }

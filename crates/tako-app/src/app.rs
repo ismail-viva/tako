@@ -151,7 +151,7 @@ pub(crate) fn run(started: Instant, first_frame: bool, link: Option<DeepLink>) {
             Ok(p) => p,
             Err(e) => {
                 eprintln!("tako-app: can't find Tako's directories: {e}");
-                cx.quit();
+                quit_at_start(cx);
                 return;
             }
         };
@@ -164,7 +164,7 @@ pub(crate) fn run(started: Instant, first_frame: bool, link: Option<DeepLink>) {
                     match crate::platform::post(&mailbox, link.as_ref().unwrap_or(&DeepLink::Open))
                     {
                         Ok(()) => {
-                            cx.quit();
+                            quit_at_start(cx);
                             return;
                         }
                         Err(e) => tracing::warn!(%e, "can't reach the running app"),
@@ -200,7 +200,7 @@ pub(crate) fn run(started: Instant, first_frame: bool, link: Option<DeepLink>) {
             Ok(ok) => ok,
             Err(e) => {
                 eprintln!("tako-app: can't start the connection thread: {e}");
-                cx.quit();
+                quit_at_start(cx);
                 return;
             }
         };
@@ -287,6 +287,12 @@ pub(crate) fn run(started: Instant, first_frame: bool, link: Option<DeepLink>) {
         .detach();
         cx.activate(true);
     });
+}
+
+/// Quits before a window is open. GPUI's Linux loop forgets a quit asked for before it turns, and
+/// the process would stay for good: a second `tako` would each time leave one behind.
+fn quit_at_start(cx: &App) {
+    cx.spawn(async move |cx| cx.update(|cx| cx.quit())).detach();
 }
 
 /// The root view.
