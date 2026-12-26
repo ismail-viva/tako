@@ -416,7 +416,13 @@ fn dry_run_of(g: &Graph, problems: Vec<String>) -> DryRun {
 ///
 /// No such definition, or a graph that doesn't parse.
 pub(crate) fn dry_run(c: &Connection, p: &WorkflowDryRunParams) -> Result<DryRun> {
-    let (json, _) = shown(c, &p.id)?;
+    let json = match &p.graph {
+        Some(graph) => {
+            definition(c, &p.id)?;
+            graph.to_string()
+        }
+        None => shown(c, &p.id)?.0,
+    };
     let profile: Profile = match p.profile.as_deref() {
         None | Some("") => Profile::Balanced,
         Some(name) => name

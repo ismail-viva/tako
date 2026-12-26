@@ -76,31 +76,35 @@ problems go into the feedback instead.
 - **Stage:** one step, with a type, a role, instructions, retries and a time limit. An optional one can be
   skipped.
 - <a id="groups"></a>**Group:** stages that one agent does in order, in one session.
-- **Edge:** where the work goes next, and what the next stage is told. It is taken on pass, on fail or on a
-  named result.
+- **Edge:** an arrow: where the work goes next, and what the next stage is told. It is taken on pass, on
+  fail or on a named result.
 
 | Edge | What it does |
 | --- | --- |
-| Hand-off | Gives the work to the next stage |
-| Collaborate | The same, and both agents may ask each other |
+| Hand-off | Gives the work to the next stage (**Only hand over** in the editor) |
+| Collaborate | The same, and both agents may ask each other (**Can ask each other**) |
 | Continue | The next stage inside a group |
 
 A Validate stage at the end waits until every repo of the task gets there, so it checks the whole change.
 
 ### The editor
 
-![A workflow in the editor](screenshots/settings-workflows.png)
+![A workflow with its three profiles](screenshots/settings-workflows.png)
 
-**Settings › Workflows** lists them all. Built-in ones are read only: `d` makes a copy, and `D` a copy for
-the current project. Enter opens it.
+**Settings › Workflows** shows each workflow at once: its three profiles under each other, where the work
+goes when a check fails, and below them what the selected stage does, gets and passes on.
 
-1. Pick a profile in the tabs.
-2. Add stages (`n`) and edges (`e`), and change the selected one in the panel below.
+The built-in ones are read only. To change one:
+
+1. Press `d` for your own copy, or `D` for a copy for the current project only.
+2. Add stages (`n`) and hand-offs (`e`), and change the selected one in the details (Enter).
 3. Press `t` for a dry run of the path a task would take.
-4. Press Ctrl+Enter to publish. Tako shows what is wrong if the workflow can't run.
+4. Press Ctrl+Enter to save. It is kept for you, and tasks don't use it yet.
+5. Press Ctrl+Shift+Enter to publish. Tako shows what is wrong if the workflow can't run.
 
-Changes are kept as a draft until you publish. New tasks use the new version, and running ones keep theirs.
-Every key is in [Using Tako](using-tako.md#workflows).
+Nothing is saved until you say so, and `u` takes a change back. Tako asks before it closes with changes
+that aren't saved; a crash loses them. New tasks use the version you published last, and running ones keep
+theirs. Every key is in [Using Tako](using-tako.md#workflows).
 
 ### What a stage receives
 
@@ -108,15 +112,15 @@ A stage gets what the edge into it says, and nothing else. Tako's own text sends
 task, and later ones the goal, the criteria and what the stage before passed on. The Progress tab shows
 what each stage received, word for word.
 
-**Pass on more.** List named fields in a stage's **Passes on**, as `key: what to write`. Put `;` between
+**Pass on more.** List named fields under a stage's **What it passes on**, as `key: what to write`. Put `;` between
 them, and `!` after a key that can't be left out:
 
 ```text
 how_to_test!: How to check it; risks: What to watch
 ```
 
-**Write your own text.** Select the edge, go to its template and press Enter. `{{` lists the placeholders,
-`p` shows it as the agent will read it, and `r` brings Tako's text back.
+**Write your own text.** Select the arrow or the stage, go to **What it gets** and press Enter. `{{` lists the
+placeholders, `p` shows it as the agent will read it, and `r` brings Tako's text back.
 
 | Placeholder | What it stands for |
 | --- | --- |
@@ -141,14 +145,15 @@ allowed. Otherwise:
 
 - Anyone may ask the Lead of their own repo, and the Leads of a task may ask each other.
 - Stages joined by a **Collaborate** edge may ask each other.
-- An **Open stage** may ask anyone on the task.
+- An **Open stage** may ask anyone on the task (its **Can ask** says so).
 
 A message never moves the workflow. Only a finished or failed stage does. How agents are told to work
 together is in **Settings › Prompt templates**, under Agent Collaboration.
 
 ### Roles and stage types of your own
 
-In **Settings › Workflows**, below the workflows, `n` makes a new role or stage type and `d` copies one.
+In **Settings › Workflows**, under the workflows, open **Roles** or **Stage types**: `n` makes one and `d`
+copies one.
 Give a role to an agent and to the stages it should run. A stage type holds instructions and the fields it
 passes on.
 

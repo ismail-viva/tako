@@ -646,9 +646,9 @@ impl TakoApp {
         if !has {
             return false;
         }
-        if at == model::WORKFLOWS {
+        if let (model::WORKFLOWS, Some(what)) = (at, self.wf_what()) {
             // The row just made is where the keys go on from.
-            self.workflows.row = self.wf_row();
+            self.workflows.item = self.wf_item_row(what);
             self.workflows.pick = None;
         }
         let item = at == model::WORKFLOWS && self.wf_item().is_some();
@@ -689,6 +689,7 @@ impl TakoApp {
                 let on = !self.look_choice().follow_system;
                 self.themes_follow(on, cx);
             }
+            ("test", model::WORKFLOWS) => self.wf_dry_run(cx),
             ("test", _) => self.settings_test_adapter(cx),
             ("patterns", _) => {
                 self.settings_ui.cli_patterns_shut = !self.settings_ui.cli_patterns_shut;
@@ -826,6 +827,9 @@ impl TakoApp {
         if at == model::DATA {
             self.settings_ask_daemon(cx);
         }
+        if at == model::WORKFLOWS && self.store.setup.is_some() {
+            self.wf_sync(cx);
+        }
         let body = match (self.store.setup.as_deref(), at) {
             (None, _) => StateView::loading(&t, "Reading settings…").into_any_element(),
             (Some(_), model::TYPES) => self.types_view(&t),
@@ -860,20 +864,14 @@ impl TakoApp {
                         .child(section.desc),
                 ),
         );
-        // The Workflows list keeps its heading and the selected row's card in place: the list
-        // and the card scroll by themselves (the list tracks the reveal handle).
-        let main = if at == model::WORKFLOWS && !self.workflows.editing {
+        // Workflows has its own heading, and its list and page scroll by themselves.
+        let main = if at == model::WORKFLOWS {
             div()
                 .size_full()
-                .flex()
-                .flex_col()
-                .gap(px(14.0))
-                .max_w(px(1120.0))
+                .max_w(px(crate::workflow_editor::keys::PAGE + 2.0 * PAD))
                 .px(px(PAD))
-                .pt(px(22.0))
-                .child(header)
-                .children(scope)
-                .child(div().flex_1().min_h_0().child(body))
+                .pt(px(20.0))
+                .child(body)
                 .into_any_element()
         } else {
             div()
@@ -887,9 +885,6 @@ impl TakoApp {
                         .flex_col()
                         .gap(px(14.0))
                         .max_w(px(match at {
-                            // The editor's graph takes the room there is.
-                            model::WORKFLOWS if self.workflows.editing => 1640.0,
-                            model::WORKFLOWS => 1120.0,
                             model::TEMPLATES => 1280.0,
                             model::KEYS | model::THEMES | model::DATA | model::GENERAL => 1120.0,
                             _ => 860.0,
@@ -996,7 +991,11 @@ impl TakoApp {
                     .px(px(10.0))
                     .text_size(px(t.sizes.small))
                     .text_color(hsla(c.fg3))
-                    .child("Changes apply at once."),
+                    .child(if at == model::WORKFLOWS {
+                        "Changes wait for Save."
+                    } else {
+                        "Changes apply at once."
+                    }),
             )
             .into_any_element()
     }

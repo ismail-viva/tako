@@ -27,8 +27,8 @@ use self::actions::{
     CycleSort, Dismiss, FilterList, FocusNext, FocusPrev, GoActivity, GoAgents, GoDashboard,
     GoNeedsYou, GoProjects, GoSessions, GoSettings, GoTasks, GoUsage, ListFirst, ListLast,
     ListNext, ListPrev, Minimize, NewTask, OpenLeader, OpenPalette, OpenShell, OpenTask,
-    PriorityDown, PriorityUp, QueueDown, QueueUp, StartDaemon, SwitchProject, ToggleActiveOnly,
-    ToggleBoardView, Zoom,
+    PriorityDown, PriorityUp, QueueDown, QueueUp, Quit, StartDaemon, SwitchProject,
+    ToggleActiveOnly, ToggleBoardView, Zoom,
 };
 use self::actions::{
     Approve, Deny, OpenApproval, PageKey, PaneDetach, PaneReadOnly, RequestChanges, SessionWatch,
@@ -134,8 +134,9 @@ impl TakoApp {
         self.picked = None;
         self.start.left();
         self.parts.reset();
-        // A half-typed workflow field never follows you to another screen: it would take
-        // every key there, with nothing on show to say so.
+        // A workflow field left open never follows you to another screen: it would take every
+        // key there, with nothing on show to say so. What was typed stays, not saved yet.
+        self.wf_commit(cx);
         self.workflows.typing = None;
         self.sessions.from = None;
         if self.shell.go(to) {
@@ -170,6 +171,7 @@ impl TakoApp {
         };
         if moved {
             self.switcher_open = false;
+            self.wf_commit(cx);
             self.workflows.typing = None;
             self.sessions.from = None;
             self.start.left();
@@ -536,7 +538,17 @@ impl TakoApp {
             }))
             .on_action(|_: &Minimize, window, _| window.minimize_window())
             .on_action(|_: &Zoom, window, _| window.zoom_window())
-            .on_action(|_: &CloseWindow, window, _| window.remove_window());
+            // Both ask first when a workflow has changes that aren't saved.
+            .on_action(cx.listener(|app, _: &CloseWindow, window, cx| {
+                if app.wf_may_close(cx) {
+                    window.remove_window();
+                }
+            }))
+            .on_action(cx.listener(|app, _: &Quit, _, cx| {
+                if app.wf_may_close(cx) {
+                    cx.quit();
+                }
+            }));
         // Before the click reaches what is under it, which may select another.
         root = root.capture_any_mouse_down(cx.listener(|app, _, _, cx| {
             if app.picked.take().is_some() | app.parts.on.take().is_some() {

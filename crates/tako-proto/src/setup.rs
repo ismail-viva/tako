@@ -840,6 +840,10 @@ pub struct WorkflowDryRunParams {
     /// left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
+    /// The document to walk, for one with changes that aren't saved; the stored draft or
+    /// version when left out. Nothing is stored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graph: Option<Value>,
 }
 
 /// [`WorkflowDuplicate`]'s parameters.

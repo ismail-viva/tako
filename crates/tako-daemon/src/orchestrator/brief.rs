@@ -200,50 +200,6 @@ pub(crate) fn role_name(role: &str) -> &str {
     if role == "planner" { "lead" } else { role }
 }
 
-/// What each kind of stage is for, so a workflow whose stages carry no instructions of their
-/// own still tells its agents what to do.
-fn guidance(kind: StageType) -> &'static str {
-    match kind {
-        StageType::Analyze => {
-            "Read the task and the code it touches. Work out what must change and what could \
-             break, and settle open points from the code. Don't change code."
-        }
-        StageType::Plan => {
-            "Write a short, ordered plan the developer can follow without asking: the steps, the \
-             files and the test that proves each acceptance criterion. Don't change code."
-        }
-        StageType::GenerateTests => {
-            "Write tests that prove the acceptance criteria and fail now for the right reason. \
-             Commit them."
-        }
-        StageType::Build => {
-            "Make the change in small steps, by the plan and the repository's conventions. Add \
-             or update tests, run them and commit."
-        }
-        StageType::Test => {
-            "Check every acceptance criterion: run the tests and try the change as a user would. \
-             Don't fix what you find: fail the stage with what is wrong and how to see it."
-        }
-        StageType::Fix => {
-            "Fix what the failed check found, and only that. Add a test that would have caught \
-             it, run the tests and commit."
-        }
-        StageType::Review => {
-            "Review the task branch's diff: correctness, edge cases, security and tests. Don't \
-             change code. Fail the stage with each point and where it is when something must \
-             change; pass it when it can merge."
-        }
-        StageType::Validate => {
-            "The last check before delivery: every acceptance criterion and every point of the \
-             definition of done holds on the committed work, in every workspace of the task. \
-             Fail the stage and name what doesn't."
-        }
-        StageType::HumanApproval | StageType::Custom => {
-            "Do what the stage's name and instructions say, for this task only."
-        }
-    }
-}
-
 /// How a stage stands in `workflow.stages`.
 fn stands(status: Option<StageStatus>) -> &'static str {
     match status {
@@ -339,7 +295,7 @@ fn stage_text(c: &Connection, row: &StageExecution, stage: &Stage) -> Result<Str
     out.push('\n');
     out.push_str(match &kind {
         Some(k) if !k.guidance.trim().is_empty() => k.guidance.trim(),
-        _ => guidance(stage.stage_type),
+        _ => stage.stage_type.guidance(),
     });
     out.push('\n');
     if let Some(own) = filled(Some(&stage.instructions)) {

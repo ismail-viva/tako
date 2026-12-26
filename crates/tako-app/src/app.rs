@@ -224,7 +224,7 @@ pub(crate) fn run(started: Instant, first_frame: bool, link: Option<DeepLink>) {
             ..Default::default()
         };
         let opened = cx.open_window(options, move |window, cx| {
-            cx.new(|cx| {
+            let view = cx.new(|cx| {
                 let mut app = TakoApp::new(updates, Some(state_file), window, cx);
                 app.control = Some(control);
                 app.shell = ShellState::load(&shell_file);
@@ -236,7 +236,14 @@ pub(crate) fn run(started: Instant, first_frame: bool, link: Option<DeepLink>) {
                 app.native = native;
                 app.refresh_prefs(window, cx);
                 app
-            })
+            });
+            // The window system's own close button asks as the app's does.
+            let this = view.downgrade();
+            window.on_window_should_close(cx, move |_, cx| {
+                this.update(cx, |app, cx| app.wf_may_close(cx))
+                    .unwrap_or(true)
+            });
+            view
         });
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
@@ -480,8 +487,8 @@ impl TakoApp {
                         app.workflow_result(result, cx);
                         return;
                     }
-                    if let Update::WorkflowDone(result) = update {
-                        app.workflow_done(result, cx);
+                    if let Update::WorkflowDone(what, result) = update {
+                        app.workflow_done(&what, result, cx);
                         return;
                     }
                     if let Update::DryRun(result) = update {

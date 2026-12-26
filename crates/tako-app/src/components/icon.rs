@@ -247,6 +247,10 @@ pub(crate) mod path {
     pub(crate) const PENCIL: Glyph = g('\u{f03eb}', "/");
     /// Reset to inherited (undo).
     pub(crate) const UNDO: Glyph = g('\u{f054c}', "<");
+    /// Make a change taken back again (redo).
+    pub(crate) const REDO: Glyph = g('\u{f044e}', ">");
+    /// Save (content-save).
+    pub(crate) const SAVE: Glyph = g('\u{f0193}', "s");
     /// More (dots-horizontal).
     pub(crate) const MORE: Glyph = g('\u{f01d8}', "...");
     /// Drag handle (drag-vertical).

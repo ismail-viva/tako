@@ -3,7 +3,7 @@
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use gpui::{TestAppContext, VisualTestContext};
 use serde_json::json;
-use tako_core::workflow::{Graph, Stage, StageType, WorkflowDoc};
+use tako_core::workflow::{Graph, Profile, Stage, StageType, WorkflowDoc};
 use tako_proto::setup::{WorkflowDryRunParams, WorkflowView};
 
 use super::model::Sel;
@@ -11,7 +11,19 @@ use crate::app::TakoApp;
 use crate::connection::{Control, Request, SetupCall};
 use crate::shell::nav::Destination;
 use crate::store::{Setup, Update};
-use crate::workflows::Call;
+use crate::workflows::{Call, Done};
+
+/// The keys that save and publish, as this platform has them.
+const SAVE: &str = if cfg!(target_os = "macos") {
+    "cmd-enter"
+} else {
+    "ctrl-enter"
+};
+const PUBLISH: &str = if cfg!(target_os = "macos") {
+    "cmd-shift-enter"
+} else {
+    "ctrl-shift-enter"
+};
 
 fn staged(key: &str, name: &str, kind: StageType, role: &str) -> Stage {
     let mut s = Stage::new(key, name, kind);
@@ -69,6 +81,12 @@ fn open(
     view.update(cx, |app, cx| {
         app.go(Destination::Settings, cx);
         app.settings_ui.section = crate::settings::model::WORKFLOWS;
+        // The screens are drawn once takod answers.
+        app.store.counts = Some(tako_proto::setup::Counts::default());
+        app.store.link = crate::store::Link::Live {
+            daemon_version: "test".into(),
+        };
+        cx.notify();
     });
     cx.run_until_parked();
     // The sender stays open for as long as the window does.
@@ -97,51 +115,118 @@ fn draw(cx: &mut VisualTestContext) {
     cx.update(|window, cx| window.draw(cx).clear(cx));
 }
 
-/// Opens your workflow (w2) from the list.
+/// The first workflow, yours (w2), as takod answers the read its row sent; then into its graphs.
 fn open_ours(
     view: &gpui::Entity<TakoApp>,
     cx: &mut VisualTestContext,
     asked: &mut UnboundedReceiver<Request>,
 ) {
-    cx.simulate_keystrokes("j enter");
+    draw(cx);
     assert_eq!(next(asked), Request::WorkflowGet("w2".into()));
+    answer(view, cx, view_of("w2", false));
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+}
+
+fn answer(view: &gpui::Entity<TakoApp>, cx: &mut VisualTestContext, v: WorkflowView) {
+    view.update(cx, |app, cx| app.workflow_result(Ok(Box::new(v)), cx));
+    draw(cx);
+}
+
+fn done(view: &gpui::Entity<TakoApp>, cx: &mut VisualTestContext, what: Done, ok: bool) {
+    let result = if ok {
+        Ok(("w2".into(), String::new()))
+    } else {
+        Err("no".into())
+    };
+    view.update(cx, |app, cx| app.workflow_done(&what, result, cx));
+}
+
+fn pick(view: &gpui::Entity<TakoApp>, cx: &mut VisualTestContext, sel: Sel) {
     view.update(cx, |app, cx| {
-        app.workflow_result(Ok(Box::new(view_of("w2", false))), cx);
+        let profile = app.workflows.ed.as_ref().unwrap().profile;
+        app.wf_pick(profile, sel, cx);
     });
     draw(cx);
 }
 
-/// Enter opens a workflow; a built-in one refuses changes and is duplicated; in yours a stage
-/// is renamed and deleted (after asking), each change saving the draft; then publish and the
-/// dry run of the profile on show.
+/// The document as it is on the page.
+fn page(view: &gpui::Entity<TakoApp>, cx: &mut VisualTestContext) -> serde_json::Value {
+    view.read_with(cx, |app, _| {
+        serde_json::to_value(&app.workflows.ed.as_ref().unwrap().doc).unwrap()
+    })
+}
+
+/// The first workflow is read and shown without a key; moving over the list shows the next at
+/// once; one built in refuses changes and is copied, and the copy is shown, ready to change.
 #[gpui::test]
-fn the_editor_edits_saves_and_publishes(cx: &mut TestAppContext) {
+fn the_list_shows_each_workflow_at_once(cx: &mut TestAppContext) {
     let (view, cx, mut asked) = open(cx);
-    cx.simulate_keystrokes("enter");
-    assert_eq!(next(&mut asked), Request::WorkflowGet("w1".into()));
-    view.update(cx, |app, cx| {
-        app.workflow_result(Ok(Box::new(view_of("w1", true))), cx);
-    });
     draw(cx);
+    assert_eq!(next(&mut asked), Request::WorkflowGet("w2".into()));
+    draw(cx);
+    assert!(asked.try_recv().is_err(), "each is asked for once");
+    answer(&view, cx, view_of("w2", false));
+    view.read_with(cx, |app, _| {
+        assert!(!app.workflows.editing, "the list keeps the keys");
+        assert_eq!(app.workflows.open.as_ref().unwrap().name, "Ours");
+        let ed = app.workflows.ed.as_ref().unwrap();
+        assert_eq!(ed.sel, Some(Sel::Stage("plan".into())));
+    });
+
+    cx.simulate_keystrokes("j");
+    draw(cx);
+    assert_eq!(next(&mut asked), Request::WorkflowGet("w1".into()));
+    // An answer to the one just left isn't shown in place of this one.
+    answer(&view, cx, view_of("w2", false));
+    view.read_with(cx, |app, _| assert!(app.workflows.open.is_none()));
+    answer(&view, cx, view_of("w1", true));
+    view.read_with(cx, |app, _| {
+        assert_eq!(app.workflows.open.as_ref().unwrap().name, "TDD");
+    });
+
+    // In it, Enter and p show the exact text a stage gets; nothing can be changed.
+    cx.simulate_keystrokes("enter enter");
+    draw(cx);
+    view.read_with(cx, |app, _| assert!(app.workflows.preview));
+    cx.simulate_keystrokes("escape");
+    view.read_with(cx, |app, _| {
+        assert!(!app.workflows.preview && app.workflows.editing);
+    });
     cx.simulate_keystrokes("n");
     view.read_with(cx, |app, _| {
-        assert!(app.toast.as_deref().unwrap().contains("duplicate it"));
+        assert!(app.toast.as_deref().unwrap().contains("make a copy"));
+        assert!(app.workflows.adding.is_none());
     });
     cx.simulate_keystrokes("d");
     let Request::Workflow(Call::Duplicate(p)) = next(&mut asked) else {
         panic!("not a copy")
     };
     assert_eq!((p.id.as_str(), p.scope.as_str()), ("w1", "global"));
-    // takod answers a copy that is refused: nothing was in flight but that.
-    view.update(cx, |app, cx| app.workflow_done(Err("no".into()), cx));
-    assert_eq!(next(&mut asked), Request::WorkflowGet("w1".into()));
+    view.update(cx, |app, cx| {
+        app.workflow_done(&Done::Duplicate, Ok(("w3".into(), String::new())), cx);
+    });
+    draw(cx);
+    assert_eq!(next(&mut asked), Request::WorkflowGet("w3".into()));
+    let mut copy = view_of("w3", false);
+    copy.name = "TDD 2".into();
+    answer(&view, cx, copy);
+    view.read_with(cx, |app, _| {
+        assert!(app.workflows.editing, "the copy is there to be changed");
+        assert_eq!(app.workflows.open.as_ref().unwrap().name, "TDD 2");
+    });
+}
 
-    cx.simulate_keystrokes("escape");
-    view.read_with(cx, |app, _| assert!(!app.workflows.editing));
+/// Nothing is saved until you say so: a stage is renamed, given another role and deleted; undo
+/// and redo go through that; Ctrl+Enter saves once, and Ctrl+Shift+Enter saves what is left and
+/// then publishes.
+#[gpui::test]
+fn changes_wait_for_save_and_publish(cx: &mut TestAppContext) {
+    let (view, cx, mut asked) = open(cx);
     open_ours(&view, cx, &mut asked);
 
-    // The first stage: Enter goes to the inspector, Enter on Name types.
-    cx.simulate_keystrokes("l enter enter");
+    // The first stage: Enter goes to its details, Enter on Name types.
+    cx.simulate_keystrokes("enter enter");
     view.read_with(cx, |app, _| {
         assert_eq!(app.workflows.typing.as_deref(), Some("Plan"));
     });
@@ -149,21 +234,17 @@ fn the_editor_edits_saves_and_publishes(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("backspace backspace backspace backspace");
     cx.simulate_input("Scope");
     cx.simulate_keystrokes("enter");
-    let graph = saved(&mut asked);
-    assert_eq!(graph["format"], 1);
-    assert_eq!(graph["balanced"]["stages"][0]["name"], "Scope");
-    view.read_with(cx, |app, _| {
-        assert!(app.workflows.open.as_ref().unwrap().is_draft);
-        assert!(app.workflows.ed.as_ref().unwrap().dirty());
-    });
+    assert_eq!(page(&view, cx)["balanced"]["stages"][0]["name"], "Scope");
     draw(cx);
-
-    // Role and type are stepped: l on Role goes from developer to tester.
-    cx.simulate_keystrokes("j j l");
-    let graph = saved(&mut asked);
-    assert_eq!(graph["balanced"]["stages"][0]["role"], "tester");
-
-    // x asks first; Enter deletes and saves.
+    // Role: l steps it, Enter lists the roles to pick from.
+    cx.simulate_keystrokes("j l");
+    assert_eq!(page(&view, cx)["balanced"]["stages"][0]["role"], "tester");
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    view.read_with(cx, |app, _| assert_eq!(app.workflows.choosing, Some(2)));
+    cx.simulate_keystrokes("j enter");
+    assert_eq!(page(&view, cx)["balanced"]["stages"][0]["role"], "lead");
+    // x asks first; Enter deletes.
     cx.simulate_keystrokes("escape x");
     view.read_with(cx, |app, _| {
         assert_eq!(
@@ -172,35 +253,115 @@ fn the_editor_edits_saves_and_publishes(cx: &mut TestAppContext) {
         );
     });
     cx.simulate_keystrokes("enter");
-    let graph = saved(&mut asked);
-    assert_eq!(graph["balanced"]["stages"].as_array().unwrap().len(), 2);
-    assert_eq!(graph["balanced"]["edges"][0]["to"], "build");
+    let count = |cx: &mut VisualTestContext| {
+        page(&view, cx)["balanced"]["stages"]
+            .as_array()
+            .unwrap()
+            .len()
+    };
+    assert_eq!(count(cx), 2);
     draw(cx);
+    assert!(asked.try_recv().is_err(), "nothing is saved by itself");
 
-    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
-        "cmd-enter"
-    } else {
-        "ctrl-enter"
+    cx.simulate_keystrokes("u");
+    assert_eq!(count(cx), 3);
+    cx.simulate_keystrokes("ctrl-r");
+    assert_eq!(count(cx), 2);
+    cx.simulate_keystrokes("u u u u");
+    draw(cx);
+    assert_eq!(page(&view, cx), serde_json::to_value(doc()).unwrap());
+    view.read_with(cx, |app, _| {
+        assert!(!app.workflows.ed.as_ref().unwrap().dirty());
     });
+    cx.simulate_keystrokes("u");
+    view.read_with(cx, |app, _| {
+        assert_eq!(app.toast.as_deref(), Some("Nothing to undo"));
+    });
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-shift-z cmd-shift-z cmd-z"
+    } else {
+        "ctrl-shift-z ctrl-shift-z ctrl-z"
+    });
+    assert_eq!(page(&view, cx)["balanced"]["stages"][0]["name"], "Scope");
+
+    cx.simulate_keystrokes(SAVE);
+    let graph = saved(&mut asked);
+    assert_eq!(graph["format"], 1);
+    assert_eq!(graph["balanced"]["stages"][0]["name"], "Scope");
+    draw(cx);
+    // Saving again while it is on its way sends nothing more.
+    cx.simulate_keystrokes(SAVE);
+    assert!(asked.try_recv().is_err());
+    done(&view, cx, Done::Save("w2".into()), true);
+    assert_eq!(next(&mut asked), Request::WorkflowGet("w2".into()));
+    let mut stored = view_of("w2", false);
+    stored.doc = graph;
+    stored.is_draft = true;
+    answer(&view, cx, stored);
+
+    // Half-typed text is kept by the keys that save and publish.
+    cx.simulate_keystrokes("enter enter");
+    cx.simulate_input("!");
+    cx.simulate_keystrokes(PUBLISH);
+    let graph = saved(&mut asked);
+    assert_eq!(graph["balanced"]["stages"][0]["name"], "Scope!");
+    assert!(asked.try_recv().is_err(), "publishing waits for the save");
+    done(&view, cx, Done::Save("w2".into()), true);
     assert_eq!(
         next(&mut asked),
         Request::Workflow(Call::Publish("w2".into()))
     );
-    cx.simulate_keystrokes("] t");
+    done(&view, cx, Done::Publish("w2".into()), true);
+    assert_eq!(next(&mut asked), Request::WorkflowGet("w2".into()));
+    let mut out = view_of("w2", false);
+    (out.doc, out.current_version) = (graph, Some(2));
+    answer(&view, cx, out);
+    cx.simulate_keystrokes(PUBLISH);
+    view.read_with(cx, |app, _| {
+        assert_eq!(app.toast.as_deref(), Some("Nothing new to publish"));
+    });
+
+    // The dry run is of the profile on show, with what isn't saved.
+    cx.simulate_keystrokes("escape ] t");
+    let p = Profile::Performance.as_str().to_owned();
     assert_eq!(
         next(&mut asked),
         Request::WorkflowDryRun(WorkflowDryRunParams {
             id: "w2".into(),
-            profile: Some("performance".into()),
+            profile: Some(p),
+            graph: None,
         })
     );
+    cx.simulate_keystrokes("= t");
+    let Request::WorkflowDryRun(p) = next(&mut asked) else {
+        panic!("not a dry run")
+    };
+    assert_eq!(p.graph, Some(page(&view, cx)));
+    view.update(cx, |app, cx| {
+        let run = tako_proto::setup::DryRun {
+            happy: vec!["Plan".into(), "Done".into()],
+            with_failure: vec!["Test fails".into(), "Blocked".into()],
+            problems: vec!["Something".into()],
+        };
+        app.dry_run_result(Ok(run.clone()), cx);
+        assert!(app.workflows.dry.is_some());
+        app.workflows.dry = None;
+        app.dry_run_result(Ok(run.clone()), cx);
+        assert!(app.workflows.dry.is_none(), "one answer for one question");
+        app.workflows.dry = Some(run);
+    });
+    draw(cx);
+    cx.simulate_keystrokes("escape");
+    view.read_with(cx, |app, _| {
+        assert!(app.workflows.dry.is_none() && app.workflows.editing);
+    });
 }
 
 /// A profile is the same as Balanced until = gives it its own graph; Space marks stages and g
-/// groups them, G ungroups; e starts an edge that the next stage picked ends; what stops
-/// publishing is said, and the bar jumps to it.
+/// groups them, G ungroups; e starts a hand-off that the next stage picked ends; what stops
+/// publishing is said, and the page goes to it.
 #[gpui::test]
-fn profiles_groups_and_edges(cx: &mut TestAppContext) {
+fn profiles_groups_and_hand_offs(cx: &mut TestAppContext) {
     let (view, cx, mut asked) = open(cx);
     open_ours(&view, cx, &mut asked);
 
@@ -211,19 +372,19 @@ fn profiles_groups_and_edges(cx: &mut TestAppContext) {
     });
     draw(cx);
     cx.simulate_keystrokes("=");
-    let graph = saved(&mut asked);
+    let graph = page(&view, cx);
     assert_eq!(graph["economy"]["stages"].as_array().unwrap().len(), 3);
     assert!(graph.get("performance").is_none());
     draw(cx);
 
     // In Economy: Plan and Build become one group, run by one agent.
-    view.update(cx, |app, cx| app.wf_pick(Sel::Stage("plan".into()), cx));
+    pick(&view, cx, Sel::Stage("plan".into()));
     cx.simulate_keystrokes("space");
-    view.update(cx, |app, cx| app.wf_pick(Sel::Stage("build".into()), cx));
+    pick(&view, cx, Sel::Stage("build".into()));
     cx.simulate_keystrokes("space");
     draw(cx);
     cx.simulate_keystrokes("g");
-    let graph = saved(&mut asked);
+    let graph = page(&view, cx);
     let group = &graph["economy"]["groups"][0];
     assert_eq!(group["stages"], json!(["plan", "build"]));
     assert_eq!(group["role"], "developer");
@@ -233,19 +394,18 @@ fn profiles_groups_and_edges(cx: &mut TestAppContext) {
         let ed = app.workflows.ed.as_ref().unwrap();
         assert_eq!(ed.sel, Some(Sel::Group("group".into())));
     });
-    // The group's inspector, with the agent its role picks and the model for Economy.
+    // The group's details, with the agent its role picks and the model for Economy.
     cx.simulate_keystrokes("enter");
     draw(cx);
     cx.simulate_keystrokes("escape G");
-    let graph = saved(&mut asked);
-    assert!(graph["economy"].get("groups").is_none());
+    assert!(page(&view, cx)["economy"].get("groups").is_none());
 
-    // An edge back from Test to Build, on fail: with no limit it stops publishing.
-    view.update(cx, |app, cx| app.wf_pick(Sel::Stage("test".into()), cx));
+    // A way back from Test to Build, on fail: with no limit it stops publishing.
+    pick(&view, cx, Sel::Stage("test".into()));
     cx.simulate_keystrokes("e");
     draw(cx);
-    view.update(cx, |app, cx| app.wf_pick(Sel::Stage("build".into()), cx));
-    let graph = saved(&mut asked);
+    pick(&view, cx, Sel::Stage("build".into()));
+    let graph = page(&view, cx);
     let edges = graph["economy"]["edges"].as_array().unwrap();
     let back = edges.last().unwrap();
     assert_eq!(
@@ -256,58 +416,137 @@ fn profiles_groups_and_edges(cx: &mut TestAppContext) {
         ),
         (Some("test"), Some("build"), Some("fail"))
     );
-    draw(cx);
-    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
-        "cmd-enter"
-    } else {
-        "ctrl-enter"
-    });
+    cx.simulate_keystrokes(PUBLISH);
     view.read_with(cx, |app, _| {
-        assert!(
-            app.toast
-                .as_deref()
-                .unwrap()
-                .starts_with("Can't publish yet.")
-        );
+        let toast = app.toast.as_deref().unwrap();
+        assert!(toast.starts_with("Can't publish yet."), "{toast}");
     });
-    // Its maximum of tries (the edge is selected, the third field): one step makes it 1.
-    view.update(cx, |app, cx| {
-        let at = edges.len() - 1;
-        app.wf_pick(Sel::Edge(at), cx);
-    });
+    assert!(asked.try_recv().is_err());
+    // How often it may be taken is its third field: one step makes it once.
+    pick(&view, cx, Sel::Edge(edges.len() - 1));
     cx.simulate_keystrokes("enter j j l");
-    let graph = saved(&mut asked);
-    assert_eq!(
-        graph["economy"]["edges"]
-            .as_array()
-            .unwrap()
-            .last()
-            .unwrap()["max_tries"],
-        1
-    );
+    let graph = page(&view, cx);
+    let edges = graph["economy"]["edges"].as_array().unwrap();
+    assert_eq!(edges.last().unwrap()["max_tries"], 1);
     draw(cx);
     cx.simulate_keystrokes("escape");
-    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
-        "cmd-enter"
-    } else {
-        "ctrl-enter"
-    });
-    assert_eq!(
-        next(&mut asked),
-        Request::Workflow(Call::Publish("w2".into()))
-    );
+    cx.simulate_keystrokes(PUBLISH);
+    assert_eq!(saved(&mut asked), graph);
 }
 
-/// A template is typed with `{{` completing its placeholders; one it can't hold stays open
-/// with the reason; r puts Tako's own back; a click elsewhere drops half-typed text.
+/// Up and down go from one profile's graph to the next, left and right stay in one; n lists
+/// the stages to add, and the one picked goes after what is selected.
 #[gpui::test]
-fn a_template_completes_placeholders_and_refuses_unknown_ones(cx: &mut TestAppContext) {
+fn moving_between_the_graphs_and_adding_a_stage(cx: &mut TestAppContext) {
+    let (view, cx, mut asked) = open(cx);
+    open_ours(&view, cx, &mut asked);
+    let at = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |app, _| {
+            let ed = app.workflows.ed.as_ref().unwrap();
+            (ed.profile, ed.sel.clone().unwrap())
+        })
+    };
+    let stage = |k: &str| Sel::Stage(k.into());
+    assert_eq!(at(cx), (Profile::Balanced, stage("plan")));
+    cx.simulate_keystrokes("l");
+    assert_eq!(at(cx), (Profile::Balanced, Sel::Edge(1)));
+    cx.simulate_keystrokes("l");
+    assert_eq!(at(cx), (Profile::Balanced, stage("build")));
+    cx.simulate_keystrokes("j");
+    assert_eq!(at(cx), (Profile::Performance, stage("build")));
+    cx.simulate_keystrokes("l l l l l");
+    assert_eq!(at(cx), (Profile::Performance, stage("test")));
+    cx.simulate_keystrokes("k k k");
+    assert_eq!(at(cx), (Profile::Economy, stage("test")));
+
+    cx.simulate_keystrokes("j h h n");
+    view.read_with(cx, |app, _| assert_eq!(app.workflows.adding, Some(0)));
+    draw(cx);
+    // Analyze, Plan, Generate Tests, Build, Test, Review.
+    cx.simulate_keystrokes("j j j j j enter");
+    draw(cx);
+    let graph = page(&view, cx);
+    let names: Vec<&str> = graph["balanced"]["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Plan", "Build", "Review", "Test"]);
+    assert_eq!(graph["balanced"]["stages"][2]["role"], "reviewer");
+    // One press takes the whole stage back.
+    cx.simulate_keystrokes("u");
+    assert_eq!(page(&view, cx), serde_json::to_value(doc()).unwrap());
+    cx.simulate_keystrokes("n escape");
+    view.read_with(cx, |app, _| {
+        assert!(app.workflows.adding.is_none() && app.workflows.editing);
+    });
+}
+
+/// What isn't saved stays while you look at another workflow, and closing Tako asks about it:
+/// Esc keeps editing, Enter saves and then closes.
+#[gpui::test]
+fn unsaved_changes_are_kept_and_asked_about(cx: &mut TestAppContext) {
+    let (view, cx, mut asked) = open(cx);
+    open_ours(&view, cx, &mut asked);
+    let may_close = |cx: &mut VisualTestContext| view.update(cx, |app, cx| app.wf_may_close(cx));
+    assert!(may_close(cx));
+    cx.simulate_keystrokes("] = escape j");
+    draw(cx);
+    assert_eq!(next(&mut asked), Request::WorkflowGet("w1".into()));
+    answer(&view, cx, view_of("w1", true));
+    view.read_with(cx, |app, _| {
+        assert_eq!(app.wf_unsaved_names(), ["Ours"]);
+    });
+    cx.simulate_keystrokes("k");
+    draw(cx);
+    assert_eq!(next(&mut asked), Request::WorkflowGet("w2".into()));
+    answer(&view, cx, view_of("w2", false));
+    assert!(page(&view, cx).get("performance").is_some());
+    // A copy would leave the changes out, so it waits for a save.
+    cx.simulate_keystrokes("d");
+    view.read_with(cx, |app, _| {
+        assert!(app.toast.as_deref().unwrap().starts_with("Save Ours first"));
+    });
+
+    assert!(!may_close(cx));
+    draw(cx);
+    view.read_with(cx, |app, _| {
+        let title = app.confirm.as_ref().unwrap().title.clone();
+        assert_eq!(title.as_ref(), "Save Ours before closing Tako?");
+    });
+    cx.simulate_keystrokes("escape");
+    view.read_with(cx, |app, _| {
+        assert!(app.confirm.is_none());
+        assert_eq!(app.wf_unsaved_names(), ["Ours"]);
+    });
+    assert!(!may_close(cx));
+    cx.simulate_keystrokes(SAVE);
+    assert!(saved(&mut asked).get("performance").is_some());
+    // takod refuses: Tako stays open with the changes in it.
+    done(&view, cx, Done::Save("w2".into()), false);
+    view.read_with(cx, |app, _| {
+        assert!(!app.workflows.closing);
+        assert!(app.toast_error.as_deref().unwrap().contains("Not saved"));
+        assert_eq!(app.wf_unsaved_names(), ["Ours"]);
+    });
+    assert!(!may_close(cx));
+    cx.simulate_keystrokes("x");
+    assert!(may_close(cx), "closed without saving: nothing left to ask");
+}
+
+/// A text is typed with `{{` completing its placeholders; one it can't hold stays open with the
+/// reason; r puts Tako's own back; a click elsewhere keeps what can be used.
+#[gpui::test]
+fn a_text_completes_placeholders_and_refuses_unknown_ones(cx: &mut TestAppContext) {
     let (view, cx, mut asked) = open(cx);
     open_ours(&view, cx, &mut asked);
     let own = doc().balanced.edges[1].template.clone();
+    let text =
+        |cx: &mut VisualTestContext| page(&view, cx)["balanced"]["edges"][1]["template"].clone();
 
-    // The edge from Plan to Build; k from the first field wraps to the last, the template.
-    view.update(cx, |app, cx| app.wf_pick(Sel::Edge(1), cx));
+    // The arrow from Plan to Build; k from the first field wraps to the last, its text.
+    pick(&view, cx, Sel::Edge(1));
     cx.simulate_keystrokes("enter k enter");
     view.read_with(cx, |app, _| {
         assert_eq!(app.workflows.typing.as_deref(), Some(own.as_str()));
@@ -320,9 +559,7 @@ fn a_template_completes_placeholders_and_refuses_unknown_ones(cx: &mut TestAppCo
         assert!(text.ends_with(" {{prev.summary}}"), "{text}");
     });
     cx.simulate_keystrokes("enter");
-    let graph = saved(&mut asked);
-    let text = graph["balanced"]["edges"][1]["template"].as_str().unwrap();
-    assert!(text.ends_with("{{prev.summary}}"));
+    assert!(text(cx).as_str().unwrap().ends_with("{{prev.summary}}"));
 
     cx.simulate_keystrokes("enter");
     cx.simulate_input(" {{nope}}");
@@ -332,98 +569,140 @@ fn a_template_completes_placeholders_and_refuses_unknown_ones(cx: &mut TestAppCo
         assert!(app.workflows.typing.is_some(), "the text is kept to fix");
     });
     draw(cx);
-    // A click on a stage drops it, so it never lands elsewhere or holds the keyboard.
-    view.update(cx, |app, cx| app.wf_pick(Sel::Stage("test".into()), cx));
+    // Undo while typing takes back just what was typed.
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-z"
+    } else {
+        "ctrl-z"
+    });
     view.read_with(cx, |app, _| assert!(app.workflows.typing.is_none()));
+    assert!(text(cx).as_str().unwrap().ends_with("{{prev.summary}}"));
+    cx.simulate_keystrokes("enter");
+    // A click on a stage ends it, so it never lands elsewhere or holds the keyboard: text that
+    // can be used is kept, any other is dropped.
+    cx.simulate_input(" {{nope}}");
+    pick(&view, cx, Sel::Stage("build".into()));
+    view.read_with(cx, |app, _| assert!(app.workflows.typing.is_none()));
+    assert!(text(cx).as_str().unwrap().ends_with("{{prev.summary}}"));
+    cx.simulate_keystrokes("enter enter");
+    cx.simulate_input("er");
+    pick(&view, cx, Sel::Edge(1));
+    let graph = page(&view, cx);
+    assert_eq!(graph["balanced"]["stages"][1]["name"], "Builder");
+    cx.simulate_keystrokes("u");
+    pick(&view, cx, Sel::Stage("build".into()));
 
-    // p shows the template as its receiver reads it; r puts Tako's own back.
-    view.update(cx, |app, cx| app.wf_pick(Sel::Edge(1), cx));
-    cx.simulate_keystrokes("enter k p");
-    view.read_with(cx, |app, _| assert!(app.workflows.preview));
+    // p shows what the stage gets as it reads it, from the stage too; r puts Tako's own back.
+    cx.simulate_keystrokes("p");
     draw(cx);
+    view.read_with(cx, |app, _| assert!(app.workflows.preview));
     cx.simulate_keystrokes("r");
-    let graph = saved(&mut asked);
-    assert_eq!(graph["balanced"]["edges"][1]["template"], own);
+    assert_eq!(text(cx), own.as_str());
 
-    // An Open stage gets its template with the switch, and it is drawn.
-    view.update(cx, |app, cx| app.wf_pick(Sel::Stage("test".into()), cx));
-    cx.simulate_keystrokes("enter j j j l");
-    let graph = saved(&mut asked);
+    // A stage that can ask anyone gets a text for that, and it is drawn.
+    pick(&view, cx, Sel::Stage("test".into()));
+    cx.simulate_keystrokes("enter j j j j j j j j l");
+    draw(cx);
+    let graph = page(&view, cx);
     let test = &graph["balanced"]["stages"][2];
     assert_eq!(test["open"], true);
     assert!(!test["open_template"].as_str().unwrap().is_empty());
-    draw(cx);
 }
 
-/// Deleting an edge asks, and so does = where a profile has a graph of its own to lose.
+/// Deleting an arrow asks, and so does = where a profile has a graph of its own to lose.
 #[gpui::test]
-fn an_edge_and_a_graph_of_its_own_go_after_asking(cx: &mut TestAppContext) {
+fn an_arrow_and_a_graph_of_its_own_go_after_asking(cx: &mut TestAppContext) {
     let (view, cx, mut asked) = open(cx);
     open_ours(&view, cx, &mut asked);
     let asking = |cx: &mut VisualTestContext| view.read_with(cx, |app, _| app.confirm.is_some());
-    let edges = view_of("w2", false).doc["balanced"]["edges"]
+    let edges = doc().balanced.edges.len();
+    pick(&view, cx, Sel::Edge(1));
+    cx.simulate_keystrokes("x");
+    assert!(asking(cx));
+    cx.simulate_keystrokes("enter");
+    let left = page(&view, cx)["balanced"]["edges"]
         .as_array()
         .unwrap()
         .len();
-    view.update(cx, |app, cx| app.wf_pick(Sel::Edge(1), cx));
-    cx.simulate_keystrokes("x");
-    assert!(asking(cx) && asked.try_recv().is_err());
-    cx.simulate_keystrokes("enter");
-    let graph = saved(&mut asked);
-    assert_eq!(
-        graph["balanced"]["edges"].as_array().unwrap().len(),
-        edges - 1
-    );
+    assert_eq!(left, edges - 1);
 
     cx.simulate_keystrokes("[ =");
     assert!(!asking(cx), "its own graph is new: nothing to lose");
-    saved(&mut asked);
+    assert!(page(&view, cx).get("economy").is_some());
     cx.simulate_keystrokes("=");
-    assert!(asking(cx) && asked.try_recv().is_err());
+    assert!(asking(cx));
     cx.simulate_keystrokes("enter");
-    assert!(saved(&mut asked).get("economy").is_none());
+    assert!(page(&view, cx).get("economy").is_none());
+    assert!(asked.try_recv().is_err());
 }
 
-/// takod's read after a save keeps the profile and the selection; a refused save puts back
-/// what takod has.
+/// takod's read after a save keeps the profile and the selection; dropping the draft goes back
+/// to the published version, and undo brings the changes back.
 #[gpui::test]
 fn a_read_after_a_save_keeps_your_place(cx: &mut TestAppContext) {
     let (view, cx, mut asked) = open(cx);
     open_ours(&view, cx, &mut asked);
     cx.simulate_keystrokes("] =");
+    cx.simulate_keystrokes(SAVE);
     let graph = saved(&mut asked);
-    view.update(cx, |app, cx| app.wf_pick(Sel::Stage("build".into()), cx));
-    view.update(cx, |app, cx| {
-        app.workflow_done(Ok(("w2".into(), String::new())), cx);
-    });
+    pick(&view, cx, Sel::Stage("build".into()));
+    done(&view, cx, Done::Save("w2".into()), true);
     assert_eq!(next(&mut asked), Request::WorkflowGet("w2".into()));
     let mut stored = view_of("w2", false);
     stored.doc = graph;
     stored.is_draft = true;
-    view.update(cx, |app, cx| {
-        app.workflow_result(Ok(Box::new(stored)), cx);
-    });
+    answer(&view, cx, stored);
+    let own = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |app, _| {
+            let ed = app.workflows.ed.as_ref().unwrap();
+            assert_eq!(ed.profile, Profile::Performance);
+            (ed.dirty(), !ed.same_as_balanced(ed.profile))
+        })
+    };
+    assert_eq!(own(cx), (false, true));
     view.read_with(cx, |app, _| {
         let ed = app.workflows.ed.as_ref().unwrap();
-        assert_eq!(ed.profile, tako_core::workflow::Profile::Performance);
         assert_eq!(ed.sel, Some(Sel::Stage("build".into())));
-        assert!(!ed.dirty() && !ed.same_as_balanced(ed.profile));
     });
 
-    cx.simulate_keystrokes("n");
-    saved(&mut asked);
-    view.update(cx, |app, cx| app.workflow_done(Err("no".into()), cx));
+    cx.simulate_keystrokes("X enter");
+    assert_eq!(
+        next(&mut asked),
+        Request::Workflow(Call::Discard("w2".into()))
+    );
+    done(&view, cx, Done::Discard("w2".into()), true);
     assert_eq!(next(&mut asked), Request::WorkflowGet("w2".into()));
+    answer(&view, cx, view_of("w2", false));
+    assert_eq!(own(cx), (false, false));
+    cx.simulate_keystrokes("u");
+    assert_eq!(own(cx), (true, true));
+    // With no draft X takes back what isn't saved, without asking: undo has it.
+    cx.simulate_keystrokes("X");
+    assert_eq!(own(cx), (false, false));
+    draw(cx);
+}
+
+/// In a window half a screen wide the list is one line, which opens; and everything still draws.
+#[gpui::test]
+fn a_narrow_window_has_the_list_as_one_line(cx: &mut TestAppContext) {
+    let (view, cx, mut asked) = open(cx);
+    cx.simulate_resize(gpui::size(gpui::px(900.0), gpui::px(700.0)));
+    draw(cx);
+    assert_eq!(next(&mut asked), Request::WorkflowGet("w2".into()));
+    answer(&view, cx, view_of("w2", false));
+    view.read_with(cx, |app, _| assert!(!app.wf_room().1));
     view.update(cx, |app, cx| {
-        app.workflow_result(Ok(Box::new(view_of("w2", false))), cx);
-    });
-    view.read_with(cx, |app, _| {
-        let ed = app.workflows.ed.as_ref().unwrap();
-        assert!(!ed.dirty());
-        assert!(ed.same_as_balanced(tako_core::workflow::Profile::Performance));
-        assert!(app.toast_error.as_deref().unwrap().contains("Not saved"));
+        app.workflows.menu = true;
+        cx.notify();
     });
     draw(cx);
+    cx.simulate_keystrokes("j");
+    draw(cx);
+    view.read_with(cx, |app, _| {
+        assert!(app.workflows.menu, "moving keeps it open");
+    });
+    cx.simulate_keystrokes("enter");
+    view.read_with(cx, |app, _| assert!(!app.workflows.menu));
 }
 
 /// Under the workflows: a built-in role is read only and is duplicated into a form; a new
@@ -445,8 +724,9 @@ fn roles_and_stage_types_are_made_copied_and_archived(cx: &mut TestAppContext) {
         cx.notify();
     });
     draw(cx);
-    // Rows: two workflows, then Lead (built in) and Security (yours), then the stage types.
-    cx.simulate_keystrokes("j j enter");
+    // Rows: two workflows, then the roles, Lead (built in) and Security (yours), and the stage
+    // types.
+    cx.simulate_keystrokes("j j enter enter");
     view.read_with(cx, |app, _| {
         assert!(app.toast.as_deref().unwrap().contains("read only"));
         assert!(app.workflows.form.is_none());
@@ -454,6 +734,7 @@ fn roles_and_stage_types_are_made_copied_and_archived(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("d");
     view.read_with(cx, |app, _| {
         let form = app.workflows.form.as_ref().unwrap();
+        assert!(app.workflows.in_items);
         assert_eq!(form.title(), "New role");
         assert_eq!(form.code(), "lead_copy");
     });
@@ -462,6 +743,8 @@ fn roles_and_stage_types_are_made_copied_and_archived(cx: &mut TestAppContext) {
     view.read_with(cx, |app, _| {
         assert_eq!(app.workflows.form.as_ref().unwrap().title(), "Edit role");
     });
+    // The workflows passed on the way were read.
+    while asked.try_recv().is_ok() {}
     cx.simulate_keystrokes("space 2 ctrl-enter");
     let Request::Setup(SetupCall::UpdateRole(p)) = next(&mut asked) else {
         panic!("not a role update")
@@ -475,8 +758,9 @@ fn roles_and_stage_types_are_made_copied_and_archived(cx: &mut TestAppContext) {
     });
     view.read_with(cx, |app, _| assert!(app.workflows.form.is_none()));
 
-    // A new stage type, from a stage type's row.
-    cx.simulate_keystrokes("j n");
+    // A new stage type, from the list of them.
+    draw(cx);
+    cx.simulate_keystrokes("escape j enter n");
     view.read_with(cx, |app, _| {
         assert_eq!(
             app.workflows.form.as_ref().unwrap().title(),
@@ -572,15 +856,15 @@ fn the_editors_keys_can_be_rebound(cx: &mut TestAppContext) {
         assert_eq!(app.wf_key("workflow.ungroup"), "G");
     });
 
+    let adding =
+        |cx: &mut VisualTestContext| view.read_with(cx, |app, _| app.workflows.adding.is_some());
     cx.simulate_keystrokes("n");
-    assert!(asked.try_recv().is_err());
+    assert!(!adding(cx));
     cx.simulate_keystrokes("s");
-    let graph = saved(&mut asked);
-    assert_eq!(graph["balanced"]["stages"].as_array().unwrap().len(), 4);
-
+    assert!(adding(cx));
+    cx.simulate_keystrokes("escape");
     cx.dispatch_action(crate::shell::actions::WorkflowAddStage);
-    let graph = saved(&mut asked);
-    assert_eq!(graph["balanced"]["stages"].as_array().unwrap().len(), 5);
+    assert!(adding(cx));
 }
 
 /// What assistive tech reads for a stage and for an edge.

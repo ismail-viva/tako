@@ -864,6 +864,7 @@ async fn answer(client: &mut Client, request: Request, tx: &UnboundedSender<Upda
                     .unwrap_or("The workflow")
                     .to_owned()
             };
+            let what = call.done();
             let out = match call {
                 Call::Save(p) => client
                     .call::<tako_proto::setup::WorkflowSave>(&p)
@@ -898,7 +899,7 @@ async fn answer(client: &mut Client, request: Request, tx: &UnboundedSender<Upda
                         )
                     }),
             };
-            Update::WorkflowDone(out.map_err(|e| e.to_string()))
+            Update::WorkflowDone(what, out.map_err(|e| e.to_string()))
         }
         Request::StageAction(params) => {
             let out = client.call::<tako_proto::setup::StageAction>(&params).await;

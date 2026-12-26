@@ -915,11 +915,28 @@ fn a_published_edit_does_not_change_a_running_task() {
         &tako_proto::setup::WorkflowDryRunParams {
             id: copy.clone(),
             profile: None,
+            graph: None,
         },
     )
     .unwrap();
     assert!(dry.problems.is_empty(), "{:?}", dry.problems);
     assert_eq!(dry.happy.last().map(String::as_str), Some("Done"));
+    // With a graph it runs that one, as an editor has it before it is saved, and stores nothing.
+    let stored = workflows::get(&tx, &id(&copy)).unwrap().doc;
+    let mut unsaved = WorkflowDoc::from_json(&stored.to_string()).unwrap();
+    unsaved.balanced.stages[0].name = "Look first".into();
+    unsaved.balanced.stages[0].role = None;
+    let other = workflows::dry_run(
+        &tx,
+        &tako_proto::setup::WorkflowDryRunParams {
+            id: copy.clone(),
+            profile: None,
+            graph: Some(serde_json::to_value(&unsaved).unwrap()),
+        },
+    )
+    .unwrap();
+    assert!(!other.problems.is_empty());
+    assert_eq!(workflows::get(&tx, &id(&copy)).unwrap().doc, stored);
     assert!(dry.with_failure.iter().any(|s| s.ends_with(" fails")));
     assert_eq!(workflows::publish(&tx, &id(&copy)).unwrap().0["version"], 1);
     let v1: String = tx

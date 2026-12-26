@@ -25,7 +25,12 @@ common = [
   { context = "workflow", keys = "d", command = "workflow.duplicate", args = { scope = "global" } },
   { context = "workflow", keys = "D", command = "workflow.duplicate", args = { scope = "project" } },
   { context = "workflow", keys = "X", command = "workflow.discard_draft" },
-  { context = "workflow", keys = "cmd-enter", command = "workflow.publish" },
+  { context = "workflow", keys = "u", command = "workflow.undo" },
+  { context = "workflow", keys = "ctrl-r", command = "workflow.redo" },
+  { context = "workflow", keys = "cmd-z", command = "workflow.undo" },
+  { context = "workflow", keys = "shift-cmd-z", command = "workflow.redo" },
+  { context = "workflow", keys = "cmd-enter", command = "workflow.save" },
+  { context = "workflow", keys = "shift-cmd-enter", command = "workflow.publish" },
   { context = "workflow", keys = "p", command = "workflow.preview_template" },
   { context = "workflow", keys = "r", command = "workflow.builtin_template" },
   # Watch: the keys of a pane that shows its session as a page (w on Sessions). The Sessions

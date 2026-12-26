@@ -258,7 +258,13 @@ actions!(
         WorkflowDuplicateProject,
         /// Workflow editor: drop the draft (X).
         WorkflowDiscardDraft,
-        /// Workflow editor: publish (cmd-enter).
+        /// Workflow editor: take the last change back (u).
+        WorkflowUndo,
+        /// Workflow editor: make the change taken back again (ctrl-r).
+        WorkflowRedo,
+        /// Workflow editor: save the draft (cmd-enter).
+        WorkflowSave,
+        /// Workflow editor: save and publish (shift-cmd-enter).
         WorkflowPublish,
         /// Workflow editor: the template as its receiver reads it (p).
         WorkflowPreviewTemplate,

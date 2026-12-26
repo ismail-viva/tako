@@ -136,8 +136,11 @@ pub(crate) fn traffic_lights(id: &'static str) -> Option<AnyElement> {
             .items_center()
             .gap(px(8.0))
             .child(
-                light("tl-close", 0x00FF_5F57, "×", WindowControlArea::Close)
-                    .on_click(|_, window, _| window.remove_window()),
+                light("tl-close", 0x00FF_5F57, "×", WindowControlArea::Close).on_click(
+                    |_, window, cx| {
+                        window.dispatch_action(Box::new(super::actions::CloseWindow), cx);
+                    },
+                ),
             )
             .child(
                 light("tl-min", 0x00FE_BC2E, "−", WindowControlArea::Min)

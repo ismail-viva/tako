@@ -1,36 +1,30 @@
-//! How the workflow editor is drawn: the header with the three profiles, the palette of
-//! built-in stage types, edge kinds and roles, the graph, the inspector of what is selected,
-//! and the bar that says what stops publishing.
+//! How the workflow editor is drawn: the header with what isn't saved and the buttons, one card
+//! for each profile with its graph, and the key to the arrows. What is selected is drawn by
+//! [`super::panel`].
 
 use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Bounds, Context, Div, FontWeight, InteractiveElement as _, IntoElement as _,
-    PathBuilder, Pixels, Rgba, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, canvas, div, point, px,
+    AnyElement, Bounds, BoxShadow, Context, Div, FontWeight, InteractiveElement as _,
+    IntoElement as _, PathBuilder, Pixels, Rgba, Stateful, StatefulInteractiveElement as _,
+    Styled as _, anchored, canvas, deferred, div, point, px,
 };
-use tako_core::workflow::edge;
-use tako_core::workflow::handoff::START;
-use tako_core::workflow::{Condition, END, Edge, EdgeKind, Graph, Profile};
+use tako_core::workflow::{Condition, END, Edge, EdgeKind, Graph, Profile, StageType};
 use tako_proto::setup::WorkflowView;
 
-use super::fields::{self, Field, Kind, Lists};
-use super::keys::{PALETTE_TYPES, PROFILES};
-use super::layout::{self, BADGE, SMALL_BADGE, Wire};
+use super::fields::{self, Kind};
+use super::keys::{LANE_PAD, PROFILES};
+use super::layout::{self, Look, Plan, Spot, Wire};
 use super::model::{Blocker, Editor, Sel};
 use crate::app::TakoApp;
 use crate::components::badge::{Kbd, status_label};
 use crate::components::button::{Button, ButtonKind};
 use crate::components::icon::{Glyph, Icon, path};
-use crate::components::toggle::Toggle;
-use crate::components::{hsla, wash};
+use crate::components::{hsla, pop_shadow, wash};
 use crate::flow::layout::{Rect, Seg};
-use crate::new_task::text_box;
 use crate::selection::SelectText as _;
-use crate::settings::code_block;
-use crate::theme::Theme;
-use crate::workflows::dry_view;
+use crate::theme::{Theme, ink_on};
 
 /// A role's colour: the built-in ones have their own, yours take one by their code.
 pub(crate) fn role_color(t: &Theme, role: &str) -> Rgba {
@@ -51,20 +45,13 @@ pub(crate) fn role_color(t: &Theme, role: &str) -> Rgba {
     }
 }
 
-/// The sign of an edge: its kind, or that it is conditional.
-pub(crate) fn edge_glyph(e: &Edge) -> Glyph {
-    if e.kind == EdgeKind::Continue {
-        path::CONTINUE
-    } else if e.is_conditional() {
-        path::REFRESH
-    } else if e.kind == EdgeKind::Collaborate {
-        path::COLLABORATE
-    } else {
-        path::ARROW_RIGHT
-    }
+/// The colour of who does a stage: its role's, or yours for an approval.
+pub(crate) fn who_color(t: &Theme, role: Option<&str>) -> Rgba {
+    role.map_or(t.c.accent_fg, |r| role_color(t, r))
 }
 
-fn profile_title(p: Profile) -> &'static str {
+/// A profile's name.
+pub(crate) fn profile_title(p: Profile) -> &'static str {
     match p {
         Profile::Economy => "Economy",
         Profile::Balanced => "Balanced",
@@ -72,27 +59,13 @@ fn profile_title(p: Profile) -> &'static str {
     }
 }
 
-/// A small heading over a part of the inspector or the palette.
-fn caption(t: &Theme, text: &'static str, note: &str) -> Div {
-    div()
-        .flex()
-        .flex_row()
-        .items_baseline()
-        .gap(px(8.0))
-        .child(
-            div()
-                .flex_1()
-                .text_size(px(10.5))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(hsla(t.c.fg3))
-                .child(text.to_uppercase()),
-        )
-        .child(
-            div()
-                .text_size(px(11.0))
-                .text_color(hsla(t.c.fg3))
-                .child(SharedString::from(note.to_owned())),
-        )
+/// What a profile is for.
+fn purpose(p: Profile) -> &'static str {
+    match p {
+        Profile::Economy => "Small or cheap work",
+        Profile::Balanced => "Most work",
+        Profile::Performance => "Hard or risky work",
+    }
 }
 
 /// A stage as assistive tech reads it: its name, type and role, and what else is true of it.
@@ -133,69 +106,61 @@ pub(crate) fn edge_label(g: &Graph, e: &Edge) -> String {
     )
 }
 
-/// A choice among a few: pressed when `on`.
-fn chip(t: &Theme, id: (&'static str, usize), label: String, on: bool) -> Stateful<Div> {
-    let c = &t.c;
-    div()
-        .id(id)
-        .role(gpui::Role::Button)
-        .aria_label(label.clone())
-        .aria_selected(on)
-        .h(px(26.0))
-        .px(px(10.0))
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(6.0))
-        .rounded(px(13.0))
-        .border_1()
-        .border_color(hsla(if on { c.accent_ring } else { c.line2 }))
-        .when(on, |d| d.bg(hsla(c.accent_soft)))
-        .when(!on, |d| d.hover(|s| s.bg(hsla(c.hover))))
-        .text_size(px(12.0))
-        .text_color(hsla(if on { c.accent_fg } else { c.fg2 }))
-        .cursor_pointer()
-        .child(label)
+/// The ring around what is selected.
+pub(crate) fn ring(t: &Theme) -> Vec<BoxShadow> {
+    vec![BoxShadow {
+        color: hsla(t.c.accent_ring),
+        offset: point(px(0.0), px(0.0)),
+        blur_radius: px(0.0),
+        spread_radius: px(2.0),
+        inset: false,
+    }]
 }
 
-/// A role as a dot and its name.
-fn role_mark(t: &Theme, role: &str, size: f32) -> Div {
+/// A colour washed over the cards' own, with nothing shining through: the ring of what is
+/// selected is drawn under its box.
+fn tint(t: &Theme, col: Rgba) -> gpui::Hsla {
+    let (base, a) = (t.c.raised, 0.14);
+    let mix = |x: f32, y: f32| x + (y - x) * a;
+    hsla(Rgba {
+        r: mix(base.r, col.r),
+        g: mix(base.g, col.g),
+        b: mix(base.b, col.b),
+        a: 1.0,
+    })
+}
+
+/// A small round pill with a text in it.
+pub(crate) fn pill(col: Rgba, glyph: Option<Glyph>, text: String) -> Div {
     div()
+        .h(px(20.0))
+        .px(px(8.0))
         .flex()
+        .flex_none()
         .flex_row()
         .items_center()
         .gap(px(5.0))
-        .min_w_0()
-        .child(
-            div()
-                .flex_none()
-                .size(px(7.0))
-                .rounded_full()
-                .bg(hsla(role_color(t, role))),
-        )
-        .child(
-            div()
-                .truncate()
-                .text_size(px(size))
-                .text_color(hsla(t.c.fg2))
-                .child(status_label(role)),
-        )
+        .rounded_full()
+        .bg(wash(col, 0.15))
+        .text_size(px(11.5))
+        .text_color(hsla(col))
+        .children(glyph.map(|g| Icon::new(g, col).size(11.0)))
+        .child(text)
+}
+
+/// A dot in a colour.
+pub(crate) fn dot(col: Rgba, size: f32) -> Div {
+    div()
+        .flex_none()
+        .size(px(size))
+        .rounded_full()
+        .bg(hsla(col))
 }
 
 /// Paints one edge with its arrow, or its two.
-fn paint_wire(
-    w: &Wire,
-    color: gpui::Hsla,
-    dashed: bool,
-    z: f32,
-    at: gpui::Point<Pixels>,
-    window: &mut gpui::Window,
-) {
-    let p = |(x, y): (f32, f32)| point(at.x + px(x * z), at.y + px(y * z));
+fn paint_wire(w: &Wire, color: gpui::Hsla, at: gpui::Point<Pixels>, window: &mut gpui::Window) {
+    let p = |(x, y): (f32, f32)| point(at.x + px(x), at.y + px(y));
     let mut line = PathBuilder::stroke(px(1.5));
-    if dashed {
-        line = line.dash_array(&[px(4.0), px(4.0)]);
-    }
     line.move_to(p(w.start));
     for g in &w.segs {
         match *g {
@@ -208,31 +173,35 @@ fn paint_wire(
     }
     let mut arrow = |(x, y): (f32, f32), (dx, dy): (f32, f32)| {
         let mut tip = PathBuilder::stroke(px(1.5));
-        tip.move_to(p((x - dx * 6.0 - dy * 4.0, y - dy * 6.0 - dx * 4.0)));
+        tip.move_to(p((x - dx * 4.5 - dy * 3.5, y - dy * 4.5 - dx * 3.5)));
         tip.line_to(p((x, y)));
-        tip.line_to(p((x - dx * 6.0 + dy * 4.0, y - dy * 6.0 + dx * 4.0)));
+        tip.line_to(p((x - dx * 4.5 + dy * 3.5, y - dy * 4.5 + dx * 3.5)));
         if let Ok(path) = tip.build() {
             window.paint_path(path, color);
         }
     };
-    arrow(w.end(), w.head);
+    if let Some(head) = w.head {
+        arrow(w.end(), head);
+    }
     if let Some(tail) = w.tail {
         arrow(w.start, tail);
     }
 }
 
-/// A box of the graph, drawn at zoom `z`.
-fn place(r: &Rect, z: f32) -> Div {
+/// A box of the graph.
+fn place(r: &Rect) -> Div {
     div()
         .absolute()
-        .left(px(r.x * z))
-        .top(px(r.y * z))
-        .w(px(r.w * z))
-        .h(px(r.h * z))
+        .left(px(r.x))
+        .top(px(r.y))
+        .w(px(r.w))
+        .h(px(r.h))
 }
 
+/// A row of an open list: a colour, what it is, and a word on it.
+pub(crate) type Row = (Option<Rgba>, String, String);
+
 impl TakoApp {
-    /// The editor of the open workflow.
     /// The keys an editor command is on, as the app shows them; empty when it has none.
     pub(crate) fn wf_key(&self, command: &str) -> String {
         self.keymap
@@ -240,6 +209,8 @@ impl TakoApp {
             .unwrap_or_default()
     }
 
+    /// The open workflow: its name and buttons, which stay, over its graphs and details, which
+    /// scroll.
     pub(crate) fn editor_view(
         &self,
         t: &Arc<Theme>,
@@ -249,102 +220,45 @@ impl TakoApp {
     ) -> AnyElement {
         let lists = self.wf_lists();
         let blockers = ed.blockers(&lists.roles, &lists.kinds);
-        let c = &t.c;
-        let mut page = div()
-            .relative()
+        let plans = self.wf_plans(ed, cx);
+        let compact = plans.iter().any(|p| p.compact);
+        let mut cards = Vec::new();
+        for (n, (profile, plan)) in PROFILES.into_iter().zip(&plans).enumerate() {
+            cards.push(self.wf_lane(t, n, profile, ed, plan, &blockers, cx));
+        }
+        let details = self.wf_details(t, ed, &lists, &blockers, cx);
+        div()
+            .size_full()
             .flex()
             .flex_col()
-            .gap(px(12.0))
-            .child(self.ed_header(t, open, ed, &blockers, cx));
-        if ed.profile != Profile::Balanced {
-            page = page.child(self.ed_banner(t, ed, cx));
-        }
-        // Three columns where there is room for them; else the graph takes the width and
-        // the palette and the inspector stand under it.
-        let room = self.workflows.page.get();
-        let wide = room == 0.0 || room >= 1160.0;
-        let page_width = std::rc::Rc::clone(&self.workflows.page);
-        let measure = canvas(
-            move |b: Bounds<Pixels>, window, cx| {
-                let width = f32::from(b.size.width);
-                if (page_width.get() - width).abs() > 1.0 {
-                    page_width.set(width);
-                    window.defer(cx, |window, _| window.refresh());
-                }
-            },
-            |_, (), _, _| {},
-        )
-        .absolute()
-        .size_full();
-        let palette = self.ed_palette(t, ed, &lists, cx);
-        let graph = self.ed_canvas(t, ed, &blockers, cx);
-        let inspector = self.ed_inspector(t, ed, &lists, &blockers, cx);
-        let body = if wide {
-            div()
-                .flex()
-                .flex_row()
-                .items_start()
-                .gap(px(12.0))
-                .child(palette)
-                .child(div().flex_1().min_w_0().child(graph))
-                .child(inspector.w(px(320.0)).flex_none())
-        } else {
-            div().flex().flex_col().gap(px(12.0)).child(graph).child(
+            .gap(px(10.0))
+            .child(self.wf_header(t, open, ed, &blockers, cx))
+            .child(
                 div()
-                    .flex()
-                    .flex_row()
-                    .items_start()
-                    .gap(px(12.0))
-                    .child(palette)
-                    .child(inspector.flex_1().min_w_0()),
+                    .id("wf-page")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(self.workflows.canvas.handle())
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(7.0))
+                            // Room for the ring of a selected card's edge, and under the end.
+                            .px(px(1.0))
+                            .pb(px(22.0))
+                            .children(cards)
+                            .child(self.wf_legend(t, ed, compact))
+                            .child(details),
+                    ),
             )
-        };
-        let key = |id: &str| self.wf_key(id);
-        let hint = |keys: &[String], what: &'static str| {
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(4.0))
-                .children(
-                    keys.iter()
-                        .filter(|k| !k.is_empty())
-                        .map(|k| Kbd::new(t, k.clone())),
-                )
-                .child(what)
-        };
-        let hints = div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_center()
-            .gap(px(12.0))
-            .text_size(px(11.0))
-            .text_color(hsla(c.fg3))
-            .child(hint(&["h", "j", "k", "l"].map(String::from), "move"))
-            .child(hint(&["⏎".to_owned()], "edit"))
-            .child(hint(&[key("workflow.mark")], "mark for a group"))
-            .child(hint(
-                &[key("workflow.profile:prev"), key("workflow.profile:next")],
-                "profile",
-            ))
-            .child(hint(
-                &[key("workflow.same_as_balanced")],
-                "same as Balanced",
-            ))
-            .child(hint(
-                &[key("workflow.duplicate:global")],
-                "duplicate workflow",
-            ))
-            .child(hint(&[key("workflow.delete")], "delete"))
-            .child(hint(&["esc".to_owned()], "back"));
-        page.child(measure)
-            .child(body)
-            .child(hints)
             .into_any_element()
     }
 
-    fn ed_header(
+    /// The workflow's name, what isn't saved or published, its buttons, and a line on what that
+    /// means.
+    fn wf_header(
         &self,
         t: &Arc<Theme>,
         open: &WorkflowView,
@@ -353,766 +267,149 @@ impl TakoApp {
         cx: &mut Context<Self>,
     ) -> Div {
         let c = &t.c;
-        let badge = |text: String, col: Rgba| {
+        let dirty = ed.dirty();
+        let state = |col: Rgba, glyph: Option<Glyph>, text: String| {
             div()
-                .h(px(20.0))
-                .px(px(8.0))
                 .flex()
                 .flex_none()
+                .flex_row()
                 .items_center()
-                .rounded(px(10.0))
-                .bg(wash(col, 0.15))
+                .gap(px(5.0))
+                .text_size(px(12.0))
                 .text_color(hsla(col))
-                .text_size(px(11.5))
-                .font_weight(FontWeight::MEDIUM)
+                .child(match glyph {
+                    Some(g) => Icon::new(g, col).size(12.0).into_any_element(),
+                    None => dot(col, 6.0).into_any_element(),
+                })
                 .child(text)
         };
-        let version = match (open.is_draft, open.current_version) {
-            (true, Some(v)) => format!("Draft of version {}", v + 1),
-            (true, None) => "Draft, not published".to_owned(),
-            (false, Some(v)) => format!("Version {v} published"),
-            (false, None) => "Not published".to_owned(),
-        };
+        let mut states = Vec::new();
+        if !ed.read_only {
+            if !blockers.is_empty() {
+                let n = blockers.len();
+                states.push(state(
+                    c.red,
+                    Some(path::ALERT),
+                    if n == 1 {
+                        "1 thing to fix".to_owned()
+                    } else {
+                        format!("{n} things to fix")
+                    },
+                ));
+            }
+            if dirty {
+                states.push(state(c.orange, None, "Not saved".to_owned()));
+            } else if ed.saving() {
+                states.push(state(c.fg3, None, "Saving…".to_owned()));
+            } else if blockers.is_empty() {
+                let text = match (open.is_draft, open.current_version) {
+                    (true, _) | (false, None) => "Saved, not published".to_owned(),
+                    (false, Some(v)) => format!("Published, version {v}"),
+                };
+                states.push(state(c.green, Some(path::CHECK), text));
+            }
+        }
+        // In a narrow window the line over this one has the name.
+        let wide = self.wf_room().1;
         let title = div()
-            .flex()
-            .flex_col()
-            .gap(px(2.0))
-            .min_w_0()
-            .child(
-                div()
-                    .id("wf-back")
-                    .role(gpui::Role::Button)
-                    .aria_label("Back to the workflows")
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(4.0))
-                    .text_size(px(11.5))
-                    .text_color(hsla(c.fg3))
-                    .cursor_pointer()
-                    .hover(|s| s.text_color(hsla(c.fg)))
-                    .child(Icon::new(path::BACK, c.fg3).size(11.0))
-                    .child("Workflows")
-                    .on_click(cx.listener(|app, _, _, cx| app.wf_close(cx))),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .text_size(px(18.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(hsla(c.fg))
-                            .child(open.name.clone()),
-                    )
-                    .child(if open.is_builtin {
-                        badge("Built-in, read only".into(), c.gray)
-                    } else if open.template_code.is_some() {
-                        badge("Your copy".into(), c.blue)
-                    } else {
-                        badge(status_label(&open.scope), c.blue)
-                    })
-                    .when(!open.is_builtin, |d| {
-                        d.child(badge(
-                            version,
-                            if open.is_draft { c.orange } else { c.green },
-                        ))
-                    })
-                    .when(ed.dirty(), |d| {
-                        d.child(
-                            div()
-                                .text_size(px(11.5))
-                                .text_color(hsla(c.fg3))
-                                .child("Saving…"),
-                        )
-                    })
-                    .when(open.running > 0, |d| {
-                        d.child(
-                            div()
-                                .text_size(px(11.5))
-                                .text_color(hsla(c.fg3))
-                                .child(format!("{} running on their version", open.running)),
-                        )
-                    }),
-            );
-        let tabs = div()
-            .flex()
-            .flex_row()
-            .flex_none()
-            .p(px(3.0))
-            .gap(px(2.0))
-            .rounded(px(9.0))
-            .bg(hsla(c.raised2))
-            .children(PROFILES.into_iter().enumerate().map(|(i, p)| {
-                let on = ed.profile == p;
-                let same = p != Profile::Balanced && ed.same_as_balanced(p);
-                div()
-                    .id(("wf-profile", i))
-                    .role(gpui::Role::Tab)
-                    .aria_label(if same {
-                        format!("{} graph, same as Balanced", profile_title(p))
-                    } else {
-                        format!("{} graph", profile_title(p))
-                    })
-                    .aria_selected(on)
-                    .h(px(28.0))
-                    .px(px(12.0))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(7.0))
-                    .rounded(px(7.0))
-                    .when(on, |d| {
-                        d.bg(hsla(c.win)).border_1().border_color(hsla(c.line2))
-                    })
-                    .when(!on, |d| d.hover(|s| s.bg(hsla(c.hover))))
-                    .text_size(px(12.5))
-                    .font_weight(if on {
-                        FontWeight::SEMIBOLD
-                    } else {
-                        FontWeight::NORMAL
-                    })
-                    .text_color(hsla(if on { c.fg } else { c.fg2 }))
-                    .cursor_pointer()
-                    .child(profile_title(p))
-                    .when(same, |d| {
-                        d.child(
-                            div()
-                                .text_size(px(10.5))
-                                .font_weight(FontWeight::NORMAL)
-                                .text_color(hsla(c.fg3))
-                                .child("same as Balanced"),
-                        )
-                    })
-                    .on_click(cx.listener(move |app, _, _, cx| app.wf_show(p, cx)))
-            }));
-        let publish = if open.is_builtin {
-            Button::new(t, "wf-use", "Duplicate")
-                .kind(ButtonKind::Primary)
-                .icon(path::PLUS)
-                .shortcut(self.wf_key("workflow.duplicate:global"))
-                .on_click(cx.listener(|app, _, _, cx| app.wf_use_template(false, cx)))
-        } else {
-            Button::new(t, "wf-publish", "Publish")
-                .kind(ButtonKind::Primary)
-                .icon(path::CHECK)
-                .shortcut(self.wf_key("workflow.publish"))
-                .disabled(!open.is_draft || !blockers.is_empty())
-                .on_click(cx.listener(|app, _, _, cx| app.wf_publish(cx)))
-        };
-        div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_end()
-            .gap(px(10.0))
-            .gap_y(px(8.0))
-            .child(div().flex_1().min_w(px(240.0)).child(title))
-            .child(tabs)
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_none()
-                    .gap(px(8.0))
-                    .child(
-                        Button::new(t, "wf-dry", "Dry run")
-                            .kind(ButtonKind::Secondary)
-                            .icon(path::PLAY)
-                            .shortcut(self.wf_key("workflow.dry_run"))
-                            .on_click(cx.listener(|app, _, _, cx| app.wf_dry_run(cx))),
-                    )
-                    .child(publish),
-            )
-    }
-
-    /// Under the header on Economy and Performance: whether the profile has its own graph.
-    fn ed_banner(&self, t: &Arc<Theme>, ed: &Editor, cx: &mut Context<Self>) -> Div {
-        let c = &t.c;
-        let name = profile_title(ed.profile);
-        let same = ed.same_as_balanced(ed.profile);
-        let text = if same {
-            format!("{name} uses the Balanced graph. Give it its own graph to change it here.")
-        } else {
-            format!("{name} has its own graph. Tasks on {name} run it instead of Balanced.")
-        };
-        div()
             .flex()
             .flex_row()
             .flex_wrap()
             .items_center()
-            .gap(px(10.0))
-            .px(px(12.0))
-            .py(px(8.0))
-            .rounded(px(10.0))
-            .border_1()
-            .border_color(hsla(c.line))
-            .bg(hsla(c.raised))
-            .child(Icon::new(path::LINK, c.fg3).size(13.0))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(200.0))
-                    .text_size(px(12.5))
-                    .text_color(hsla(c.fg2))
-                    .whitespace_normal()
-                    .child(text),
-            )
-            .when(!ed.read_only, |d| {
+            .gap(px(9.0))
+            .gap_y(px(2.0))
+            .when(wide, |d| {
                 d.child(
-                    Button::new(
-                        t,
-                        "wf-same",
-                        if same {
-                            format!("Give {name} its own graph")
-                        } else {
-                            "Use the Balanced graph here too".to_owned()
-                        },
-                    )
-                    .kind(ButtonKind::Secondary)
-                    .shortcut(self.wf_key("workflow.same_as_balanced"))
-                    .on_click(cx.listener(move |app, _, _, cx| app.wf_ask_same(!same, cx))),
+                    div()
+                        .text_size(px(16.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(hsla(c.fg))
+                        .child(open.name.clone()),
                 )
             })
-    }
-
-    /// The built-in stage types, edge kinds and roles: a click adds or applies one.
-    fn ed_palette(
-        &self,
-        t: &Arc<Theme>,
-        ed: &Editor,
-        lists: &Lists,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let c = &t.c;
-        let row = |id: (&'static str, usize), lead: AnyElement, label: String| {
-            div()
-                .id(id)
-                .role(gpui::Role::Button)
-                .aria_label(format!("Add {label}"))
-                .h(px(27.0))
-                .px(px(8.0))
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(8.0))
-                .rounded(px(6.0))
-                .text_size(px(12.5))
-                .text_color(hsla(c.fg2))
-                .cursor_pointer()
-                .hover(|s| s.bg(hsla(c.hover)).text_color(hsla(c.fg)))
-                .child(lead)
-                .child(div().flex_1().min_w_0().truncate().child(label))
-        };
-        let lead = |g: Glyph| Icon::new(g, c.fg3).size(12.0).into_any_element();
-        let mut kinds: Vec<Kind> = PALETTE_TYPES.into_iter().map(Kind::Built).collect();
-        kinds.extend(lists.kinds.iter().cloned().map(Kind::Yours));
-        let stages = kinds.into_iter().enumerate().map(|(i, kind)| {
-            let name = kind.name();
-            row(("wf-pal-stage", i), lead(path::GRIP), name).on_click(cx.listener(
-                move |app, _, _, cx| {
-                    app.wf_add_stage(Some(kind.clone()), cx);
-                },
-            ))
-        });
-        let selected_edge = match &ed.sel {
-            Some(Sel::Edge(i)) => ed.graph().edges.get(*i).map(|e| (*i, e.clone())),
-            _ => None,
-        };
-        let edge_rows = [
-            ("Hand-off", path::ARROW_RIGHT),
-            ("Collaborate", path::COLLABORATE),
-            ("Conditional", path::REFRESH),
-            ("Continue", path::CONTINUE),
-            ("Open", path::ASTERISK),
-        ]
-        .into_iter()
-        .enumerate()
-        .map(|(i, (name, glyph))| {
-            let edge = selected_edge.clone();
-            row(("wf-pal-edge", i), lead(glyph), name.to_owned()).on_click(cx.listener(
-                move |app, _, _, cx| match (i, &edge) {
-                    (0, Some((at, _))) => {
-                        let at = *at;
-                        app.wf_set(cx, |g, _| fields::set_kind(g, at, EdgeKind::HandOff));
-                    }
-                    (1, Some((at, _))) => {
-                        let at = *at;
-                        app.wf_set(cx, |g, _| fields::set_kind(g, at, EdgeKind::Collaborate));
-                    }
-                    (0 | 1, None) => app.wf_begin_edge(cx),
-                    (2, Some((at, e))) => {
-                        let (at, pass) = (*at, e.on == Condition::Pass);
-                        app.wf_set(cx, |g, _| {
-                            if pass {
-                                fields::set_when(g, at, Condition::Fail);
-                            }
-                            if let Some(e) = g.edges.get_mut(at)
-                                && e.max_tries.is_none()
-                            {
-                                e.max_tries = Some(2);
-                            }
-                        });
-                    }
-                    (2, None) => app.toast(
-                        "Select an edge to make it conditional: taken on fail or on a result, a set number of times".into(),
-                        cx,
-                    ),
-                    (3, _) => app.toast(
-                        "A Continue edge joins the stages of a group: mark stages with Space and press g".into(),
-                        cx,
-                    ),
-                    _ => {
-                        let open = match app.workflows.ed.as_ref().and_then(|ed| ed.sel.clone()) {
-                            Some(Sel::Stage(key)) => Some(key),
-                            _ => None,
-                        };
-                        match open {
-                            Some(key) => app.wf_set(cx, |g, _| {
-                                let on = g.stage(&key).is_some_and(|s| s.open);
-                                fields::set_open(g, &key, !on);
-                            }),
-                            None => app.toast(
-                                "Select a stage to make it Open: it may then ask anyone on the task".into(),
-                                cx,
-                            ),
-                        }
-                    }
-                },
-            ))
-        });
-        let roles = lists.roles.iter().enumerate().map(|(i, role)| {
-            let code = role.clone();
-            let dot = div()
-                .flex_none()
-                .size(px(7.0))
-                .rounded_full()
-                .bg(hsla(role_color(t, role)))
-                .into_any_element();
-            row(("wf-pal-role", i), dot, status_label(role)).on_click(cx.listener(
-                move |app, _, _, cx| {
-                    let code = code.clone();
-                    app.wf_set(cx, |g, sel| fields::set_role(g, sel, &code));
-                },
-            ))
-        });
-        div()
-            .w(px(176.0))
-            .flex_none()
-            .flex()
-            .flex_col()
-            .gap(px(2.0))
-            .p(px(8.0))
-            .rounded(px(12.0))
-            .border_1()
-            .border_color(hsla(c.line))
-            .bg(hsla(c.raised))
-            .child(div().px(px(8.0)).py(px(4.0)).child(caption(t, "Stages", "")))
-            .children(stages)
-            .child(
-                div()
-                    .px(px(8.0))
-                    .pt(px(10.0))
-                    .pb(px(4.0))
-                    .child(caption(t, "Edges", "")),
-            )
-            .children(edge_rows)
-            .child(
-                div()
-                    .px(px(8.0))
-                    .pt(px(10.0))
-                    .pb(px(4.0))
-                    .child(caption(t, "Roles", "")),
-            )
-            .children(roles)
-            .child(
-                div()
-                    .px(px(8.0))
-                    .pt(px(10.0))
-                    .text_size(px(11.0))
-                    .text_color(hsla(c.fg3))
-                    .whitespace_normal()
-                    .child("Click a stage type to add it after what is selected. An edge kind or a role is given to what is selected."),
-            )
-    }
-
-    /// The graph on show, its toolbar, and the bar that says what stops publishing.
-    #[allow(clippy::too_many_lines)] // One drawing: frames, stages, lines and badges.
-    fn ed_canvas(
-        &self,
-        t: &Arc<Theme>,
-        ed: &Editor,
-        blockers: &[Blocker],
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let c = &t.c;
-        let g = ed.graph();
-        let plan = layout::plan(g);
-        let w = &self.workflows;
-        let active = w.editing && !w.inspecting;
-        // As large as the room there was last frame allows, down to where it still reads.
-        let room = w.fit.get();
-        let z = if room > 0.0 {
-            (room / plan.size.0).clamp(0.8, 1.0)
-        } else {
-            1.0
-        };
-        let fit = std::rc::Rc::clone(&w.fit);
-        let measure = canvas(
-            move |b: Bounds<Pixels>, window, cx| {
-                let width = f32::from(b.size.width);
-                if (fit.get() - width).abs() > 1.0 {
-                    fit.set(width);
-                    window.defer(cx, |window, _| window.refresh());
-                }
-            },
-            |_, (), _, _| {},
-        )
-        .absolute()
-        .size_full();
-        let bad = |sel: &Sel| {
-            blockers
-                .iter()
-                .any(|b| b.profile == ed.profile && b.at.as_ref() == Some(sel))
-        };
-        let tool = |id: &'static str, label: &'static str, command: &str, glyph: Glyph| {
+            .when(ed.read_only, |d| {
+                d.child(pill(c.fg2, Some(path::LOCK), "Built-in".into()))
+            })
+            .children(states)
+            .when(open.running > 0 && ed.read_only, |d| {
+                d.child(
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(hsla(c.fg3))
+                        .child(format!("{} running", open.running)),
+                )
+            });
+        let button = |id: &'static str, label: &'static str, glyph: Glyph, command: &str| {
             Button::new(t, id, label)
                 .kind(ButtonKind::Secondary)
                 .icon(glyph)
                 .shortcut(self.wf_key(command))
                 .height(Some(28.0))
         };
-        let toolbar = div()
+        let dry = button("wf-dry", "Dry run", path::PLAY, "workflow.dry_run")
+            .on_click(cx.listener(|app, _, _, cx| app.wf_dry_run(cx)));
+        let mut buttons = div()
             .flex()
             .flex_row()
             .flex_wrap()
-            .items_center()
-            .gap(px(6.0))
-            .px(px(12.0))
-            .py(px(8.0))
-            .border_b_1()
-            .border_color(hsla(c.line))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(120.0))
-                    .text_size(px(13.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(hsla(c.fg))
-                    .child(format!("{} graph", profile_title(ed.profile))),
-            )
-            .child(
-                tool("wf-add-stage", "Stage", "workflow.add_stage", path::PLUS)
-                    .on_click(cx.listener(|app, _, _, cx| app.wf_add_stage(None, cx))),
-            )
-            .child(
-                tool("wf-add-edge", "Edge", "workflow.add_edge", path::BRANCH)
-                    .on_click(cx.listener(|app, _, _, cx| app.wf_begin_edge(cx))),
-            )
-            .child(
-                tool("wf-group", "Group", "workflow.group", path::LAYERS)
-                    .on_click(cx.listener(|app, _, _, cx| app.wf_group(cx))),
-            )
-            .child(
-                tool("wf-ungroup", "Ungroup", "workflow.ungroup", path::CLOSE)
-                    .on_click(cx.listener(|app, _, _, cx| app.wf_ungroup(cx))),
-            );
-
-        let frames = plan.groups.iter().enumerate().map(|(i, (key, r))| {
-            let sel = Sel::Group(key.clone());
-            let on = ed.sel.as_ref() == Some(&sel);
-            let from = w.edge_from.as_deref() == Some(key.as_str());
-            let role = g.group(key).map(|x| x.role.clone()).unwrap_or_default();
-            let line = if bad(&sel) {
-                c.red
-            } else if from {
-                c.green
-            } else if on {
-                c.accent
-            } else {
-                c.line2
-            };
-            place(r, z)
-                .id(("wf-group-frame", i))
-                .role(gpui::Role::Group)
-                .aria_label(format!(
-                    "Group {}, role {role}, one agent and one session",
-                    g.node_name(key)
-                ))
-                .aria_selected(on)
-                .rounded(px(12.0))
-                .border_1()
-                .when(on || from, |d| d.border_2())
-                .border_color(hsla(line))
-                .bg(hsla(if on { c.sel } else { c.hover }))
-                .cursor_pointer()
-                .children(w.canvas.mark(on && active))
-                .child(
-                    div()
-                        .h(px(30.0 * z))
-                        .px(px(12.0 * z))
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(7.0))
-                        .child(Icon::new(path::LAYERS, c.fg3).size(12.0 * z))
-                        .child(role_mark(t, &role, 11.5 * z))
-                        .child(div().flex_1())
-                        .when(r.w > 250.0, |d| {
-                            d.child(
-                                div()
-                                    .text_size(px(10.5 * z))
-                                    .text_color(hsla(c.fg3))
-                                    .child("one agent, one session"),
-                            )
-                        }),
-                )
-                .on_click(cx.listener(move |app, _, _, cx| app.wf_pick(sel.clone(), cx)))
-        });
-        let stages = plan.stages.iter().enumerate().map(|(i, (key, r))| {
-            let sel = Sel::Stage(key.clone());
-            let on = ed.sel.as_ref() == Some(&sel);
-            let stage = g.stage(key);
-            let alone = g.group_of(key).is_none();
-            let from = alone && w.edge_from.as_deref() == Some(key.as_str());
-            let marked = w.marked.contains(key);
-            let open = stage.is_some_and(|s| s.open);
-            let line = if bad(&sel) {
-                c.red
-            } else if from {
-                c.green
-            } else if on || marked {
-                c.accent
-            } else {
-                c.line2
-            };
-            place(r, z)
-                .id(("wf-stage-box", i))
-                .role(gpui::Role::Button)
-                .aria_label(stage_label(g, key))
-                .aria_selected(on || marked)
-                .flex()
-                .flex_col()
-                .justify_center()
-                .gap(px(2.0))
-                .px(px(12.0 * z))
-                .rounded(px(9.0))
-                .border_1()
-                .when(on || from, |d| d.border_2())
-                .when(marked && !on, |d| d.border_dashed())
-                .border_color(hsla(line))
-                .bg(hsla(if on { c.sel } else { c.raised }))
-                .cursor_pointer()
-                .children(w.canvas.mark(on && active))
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(px(13.0 * z))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(hsla(c.fg))
-                        .child(stage.map(|s| s.name.clone()).unwrap_or_default()),
-                )
-                .children(
-                    stage
-                        .and_then(|s| s.role.as_deref())
-                        .filter(|_| alone)
-                        .map(|role| role_mark(t, role, 11.0 * z)),
-                )
-                .when(open, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .top(px(-9.0))
-                            .right(px(-9.0))
-                            .size(px(18.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_full()
-                            .bg(hsla(c.accent))
-                            .child(Icon::new(path::ASTERISK, t.readable(c.accent)).size(10.0)),
-                    )
-                })
-                .when(marked, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .top(px(-9.0))
-                            .left(px(-9.0))
-                            .size(px(18.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_full()
-                            .bg(hsla(c.accent))
-                            .child(Icon::new(path::CHECK, t.readable(c.accent)).size(10.0)),
-                    )
-                })
-                .on_click(cx.listener(move |app, _, _, cx| app.wf_pick(sel.clone(), cx)))
-        });
-        let lines: Vec<(Wire, gpui::Hsla, bool)> = plan
-            .wires
-            .iter()
-            .zip(&g.edges)
-            .enumerate()
-            .map(|(i, (wire, e))| {
-                let sel = Sel::Edge(i);
-                let col = if bad(&sel) {
-                    c.red
-                } else if ed.sel.as_ref() == Some(&sel) {
-                    c.accent
-                } else {
-                    c.fg3
-                };
-                (wire.clone(), hsla(col), e.kind == EdgeKind::Continue)
-            })
-            .collect();
-        let badges = plan
-            .wires
-            .iter()
-            .zip(&g.edges)
-            .enumerate()
-            .map(|(i, (wire, e))| {
-                let sel = Sel::Edge(i);
-                let on = ed.sel.as_ref() == Some(&sel);
-                let wrong = bad(&sel);
-                let size = if e.kind == EdgeKind::Continue {
-                    SMALL_BADGE
-                } else {
-                    BADGE
-                };
-                let tries = e.max_tries.filter(|_| e.kind != EdgeKind::Continue);
-                let mut r = wire.badge_rect(size);
-                if tries.is_some() {
-                    r.x -= 8.0;
-                    r.w += 16.0;
-                }
-                let (bg, fg) = if wrong {
-                    (c.red, t.readable(c.red))
-                } else if on {
-                    (c.accent, t.readable(c.accent))
-                } else {
-                    (c.win, c.fg2)
-                };
-                place(&r, z)
-                    .id(("wf-edge-badge", i))
-                    .role(gpui::Role::Button)
-                    .aria_label(edge_label(g, e))
-                    .aria_selected(on)
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(3.0))
-                    .rounded_full()
-                    .border_1()
-                    .border_color(hsla(if on || wrong { bg } else { c.line2 }))
-                    .bg(hsla(bg))
-                    .cursor_pointer()
-                    .children(w.canvas.mark(on && active))
-                    .child(Icon::new(edge_glyph(e), fg).size(size * 0.52 * z))
-                    .children(tries.map(|n| {
-                        div()
-                            .text_size(px(10.5 * z))
-                            .text_color(hsla(fg))
-                            .child(n.to_string())
-                    }))
-                    .on_click(cx.listener(move |app, _, _, cx| app.wf_pick(sel.clone(), cx)))
-            });
-        let drawing = div()
-            .relative()
             .flex_none()
-            .w(px(plan.size.0 * z))
-            .h(px(plan.size.1 * z))
-            .child(
-                place(&plan.start, z)
-                    .rounded_full()
-                    .border_2()
-                    .border_color(hsla(c.fg3)),
-            )
-            .child(
-                place(&plan.end, z)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .bg(wash(c.green, 0.14))
-                    .text_size(px(11.5 * z))
-                    .text_color(hsla(c.green))
-                    .child("End"),
-            )
-            .children(frames)
-            .child(
-                canvas(
-                    |_, _, _| {},
-                    move |b: Bounds<Pixels>, (), window, _| {
-                        for (wire, col, dashed) in &lines {
-                            paint_wire(wire, *col, *dashed, z, b.origin, window);
-                        }
-                    },
-                )
-                .absolute()
-                .size_full(),
-            )
-            .children(stages)
-            .children(badges);
-
-        let status = self.ed_status(t, ed, blockers, cx);
-        let legend = div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
+            .max_w_full()
             .items_center()
-            .gap(px(10.0))
-            .text_size(px(11.0))
-            .text_color(hsla(c.fg3))
-            .children(
-                [
-                    (path::ARROW_RIGHT, "hand-off"),
-                    (path::COLLABORATE, "collaborate"),
-                    (path::REFRESH, "conditional"),
-                    (path::CONTINUE, "continue"),
-                    (path::ASTERISK, "open"),
-                ]
-                .into_iter()
-                .map(|(glyph, name)| {
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(4.0))
-                        .child(Icon::new(glyph, c.fg3).size(11.0))
-                        .child(name)
-                }),
+            .gap(px(6.0));
+        if ed.read_only {
+            buttons = buttons.child(dry).child(
+                button(
+                    "wf-use",
+                    "Make a copy to edit",
+                    path::LAYERS,
+                    "workflow.duplicate:global",
+                )
+                .kind(ButtonKind::Primary)
+                .on_click(cx.listener(|app, _, _, cx| app.wf_use_template(false, cx))),
             );
-        let mut card = div()
+        } else {
+            let news = dirty || open.is_draft;
+            let ready = news && blockers.is_empty() && !ed.saving();
+            buttons = buttons
+                .child(
+                    button("wf-undo", "Undo", path::UNDO, "workflow.undo")
+                        .icon_only()
+                        .when(!wide, |b| b.shortcut(""))
+                        .disabled(!ed.can_undo())
+                        .on_click(cx.listener(|app, _, _, cx| app.wf_travel(false, cx))),
+                )
+                .child(
+                    button("wf-redo", "Redo", path::REDO, "workflow.redo")
+                        .icon_only()
+                        .when(!wide, |b| b.shortcut(""))
+                        .disabled(!ed.can_redo())
+                        .on_click(cx.listener(|app, _, _, cx| app.wf_travel(true, cx))),
+                )
+                .child(dry)
+                .child(
+                    button("wf-save", "Save", path::SAVE, "workflow.save")
+                        .when(dirty, |b| b.kind(ButtonKind::Primary))
+                        .disabled(!dirty)
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.wf_commit(cx);
+                            app.wf_save(cx);
+                        })),
+                )
+                .child(
+                    button("wf-publish", "Publish", path::ROCKET, "workflow.publish")
+                        .when(ready && !dirty, |b| b.kind(ButtonKind::Primary))
+                        .disabled(!ready)
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.wf_commit(cx);
+                            app.wf_publish(cx);
+                        })),
+                );
+        }
+        div()
+            .flex_none()
             .flex()
             .flex_col()
-            .rounded(px(12.0))
-            .border_1()
-            .border_color(hsla(c.line))
-            .bg(hsla(c.raised))
-            .child(toolbar)
-            .child(
-                div()
-                    .relative()
-                    .min_h(px(200.0))
-                    .bg(hsla(c.content))
-                    .child(crate::flow::view::dots(t))
-                    .child(measure)
-                    .child(
-                        div()
-                            .id("wf-canvas")
-                            .relative()
-                            .overflow_x_scroll()
-                            .track_scroll(w.canvas.handle())
-                            .child(drawing),
-                    ),
-            )
+            .gap(px(6.0))
             .child(
                 div()
                     .flex()
@@ -1120,764 +417,819 @@ impl TakoApp {
                     .flex_wrap()
                     .items_center()
                     .gap(px(10.0))
-                    .px(px(12.0))
-                    .py(px(8.0))
-                    .border_t_1()
-                    .border_color(hsla(c.line))
-                    .child(div().flex_1().min_w(px(220.0)).child(status))
-                    .child(legend),
-            );
-        if let Some(d) = &w.dry {
-            card = card.child(div().px(px(12.0)).pb(px(10.0)).child(dry_view(t, d)));
-        }
-        card
+                    .gap_y(px(6.0))
+                    .child(div().flex_1().min_w(px(170.0)).child(title))
+                    .child(buttons),
+            )
+            .children(self.wf_status(t, open, ed, blockers, cx))
     }
 
-    /// What the bar under the graph says: what is being done, or what stops publishing.
-    fn ed_status(
+    /// The line under the name: what you are in the middle of, what stops publishing, or who
+    /// uses what is on show.
+    fn wf_status(
         &self,
         t: &Arc<Theme>,
+        open: &WorkflowView,
         ed: &Editor,
+        blockers: &[Blocker],
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let c = &t.c;
+        let w = &self.workflows;
+        let line = |col: Rgba, text: String| {
+            div()
+                .text_size(px(12.0))
+                .text_color(hsla(col))
+                .whitespace_normal()
+                .child(text)
+        };
+        if let Some(from) = &w.edge_from {
+            return Some(
+                line(
+                    c.accent_fg,
+                    format!(
+                        "Hand-off from {}: go to where it ends and press Enter, or click it. Esc \
+                         cancels.",
+                        fields::end_name(ed.graph(), from)
+                    ),
+                )
+                .into_any_element(),
+            );
+        }
+        if !w.marked.is_empty() {
+            let n = w.marked.len();
+            return Some(
+                line(
+                    c.accent_fg,
+                    format!(
+                        "{n} {} marked: {} makes them one group, done by one agent in one \
+                         session. Esc takes the marks off.",
+                        if n == 1 { "stage" } else { "stages" },
+                        self.wf_key("workflow.group"),
+                    ),
+                )
+                .into_any_element(),
+            );
+        }
+        if ed.read_only {
+            return None;
+        }
+        if !blockers.is_empty() {
+            let at = w.blocker.saturating_sub(1).min(blockers.len() - 1);
+            let b = &blockers[at];
+            return Some(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(line(
+                        c.fg2,
+                        format!(
+                            "{}: {} You can save now, and publish once it is fixed.",
+                            profile_title(b.profile),
+                            b.text
+                        ),
+                    ))
+                    .child(
+                        div()
+                            .id("wf-blockers")
+                            .role(gpui::Role::Button)
+                            .aria_label("Go to what has to be fixed")
+                            .cursor_pointer()
+                            .text_size(px(12.0))
+                            .text_color(hsla(c.accent_fg))
+                            .child("Go to it")
+                            .on_click(cx.listener(|app, _, _, cx| app.wf_jump(cx))),
+                    )
+                    .into_any_element(),
+            );
+        }
+        let now = match open.current_version {
+            Some(v) if self.wf_in_use(&open.id) => format!("New tasks use version {v}."),
+            Some(v) => format!("Tasks you pick it for use version {v}."),
+            None => "No task can use it until you publish it.".to_owned(),
+        };
+        let then = if ed.dirty() {
+            " Save keeps your changes here, and Publish gives them to new tasks.".to_owned()
+        } else if open.is_draft && open.current_version.is_some() {
+            " Your changes are kept, and Publish gives them to new tasks.".to_owned()
+        } else if open.running > 0 {
+            format!(
+                " {} running now, each on the version it started with.",
+                open.running
+            )
+        } else {
+            String::new()
+        };
+        Some(line(c.fg3, format!("{now}{then}")).into_any_element())
+    }
+
+    /// One profile's card: its name, what it is for, where failed work goes or the tools, and
+    /// its graph.
+    #[allow(clippy::too_many_arguments)] // What the page has worked out once for all three.
+    fn wf_lane(
+        &self,
+        t: &Arc<Theme>,
+        n: usize,
+        profile: Profile,
+        ed: &Editor,
+        plan: &Plan,
         blockers: &[Blocker],
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let c = &t.c;
-        let w = &self.workflows;
-        let line = |glyph: Glyph, col: Rgba, text: String| {
-            div()
+        let on = ed.profile == profile;
+        let same = profile != Profile::Balanced && ed.same_as_balanced(profile);
+        let mut head = div()
+            .min_h(px(26.0))
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.0))
+            .gap_y(px(4.0))
+            .child(
+                div()
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(hsla(if on { c.accent_fg } else { c.fg }))
+                    .child(profile_title(profile)),
+            )
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .text_color(hsla(c.fg3))
+                    .child(purpose(profile)),
+            )
+            .when(profile == Profile::Balanced, |d| {
+                d.child(pill(c.fg2, None, "Default".into()))
+            })
+            .child(div().flex_1());
+        let tool = |id: &'static str, label: &'static str, glyph: Glyph, command: &str| {
+            Button::new(t, id, label)
+                .kind(ButtonKind::Secondary)
+                .icon(glyph)
+                .shortcut(self.wf_key(command))
+        };
+        if same {
+            head = head.child(
+                div()
+                    .text_size(px(12.0))
+                    .text_color(hsla(c.fg3))
+                    .child("Same as Balanced"),
+            );
+            if !ed.read_only {
+                head = head.child(
+                    Button::new(t, ("wf-own", n), "Give it its own")
+                        .kind(ButtonKind::Secondary)
+                        .shortcut(self.wf_key("workflow.same_as_balanced"))
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            app.wf_show(profile, cx);
+                            app.wf_same(false, cx);
+                            app.wf_enter(cx);
+                        })),
+                );
+            }
+        } else if on && ed.editable() {
+            let grouped = match &ed.sel {
+                Some(Sel::Group(_)) => true,
+                Some(Sel::Stage(k)) => ed.graph().group_of(k).is_some(),
+                _ => false,
+            } && self.workflows.marked.is_empty();
+            // Together, so in a narrow window they take a line of their own.
+            let tools = div()
                 .flex()
                 .flex_row()
-                .items_center()
-                .gap(px(7.0))
-                .text_size(px(12.0))
-                .text_color(hsla(col))
-                .child(Icon::new(glyph, col).size(12.0))
-                .child(div().flex_1().min_w_0().whitespace_normal().child(text))
-        };
-        if let Some(from) = &w.edge_from {
-            return line(
-                path::BRANCH,
-                c.green,
-                format!(
-                    "New edge from {}: go to the stage or group where it ends and press Enter, or click it. Esc cancels.",
-                    ed.graph().node_name(from)
-                ),
-            )
-            .into_any_element();
-        }
-        if !w.marked.is_empty() {
-            let n = w.marked.len();
-            return line(
-                path::CHECK,
-                c.accent_fg,
-                format!(
-                    "{n} {} marked: g groups them, Esc takes the marks off.",
-                    if n == 1 { "stage" } else { "stages" }
-                ),
-            )
-            .into_any_element();
-        }
-        if ed.read_only {
-            return line(
-                path::LOCK,
-                c.fg3,
-                match self.wf_key("workflow.duplicate:global").as_str() {
-                    "" => "A built-in workflow is read only. Duplicate it to change the copy."
-                        .to_owned(),
-                    key => format!(
-                        "A built-in workflow is read only. Duplicate it ({key}) to change the copy."
+                .flex_wrap()
+                .gap(px(6.0))
+                .child(
+                    div()
+                        .relative()
+                        .child(
+                            tool("wf-add-stage", "Stage", path::PLUS, "workflow.add_stage")
+                                .on_click(cx.listener(|app, _, _, cx| app.wf_add_menu(cx))),
+                        )
+                        .children(self.wf_add_list(t, cx)),
+                )
+                .child(
+                    tool("wf-add-edge", "Hand-off", path::PLUS, "workflow.add_edge").on_click(
+                        cx.listener(|app, _, _, cx| {
+                            app.workflows.editing = true;
+                            app.wf_begin_edge(cx);
+                        }),
                     ),
-                },
-            )
-            .into_any_element();
-        }
-        if blockers.is_empty() {
-            return line(
-                path::CHECK,
-                c.green,
-                "Ready to publish: every stage has a role, every edge a template.".into(),
-            )
-            .into_any_element();
-        }
-        let at = w.blocker.saturating_sub(1).min(blockers.len() - 1);
-        let b = &blockers[at];
-        let n = blockers.len();
-        let head = if n == 1 {
-            "Can't publish: 1 thing to fix.".to_owned()
+                )
+                .child(if grouped {
+                    tool("wf-ungroup", "Ungroup", path::LAYERS, "workflow.ungroup")
+                        .on_click(cx.listener(|app, _, _, cx| app.wf_ungroup(cx)))
+                } else {
+                    tool("wf-group", "Group", path::LAYERS, "workflow.group")
+                        .on_click(cx.listener(|app, _, _, cx| app.wf_group(cx)))
+                })
+                .when(profile != Profile::Balanced, |d| {
+                    d.child(
+                        tool(
+                            "wf-same",
+                            "Use Balanced",
+                            path::EQUAL,
+                            "workflow.same_as_balanced",
+                        )
+                        .on_click(cx.listener(|app, _, _, cx| app.wf_ask_same(true, cx))),
+                    )
+                });
+            head = head.child(tools);
         } else {
-            format!("Can't publish: {n} things to fix.")
-        };
-        let place = if b.profile == ed.profile {
-            String::new()
-        } else {
-            format!(" (in {})", profile_title(b.profile))
-        };
+            head = head.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(5.0))
+                    .text_size(px(12.0))
+                    .text_color(hsla(c.orange))
+                    .child(Icon::new(path::REFRESH, c.orange).size(11.0))
+                    .child(fields::if_fails(ed.doc.graph_for(profile))),
+            );
+        }
+        let drawing = self.wf_graph(t, n, profile, ed, plan, blockers, cx);
         div()
-            .id("wf-blockers")
-            .cursor_pointer()
-            .child(line(
-                path::ALERT,
-                c.red,
-                format!("{head} {}{place}", b.text),
-            ))
-            .on_click(cx.listener(|app, _, _, cx| app.wf_jump(cx)))
+            .id(("wf-lane", n))
+            .role(gpui::Role::Group)
+            .aria_label(format!("{} graph", profile_title(profile)))
+            .aria_selected(on)
+            .flex()
+            .flex_col()
+            .px(px(LANE_PAD - 4.0))
+            .pt(px(5.0))
+            .pb(px(4.0))
+            .rounded(px(10.0))
+            .border_1()
+            .border_color(if on {
+                wash(c.accent, 0.6)
+            } else {
+                hsla(c.line)
+            })
+            .bg(hsla(c.raised))
+            .child(head.px(px(4.0)))
+            .child(
+                div()
+                    .id(("wf-scroll", n))
+                    .overflow_x_scroll()
+                    .when(on, |d| d.track_scroll(self.workflows.lane.handle()))
+                    .child(drawing.when(same, |d| d.opacity(0.45))),
+            )
             .into_any_element()
     }
 
-    /// What is selected, field by field.
-    #[allow(clippy::too_many_lines)] // One card: a part for each kind of field.
-    fn ed_inspector(
+    /// One graph.
+    #[allow(clippy::too_many_arguments)] // As its card.
+    #[allow(clippy::too_many_lines)] // One drawing: frames, lines, stages and what is on them.
+    fn wf_graph(
         &self,
         t: &Arc<Theme>,
+        n: usize,
+        profile: Profile,
         ed: &Editor,
-        lists: &Lists,
+        plan: &Plan,
         blockers: &[Blocker],
         cx: &mut Context<Self>,
     ) -> Div {
         let c = &t.c;
-        let g = ed.graph();
+        let g = ed.doc.graph_for(profile);
         let w = &self.workflows;
-        let card = div()
-            .flex()
-            .flex_col()
-            .gap(px(12.0))
-            .p(px(14.0))
-            .rounded(px(12.0))
-            .border_1()
-            .border_color(hsla(c.line))
-            .bg(hsla(c.raised));
-        let Some(sel) = ed.sel.as_ref() else {
-            return card.child(
-                div()
-                    .text_size(px(12.5))
-                    .text_color(hsla(c.fg3))
-                    .whitespace_normal()
-                    .child("Select a stage, a group or an edge to see and change it here."),
+        let active = ed.profile == profile;
+        let follow = active && w.editing && !w.inspecting && w.dry.is_none();
+        let bad = |sel: &Sel| {
+            blockers
+                .iter()
+                .any(|b| b.profile == profile && b.at.as_ref() == Some(sel))
+        };
+        let is = |sel: &Sel| active && ed.sel.as_ref() == Some(sel);
+        // An element's number, the same in no other graph.
+        let id = |i: usize| n * 1000 + i;
+        let mark = |on: bool| {
+            let show = on && follow;
+            (w.canvas.mark(show), w.lane.mark(show))
+        };
+
+        let mut drawing = div()
+            .relative()
+            .flex_none()
+            .w(px(plan.size.0))
+            .h(px(plan.size.1));
+        for (i, (key, r)) in plan.groups.iter().enumerate() {
+            let sel = Sel::Group(key.clone());
+            let on = is(&sel);
+            let from = active && w.edge_from.as_deref() == Some(key.as_str());
+            let role = g.group(key).map(|x| x.role.clone()).unwrap_or_default();
+            let col = role_color(t, &role);
+            let (down, along) = mark(on);
+            let label = format!(
+                "Group {}, role {role}, one agent and one session",
+                g.node_name(key)
             );
-        };
-        let (title, sub) = match sel {
-            Sel::Stage(key) => (
-                "Stage",
-                match (g.stage(key), g.group_of(key)) {
-                    (Some(s), Some(x)) => format!("{}, in {}", s.name, x.name),
-                    (Some(s), None) => s.name.clone(),
-                    _ => String::new(),
-                },
-            ),
-            Sel::Group(key) => (
-                "Group",
-                g.group(key).map_or_else(String::new, |x| {
-                    format!("{} stages, run in order by one agent", x.stages.len())
-                }),
-            ),
-            Sel::Edge(i) => ("Edge", fields::edge_title(g, *i)),
-        };
-        let mut card = card.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(2.0))
-                .child(
-                    div()
-                        .text_size(px(15.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(hsla(c.fg))
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.5))
-                        .text_color(hsla(c.fg2))
-                        .whitespace_normal()
-                        .child(sub),
-                ),
-        );
-        let all = fields::fields(g, sel);
-        let focus = w
-            .inspecting
-            .then(|| w.field.min(all.len().saturating_sub(1)));
-        for (i, field) in all.iter().copied().enumerate() {
-            let on = focus == Some(i);
-            let typing = w.typing.as_deref().filter(|_| on);
-            let value = fields::shown(g, sel, field);
-            let part: AnyElement = match field {
-                Field::Kind => {
-                    let now = match sel {
-                        Sel::Edge(at) => g.edges.get(*at).map(|e| (*at, e.kind)),
-                        _ => None,
-                    };
-                    let chips = [EdgeKind::HandOff, EdgeKind::Collaborate]
-                        .into_iter()
-                        .enumerate()
-                        .map(|(n, kind)| {
-                            chip(
-                                t,
-                                ("wf-kind", n),
-                                kind.title().to_owned(),
-                                now.is_some_and(|(_, k)| k == kind),
-                            )
-                            .on_click(cx.listener(
-                                move |app, _, _, cx| {
-                                    app.wf_focus(i, false, cx);
-                                    if let Some((at, _)) = now {
-                                        app.wf_set(cx, |g, _| fields::set_kind(g, at, kind));
-                                    }
-                                },
-                            ))
-                        });
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.0))
-                        .child(caption(
-                            t,
-                            "Kind",
-                            if now.is_some_and(|(_, k)| k == EdgeKind::Collaborate) {
-                                "both sides may ask each other"
-                            } else {
-                                "one way"
-                            },
-                        ))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .flex_wrap()
-                                .gap(px(6.0))
-                                .children(chips),
-                        )
-                        .into_any_element()
-                }
-                Field::When => {
-                    let now = match sel {
-                        Sel::Edge(at) => g.edges.get(*at).map(|e| (*at, e.on.clone())),
-                        _ => None,
-                    };
-                    let all = [
-                        ("On pass", Condition::Pass),
-                        ("On fail", Condition::Fail),
-                        ("On result", Condition::Result("result".into())),
-                    ];
-                    let chips = all.into_iter().enumerate().map(|(n, (label, on_))| {
-                        let same = now.as_ref().is_some_and(|(_, have)| {
-                            std::mem::discriminant(have) == std::mem::discriminant(&on_)
-                        });
-                        let at = now.as_ref().map(|(at, _)| *at);
-                        chip(t, ("wf-when", n), label.to_owned(), same).on_click(cx.listener(
-                            move |app, _, _, cx| {
-                                app.wf_focus(i, false, cx);
-                                if let Some(at) = at.filter(|_| !same) {
-                                    let on_ = on_.clone();
-                                    app.wf_set(cx, |g, _| fields::set_when(g, at, on_));
-                                }
-                            },
-                        ))
-                    });
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.0))
-                        .child(caption(t, "When", ""))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .flex_wrap()
-                                .gap(px(6.0))
-                                .children(chips),
-                        )
-                        .into_any_element()
-                }
-                Field::Role => {
-                    let now = match sel {
-                        Sel::Stage(key) => g.stage(key).and_then(|s| s.role.clone()),
-                        Sel::Group(key) => g.group(key).map(|x| x.role.clone()),
-                        Sel::Edge(_) => None,
-                    };
-                    let mut codes = lists.roles.clone();
-                    if let Some(now) = &now
-                        && !codes.contains(now)
-                    {
-                        codes.push(now.clone());
-                    }
-                    let chips = codes.into_iter().enumerate().map(|(n, code)| {
-                        let same = now.as_deref() == Some(code.as_str());
-                        let dot = div()
-                            .flex_none()
-                            .size(px(7.0))
-                            .rounded_full()
-                            .bg(hsla(role_color(t, &code)));
-                        let mut one = chip(t, ("wf-role", n), String::new(), same);
-                        one = one.child(dot).child(status_label(&code));
-                        one.on_click(cx.listener(move |app, _, _, cx| {
-                            app.wf_focus(i, false, cx);
-                            let code = code.clone();
-                            app.wf_set(cx, |g, sel| fields::set_role(g, sel, &code));
-                        }))
-                    });
-                    let agent = now.as_deref().map(|role| self.ed_agent(t, ed, role));
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.0))
-                        .child(caption(t, "Role", "exactly one"))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .flex_wrap()
-                                .gap(px(6.0))
-                                .children(chips),
-                        )
-                        .children(agent)
-                        .into_any_element()
-                }
-                Field::Open => {
-                    let key = match sel {
-                        Sel::Stage(key) => key.clone(),
-                        _ => String::new(),
-                    };
-                    let open = value == "Yes";
-                    let weak = cx.entity().downgrade();
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_start()
-                        .gap(px(10.0))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .gap(px(2.0))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_row()
-                                        .items_center()
-                                        .gap(px(6.0))
-                                        .text_size(px(12.5))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(hsla(c.fg))
-                                        .child(Icon::new(path::ASTERISK, c.fg2).size(11.0))
-                                        .child("Open stage"),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(11.5))
-                                        .text_color(hsla(c.fg3))
-                                        .whitespace_normal()
-                                        .child("May ask any stage in any workspace of this task. Whoever is asked must reply."),
-                                ),
-                        )
-                        .child(Toggle::new(t, "wf-open", open).on_toggle(move |on, _, cx| {
-                            let key = key.clone();
-                            let _gone = weak.update(cx, |app, cx| {
-                                app.wf_focus(i, false, cx);
-                                app.wf_set(cx, |g, _| fields::set_open(g, &key, on));
-                            });
-                        }))
-                        .into_any_element()
-                }
-                f if f.template() => {
-                    let kind = fields::template_of(g, sel, f);
-                    let text = typing.unwrap_or(&value);
-                    let checked = kind
-                        .as_ref()
-                        .map(|(kind, from)| edge::check(g, *kind, from, text).map(drop));
-                    let wrong = match (&checked, text.trim().is_empty()) {
-                        (_, true) => Some("A template is required.".to_owned()),
-                        (Some(Err(e)), _) => Some(e.clone()),
-                        _ => None,
-                    };
-                    let body: AnyElement = if typing.is_some() {
-                        let vars = kind
-                            .as_ref()
-                            .map(|(kind, from)| edge::variables(g, *kind, from))
-                            .unwrap_or_default();
-                        let hints = tako_core::placeholder::typing(text).and_then(|part| {
-                            let all = vars.iter().map(|v| (v.name.as_str(), v.help.as_str()));
-                            crate::settings::placeholder_hints(t, part, all, self.settings_ui.hint)
-                        });
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.0))
-                            .child(
-                                // A long template scrolls inside its box, with the end,
-                                // where the typing is, kept in view.
-                                div()
-                                    .id(("wf-template-text", i))
-                                    .max_h(px(300.0))
-                                    .overflow_y_scroll()
-                                    .track_scroll(w.text.handle())
-                                    .font(t.fonts.mono.clone())
-                                    .child(text_box(
-                                        t,
-                                        text,
-                                        "Type {{ to list what it can hold",
-                                        true,
-                                        true,
-                                    ))
-                                    .child(div().relative().h(px(1.0)).children(w.text.mark(true))),
-                            )
-                            .children(hints)
-                            .into_any_element()
-                    } else if w.preview && on {
-                        match kind
-                            .as_ref()
-                            .map(|(kind, from)| edge::preview(g, *kind, from, text))
-                        {
-                            Some(Ok(p)) => {
-                                code_block(t, if p.is_empty() { "(nothing)" } else { &p })
-                            }
-                            _ => code_block(t, text),
-                        }
+            drawing = drawing.child(
+                place(r)
+                    .id(("wf-group-frame", id(i)))
+                    .role(gpui::Role::Group)
+                    .aria_label(label)
+                    .aria_selected(on)
+                    .rounded(px(9.0))
+                    .border_1()
+                    .border_color(if bad(&sel) {
+                        hsla(c.red)
+                    } else if on || from {
+                        hsla(c.accent)
                     } else {
+                        wash(col, 0.42)
+                    })
+                    .when(on, |d| d.shadow(ring(t)))
+                    .bg(tint(t, col))
+                    .cursor_pointer()
+                    .children(down)
+                    .children(along)
+                    .child(
                         div()
-                            .id(("wf-template", i))
-                            .max_h(px(220.0))
-                            .overflow_y_scroll()
-                            .cursor_pointer()
-                            .child(code_block(
-                                t,
-                                if text.is_empty() { "(empty)" } else { text },
-                            ))
-                            .on_click(cx.listener(move |app, _, _, cx| app.wf_focus(i, true, cx)))
-                            .into_any_element()
-                    };
-                    let buttons = div()
-                        .flex()
-                        .flex_row()
-                        .flex_wrap()
-                        .gap(px(6.0))
-                        .child(
-                            Button::new(
-                                t,
-                                ("wf-preview", i),
-                                if w.preview && on {
-                                    "Show the text"
-                                } else {
-                                    "Preview"
-                                },
-                            )
-                            .kind(ButtonKind::Secondary)
-                            .icon(path::EYE)
-                            .shortcut(self.wf_key("workflow.preview_template"))
-                            .height(Some(28.0))
-                            .on_click(cx.listener(
-                                move |app, _, _, cx| {
-                                    let show = !(app.workflows.preview
-                                        && app.workflows.inspecting
-                                        && app.workflows.field == i);
-                                    app.wf_focus(i, false, cx);
-                                    app.workflows.preview = show;
-                                },
-                            )),
-                        )
-                        .child(
-                            Button::new(t, ("wf-builtin", i), "Use the built-in template")
-                                .kind(ButtonKind::Secondary)
-                                .icon(path::UNDO)
-                                .shortcut(self.wf_key("workflow.builtin_template"))
-                                .height(Some(28.0))
-                                .on_click(cx.listener(move |app, _, _, cx| {
-                                    app.wf_focus(i, false, cx);
-                                    app.wf_builtin_template(cx);
-                                })),
-                        );
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.0))
-                        .child(caption(
-                            t,
-                            if f == Field::OpenTemplate {
-                                "Open message template"
-                            } else {
-                                "Template"
-                            },
-                            if w.preview && on {
-                                "as its receiver reads it"
-                            } else {
-                                "required"
-                            },
-                        ))
-                        .child(body)
-                        .children(wrong.map(|e| {
-                            div()
-                                .text_size(px(11.5))
-                                .text_color(hsla(c.red))
-                                .whitespace_normal()
-                                .child(e)
-                        }))
-                        .child(buttons)
-                        .into_any_element()
-                }
-                f => {
-                    // A plain row: its label, then a value to step or to type.
-                    let shown: AnyElement = match typing {
-                        Some(text) => text_box(t, text, "Type, then Enter", true, f.multiline()),
-                        None => div()
+                            .h(px(17.0))
+                            .px(px(9.0))
                             .flex()
                             .flex_row()
                             .items_center()
-                            .gap(px(6.0))
-                            .when(on && !f.text(), |d| {
-                                d.child(Icon::new(path::BACK, c.fg3).size(11.0))
-                            })
+                            .gap(px(5.0))
+                            .child(dot(col, 5.0))
                             .child(
                                 div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .whitespace_normal()
-                                    .text_color(hsla(if value.is_empty() { c.fg3 } else { c.fg }))
-                                    .child(if value.is_empty() {
-                                        "—".to_owned()
-                                    } else {
-                                        value.clone()
-                                    }),
-                            )
-                            .when(on && !f.text(), |d| {
-                                d.child(Icon::new(path::FORWARD, c.fg3).size(11.0))
-                            })
-                            .when(on && f.text(), |d| d.child(Kbd::new(t, "⏎")))
-                            .into_any_element(),
-                    };
-                    div()
-                        .id(("wf-field", i))
-                        .role(gpui::Role::Button)
-                        .aria_label(f.label())
-                        .aria_selected(on)
-                        .flex()
-                        .flex_row()
-                        .items_start()
-                        .gap(px(10.0))
-                        .text_size(px(12.5))
-                        .cursor_pointer()
-                        .child(
-                            div()
-                                .w(px(96.0))
-                                .flex_none()
-                                .text_color(hsla(c.fg3))
-                                .child(f.label()),
-                        )
-                        .child(div().flex_1().min_w_0().child(shown))
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            let text = app.wf_field_at(i).is_some_and(Field::text);
-                            app.wf_focus(i, text, cx);
-                            if !text && let Some(f) = app.wf_field_at(i) {
-                                app.wf_step(f, false, cx);
-                            }
-                        }))
-                        .into_any_element()
-                }
-            };
-            card = card.child(
-                div()
-                    .id(("wf-part", i))
-                    .children(self.settings_ui.reveal.mark(on))
-                    .px(px(8.0))
-                    .py(px(6.0))
-                    .mx(px(-8.0))
-                    .rounded(px(8.0))
-                    .when(on, |d| d.bg(hsla(c.hover)))
-                    .child(part),
+                                    .truncate()
+                                    .text_size(px(layout::ROLE))
+                                    .text_color(hsla(c.fg2))
+                                    .child(layout::group_heading(&role, plan.compact)),
+                            ),
+                    )
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        app.wf_pick(profile, sel.clone(), cx);
+                    })),
             );
         }
-        match sel {
-            Sel::Group(key) => card.child(self.ed_group_stages(t, g, key, cx)),
-            Sel::Stage(key) => card.child(self.ed_stage_edges(t, ed, key, blockers, cx)),
-            Sel::Edge(_) => card,
-        }
-    }
 
-    /// The field number `i` of the inspector.
-    pub(crate) fn wf_field_at(&self, i: usize) -> Option<Field> {
-        let ed = self.workflows.ed.as_ref()?;
-        fields::fields(ed.graph(), ed.sel.as_ref()?).get(i).copied()
-    }
-
-    /// The agent a role picks, and the model it uses on the profile on show.
-    fn ed_agent(&self, t: &Arc<Theme>, ed: &Editor, role: &str) -> Div {
-        let c = &t.c;
-        let agent = self.store.setup.as_ref().and_then(|s| {
-            s.agents
-                .iter()
-                .filter(|a| {
-                    a["archived_at"].is_null()
-                        && a["role"].as_str().is_some_and(|r| fields::fits(role, r))
-                })
-                .min_by_key(|a| a["rank"].as_i64().unwrap_or(i64::MAX))
-        });
-        let text = match agent {
-            Some(a) => {
-                let name = a["name"].as_str().unwrap_or("An agent");
-                let column = match ed.profile {
-                    Profile::Economy => "model_economy",
-                    Profile::Balanced => "model",
-                    Profile::Performance => "model_performance",
+        let lines: Vec<(Wire, gpui::Hsla)> = plan
+            .wires
+            .iter()
+            .zip(&g.edges)
+            .enumerate()
+            .filter(|(_, (wire, _))| !matches!(wire.look, Look::Hidden | Look::Inner))
+            .map(|(i, (wire, e))| {
+                let sel = Sel::Edge(i);
+                let col = if bad(&sel) {
+                    c.red
+                } else if is(&sel) {
+                    c.accent
+                } else {
+                    match wire.look {
+                        Look::Back => c.orange,
+                        _ if e.kind == EdgeKind::Collaborate => c.accent_fg,
+                        _ => c.fg3,
+                    }
                 };
-                let model = a[column]
-                    .as_str()
-                    .filter(|m| !m.is_empty())
-                    .or_else(|| a["model"].as_str().filter(|m| !m.is_empty()));
-                match model {
-                    Some(m) => format!(
-                        "{name} by default, on {m} for {}.",
-                        profile_title(ed.profile)
-                    ),
-                    None => format!("{name} by default, on its CLI's own model."),
-                }
+                (wire.clone(), hsla(col))
+            })
+            .collect();
+        drawing = drawing.child(
+            canvas(
+                |_, _, _| {},
+                move |b: Bounds<Pixels>, (), window, _| {
+                    for (wire, col) in &lines {
+                        paint_wire(wire, *col, b.origin, window);
+                    }
+                },
+            )
+            .absolute()
+            .size_full(),
+        );
+
+        for (i, (wire, e)) in plan.wires.iter().zip(&g.edges).enumerate() {
+            if wire.look == Look::Hidden {
+                continue;
             }
-            None => format!(
-                "No agent has the role {} yet: add one on Agents.",
-                status_label(role)
-            ),
+            let sel = Sel::Edge(i);
+            let on = is(&sel);
+            let (down, along) = mark(on);
+            let col = if bad(&sel) {
+                c.red
+            } else if on {
+                c.accent
+            } else {
+                c.fg3
+            };
+            let plus = on && wire.look == Look::Next && ed.editable();
+            drawing = drawing.child(
+                place(&wire.hit)
+                    .id(("wf-edge", id(i)))
+                    .role(gpui::Role::Button)
+                    .aria_label(edge_label(g, e))
+                    .aria_selected(on)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(5.0))
+                    .cursor_pointer()
+                    .when(!plus, |d| d.hover(|s| s.bg(hsla(c.hover))))
+                    .when(on && !plus, |d| d.bg(wash(c.accent, 0.2)))
+                    .children(down)
+                    .children(along)
+                    .when(wire.look == Look::Inner, |d| {
+                        d.child(Icon::new(path::FORWARD, col).size(12.0))
+                    })
+                    .when(plus, |d| {
+                        d.child(
+                            div()
+                                .id(("wf-plus", id(i)))
+                                .role(gpui::Role::Button)
+                                .aria_label("Add a stage here")
+                                .size(px(17.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded_full()
+                                .bg(hsla(c.accent))
+                                .child(Icon::new(path::PLUS, ink_on(c.accent)).size(12.0))
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    cx.stop_propagation();
+                                    app.wf_add_menu(cx);
+                                })),
+                        )
+                    })
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        app.wf_pick(profile, sel.clone(), cx);
+                    })),
+            );
+        }
+
+        for (i, spot) in plan.stages.iter().enumerate() {
+            drawing = drawing.child(self.wf_stage(t, id(i), profile, ed, plan, spot, &bad, cx));
+        }
+
+        // What stands on the lines: how often, a result, or the end.
+        let on_line = |edge: usize, r: &Rect, text: String, col: Rgba, k: usize| {
+            let sel = Sel::Edge(edge);
+            let on = is(&sel);
+            let col = if bad(&sel) {
+                c.red
+            } else if on {
+                c.accent_fg
+            } else {
+                col
+            };
+            place(r)
+                .id(("wf-note", id(k)))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .border_1()
+                .border_color(wash(col, 0.8))
+                .bg(hsla(c.raised))
+                .text_size(px(layout::ROLE))
+                .text_color(hsla(col))
+                .cursor_pointer()
+                .child(text)
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.wf_pick(profile, sel.clone(), cx);
+                }))
         };
-        div()
+        let color = |edge: usize| match plan.wires[edge].look {
+            Look::Back => c.orange,
+            _ => c.fg2,
+        };
+        for (k, note) in plan.notes.iter().enumerate() {
+            let col = color(note.edge);
+            drawing = drawing.child(on_line(note.edge, &note.rect, note.text.clone(), col, k));
+        }
+        for (k, (edge, r)) in plan.ends.iter().enumerate() {
+            drawing = drawing.child(on_line(*edge, r, "End".into(), color(*edge), 500 + k));
+        }
+        drawing
+    }
+
+    /// One stage's box.
+    #[allow(clippy::too_many_arguments)] // As its graph.
+    fn wf_stage(
+        &self,
+        t: &Arc<Theme>,
+        id: usize,
+        profile: Profile,
+        ed: &Editor,
+        plan: &Plan,
+        spot: &Spot,
+        bad: &dyn Fn(&Sel) -> bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let c = &t.c;
+        let g = ed.doc.graph_for(profile);
+        let w = &self.workflows;
+        let active = ed.profile == profile;
+        let key = &spot.key;
+        let sel = Sel::Stage(key.clone());
+        let on = active && ed.sel.as_ref() == Some(&sel);
+        let follow = on && w.editing && !w.inspecting && w.dry.is_none();
+        let stage = g.stage(key);
+        let member = g.group_of(key).is_some();
+        let from = active && !member && w.edge_from.as_deref() == Some(key.as_str());
+        let marked = active && w.marked.contains(key);
+        let optional = stage.is_some_and(|s| s.optional) || spot.side;
+        let col = who_color(t, stage.and_then(|s| s.role.as_deref()));
+        let name = |line: &String| {
+            div()
+                .text_size(px(if spot.side {
+                    11.0
+                } else if plan.compact {
+                    layout::NAME.1
+                } else {
+                    layout::NAME.0
+                }))
+                .line_height(px(14.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(hsla(c.fg))
+                .whitespace_nowrap()
+                .child(line.clone())
+        };
+        let named = div()
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(7.0))
-            .text_size(px(11.5))
-            .text_color(hsla(if agent.is_some() { c.fg3 } else { c.orange }))
-            .child(Icon::new(path::ROBOT, c.fg3).size(12.0))
-            .child(div().flex_1().min_w_0().whitespace_normal().child(text))
+            .gap(px(4.0))
+            .when(spot.side, |d| d.child(dot(col, 5.0)))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .children(spot.lines.iter().map(name)),
+            )
+            .when(stage.is_some_and(|s| s.open), |d| {
+                d.child(Icon::new(path::MESSAGE, c.fg2).size(11.0))
+            });
+        place(&spot.rect)
+            .id(("wf-stage-box", id))
+            .role(gpui::Role::Button)
+            .aria_label(stage_label(g, key))
+            .aria_selected(on || marked)
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(1.0))
+            .rounded(px(if member || spot.side { 7.0 } else { 8.0 }))
+            .border_1()
+            .when(optional || marked, |d| d.border_dashed())
+            .border_color(if bad(&sel) {
+                hsla(c.red)
+            } else if on || marked || from {
+                hsla(c.accent)
+            } else if member {
+                hsla(c.line2)
+            } else {
+                wash(col, 0.42)
+            })
+            .when(on, |d| d.shadow(ring(t)))
+            .bg(if member {
+                hsla(Rgba { a: 1.0, ..c.raised })
+            } else {
+                tint(t, col)
+            })
+            .cursor_pointer()
+            .children(w.canvas.mark(follow))
+            .children(w.lane.mark(follow))
+            .child(named)
+            .when(!member && !spot.side && !plan.compact, |d| {
+                let who = layout::who(g, key, stage.is_some_and(|s| s.optional));
+                d.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(5.0))
+                        .child(dot(col, 5.0))
+                        .child(
+                            div()
+                                .text_size(px(layout::ROLE))
+                                .line_height(px(13.0))
+                                .text_color(hsla(c.fg2))
+                                .whitespace_nowrap()
+                                .child(who),
+                        ),
+                )
+            })
+            .when(marked, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top(px(-6.0))
+                        .left(px(-6.0))
+                        .size(px(14.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .bg(hsla(c.accent))
+                        .child(Icon::new(path::CHECK, ink_on(c.accent)).size(9.0)),
+                )
+            })
+            .on_click(cx.listener(move |app, _, _, cx| {
+                app.wf_pick(profile, sel.clone(), cx);
+            }))
     }
 
-    /// A group's stages in the order it runs them, and Ungroup.
-    fn ed_group_stages(&self, t: &Arc<Theme>, g: &Graph, key: &str, cx: &mut Context<Self>) -> Div {
+    /// What the arrows and boxes mean; the roles' colours too where their names aren't drawn.
+    fn wf_legend(&self, t: &Arc<Theme>, ed: &Editor, compact: bool) -> Div {
         let c = &t.c;
-        let members = g.group(key).map(|x| x.stages.clone()).unwrap_or_default();
-        let rows = members.into_iter().enumerate().map(|(i, stage)| {
-            let name = g.stage(&stage).map(|s| s.name.clone()).unwrap_or_default();
+        let item = |lead: AnyElement, text: String| {
             div()
-                .id(("wf-member", i))
-                .h(px(32.0))
-                .px(px(10.0))
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap(px(8.0))
-                .rounded(px(7.0))
-                .border_1()
-                .border_color(hsla(c.line))
-                .cursor_pointer()
-                .hover(|s| s.bg(hsla(c.hover)))
-                .text_size(px(12.5))
-                .text_color(hsla(c.fg))
-                .child(Icon::new(path::GRIP, c.fg3).size(11.0))
-                .child(div().flex_1().min_w_0().truncate().child(name))
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .text_color(hsla(c.fg3))
-                        .child((i + 1).to_string()),
-                )
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    app.wf_pick(Sel::Stage(stage.clone()), cx);
-                }))
-        });
+                .gap(px(6.0))
+                .child(lead)
+                .child(text)
+        };
+        let sign = |g: Glyph, col: Rgba| Icon::new(g, col).size(13.0).into_any_element();
+        let mut roles: Vec<Option<String>> = Vec::new();
+        if compact {
+            for g in PROFILES.map(|p| ed.doc.graph_for(p)) {
+                for node in g.nodes() {
+                    let role = g.role_of(node).map(str::to_owned);
+                    if !roles.contains(&role) {
+                        roles.push(role);
+                    }
+                }
+            }
+        }
+        let skip = div()
+            .w(px(14.0))
+            .h(px(10.0))
+            .rounded(px(3.0))
+            .border_1()
+            .border_dashed()
+            .border_color(hsla(c.fg3))
+            .into_any_element();
         div()
             .flex()
-            .flex_col()
-            .gap(px(6.0))
-            .child(caption(t, "Stages", "select one, Alt+← → reorders"))
-            .children(rows)
-            .child(
-                div()
-                    .text_size(px(11.5))
-                    .text_color(hsla(c.fg3))
-                    .whitespace_normal()
-                    .child("One session for the whole group. Nothing is handed off inside it; each stage gets a short next-step note."),
-            )
-            .child(
-                div().flex().flex_row().child(
-                    Button::new(t, "wf-ungroup-here", "Ungroup")
-                        .kind(ButtonKind::Secondary)
-                        .icon(path::CLOSE)
-                        .shortcut(self.wf_key("workflow.ungroup"))
-                        .height(Some(28.0))
-                        .on_click(cx.listener(|app, _, _, cx| app.wf_ungroup(cx))),
-                ),
-            )
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(14.0))
+            .gap_y(px(4.0))
+            .px(px(LANE_PAD))
+            .py(px(2.0))
+            .text_size(px(11.5))
+            .text_color(hsla(c.fg3))
+            .children(roles.into_iter().map(|role| {
+                let col = who_color(t, role.as_deref());
+                let name = role.map_or_else(|| "You".to_owned(), |r| status_label(&r));
+                item(dot(col, 6.0).into_any_element(), name)
+            }))
+            .child(item(sign(path::ARROW_RIGHT, c.fg3), "hands over".into()))
+            .child(item(
+                sign(path::COLLABORATE, c.accent_fg),
+                "hands over, and both can ask each other".into(),
+            ))
+            .child(item(
+                sign(path::MESSAGE, c.fg3),
+                "can ask anyone on the task".into(),
+            ))
+            .child(item(skip, "only when needed".into()))
     }
 
-    /// The edges into and out of a stage (or its group): a click selects one.
-    fn ed_stage_edges(
+    /// The list of stages to add, while it is open.
+    fn wf_add_list(&self, t: &Arc<Theme>, cx: &mut Context<Self>) -> Option<Div> {
+        let at = self.workflows.adding?;
+        let rows = self
+            .wf_new_kinds()
+            .iter()
+            .map(|k: &Kind| {
+                let who = k.who();
+                let name = who.map_or_else(|| "You".to_owned(), status_label);
+                (Some(who_color(t, who)), k.name(), name)
+            })
+            .collect();
+        Some(self.wf_menu(t, rows, at, 30.0, cx, |app, i, cx| {
+            if let Some(kind) = app.wf_new_kinds().get(i) {
+                app.wf_add_stage(kind, cx);
+            }
+        }))
+    }
+
+    /// An open list under what opened it, `top` below: a click on a row takes it, a click
+    /// anywhere else closes the list.
+    pub(crate) fn wf_menu(
         &self,
         t: &Arc<Theme>,
-        ed: &Editor,
-        key: &str,
-        blockers: &[Blocker],
+        rows: Vec<Row>,
+        at: usize,
+        top: f32,
         cx: &mut Context<Self>,
+        pick: impl Fn(&mut Self, usize, &mut Context<Self>) + Clone + 'static,
     ) -> Div {
-        let c = &t.c;
-        let g = ed.graph();
-        let node = g.node_of(key);
-        let rows = g
-            .edges
-            .iter()
-            .enumerate()
-            .filter(|(_, e)| {
-                [e.from.as_str(), e.to.as_str()]
-                    .iter()
-                    .any(|end| *end == key || *end == node)
-            })
-            .map(|(i, e)| {
-                let out = e.from == key || e.from == node;
-                let other = if out { &e.to } else { &e.from };
-                let name = match other.as_str() {
-                    START => "the start".to_owned(),
-                    END => "the end".to_owned(),
-                    other => g
-                        .stage(other)
-                        .map_or_else(|| g.node_name(other), |s| s.name.clone()),
-                };
-                let wrong = blockers
-                    .iter()
-                    .find(|b| b.profile == ed.profile && b.at == Some(Sel::Edge(i)));
+        let c = t.c;
+        let options = &self.workflows.options;
+        let mut list = div()
+            .id("wf-menu")
+            .occlude()
+            .min_w(px(170.0))
+            .max_h(px(300.0))
+            .overflow_y_scroll()
+            .track_scroll(options.handle())
+            .p(px(5.0))
+            .rounded(px(t.radii.panel + 1.0))
+            .bg(hsla(c.raised2))
+            .shadow(pop_shadow(t.is_dark()))
+            .text_size(px(t.sizes.ui))
+            .flex()
+            .flex_col();
+        for (i, (col, label, note)) in rows.into_iter().enumerate() {
+            let pick = pick.clone();
+            let on = i == at;
+            list = list.child(
                 div()
-                    .id(("wf-stage-edge", i))
-                    .min_h(px(32.0))
-                    .px(px(10.0))
-                    .py(px(5.0))
+                    .id(("wf-menu-row", i))
+                    .role(gpui::Role::MenuItem)
+                    .aria_label(label.clone())
+                    .aria_selected(on)
+                    .children(options.mark(on))
+                    .relative()
+                    .h(px(26.0))
+                    .flex_none()
+                    .px(px(8.0))
                     .flex()
                     .flex_row()
                     .items_center()
                     .gap(px(8.0))
-                    .rounded(px(7.0))
-                    .border_1()
-                    .border_color(hsla(if wrong.is_some() { c.red } else { c.line }))
+                    .rounded(px(5.0))
                     .cursor_pointer()
-                    .hover(|s| s.bg(hsla(c.hover)))
-                    .text_size(px(12.5))
                     .text_color(hsla(c.fg))
-                    .child(Icon::new(edge_glyph(e), c.fg3).size(12.0))
-                    .child(div().flex_1().min_w_0().truncate().child(if out {
-                        format!("To {name}")
-                    } else {
-                        format!("From {name}")
-                    }))
+                    .when(on, |d| d.bg(hsla(c.accent_soft)))
+                    .when(!on, |d| d.hover(|s| s.bg(hsla(c.hover))))
+                    .children(col.map(|col| dot(col, 7.0)))
+                    .child(div().flex_1().whitespace_nowrap().child(label))
                     .child(
                         div()
+                            .pl(px(12.0))
                             .text_size(px(11.0))
-                            .text_color(hsla(if wrong.is_some() { c.red } else { c.fg3 }))
-                            .child(if wrong.is_some() {
-                                "needs fixing".to_owned()
-                            } else {
-                                fields::edge_note(g, i)
-                            }),
+                            .text_color(hsla(c.fg3))
+                            .whitespace_nowrap()
+                            .child(note),
                     )
-                    .on_click(cx.listener(move |app, _, _, cx| app.wf_pick(Sel::Edge(i), cx)))
-            });
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        cx.stop_propagation();
+                        pick(app, i, cx);
+                    })),
+            );
+        }
+        // Over the whole window, so a click beside the list only closes it.
+        let shade = div()
+            .id("wf-menu-shade")
+            .occlude()
+            .w(px(9000.0))
+            .h(px(9000.0))
+            .on_any_mouse_down(cx.listener(|app, _: &gpui::MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                (app.workflows.adding, app.workflows.choosing) = (None, None);
+                cx.notify();
+            }));
         div()
-            .flex()
-            .flex_col()
-            .gap(px(6.0))
-            .child(caption(t, "Edges", "in and out"))
-            .children(rows)
+            .absolute()
+            .top(px(top))
+            .left_0()
+            .child(
+                deferred(anchored().position(point(px(0.0), px(0.0))).child(shade))
+                    .with_priority(1),
+            )
+            .child(deferred(anchored().snap_to_window().child(list)).with_priority(2))
     }
+
+    /// Whether the stage `s` has its text from Tako's own type or from one of yours: what that
+    /// type tells its agent.
+    pub(crate) fn wf_guidance(&self, s: &tako_core::workflow::Stage) -> Option<String> {
+        let code = s
+            .kind
+            .as_deref()
+            .filter(|_| s.stage_type == StageType::Custom)?;
+        let rows = &self.store.setup.as_ref()?.stage_types;
+        let row = rows.iter().find(|r| r["code"].as_str() == Some(code))?;
+        row["guidance"].as_str().map(str::to_owned)
+    }
+}
+
+/// A key and what it does, for a line of hints.
+pub(crate) fn hint(t: &Arc<Theme>, key: &str, what: &'static str) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(5.0))
+        .text_size(px(11.0))
+        .text_color(hsla(t.c.fg3))
+        .child(Kbd::new(t, key.to_owned()))
+        .child(what)
 }

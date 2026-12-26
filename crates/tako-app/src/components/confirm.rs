@@ -31,6 +31,7 @@ pub(crate) struct ConfirmDialog {
     danger: bool,
     on_confirm: Option<Callback>,
     on_cancel: Option<Callback>,
+    other: Option<(SharedString, SharedString, Callback)>,
 }
 
 impl ConfirmDialog {
@@ -50,6 +51,7 @@ impl ConfirmDialog {
             danger: true,
             on_confirm: None,
             on_cancel: None,
+            other: None,
         }
     }
 
@@ -64,6 +66,18 @@ impl ConfirmDialog {
     #[must_use]
     pub(crate) fn keep(mut self, label: impl Into<SharedString>) -> Self {
         self.keep = label.into();
+        self
+    }
+
+    /// A third way out, which loses something: its words, its key and what it does.
+    #[must_use]
+    pub(crate) fn other(
+        mut self,
+        label: impl Into<SharedString>,
+        key: impl Into<SharedString>,
+        f: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.other = Some((label.into(), key.into(), Rc::new(f)));
         self
     }
 
@@ -99,7 +113,8 @@ impl RenderOnce for ConfirmDialog {
         };
         let sheet = div()
             .id("confirm-sheet")
-            .w(px(420.0))
+            // Three buttons in a row need more room than two.
+            .w(px(if self.other.is_some() { 530.0 } else { 420.0 }))
             .flex()
             .flex_col()
             .gap(px(14.0))
@@ -168,18 +183,28 @@ impl RenderOnce for ConfirmDialog {
                             .gap(px(12.0))
                             .text_size(px(11.0))
                             .text_color(hsla(c.fg3))
-                            .child(key(self.keep.clone(), "esc"))
-                            .child(key("Confirm".into(), "↩")),
+                            .when(self.other.is_none(), |d| {
+                                d.child(key(self.keep.clone(), "esc"))
+                                    .child(key("Confirm".into(), "↩"))
+                            }),
                     )
                     .child(
                         Button::new(t, "confirm-cancel", self.keep.clone())
                             .kind(ButtonKind::Secondary)
+                            .when(self.other.is_some(), |b| b.shortcut("esc"))
                             .when_some(cancel.clone(), |b, f| {
                                 b.on_click(move |_: &ClickEvent, w, cx| f(w, cx))
                             }),
                     )
+                    .children(self.other.clone().map(|(label, key, f)| {
+                        Button::new(t, "confirm-other", label)
+                            .kind(ButtonKind::Danger)
+                            .shortcut(key)
+                            .on_click(move |_: &ClickEvent, w, cx| f(w, cx))
+                    }))
                     .child(
                         Button::new(t, "confirm-ok", self.confirm.clone())
+                            .when(self.other.is_some(), |b| b.shortcut("↩"))
                             .kind(if self.danger {
                                 ButtonKind::Danger
                             } else {

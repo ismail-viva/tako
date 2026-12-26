@@ -630,11 +630,12 @@ const TYPES: &[H] = &[
     PALETTE,
 ];
 const WORKFLOWS: &[H] = &[
-    ROWS,
-    Fixed("⏎", "open"),
-    Do(&["settings.new"], "new"),
-    Do(&["settings.duplicate"], "duplicate"),
+    Fixed(J_K, "workflow"),
+    Fixed("⏎", "go in"),
+    Do(&["settings.duplicate"], "copy to edit"),
     Do(&["settings.duplicate_project"], "copy for this project"),
+    Do(&["settings.test"], "dry run"),
+    Do(&["settings.new"], "new role or stage type"),
     Do(&["settings.remove"], "archive"),
     SECTION,
     PALETTE,
@@ -667,10 +668,14 @@ const CLIS: &[H] = &[
 ];
 const EDITOR: &[H] = &[
     Fixed("h j k l", "move"),
-    Fixed("⏎", "inspect"),
+    Fixed("⏎", "details"),
     Do(&["workflow.add_stage"], "add stage"),
-    Do(&["workflow.add_edge"], "add edge"),
     Do(&["workflow.delete"], "delete"),
+    Do(&["workflow.undo"], "undo"),
+    Do(&["workflow.redo"], "redo"),
+    Do(&["workflow.save"], "save"),
+    Do(&["workflow.publish"], "publish"),
+    Do(&["workflow.add_edge"], "hand-off"),
     Do(&["workflow.mark"], "mark"),
     Do(&["workflow.group"], "group"),
     Do(
@@ -678,7 +683,19 @@ const EDITOR: &[H] = &[
         "profile",
     ),
     Do(&["workflow.dry_run"], "dry run"),
-    Do(&["workflow.publish"], "publish"),
+    Fixed("esc", "back"),
+];
+/// A built-in workflow is read: its hints are what reading needs.
+const READ_ONLY: &[H] = &[
+    Fixed("h j k l", "move"),
+    Fixed("⏎", "exact text"),
+    Do(
+        &["workflow.profile:prev", "workflow.profile:next"],
+        "profile",
+    ),
+    Do(&["workflow.dry_run"], "dry run"),
+    Do(&["workflow.duplicate:global"], "copy to edit"),
+    Do(&["workflow.duplicate:project"], "copy for this project"),
     Fixed("esc", "back"),
 ];
 
@@ -899,7 +916,8 @@ impl TakoApp {
             ),
             Destination::Agents => table("agents", AGENTS),
             Destination::Settings if self.on_workflows() && self.workflows.editing => {
-                table("workflow", EDITOR)
+                let read = self.workflows.ed.as_ref().is_some_and(|ed| ed.read_only);
+                table("workflow", if read { READ_ONLY } else { EDITOR })
             }
             Destination::Settings => of_section(self.settings_ui.section),
         }
@@ -1026,6 +1044,7 @@ fn others() -> Vec<Table> {
         table("projects", PIPELINE),
         table("agents", AGENTS),
         table("workflow", EDITOR),
+        table("workflow", READ_ONLY),
     ]);
     for asked in [
         "problem",

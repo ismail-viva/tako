@@ -93,6 +93,51 @@ impl StageType {
             Self::Custom => "Custom",
         }
     }
+
+    /// What a stage of this type is for: what its agent is told when the stage carries no
+    /// instructions of its own.
+    #[must_use]
+    pub const fn guidance(self) -> &'static str {
+        match self {
+            Self::Analyze => {
+                "Read the task and the code it touches. Work out what must change and what could \
+                 break, and settle open points from the code. Don't change code."
+            }
+            Self::Plan => {
+                "Write a short, ordered plan the developer can follow without asking: the steps, the \
+                 files and the test that proves each acceptance criterion. Don't change code."
+            }
+            Self::GenerateTests => {
+                "Write tests that prove the acceptance criteria and fail now for the right reason. \
+                 Commit them."
+            }
+            Self::Build => {
+                "Make the change in small steps, by the plan and the repository's conventions. Add \
+                 or update tests, run them and commit."
+            }
+            Self::Test => {
+                "Check every acceptance criterion: run the tests and try the change as a user would. \
+                 Don't fix what you find: fail the stage with what is wrong and how to see it."
+            }
+            Self::Fix => {
+                "Fix what the failed check found, and only that. Add a test that would have caught \
+                 it, run the tests and commit."
+            }
+            Self::Review => {
+                "Review the task branch's diff: correctness, edge cases, security and tests. Don't \
+                 change code. Fail the stage with each point and where it is when something must \
+                 change; pass it when it can merge."
+            }
+            Self::Validate => {
+                "The last check before delivery: every acceptance criterion and every point of the \
+                 definition of done holds on the committed work, in every workspace of the task. \
+                 Fail the stage and name what doesn't."
+            }
+            Self::HumanApproval | Self::Custom => {
+                "Do what the stage's name and instructions say, for this task only."
+            }
+        }
+    }
 }
 
 impl fmt::Display for StageType {

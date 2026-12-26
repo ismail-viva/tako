@@ -268,7 +268,7 @@ pub(crate) enum Update {
     /// A workflow definition for the builder, or why takod refused it.
     Workflow(Result<Box<tako_proto::setup::WorkflowView>, String>),
     /// A builder change went through: the definition to read again and a toast.
-    WorkflowDone(Result<(String, String), String>),
+    WorkflowDone(crate::workflows::Done, Result<(String, String), String>),
     /// A dry run's answer.
     DryRun(Result<tako_proto::setup::DryRun, String>),
     /// A source import preview's answer.
@@ -546,7 +546,7 @@ impl Store {
             | Update::TaskDone { .. }
             | Update::TaskRead { .. }
             | Update::Workflow(_)
-            | Update::WorkflowDone(_)
+            | Update::WorkflowDone(..)
             | Update::DryRun(_)
             | Update::SourcePreview(_) => false,
         }

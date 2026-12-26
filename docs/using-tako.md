@@ -259,21 +259,25 @@ Every change applies at once. `1` to `9` open the first nine sections and `C` op
 
 ### Workflows
 
-The keys of the workflow editor. What it all means is in [Workflows](workflows.md).
+The page opens on your first workflow with its three profiles under each other; `j` `k` go through the rest.
+What it all means is in [Workflows](workflows.md). In a workflow:
 
 | Key | Does |
 | --- | --- |
-| h j k l | Move over stages, groups and edges |
-| Enter | Its settings; Esc goes back |
-| n, e | Add a stage, add an edge |
+| Enter | Into the workflow, then the details of what is selected; Esc goes back |
+| h j k l | Move over stages, groups and arrows, up and down into the next profile too |
+| n, e | Add a stage, add a hand-off |
 | Space, then g | Mark stages, then group them (G splits a group) |
 | x | Delete it |
+| u, Ctrl+R | Undo, redo (Ctrl+Z and Ctrl+Shift+Z too) |
+| Ctrl+Enter | Save, for you only |
+| Ctrl+Shift+Enter | Publish to new tasks, saving first |
+| p | The exact text a stage gets |
 | [ ] | The profile before or after |
 | = | Make this profile the same as Balanced, or give it its own graph |
 | t | Dry run |
-| Ctrl+Enter | Publish |
 | d, D | Copy the workflow, for everything or for this project |
-| X | Drop the draft |
+| X | Drop the changes since the published version |
 
 ## On your desktop
 

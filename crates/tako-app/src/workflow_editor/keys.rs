@@ -1,32 +1,35 @@
 //! What you can do in the workflow editor, by key and by click.
 //!
-//! In the graph: h j k l or the arrows move the selection, Enter or Tab goes to the inspector,
-//! n adds a stage, e starts an edge (move to where it ends, Enter), Space marks a stage and g
-//! groups the marked ones, G ungroups, x deletes (asks first), Alt with an arrow moves a stage
-//! or group, [ and ] change the profile, = makes the profile the same as Balanced or gives it
-//! its own graph, t runs the dry run, Ctrl+Enter (Cmd+Enter on a Mac) publishes, d and D
-//! duplicate the workflow, X drops the draft, Esc goes back to the list.
+//! In the graphs: h j k l or the arrows move the selection, j and k also from one profile to the
+//! next, Enter or Tab goes to the details, n lists the stages to add, e starts a hand-off (move
+//! to where it ends, Enter), Space marks a stage and g groups the marked ones, G ungroups, x
+//! deletes (asks first), Alt with an arrow moves a stage or group, [ and ] change the profile, =
+//! makes the profile the same as Balanced or gives it its own graph, t runs the dry run, u and
+//! Ctrl+R undo and redo (Ctrl+Z and Ctrl+Shift+Z too), Ctrl+Enter saves, Ctrl+Shift+Enter
+//! publishes, d and D copy the workflow, X drops the draft, Esc goes back to the list. Nothing
+//! is saved by itself.
 //!
 //! Moving, Enter, Tab and Esc are fixed. The rest are the keybindings' `workflow` rows, so
-//! Settings, Keybindings can move them; the letters here are the ones Tako starts with, as are
+//! Settings, Keybindings can move them; the keys here are the ones Tako starts with, as are
 //! p and r below.
 //!
-//! In the inspector: j k or Tab pick a field, h l change it, Enter types into a text field
-//! (`{{` lists the placeholders a template can hold, Tab completes one, Shift+Enter is a new
-//! line, Enter saves, Esc drops the text), p shows a template as its receiver reads it, r
-//! puts Tako's own template back, Esc goes back to the graph.
+//! In the details: j k or Tab pick a field, h l change it, Enter lists its choices or types into
+//! a text field (`{{` lists the placeholders a text can hold, Tab completes one, Shift+Enter is
+//! a new line, Enter keeps it, Esc drops it), p shows a text as its receiver reads it, r puts
+//! Tako's own text back, Esc goes back to the graphs. In a workflow you can only read, Enter and
+//! p show the exact text the selected stage gets.
 
-use gpui::{Context, InteractiveElement as _, Keystroke};
+use gpui::{App, Context, FontWeight, InteractiveElement as _, Keystroke, px};
 use tako_core::workflow::edge;
 use tako_core::workflow::{Profile, StageType};
 
 use super::fields::{self, Field, Kind, Lists};
-use super::layout;
+use super::layout::{self, Look, Plan};
 use super::model::{Editor, Sel};
 use crate::app::TakoApp;
 use crate::confirm::{Confirm, ConfirmAction};
 use crate::connection::Request;
-use crate::flow::layout::{Rect, toward};
+use crate::flow::layout::Rect;
 use crate::workflows::{Call, Typing};
 
 /// The profiles, in tab order.
@@ -48,25 +51,62 @@ impl crate::keys::TextForm for Line<'_> {
     }
 }
 
-/// Where each selectable thing is, for moving the selection by direction.
-fn places(ed: &Editor) -> Vec<(Sel, Rect)> {
-    let g = ed.graph();
-    let plan = layout::plan(g);
-    ed.items()
-        .into_iter()
-        .filter_map(|sel| {
-            let rect = match &sel {
-                Sel::Stage(key) => plan.stage(key)?,
-                // A frame's heading, so its stages lie below it.
-                Sel::Group(key) => {
-                    let frame = plan.group(key)?;
-                    Rect { h: 20.0, ..frame }
-                }
-                Sel::Edge(i) => plan.wires.get(*i)?.badge_rect(layout::BADGE),
-            };
-            Some((sel, rect))
+/// The list, the gap and the frame beside the graphs, in a window wide enough for the list.
+pub(crate) const LIST: f32 = 196.0;
+/// Between the list and the workflow.
+pub(crate) const GAP: f32 = 16.0;
+/// Padding inside a profile's card.
+pub(crate) const LANE_PAD: f32 = 12.0;
+/// The widest the page gets.
+pub(crate) const PAGE: f32 = 1640.0;
+/// With less room than this the list is one line over the workflow.
+const NARROW: f32 = 760.0;
+
+/// Where each selectable thing of the three graphs is, for moving the selection by direction:
+/// the profiles stand under each other.
+fn places(ed: &Editor, plans: &[Plan; 3]) -> Vec<(Profile, Sel, Rect)> {
+    let mut out = Vec::new();
+    let mut top = 0.0;
+    for (profile, plan) in PROFILES.into_iter().zip(plans) {
+        let g = ed.doc.graph_for(profile);
+        let mut put = |sel: Sel, r: Rect| {
+            out.push((profile, sel, Rect { y: r.y + top, ..r }));
+        };
+        for (key, frame) in &plan.groups {
+            // A frame's heading, so its stages lie below it.
+            put(Sel::Group(key.clone()), Rect { h: 16.0, ..*frame });
+        }
+        for s in &plan.stages {
+            put(Sel::Stage(s.key.clone()), s.rect);
+        }
+        for (i, wire) in plan.wires.iter().enumerate().take(g.edges.len()) {
+            if wire.look != Look::Hidden {
+                put(Sel::Edge(i), wire.hit);
+            }
+        }
+        top += plan.size.1 + 60.0;
+    }
+    out
+}
+
+/// The nearest place from `at` that lies in the direction `dir` (one of the four axes), by the
+/// middles of the boxes. Left and right stay in the same graph.
+fn nearest(all: &[(Profile, Sel, Rect)], at: usize, dir: (f32, f32)) -> Option<usize> {
+    let mid = |r: &Rect| (r.x + r.w / 2.0, r.y + r.h / 2.0);
+    let (lane, _, here) = all.get(at)?;
+    let here = mid(here);
+    let flat = dir.1 == 0.0;
+    all.iter()
+        .enumerate()
+        .filter(|(_, (p, _, _))| !flat || p == lane)
+        .filter_map(|(i, (_, _, r))| {
+            let (dx, dy) = (mid(r).0 - here.0, mid(r).1 - here.1);
+            let along = dx * dir.0 + dy * dir.1;
+            let aside = if flat { dy.abs() * 3.0 } else { dx.abs() };
+            (along > 6.0).then_some((i, along + aside))
         })
-        .collect()
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(i, _)| i)
 }
 
 impl TakoApp {
@@ -83,6 +123,46 @@ impl TakoApp {
             .unwrap_or_default()
     }
 
+    /// The room the page has, and whether the list stands beside the workflow in it.
+    pub(crate) fn wf_room(&self) -> (f32, bool) {
+        let room = self.settings_ui.room.min(PAGE);
+        if room >= NARROW {
+            (room - LIST - GAP, true)
+        } else {
+            (room, false)
+        }
+    }
+
+    /// The three graphs of the open workflow, placed: all without the roles' names when one of
+    /// them doesn't fit with them.
+    pub(crate) fn wf_plans(&self, ed: &Editor, cx: &App) -> [Plan; 3] {
+        let mut font = self.theme.fonts.ui.clone();
+        font.weight = FontWeight::SEMIBOLD;
+        let text = cx.text_system();
+        let id = text.resolve_font(&font);
+        let ruler = |s: &str, size: f32| {
+            s.chars()
+                .map(|ch| {
+                    text.advance(id, px(size), ch)
+                        .map_or(size * 0.6, |a| f32::from(a.width))
+                })
+                .sum()
+        };
+        let all = |compact| PROFILES.map(|p| layout::plan(ed.doc.graph_for(p), compact, &ruler));
+        let room = self.wf_room().0 - 2.0 * LANE_PAD - 2.0;
+        let plans = all(false);
+        if plans.iter().all(|p| p.size.0 <= room) {
+            plans
+        } else {
+            all(true)
+        }
+    }
+
+    /// Whether the open graph can be changed here.
+    pub(crate) fn wf_editable(&self) -> bool {
+        self.workflows.ed.as_ref().is_some_and(Editor::editable)
+    }
+
     /// The field of the inspector that has the keys.
     pub(crate) fn wf_field(&self) -> Option<Field> {
         let ed = self.workflows.ed.as_ref()?;
@@ -91,8 +171,8 @@ impl TakoApp {
             .copied()
     }
 
-    /// Changes the open workflow with `f` and saves the draft; a change the editor refuses is
-    /// said in a toast.
+    /// Changes the open workflow with `f`, as one step for undo; a change the editor refuses is
+    /// said in a toast. Nothing is saved: that waits for [`Self::wf_save`].
     pub(crate) fn wf_change(
         &mut self,
         cx: &mut Context<Self>,
@@ -101,36 +181,74 @@ impl TakoApp {
         let Some(ed) = self.workflows.ed.as_mut() else {
             return;
         };
-        let before = ed.doc.clone();
-        let saved = f(ed).and_then(|()| {
-            if ed.doc == before {
-                Ok(None)
-            } else {
-                ed.save().map(Some)
-            }
-        });
-        match saved {
-            Ok(Some(params)) => {
-                if let Some(open) = self.workflows.open.as_mut() {
-                    open.is_draft = true;
-                }
-                self.workflows.dry = None;
-                self.wf_send(Request::Workflow(Call::Save(params)), cx);
-            }
-            Ok(None) => {}
+        match ed.act(f) {
+            Ok(true) => (self.workflows.dry, self.workflows.dry_of) = (None, None),
+            Ok(false) => {}
             Err(e) => self.toast(e, cx),
         }
         // What a change selects (a new stage, a new group) comes into view.
-        self.workflows.canvas.follow(1);
+        self.wf_follow();
         cx.notify();
+    }
+
+    /// The next frame shows what is selected, down the page and along its graph.
+    pub(crate) fn wf_follow(&self) {
+        self.workflows.canvas.follow(1);
+        self.workflows.lane.follow(1);
+    }
+
+    /// Takes the last change back, or makes it again. A field being typed is dropped first: its
+    /// text isn't a change yet.
+    pub(crate) fn wf_travel(&mut self, again: bool, cx: &mut Context<Self>) {
+        self.wf_settle();
+        let moved = self
+            .workflows
+            .ed
+            .as_mut()
+            .is_some_and(|ed| ed.travel(again));
+        if !moved {
+            let what = if again { "redo" } else { "undo" };
+            self.toast(format!("Nothing to {what}"), cx);
+        }
+        self.wf_follow();
+        cx.notify();
+    }
+
+    /// Saves the open workflow's changes as its draft: for you, not yet for new tasks.
+    pub(crate) fn wf_save(&mut self, cx: &mut Context<Self>) {
+        let Some(ed) = self.workflows.ed.as_ref() else {
+            return;
+        };
+        if ed.read_only {
+            self.toast(
+                "A built-in workflow can't be changed: make a copy and change that".into(),
+                cx,
+            );
+            return;
+        }
+        if !ed.dirty() {
+            self.toast("Everything is saved".into(), cx);
+            return;
+        }
+        let id = ed.id.clone();
+        self.wf_store(&id, cx);
     }
 
     /// A click on a stage, a group or an edge. While an edge is being added, a click on a
     /// stage or group ends it there.
-    pub(crate) fn wf_pick(&mut self, sel: Sel, cx: &mut Context<Self>) {
-        self.workflows.typing = None;
-        self.workflows.editing = true;
-        self.workflows.inspecting = false;
+    pub(crate) fn wf_pick(&mut self, profile: Profile, sel: Sel, cx: &mut Context<Self>) {
+        self.wf_commit(cx);
+        let w = &mut self.workflows;
+        (w.typing, w.choosing, w.adding, w.dry) = (None, None, None, None);
+        (w.editing, w.inspecting, w.menu) = (true, false, false);
+        if w.ed.as_ref().is_some_and(|ed| ed.profile != profile) {
+            // A hand-off or a group stays inside one graph.
+            w.edge_from = None;
+            w.marked.clear();
+            if let Some(ed) = w.ed.as_mut() {
+                ed.show(profile);
+            }
+        }
         if self.workflows.edge_from.is_some()
             && let Some(ed) = self.workflows.ed.as_ref()
         {
@@ -157,10 +275,11 @@ impl TakoApp {
     /// Shows another profile's graph.
     pub(crate) fn wf_show(&mut self, profile: Profile, cx: &mut Context<Self>) {
         self.wf_settle();
-        self.workflows.dry = None;
         if let Some(ed) = self.workflows.ed.as_mut() {
             ed.show(profile);
+            ed.begin();
         }
+        self.wf_follow();
         cx.notify();
     }
 
@@ -178,7 +297,7 @@ impl TakoApp {
         self.ask(
             Confirm {
                 title: format!("Use the Balanced graph for {profile}?").into(),
-                body: format!("The graph {profile} has now is dropped from the draft.").into(),
+                body: format!("The graph {profile} has now goes. Undo brings it back.").into(),
                 label: "Use Balanced".into(),
                 danger: true,
                 action: ConfirmAction::SameAsBalanced,
@@ -190,26 +309,51 @@ impl TakoApp {
     /// Makes the profile on show the same as Balanced, or gives it its own graph.
     pub(crate) fn wf_same(&mut self, same: bool, cx: &mut Context<Self>) {
         self.wf_settle();
-        self.wf_change(cx, |ed| ed.set_same(same));
+        self.wf_change(cx, |ed| {
+            ed.set_same(same)?;
+            ed.begin();
+            Ok(())
+        });
     }
 
-    /// Adds a stage after what is selected, of `kind` when one is given.
-    pub(crate) fn wf_add_stage(&mut self, kind: Option<Kind>, cx: &mut Context<Self>) {
-        self.workflows.inspecting = false;
-        self.workflows.field = 0;
+    /// The stages that can be added: Tako's, then yours.
+    pub(crate) fn wf_new_kinds(&self) -> Vec<Kind> {
+        PALETTE_TYPES
+            .into_iter()
+            .map(Kind::Built)
+            .chain(self.wf_lists().kinds.into_iter().map(Kind::Yours))
+            .collect()
+    }
+
+    /// Lists the stages to add, or closes that list.
+    pub(crate) fn wf_add_menu(&mut self, cx: &mut Context<Self>) {
+        if self.workflows.adding.take().is_none() {
+            if self.wf_editable() {
+                self.wf_settle();
+                self.workflows.editing = true;
+                self.workflows.adding = Some(0);
+            } else {
+                // Says why, as any other change would.
+                self.wf_change(cx, |ed| ed.change(|_| ()));
+            }
+        }
+        cx.notify();
+    }
+
+    /// Adds a stage of `kind` after what is selected: on the arrow, when one is.
+    pub(crate) fn wf_add_stage(&mut self, kind: &Kind, cx: &mut Context<Self>) {
+        self.wf_settle();
         let lists = self.wf_lists();
         self.wf_change(cx, |ed| {
             let key = ed.add_stage()?;
-            if let Some(kind) = kind {
-                ed.change(|g| {
-                    if let Some(s) = g.stages.iter_mut().find(|s| s.key == key) {
-                        kind.set(s, &lists);
-                        s.name = kind.name();
-                    }
-                    g.fill_templates();
-                })?;
-            }
-            Ok(())
+            ed.change(|g| {
+                if let Some(s) = g.stages.iter_mut().find(|s| s.key == key) {
+                    kind.set(s, &lists);
+                    s.role = kind.who().map(str::to_owned);
+                    s.name = kind.name();
+                }
+                g.fill_templates();
+            })
         });
     }
 
@@ -228,10 +372,7 @@ impl TakoApp {
                 self.workflows.inspecting = false;
                 self.workflows.edge_from = Some(from);
             }
-            None => self.toast(
-                "Select the stage or group the edge starts from first".into(),
-                cx,
-            ),
+            None => self.toast("Select the stage or group it starts from first".into(), cx),
         }
         cx.notify();
     }
@@ -319,18 +460,18 @@ impl TakoApp {
         let (title, body) = match &ed.sel {
             Some(Sel::Stage(key)) => (
                 g.stage(key).map(|s| s.name.clone()),
-                "The edges into it go on to where it went. The draft keeps the change until you publish or drop it.",
+                "The arrows into it go on to where it went. Undo brings it back.",
             ),
             Some(Sel::Group(key)) => (
                 g.group(key).map(|x| x.name.clone()),
-                "Its stages go with it, and the edges into it go on to where it went. The draft keeps the change until you publish or drop it.",
+                "Its stages go with it, and the arrows into it go on to where it went. Undo brings them back.",
             ),
             Some(Sel::Edge(_)) => (
-                Some("this edge".to_owned()),
-                "The workflow no longer goes that way. The draft keeps the change until you publish or drop it.",
+                Some("this arrow".to_owned()),
+                "The workflow no longer goes that way. Undo brings it back.",
             ),
             None => {
-                self.toast("Select a stage, a group or an edge first".into(), cx);
+                self.toast("Select a stage, a group or an arrow first".into(), cx);
                 return;
             }
         };
@@ -357,27 +498,33 @@ impl TakoApp {
         self.wf_change(cx, Editor::delete);
     }
 
-    /// Runs the dry run of the graph on show.
+    /// Runs the dry run of the graph on show, with what isn't saved.
     pub(crate) fn wf_dry_run(&mut self, cx: &mut Context<Self>) {
+        self.wf_commit(cx);
         let Some(ed) = self.workflows.ed.as_ref() else {
             return;
         };
         let params = tako_proto::setup::WorkflowDryRunParams {
             id: ed.id.clone(),
             profile: Some(ed.profile.as_str().to_owned()),
+            graph: ed
+                .dirty()
+                .then(|| serde_json::to_value(&ed.doc).ok())
+                .flatten(),
         };
+        self.workflows.dry_of = Some((ed.id.clone(), ed.profile));
         self.wf_send(Request::WorkflowDryRun(params), cx);
     }
 
-    /// Publishes the draft, or says what stops it.
+    /// Publishes the workflow, saving it first when it has changes, or says what stops it.
     pub(crate) fn wf_publish(&mut self, cx: &mut Context<Self>) {
         let lists = self.wf_lists();
-        let Some(ed) = self.workflows.ed.as_ref() else {
+        let Some((ed, open)) = self.workflows.ed.as_ref().zip(self.workflows.open.as_ref()) else {
             return;
         };
         if ed.read_only {
             self.toast(
-                "A built-in workflow is already published: duplicate it to change it".into(),
+                "A built-in workflow is already in use: make a copy to change it".into(),
                 cx,
             );
             return;
@@ -388,7 +535,17 @@ impl TakoApp {
             return;
         }
         let id = ed.id.clone();
-        self.wf_send(Request::Workflow(Call::Publish(id)), cx);
+        if ed.dirty() || ed.saving() {
+            // takod publishes what it has, so the save goes first and its answer sends this.
+            self.workflows.publish_next = Some(id);
+            if self.workflows.ed.as_ref().is_some_and(Editor::dirty) {
+                self.wf_save(cx);
+            }
+        } else if open.is_draft {
+            self.wf_send(Request::Workflow(Call::Publish(id)), cx);
+        } else {
+            self.toast("Nothing new to publish".into(), cx);
+        }
     }
 
     /// Goes to the next thing that blocks publishing.
@@ -404,8 +561,9 @@ impl TakoApp {
         }
         let at = at % all.len();
         ed.jump(&all[at]);
-        self.workflows.canvas.follow(1);
+        self.wf_follow();
         self.wf_settle();
+        self.workflows.editing = true;
         self.workflows.blocker = (at + 1) % all.len();
         cx.notify();
     }
@@ -435,13 +593,14 @@ impl TakoApp {
         });
     }
 
-    /// Gives the inspector's field number `i` the keys; a text field starts being typed.
+    /// Gives the details' field number `i` the keys; a text field starts being typed.
     pub(crate) fn wf_focus(&mut self, i: usize, edit: bool, cx: &mut Context<Self>) {
-        self.workflows.typing = None;
-        self.workflows.editing = true;
-        self.workflows.inspecting = true;
-        self.workflows.field = i;
-        self.settings_ui.reveal.follow(1);
+        self.wf_commit(cx);
+        let w = &mut self.workflows;
+        (w.typing, w.choosing, w.adding) = (None, None, None);
+        (w.editing, w.inspecting, w.menu) = (true, true, false);
+        w.field = i;
+        w.canvas.follow(1);
         if edit {
             self.wf_type(cx);
         }
@@ -456,7 +615,7 @@ impl TakoApp {
         let Some(ed) = self.workflows.ed.as_ref() else {
             return;
         };
-        if ed.read_only || ed.same_as_balanced(ed.profile) && ed.profile != Profile::Balanced {
+        if !ed.editable() {
             // Says why, as any other change would.
             self.wf_change(cx, |ed| ed.change(|_| ()));
             return;
@@ -469,12 +628,82 @@ impl TakoApp {
         self.workflows.typing = Some(now);
         self.workflows.preview = false;
         self.settings_ui.hint = 0;
-        self.settings_ui.reveal.follow(1);
+        self.workflows.canvas.follow(1);
         self.workflows.text.follow(1);
         cx.notify();
     }
 
-    /// Writes the typed text into its field.
+    /// Lists what the focused choice can be, on the one it is; a text field is typed.
+    pub(crate) fn wf_open_field(&mut self, cx: &mut Context<Self>) {
+        let Some(field) = self.wf_field() else {
+            return;
+        };
+        if field.text() {
+            self.wf_type(cx);
+        } else if self.wf_editable() {
+            let lists = self.wf_lists();
+            let now = self.workflows.ed.as_ref().and_then(|ed| {
+                Some(fields::choices(ed.graph(), ed.sel.as_ref()?, field, &lists).1)
+            });
+            self.workflows.choosing = now;
+            self.workflows.options.follow(1);
+        } else {
+            self.wf_change(cx, |ed| ed.change(|_| ()));
+        }
+        cx.notify();
+    }
+
+    /// Gives the focused choice the one at row `i` of its list.
+    pub(crate) fn wf_choose(&mut self, i: usize, cx: &mut Context<Self>) {
+        self.workflows.choosing = None;
+        let Some(field) = self.wf_field() else {
+            return;
+        };
+        let lists = self.wf_lists();
+        self.wf_set(cx, |g, sel| fields::choose(g, sel, field, i, &lists));
+    }
+
+    /// A key while a list of choices is open: all of them are the list's.
+    fn wf_menu_key(&mut self, ks: &Keystroke, cx: &mut Context<Self>) {
+        let kinds = self.wf_new_kinds();
+        let n = match (self.workflows.adding, self.wf_field()) {
+            (Some(_), _) => kinds.len(),
+            (None, Some(field)) => {
+                let lists = self.wf_lists();
+                let ed = self.workflows.ed.as_ref();
+                ed.and_then(|ed| {
+                    let sel = ed.sel.as_ref()?;
+                    Some(fields::choices(ed.graph(), sel, field, &lists).0.len())
+                })
+                .unwrap_or(0)
+            }
+            (None, None) => 0,
+        };
+        let w = &mut self.workflows;
+        let at = w.adding.or(w.choosing).unwrap_or(0).min(n.max(1) - 1);
+        if let Some(by) = crate::keys::list_step(ks) {
+            let to = Some(crate::keys::wrap(at, by, n));
+            if w.adding.is_some() {
+                w.adding = to;
+            } else {
+                w.choosing = to;
+            }
+            w.options.follow(by);
+        } else {
+            match ks.key.as_str() {
+                "enter" | "space" => match (w.adding, kinds.get(at)) {
+                    (Some(_), Some(kind)) => self.wf_add_stage(kind, cx),
+                    _ => self.wf_choose(at, cx),
+                },
+                "escape" => (w.adding, w.choosing) = (None, None),
+                _ => {}
+            }
+        }
+        cx.notify();
+    }
+
+    /// Writes the typed text into its field. Going elsewhere keeps it too, and undo takes it
+    /// back; Esc drops it.
     pub(crate) fn wf_commit(&mut self, cx: &mut Context<Self>) {
         let Some(text) = self.workflows.typing.take() else {
             return;
@@ -509,31 +738,31 @@ impl TakoApp {
         });
     }
 
-    /// Moves the selection one way (one of the four axes).
+    /// Moves the selection one way (one of the four axes), up and down also into the graph of
+    /// the profile above or below.
     fn wf_move(&mut self, dir: (f32, f32), cx: &mut Context<Self>) {
-        let Some(ed) = self.workflows.ed.as_mut() else {
+        let Some(ed) = self.workflows.ed.as_ref() else {
             return;
         };
-        let all = places(ed);
-        let at = ed
-            .sel
-            .as_ref()
-            .and_then(|sel| all.iter().position(|(s, _)| s == sel));
-        match at {
-            Some(at) => {
-                let rects: Vec<Rect> = all.iter().map(|(_, r)| *r).collect();
-                match toward(&rects, at, dir) {
-                    Some(to) => ed.sel = Some(all[to].0.clone()),
-                    // Nothing lies that way: along the row, go on in its order.
-                    None if dir.1 == 0.0 => ed.step(dir.0 < 0.0),
-                    None => {}
-                }
+        let all = places(ed, &self.wf_plans(ed, cx));
+        let at = all
+            .iter()
+            .position(|(p, s, _)| *p == ed.profile && Some(s) == ed.sel.as_ref());
+        let to = at.and_then(|at| nearest(&all, at, dir));
+        let w = &mut self.workflows;
+        if let (Some((profile, sel, _)), Some(ed)) = (to.map(|i| &all[i]), w.ed.as_mut()) {
+            if ed.profile != *profile {
+                ed.show(*profile);
+                w.edge_from = None;
+                w.marked.clear();
             }
-            None => ed.step(dir.0 < 0.0 || dir.1 < 0.0),
+            ed.sel = Some(sel.clone());
+        } else if let (None, Some(ed)) = (at, w.ed.as_mut()) {
+            ed.begin();
         }
-        self.workflows.field = 0;
-        self.workflows.preview = false;
-        self.workflows.canvas.follow(1);
+        w.field = 0;
+        (w.preview, w.inspecting, w.dry) = (false, false, None);
+        self.wf_follow();
         cx.notify();
     }
 
@@ -558,9 +787,15 @@ impl TakoApp {
         }
         let m = ks.modifiers;
         // The app's own shortcuts (Ctrl or Cmd with a key that types nothing) end the typing
-        // and go on as usual, so a field left open never holds the keyboard. Publishing would
-        // drop the text, so that key keeps it first.
+        // and go on as usual, so a field left open never holds the keyboard. Saving and
+        // publishing would leave the text out, so those keys keep it first; undo takes back
+        // just the text.
         let command = m.platform || m.control;
+        if command && ks.key == "z" {
+            self.workflows.typing = None;
+            cx.notify();
+            return true;
+        }
         if command && ks.key == "enter" {
             self.wf_commit(cx);
             return false;
@@ -630,24 +865,27 @@ impl TakoApp {
             self.workflows.inspecting = false;
             return false;
         }
+        // What can only be read has one thing to show: the exact text. Any other key goes on
+        // in the graphs.
+        if !self.wf_editable() {
+            let done = matches!(ks.key.as_str(), "escape" | "enter" | "tab");
+            (self.workflows.inspecting, self.workflows.preview) = (false, false);
+            cx.notify();
+            return done;
+        }
         let at = self.workflows.field.min(count - 1);
         let field = self.wf_field();
         let m = ks.modifiers;
+        let go = |app: &mut Self, to: usize, by: isize| {
+            app.workflows.field = to;
+            app.workflows.preview = false;
+            app.workflows.canvas.follow(by);
+        };
         match (ks.key.as_str(), m.shift) {
-            ("escape", _) => {
-                self.workflows.inspecting = false;
-                self.workflows.preview = false;
-            }
-            ("tab", false) | ("j" | "down", _) => {
-                self.workflows.field = (at + 1) % count;
-                self.workflows.preview = false;
-                self.settings_ui.reveal.follow(1);
-            }
-            ("tab", true) | ("k" | "up", _) => {
-                self.workflows.field = (at + count - 1) % count;
-                self.workflows.preview = false;
-                self.settings_ui.reveal.follow(-1);
-            }
+            ("escape", _) if self.workflows.preview => self.workflows.preview = false,
+            ("escape", _) => self.workflows.inspecting = false,
+            ("tab", false) | ("j" | "down", _) => go(self, (at + 1) % count, 1),
+            ("tab", true) | ("k" | "up", _) => go(self, (at + count - 1) % count, -1),
             ("h" | "left", _) => {
                 if let Some(f) = field.filter(|f| !f.text()) {
                     self.wf_step(f, true, cx);
@@ -658,11 +896,7 @@ impl TakoApp {
                     self.wf_step(f, false, cx);
                 }
             }
-            ("enter" | "space", _) => match field {
-                Some(f) if f.text() => self.wf_type(cx),
-                Some(f) => self.wf_step(f, false, cx),
-                None => {}
-            },
+            ("enter" | "space", _) => self.wf_open_field(cx),
             _ => return false,
         }
         cx.notify();
@@ -679,12 +913,35 @@ impl TakoApp {
         self.wf_show(PROFILES[crate::keys::wrap(at, by, PROFILES.len())], cx);
     }
 
-    /// Shows the selected template as its receiver reads it, or as written again.
-    fn wf_toggle_preview(&mut self, cx: &mut Context<Self>) {
-        if self.workflows.inspecting && self.wf_field().is_some_and(Field::template) {
-            self.workflows.preview = !self.workflows.preview;
-            cx.notify();
+    /// The place of the text the selected thing gets, among its fields.
+    pub(crate) fn wf_text_field(&self) -> Option<usize> {
+        let ed = self.workflows.ed.as_ref()?;
+        fields::fields(ed.graph(), ed.sel.as_ref()?)
+            .iter()
+            .position(|f| matches!(f, Field::Gets | Field::Template))
+    }
+
+    /// Shows a text as its receiver reads it, or the fields again: the focused text, else the
+    /// one the selected stage or arrow brings.
+    pub(crate) fn wf_toggle_preview(&mut self, cx: &mut Context<Self>) {
+        if self.workflows.preview {
+            self.workflows.preview = false;
+            self.workflows.inspecting &= self.wf_editable();
+        } else {
+            let focused = self.workflows.inspecting && self.wf_field().is_some_and(Field::template);
+            let Some(at) = self
+                .wf_text_field()
+                .filter(|_| !focused)
+                .or(focused.then_some(self.workflows.field))
+            else {
+                self.toast("Nothing is handed over here".into(), cx);
+                return;
+            };
+            self.wf_focus(at, false, cx);
+            self.workflows.preview = true;
         }
+        self.workflows.dry = None;
+        cx.notify();
     }
 
     /// Puts the built-in template back in the selected template field.
@@ -737,7 +994,13 @@ impl TakoApp {
         on!(act::WorkflowDuplicate, "workflow.duplicate:global");
         on!(act::WorkflowDuplicateProject, "workflow.duplicate:project");
         on!(act::WorkflowDiscardDraft, "workflow.discard_draft");
+        on!(act::WorkflowSave, "workflow.save");
         on!(act::WorkflowPublish, "workflow.publish");
+        on!(act::WorkflowUndo, "workflow.undo");
+        on!(act::WorkflowRedo, "workflow.redo");
+        // The Edit menu's own.
+        on!(act::Undo, "workflow.undo");
+        on!(act::Redo, "workflow.redo");
         on!(act::WorkflowPreviewTemplate, "workflow.preview_template");
         on!(act::WorkflowBuiltinTemplate, "workflow.builtin_template");
         root
@@ -757,6 +1020,14 @@ impl TakoApp {
     /// A key in the editor; true when it was used. Moving, Enter, Tab and Esc are fixed; the
     /// rest is read from the keybindings' `workflow` rows, so it can be rebound.
     pub(crate) fn editor_key(&mut self, ks: &Keystroke, cx: &mut Context<Self>) -> bool {
+        if self.workflows.adding.or(self.workflows.choosing).is_some() {
+            let m = ks.modifiers;
+            if !(m.platform || m.control) {
+                self.wf_menu_key(ks, cx);
+                return true;
+            }
+            (self.workflows.adding, self.workflows.choosing) = (None, None);
+        }
         if self.workflows.typing.is_some() && self.wf_typing_key(ks, cx) {
             return true;
         }
@@ -780,7 +1051,8 @@ impl TakoApp {
         let typed = crate::keys::plain_key(ks).unwrap_or_else(|| ks.key.clone());
         match typed.as_str() {
             "escape" => {
-                if self.workflows.edge_from.take().is_none()
+                if self.workflows.dry.take().is_none()
+                    && self.workflows.edge_from.take().is_none()
                     && std::mem::take(&mut self.workflows.marked).is_empty()
                 {
                     self.wf_close(cx);
@@ -791,15 +1063,23 @@ impl TakoApp {
             "j" | "down" => self.wf_move((0.0, 1.0), cx),
             "k" | "up" => self.wf_move((0.0, -1.0), cx),
             "enter" | "tab" => {
-                let sel = self.workflows.ed.as_ref().and_then(|ed| ed.sel.clone());
-                match (sel, self.workflows.edge_from.is_some()) {
-                    (Some(sel @ (Sel::Stage(_) | Sel::Group(_))), true) => self.wf_pick(sel, cx),
-                    (Some(_), _) => {
-                        self.workflows.edge_from = None;
-                        self.workflows.inspecting = true;
-                        self.workflows.field = 0;
+                let at = self
+                    .workflows
+                    .ed
+                    .as_ref()
+                    .map(|ed| (ed.profile, ed.sel.clone()));
+                let ends = self.workflows.edge_from.is_some();
+                match at {
+                    Some((p, Some(sel @ (Sel::Stage(_) | Sel::Group(_))))) if ends => {
+                        self.wf_pick(p, sel, cx);
                     }
-                    (None, _) => self.wf_move((1.0, 0.0), cx),
+                    Some((_, Some(_))) if self.wf_editable() => {
+                        self.workflows.edge_from = None;
+                        self.workflows.dry = None;
+                        self.wf_focus(0, false, cx);
+                    }
+                    Some((_, Some(_))) => self.wf_toggle_preview(cx),
+                    _ => self.wf_move((1.0, 0.0), cx),
                 }
             }
             _ => return false,
@@ -814,8 +1094,8 @@ type Run = fn(&mut TakoApp, &mut Context<TakoApp>);
 
 /// What the editor does for each of its commands, by the command's id (its name, then `:` and
 /// its argument when it has one).
-const EDITOR_KEYS: [(&str, Run); 18] = [
-    ("workflow.add_stage", |a, cx| a.wf_add_stage(None, cx)),
+const EDITOR_KEYS: [(&str, Run); 21] = [
+    ("workflow.add_stage", |a, cx| a.wf_add_menu(cx)),
     ("workflow.add_edge", |a, cx| a.wf_begin_edge(cx)),
     ("workflow.mark", |a, cx| a.wf_mark(cx)),
     ("workflow.group", |a, cx| a.wf_group(cx)),
@@ -845,18 +1125,23 @@ const EDITOR_KEYS: [(&str, Run); 18] = [
         a.wf_use_template(true, cx);
     }),
     ("workflow.discard_draft", |a, cx| a.wf_ask_discard(cx)),
+    ("workflow.undo", |a, cx| a.wf_travel(false, cx)),
+    ("workflow.redo", |a, cx| a.wf_travel(true, cx)),
+    ("workflow.save", |a, cx| a.wf_save(cx)),
     ("workflow.publish", |a, cx| a.wf_publish(cx)),
     ("workflow.preview_template", |a, cx| a.wf_toggle_preview(cx)),
     ("workflow.builtin_template", |a, cx| a.wf_reset_template(cx)),
 ];
 
-/// The built-in stage types the palette offers, in the order a workflow usually has them.
-pub(crate) const PALETTE_TYPES: [StageType; 7] = [
+/// The built-in stage types on offer, in the order a workflow usually has them.
+const PALETTE_TYPES: [StageType; 9] = [
     StageType::Analyze,
     StageType::Plan,
+    StageType::GenerateTests,
     StageType::Build,
     StageType::Test,
     StageType::Review,
+    StageType::Fix,
     StageType::Validate,
     StageType::HumanApproval,
 ];

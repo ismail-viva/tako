@@ -31,8 +31,8 @@ use crate::shell::actions::{
     WorkflowAddEdge, WorkflowAddStage, WorkflowBuiltinTemplate, WorkflowDelete,
     WorkflowDiscardDraft, WorkflowDryRun, WorkflowDuplicate, WorkflowDuplicateProject,
     WorkflowGroup, WorkflowMark, WorkflowMoveEarlier, WorkflowMoveLater, WorkflowPreviewTemplate,
-    WorkflowProfileNext, WorkflowProfilePrev, WorkflowPublish, WorkflowSameAsBalanced,
-    WorkflowUngroup,
+    WorkflowProfileNext, WorkflowProfilePrev, WorkflowPublish, WorkflowRedo,
+    WorkflowSameAsBalanced, WorkflowSave, WorkflowUndo, WorkflowUngroup,
 };
 use crate::shell::nav::Destination;
 
@@ -895,10 +895,19 @@ pub(crate) const COMMANDS: &[Command] = &[
     on(
         "workflow",
         "workflow.discard_draft",
-        "Drop the draft",
+        "Drop the draft's changes",
         || Box::new(WorkflowDiscardDraft),
     ),
-    on("workflow", "workflow.publish", "Publish", || {
+    on("workflow", "workflow.undo", "Undo the last change", || {
+        Box::new(WorkflowUndo)
+    }),
+    on("workflow", "workflow.redo", "Redo the change", || {
+        Box::new(WorkflowRedo)
+    }),
+    on("workflow", "workflow.save", "Save the draft", || {
+        Box::new(WorkflowSave)
+    }),
+    on("workflow", "workflow.publish", "Save and publish", || {
         Box::new(WorkflowPublish)
     }),
     on(

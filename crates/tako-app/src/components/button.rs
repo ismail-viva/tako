@@ -38,6 +38,7 @@ pub(crate) struct Button {
     icon: Option<super::icon::Glyph>,
     height: Option<f32>,
     grow: bool,
+    icon_only: bool,
     on_click: Option<OnClick>,
 }
 
@@ -58,6 +59,7 @@ impl Button {
             icon: None,
             height: None,
             grow: false,
+            icon_only: false,
             on_click: None,
         }
     }
@@ -96,6 +98,13 @@ impl Button {
     #[must_use]
     pub(crate) fn height(mut self, height: Option<f32>) -> Self {
         self.height = height;
+        self
+    }
+
+    /// Leaves the label to the screen reader: the icon says it.
+    #[must_use]
+    pub(crate) fn icon_only(mut self) -> Self {
+        self.icon_only = true;
         self
     }
 
@@ -154,7 +163,7 @@ impl RenderOnce for Button {
             })
             .text_color(hsla(fg))
             .children(self.icon.map(|g| super::icon::Icon::new(g, fg).size(14.0)))
-            .child(self.label);
+            .children((!self.icon_only).then_some(self.label));
         if self.grow {
             el = el.flex_auto().justify_center();
         }

@@ -407,3 +407,42 @@ fn reset_gives_a_built_in_agent_its_avatar_back() {
         .unwrap();
     assert_eq!((icon, color.as_str()), (None, "#FFB01F"));
 }
+
+/// A database from before saving had a key: Ctrl+Enter, which published, saves after the update,
+/// and a key you put on publishing yourself stays.
+#[test]
+fn the_workflow_editors_save_key_replaces_the_old_publish_key() {
+    let db = seeded();
+    let c = &db.conn;
+    let on = |keys: &str| -> Vec<String> {
+        let mut found = c
+            .prepare("SELECT command FROM keybinding WHERE context = 'workflow' AND keys = ?1")
+            .unwrap();
+        let rows = found.query_map([keys], |r| r.get(0)).unwrap();
+        rows.map(Result::unwrap).collect()
+    };
+    c.execute_batch(
+        "DELETE FROM keybinding WHERE context = 'workflow'
+           AND command IN ('workflow.save', 'workflow.undo', 'workflow.redo');
+         UPDATE keybinding SET keys = 'cmd-enter'
+           WHERE context = 'workflow' AND command = 'workflow.publish';",
+    )
+    .unwrap();
+    assert_eq!(on("cmd-enter"), ["workflow.publish"]);
+    c.execute_batch(
+        "INSERT INTO keybinding (id, context, keys, command, is_builtin, created_at, updated_at)
+           SELECT 'mine', context, 'P', command, 0, created_at, updated_at FROM keybinding
+           WHERE context = 'workflow' AND keys = 'cmd-enter';",
+    )
+    .unwrap();
+    let update = tako_db::migrate::MIGRATIONS
+        .iter()
+        .find(|m| m.name == "workflow_save_key")
+        .unwrap();
+    c.execute_batch(update.sql).unwrap();
+    seed::seed_builtins(c).unwrap();
+    assert_eq!(on("cmd-enter"), ["workflow.save"]);
+    assert_eq!(on("shift-cmd-enter"), ["workflow.publish"]);
+    assert_eq!(on("P"), ["workflow.publish"]);
+    assert_eq!(on("u"), ["workflow.undo"]);
+}

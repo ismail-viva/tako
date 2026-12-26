@@ -52,6 +52,8 @@ pub(crate) enum ConfirmAction {
     },
     /// Send a decision on an approval.
     Decide(tako_proto::approval::DecideParams),
+    /// Save every workflow with changes, then close Tako.
+    SaveAndClose,
     /// Close the panel under the editor a text field is open in.
     CloseEditor,
     /// A setup call that archives or removes something (a task type, a source, a mapping).
@@ -149,7 +151,18 @@ impl TakoApp {
 
     /// A key while the popup is open: Enter confirms, Esc cancels, the rest is swallowed.
     pub(crate) fn confirm_key(&mut self, ks: &Keystroke, cx: &mut Context<Self>) -> bool {
-        if ks.modifiers.platform || ks.modifiers.control {
+        let command = ks.modifiers.platform || ks.modifiers.control;
+        // Closing with changes has a third way out, and saving is the key it is in the editor.
+        if self.closing_asked() {
+            match ks.key.as_str() {
+                "enter" => self.confirm_run(cx),
+                "x" if !command => self.close_unsaved(cx),
+                "escape" => self.confirm_cancel(cx),
+                _ => {}
+            }
+            return true;
+        }
+        if command {
             return true;
         }
         match ks.key.as_str() {
@@ -158,6 +171,21 @@ impl TakoApp {
             _ => {}
         }
         true
+    }
+
+    /// Whether the open question is the one before Tako closes.
+    fn closing_asked(&self) -> bool {
+        self.confirm
+            .as_ref()
+            .is_some_and(|c| c.action == ConfirmAction::SaveAndClose)
+    }
+
+    /// Closes Tako and leaves out what isn't saved.
+    fn close_unsaved(&mut self, cx: &mut Context<Self>) {
+        self.confirm = None;
+        self.workflows.kept.clear();
+        self.workflows.ed = None;
+        cx.quit();
     }
 
     /// Closes the popup without acting.
@@ -184,6 +212,7 @@ impl TakoApp {
             ConfirmAction::Stage(params) => self.stage_send(params, cx),
             ConfirmAction::DeleteSelected => self.wf_delete(cx),
             ConfirmAction::DiscardDraft { id } => self.wf_discard(id, cx),
+            ConfirmAction::SaveAndClose => self.wf_save_and_close(cx),
             ConfirmAction::RestoreBackup { path } => {
                 self.projects_send(SetupCall::Restore(RestoreParams { path }), cx);
             }
@@ -221,6 +250,15 @@ impl TakoApp {
         });
         if matches!(c.action, ConfirmAction::CancelTask { .. }) {
             dialog = dialog.keep("Keep it");
+        }
+        if c.action == ConfirmAction::SaveAndClose {
+            let other = cx.entity().downgrade();
+            dialog =
+                dialog
+                    .keep("Keep editing")
+                    .other("Close without saving", "x", move |_, cx| {
+                        let _gone = other.update(cx, |app, cx| app.close_unsaved(cx));
+                    });
         }
         if !c.danger {
             dialog = dialog.safe();

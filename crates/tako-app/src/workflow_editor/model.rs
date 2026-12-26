@@ -1,9 +1,11 @@
 //! The editor's state and its rules: what is open, which profile and what is selected, whether
-//! there are unsaved changes, and every change you can make to a graph. Nothing here draws or
-//! talks to takod.
+//! there are unsaved changes, what undo and redo go through, and every change you can make to a
+//! graph. Nothing here draws or talks to takod.
 //!
 //! A profile without a graph of its own is "the same as Balanced": it shows the Balanced graph
 //! and can't be changed until that is switched off, which gives it a copy to change.
+
+use std::collections::VecDeque;
 
 use tako_core::role;
 use tako_core::workflow::edge::{self, TemplateKind};
@@ -35,6 +37,17 @@ pub(crate) struct Blocker {
     pub(crate) at: Option<Sel>,
 }
 
+/// How many changes undo keeps.
+const HISTORY: usize = 200;
+
+/// The document before a change, and where you were in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Step {
+    doc: WorkflowDoc,
+    profile: Profile,
+    sel: Option<Sel>,
+}
+
 /// One open workflow.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Editor {
@@ -44,8 +57,12 @@ pub(crate) struct Editor {
     pub(crate) doc: WorkflowDoc,
     /// The document as takod last stored it.
     saved: WorkflowDoc,
-    /// Saves takod hasn't answered yet.
-    in_flight: u32,
+    /// What was sent to be saved and isn't answered yet, oldest first.
+    sent: VecDeque<WorkflowDoc>,
+    /// What undo goes back to, the newest last. It lasts as long as the app does.
+    undo: Vec<Step>,
+    /// What redo goes on to, the newest last.
+    redo: Vec<Step>,
     /// The profile on show.
     pub(crate) profile: Profile,
     /// What is selected in that profile's graph.
@@ -143,7 +160,9 @@ impl Editor {
             id: view.id.clone(),
             saved: doc.clone(),
             doc,
-            in_flight: 0,
+            sent: VecDeque::new(),
+            undo: Vec::new(),
+            redo: Vec::new(),
             profile: Profile::Balanced,
             sel: None,
             read_only: view.is_builtin,
@@ -160,34 +179,47 @@ impl Editor {
         self.doc.own(profile).is_none()
     }
 
-    /// Whether there are changes takod hasn't stored.
-    pub(crate) fn dirty(&self) -> bool {
-        self.in_flight > 0 || self.doc != self.saved
+    /// Whether the profile on show can be changed here: yours, with a graph of its own.
+    pub(crate) fn editable(&self) -> bool {
+        !self.read_only
+            && (self.profile == Profile::Balanced || !self.same_as_balanced(self.profile))
     }
 
-    /// The save to send. takod's answer to it is told with [`Self::answered`], and its next
-    /// read of the workflow with [`Self::sync`].
+    /// Whether there are changes that aren't saved, or on their way to takod.
+    pub(crate) fn dirty(&self) -> bool {
+        self.doc != *self.sent.back().unwrap_or(&self.saved)
+    }
+
+    /// Whether what is on show is on its way to takod.
+    pub(crate) fn saving(&self) -> bool {
+        self.sent.back() == Some(&self.doc)
+    }
+
+    /// The save to send. takod's answer to it is told with [`Self::answered`].
     ///
     /// # Errors
     ///
     /// Never in practice: the document is plain data.
     pub(crate) fn save(&mut self) -> Result<WorkflowSaveParams, Refused> {
         let graph = serde_json::to_value(&self.doc).map_err(|e| e.to_string())?;
-        self.in_flight += 1;
+        self.sent.push_back(self.doc.clone());
         Ok(WorkflowSaveParams {
             id: self.id.clone(),
             graph,
         })
     }
 
-    /// takod answered a save, well or not.
-    pub(crate) fn answered(&mut self) {
-        self.in_flight = self.in_flight.saturating_sub(1);
+    /// takod answered a save: stored, or refused, and then the changes stay to be saved again.
+    pub(crate) fn answered(&mut self, stored: bool) {
+        if let Some(doc) = self.sent.pop_front()
+            && stored
+        {
+            self.saved = doc;
+        }
     }
 
-    /// takod's read of the workflow. It replaces what is being edited unless a save is still
-    /// on its way (then the next read does); `force` replaces it anyway, after a save takod
-    /// refused or a dropped draft.
+    /// takod's read of the workflow. It replaces what is being edited only when that is saved;
+    /// `force` replaces it anyway, after a dropped draft, and undo brings it back.
     ///
     /// # Errors
     ///
@@ -196,15 +228,100 @@ impl Editor {
         let doc: WorkflowDoc = WorkflowDoc::from_json(&view.doc.to_string())
             .map_err(|e| format!("{} can't be read: {e}", view.name))?;
         if force {
-            self.in_flight = 0;
-        }
-        if self.in_flight == 0 {
+            self.sent.clear();
+            self.replace(doc.clone());
+        } else if self.doc == self.saved && self.sent.is_empty() {
             self.doc = doc.clone();
             self.keep_selection();
         }
-        self.saved = doc;
+        if self.sent.is_empty() {
+            self.saved = doc;
+        }
         self.read_only = view.is_builtin;
         Ok(())
+    }
+
+    /// Where you are now, for undo and redo.
+    fn here(&self) -> Step {
+        Step {
+            doc: self.doc.clone(),
+            profile: self.profile,
+            sel: self.sel.clone(),
+        }
+    }
+
+    /// Changes the document with `f` as one step that undo takes back; true when it changed.
+    ///
+    /// # Errors
+    ///
+    /// What `f` refuses; nothing is recorded then.
+    pub(crate) fn act(
+        &mut self,
+        f: impl FnOnce(&mut Self) -> Result<(), Refused>,
+    ) -> Result<bool, Refused> {
+        let before = self.here();
+        f(self)?;
+        if self.doc == before.doc {
+            return Ok(false);
+        }
+        self.undo.push(before);
+        if self.undo.len() > HISTORY {
+            self.undo.remove(0);
+        }
+        self.redo.clear();
+        Ok(true)
+    }
+
+    /// Puts another document in place, as one step.
+    fn replace(&mut self, doc: WorkflowDoc) {
+        let _always = self.act(|ed| {
+            ed.doc = doc;
+            Ok(())
+        });
+        self.keep_selection();
+    }
+
+    /// Goes back to what is saved, as one step; false when nothing differs.
+    pub(crate) fn revert(&mut self) -> bool {
+        let differs = self.doc != self.saved;
+        if differs {
+            self.replace(self.saved.clone());
+        }
+        differs
+    }
+
+    /// Whether there is a change to take back.
+    pub(crate) fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    /// Whether there is a change to make again.
+    pub(crate) fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    /// Takes the last change back (`again` false) or makes it again, and goes to where it was
+    /// made; false when there is none.
+    pub(crate) fn travel(&mut self, again: bool) -> bool {
+        let from = if again {
+            &mut self.redo
+        } else {
+            &mut self.undo
+        };
+        let Some(step) = from.pop() else {
+            return false;
+        };
+        let here = self.here();
+        if again {
+            self.undo.push(here);
+        } else {
+            self.redo.push(here);
+        }
+        self.doc = step.doc;
+        self.profile = step.profile;
+        self.sel = step.sel;
+        self.keep_selection();
+        true
     }
 
     /// Drops a selection that names nothing in the graph on show.
@@ -255,6 +372,16 @@ impl Editor {
         }
     }
 
+    /// Selects the first stage when nothing is.
+    pub(crate) fn begin(&mut self) {
+        let g = self.graph();
+        if self.sel.is_none()
+            && let Some(first) = g.nodes().first().and_then(|n| g.first_stage(n))
+        {
+            self.sel = Some(Sel::Stage(first.key.clone()));
+        }
+    }
+
     /// Makes the profile on show the same as Balanced (`true`: its own graph is dropped) or
     /// gives it its own copy of the Balanced graph (`false`).
     ///
@@ -276,7 +403,7 @@ impl Editor {
 
     fn writable(&self) -> Result<(), Refused> {
         if self.read_only {
-            Err("A built-in workflow can't be changed: duplicate it and change the copy".to_owned())
+            Err("A built-in workflow can't be changed: make a copy and change that".to_owned())
         } else {
             Ok(())
         }
@@ -299,52 +426,14 @@ impl Editor {
         })
     }
 
-    /// Everything that can be selected, in the order the arrow keys walk it: each node (a
-    /// group, then its stages), then the edges.
-    pub(crate) fn items(&self) -> Vec<Sel> {
-        let g = self.graph();
-        let mut out = Vec::new();
-        for node in g.nodes() {
-            match g.group(node) {
-                Some(group) => {
-                    out.push(Sel::Group(group.key.clone()));
-                    out.extend(group.stages.iter().cloned().map(Sel::Stage));
-                }
-                None => out.push(Sel::Stage(node.to_owned())),
-            }
-        }
-        out.extend((0..g.edges.len()).map(Sel::Edge));
-        out
-    }
-
-    /// Moves the selection one item on (or back), stopping at the ends; with nothing selected
-    /// it takes the first (or last).
-    pub(crate) fn step(&mut self, back: bool) {
-        let items = self.items();
-        if items.is_empty() {
-            self.sel = None;
-            return;
-        }
-        let at = self
-            .sel
-            .as_ref()
-            .and_then(|s| items.iter().position(|i| i == s));
-        let next = match (at, back) {
-            (None, false) => 0,
-            (None, true) => items.len() - 1,
-            (Some(i), false) => (i + 1).min(items.len() - 1),
-            (Some(i), true) => i.saturating_sub(1),
-        };
-        self.sel = items.get(next).cloned();
-    }
-
     /// The node the selection stands for: the stage or group itself, a stage's group.
     fn selected_node(&self) -> Option<String> {
         let g = self.graph();
         match self.sel.as_ref()? {
             Sel::Stage(k) => Some(g.node_of(k).to_owned()),
             Sel::Group(k) => Some(k.clone()),
-            Sel::Edge(_) => None,
+            // On the way out of a node: right after it.
+            Sel::Edge(i) => g.edges.get(*i).map(|e| g.node_of(&e.from).to_owned()),
         }
     }
 
@@ -369,10 +458,13 @@ impl Editor {
         let place = after
             .as_deref()
             .and_then(|n| {
+                if n == START {
+                    return Some(0);
+                }
                 let last = g.members(n).last().map(|s| s.key.clone())?;
-                g.stages.iter().position(|s| s.key == last)
+                g.stages.iter().position(|s| s.key == last).map(|i| i + 1)
             })
-            .map_or(g.stages.len(), |i| i + 1);
+            .unwrap_or(g.stages.len());
         g.stages.insert(place, stage);
         match after {
             Some(node) => {
@@ -884,29 +976,19 @@ mod tests {
     }
 
     #[test]
-    fn the_selection_walks_nodes_then_edges_and_belongs_to_a_profile() {
+    fn the_selection_starts_at_the_first_stage_and_belongs_to_a_profile() {
         let mut e = open();
         assert_eq!(e.sel, None);
-        e.step(false);
+        e.begin();
         assert_eq!(e.sel, Some(Sel::Stage("plan".into())));
-        e.step(true);
-        assert_eq!(
-            e.sel,
-            Some(Sel::Stage("plan".into())),
-            "it stops at the start"
-        );
-        for _ in 0..3 {
-            e.step(false);
-        }
-        assert_eq!(e.sel, Some(Sel::Edge(0)));
-        for _ in 0..9 {
-            e.step(false);
-        }
-        assert_eq!(e.sel, Some(Sel::Edge(3)), "and at the end");
+        e.sel = Some(Sel::Edge(1));
+        e.begin();
+        assert_eq!(e.sel, Some(Sel::Edge(1)), "it keeps what is selected");
         e.show(Profile::Economy);
         assert_eq!(e.sel, None);
-        e.step(true);
-        assert_eq!(e.sel, Some(Sel::Edge(3)));
+        e.begin();
+        assert_eq!(e.sel, Some(Sel::Stage("plan".into())));
+        assert!(!e.editable(), "it is the same as Balanced");
     }
 
     #[test]
@@ -924,12 +1006,13 @@ mod tests {
         e.add_stage().unwrap();
         e.sel = Some(Sel::Stage("stage_2".into()));
         let second = e.save().unwrap();
-        e.answered();
+        assert!(!e.dirty() && e.saving());
+        e.answered(true);
         e.sync(&first, false).unwrap();
         assert_eq!(e.graph().stages.len(), 5);
         assert_eq!(e.sel, Some(Sel::Stage("stage_2".into())));
-        assert!(e.dirty());
-        e.answered();
+        assert!(e.saving());
+        e.answered(true);
         let mut stored = view(&e.doc, false);
         stored.doc = second.graph;
         e.sync(&stored, false).unwrap();
@@ -938,12 +1021,63 @@ mod tests {
         // With nothing on its way, takod's read wins, and a selection it no longer has goes.
         e.sync(&view(&doc(), false), false).unwrap();
         assert_eq!((e.graph().stages.len(), &e.sel), (3, &None));
-        // So does a forced one, after a save takod refused.
+        // A save takod refused leaves the changes, to be saved again; a read keeps them too.
         e.add_stage().unwrap();
         e.save().unwrap();
+        e.answered(false);
+        e.sync(&view(&doc(), false), false).unwrap();
+        assert!(e.dirty() && !e.saving());
+        assert_eq!(e.graph().stages.len(), 4);
+        // A forced read replaces them, and undo brings them back.
         e.sync(&view(&doc(), false), true).unwrap();
         assert!(!e.dirty());
         assert_eq!(e.graph().stages.len(), 3);
+        assert!(e.travel(false));
+        assert!(e.dirty());
+        assert_eq!(e.graph().stages.len(), 4);
+        // Changed while the save is on its way and back again: still not what takod will have.
+        e.save().unwrap();
+        assert!(e.revert() && e.dirty());
+    }
+
+    #[test]
+    fn undo_and_redo_walk_the_changes_and_go_to_where_they_were_made() {
+        let mut e = open();
+        assert!(!e.can_undo() && !e.travel(false) && !e.travel(true));
+        assert_eq!(e.act(|_| Ok(())), Ok(false), "no change, no step");
+        assert!(!e.can_undo());
+        e.sel = Some(Sel::Stage("plan".into()));
+        assert_eq!(e.act(|ed| ed.add_stage().map(drop)), Ok(true));
+        let one = e.doc.clone();
+        e.show(Profile::Economy);
+        assert_eq!(e.act(|ed| ed.set_same(false)), Ok(true));
+        let two = e.doc.clone();
+        e.show(Profile::Performance);
+
+        assert!(e.travel(false));
+        assert_eq!((&e.doc, e.profile), (&one, Profile::Economy));
+        assert!(e.travel(false));
+        assert_eq!((&e.doc, e.profile), (&doc(), Profile::Balanced));
+        assert_eq!(e.sel, Some(Sel::Stage("plan".into())));
+        assert!(!e.dirty(), "back to what is saved");
+        assert!(e.travel(true) && e.travel(true));
+        assert_eq!(e.doc, two);
+        assert!(!e.can_redo());
+
+        // A new change after an undo starts from there: what was undone is gone.
+        assert!(e.travel(false));
+        e.show(Profile::Balanced);
+        assert_eq!(e.act(|ed| ed.add_stage().map(drop)), Ok(true));
+        assert!(!e.can_redo());
+
+        // What a change refuses isn't a step.
+        let steps = e.undo.len();
+        assert!(e.act(|_| Err("no".into())).is_err());
+        assert_eq!(e.undo.len(), steps);
+        for _ in 0..=HISTORY {
+            e.act(|ed| ed.add_stage().map(drop)).unwrap();
+        }
+        assert_eq!(e.undo.len(), HISTORY);
     }
 
     #[test]
@@ -980,9 +1114,9 @@ mod tests {
             e.group(&["plan".into(), "build".into()]).map(drop),
             e.set_same(false),
         ] {
-            assert!(err.unwrap_err().contains("duplicate it"));
+            assert!(err.unwrap_err().contains("make a copy"));
         }
-        e.step(false);
+        e.begin();
         assert!(e.delete().is_err() && e.reorder(false).is_err());
         assert!(!e.dirty());
     }
@@ -1042,14 +1176,6 @@ mod tests {
         assert_eq!(g.goes(&key, &Condition::Pass).as_deref(), Some("test"));
         assert_eq!(g.continues("plan").map(|e| e.to.as_str()), Some("build"));
         valid(&e);
-        assert_eq!(
-            e.items()[..3],
-            [
-                Sel::Group(key.clone()),
-                Sel::Stage("plan".into()),
-                Sel::Stage("build".into())
-            ]
-        );
         assert!(e.group(&["build".into(), "test".into()]).is_err());
 
         // Inside a group the order is the group's, and its Continue edge follows.

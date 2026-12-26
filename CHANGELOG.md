@@ -15,8 +15,14 @@ What changed in each version of Tako. The newest comes first.
 
 - **Three sizes of every workflow.** A task's profile, Economy, Balanced or Performance, picks the graph
   it runs and the model of each agent. Set it on a task, for a project or for everything.
-- **A graph editor.** Settings, Workflows shows a workflow as it runs: stages, groups one agent does in
-  one session, and every path between them, with the text the next agent gets. Its keys can be changed.
+- **A page that shows a whole workflow at once.** Settings, Workflows opens on your first workflow, with
+  its three profiles under each other, where the work goes when a check fails, and what the selected
+  stage does, gets and passes on. `j` and `k` go through the rest.
+- **A graph editor.** Make a copy of a built-in workflow and add stages, groups and hand-offs between
+  them, with the text the next agent gets. Its keys can be changed.
+- **Undo, redo, and saving when you say so.** `u` and Ctrl+R go back and forth. Ctrl+Enter saves for you
+  only, Ctrl+Shift+Enter publishes to new tasks, and Tako asks before it closes with changes that
+  aren't saved.
 - **The eight built-in workflows are drawn anew.** A failed check now goes back to be fixed in all of
   them but PR Review, where the problems go into the feedback. Your copies and running tasks keep
   what they had.
