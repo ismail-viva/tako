@@ -22,6 +22,10 @@ Verified: cargo xtask ci green; <other checks>
 Notes: <decisions, follow-ups, known issues>
 -->
 
+### New logo, and `tako` opens the app - 2026-12-26 - see the step report for the commit - no tag
+Verified: cargo xtask ci on Linux; used under Xvfb in Tako Dark and Tako Light; `tako` started, focused and was refused by hand (no screen, an agent's session, no tako-app). New tests: the logo at its size, `tako` alone.
+Notes: the logo is traced from Ismail's picture into tako-app/assets/logo.svg; the app, the README and `packaging/icons/make.py` all use that file. The octopus stays as an agent's avatar. In docs/screenshots only first-run is retaken; in the others the logo was put in from the running app. A second tako-app on Linux never ended (`quit_at_start`). Not tested: macOS and Windows.
+
 ### One schema, no old versions - 2026-12-25 - see the step report for the commit - no tag
 Verified: cargo xtask ci on Linux; CI on Linux, Windows and macOS on the branch; the steps in docs/development.md for starting again, by hand, with a database, worktree and branch the previous build made; the app's message for such a database under Xvfb, and that it carries on once the file is gone. New tests: an earlier database, or a backup of one, is refused and left as it was (tako-db, takod, tako).
 Notes: Ismail: "consider this is the first version, so clean up based on this and remove old legacy version support". The 33 migrations are one, `0001_initial.sql`, with the same tables but `work_item` and `work_item_dependency`; compared with the old chain column by column. Gone with them: workflow format 1, the `legacy` workflow, the plan, failure and delivered approvals, the `own` worktree mode, retired entries in settings files. An earlier database is known by its missing `application_id` and refused, never touched. Kept on purpose: the migration runner, workflow versions, backups, and the list of built-in rows a later release may update (`SUPERSEDED`, empty now).

@@ -434,15 +434,7 @@ impl TakoApp {
         let t = &self.theme;
         let c = &t.c;
         let first = self.no_projects();
-        let mark = div()
-            .size(px(64.0))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(18.0))
-            .bg(hsla(c.accent))
-            .child(Icon::new(path::TAKO, crate::theme::ink_on(c.accent)).size(38.0));
+        let mark = Icon::new(path::TAKO, c.fg).size(88.0);
         let buttons = div()
             .flex()
             .flex_row()

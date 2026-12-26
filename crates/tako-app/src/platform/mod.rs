@@ -136,15 +136,15 @@ pub(crate) fn hex(code: &str) -> Option<Rgba> {
     crate::theme::parse_color(code)
 }
 
-/// Writes `text` to `path` unless it already holds it; whether it wrote.
-pub(crate) fn write_if_changed(path: &Path, text: &str) -> io::Result<bool> {
-    if fs::read_to_string(path).is_ok_and(|old| old == text) {
+/// Writes `new` to `path` unless it already holds it; whether it wrote.
+pub(crate) fn write_if_changed(path: &Path, new: &[u8]) -> io::Result<bool> {
+    if fs::read(path).is_ok_and(|old| old == new) {
         return Ok(false);
     }
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
-    fs::write(path, text)?;
+    fs::write(path, new)?;
     Ok(true)
 }
 

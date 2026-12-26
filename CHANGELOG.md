@@ -4,6 +4,13 @@ What changed in each version of Tako. The newest comes first.
 
 ## Unreleased
 
+### A new logo, and `tako` opens the app
+
+- **A new logo** in the app, on its icon and in the docs. The octopus is still there to pick for an agent.
+- **`tako` alone opens the app,** or brings it to the front, and gives the terminal back. With a command
+  it is the command line, as before. In an agent's session it lists the commands and opens nothing.
+- **Opening Tako twice on Linux** no longer leaves a process behind.
+
 ### Workflows
 
 - **Three sizes of every workflow.** A task's profile, Economy, Balanced or Performance, picks the graph

@@ -1,3 +1,5 @@
+<img src="crates/tako-app/assets/logo.svg" alt="The Tako logo" width="140">
+
 # Tako
 
 **A team of AI coding agents in one desktop app. You say what you want, they build it, you approve it.**
@@ -60,8 +62,11 @@ To get the app you see here, build it with [Rust](https://rustup.rs). Linux also
 git clone https://github.com/ismail-viva/tako
 cd tako
 cargo build --release
-./target/release/tako-app      # Windows: .\target\release\tako-app.exe
+./target/release/tako      # Windows: .\target\release\tako.exe
 ```
+
+`tako` alone opens the app. With a command, such as `tako task new`, it is the
+[command line](docs/cli.md).
 
 The installers on [Releases](https://github.com/ismail-viva/tako/releases) are an older preview
 (0.1.0-rc.1). Its screens look different, and this version can't open its database.

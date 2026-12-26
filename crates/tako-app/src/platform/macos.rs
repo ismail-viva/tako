@@ -20,7 +20,7 @@ impl Native for MacOs {
     fn launch_at_login(&self, on: bool, exe: &Path) -> io::Result<()> {
         let path = agent_path()?;
         if on {
-            write_if_changed(&path, &launch_agent(exe)).map(|_| ())
+            write_if_changed(&path, launch_agent(exe).as_bytes()).map(|_| ())
         } else {
             super::remove_if_there(&path)
         }

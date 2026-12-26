@@ -1,13 +1,13 @@
 //! Icons: Material Design glyphs from the bundled Nerd Font, with an ASCII fallback when the
-//! font couldn't be loaded. The Tako mark is the one drawn icon (the design's octopus path).
+//! font couldn't be loaded. Tako's logo is the one drawn icon, in its own colours.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use gpui::{
-    App, Image, ImageFormat, IntoElement, ParentElement as _, RenderOnce, Rgba, Styled as _,
-    Window, div, img, px,
+    App, Image, ImageFormat, IntoElement, ObjectFit, ParentElement as _, RenderOnce, Rgba,
+    Styled as _, StyledImage as _, Window, div, img, px,
 };
 
 use crate::components::hsla;
@@ -42,22 +42,22 @@ pub(crate) fn nerd_loaded() -> bool {
     NERD_LOADED.load(Ordering::Relaxed)
 }
 
-/// One icon: a Nerd Font glyph, its ASCII stand-in, and for the Tako mark a drawn path.
+/// One icon: a Nerd Font glyph and its ASCII stand-in, or Tako's logo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct Glyph {
     /// The Nerd Font code point.
     pub(crate) nerd: char,
     /// Shown when the font isn't there.
     pub(crate) ascii: &'static str,
-    /// A 16 x 16 stroked SVG path, drawn instead of the glyph.
-    pub(crate) svg: Option<&'static str>,
+    /// Tako's logo is drawn instead of the glyph.
+    pub(crate) logo: bool,
 }
 
 const fn g(nerd: char, ascii: &'static str) -> Glyph {
     Glyph {
         nerd,
         ascii,
-        svg: None,
+        logo: false,
     }
 }
 
@@ -99,13 +99,11 @@ pub(crate) mod path {
     pub(crate) const DOWN: Glyph = g('\u{f0140}', "v");
     /// Up (chevron-up).
     pub(crate) const UP: Glyph = g('\u{f0143}', "^");
-    /// Tako: the octopus in the project switcher (drawn).
+    /// Tako: its logo (drawn).
     pub(crate) const TAKO: Glyph = Glyph {
         nerd: '\u{f0f01}',
         ascii: "T",
-        svg: Some(
-            "M3.5 8a4.5 4.5 0 0 1 9 0v1.5M3.5 9.5c0 2-1 3-2 3.5M6 10c0 2-.5 3-1.2 3.6M10 10c0 2 .5 3 1.2 3.6M12.5 9.5c0 2 1 3 2 3.5",
-        ),
+        logo: true,
     };
     /// Tick (check).
     pub(crate) const CHECK: Glyph = g('\u{f012c}', "v");
@@ -313,36 +311,24 @@ pub(crate) mod path {
     pub(crate) const STAR: Glyph = g('\u{f04ce}', "*");
 }
 
-/// `#rrggbb` (alpha dropped: icons take the colour solid).
-fn hex(c: Rgba) -> String {
-    let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-    format!("#{:02x}{:02x}{:02x}", b(c.r), b(c.g), b(c.b))
-}
+/// Tako's logo, the file the README and the app's icons use too.
+const LOGO: &str = include_str!("../../assets/logo.svg");
 
-/// The SVG for `d` stroked in `color`.
-#[must_use]
-pub(crate) fn svg(d: &str, color: Rgba) -> String {
-    format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"{}\" stroke-width=\"1.35\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"{d}\"/></svg>",
-        hex(color)
-    )
-}
+/// Drawn logos by width.
+type Logos = HashMap<u32, Arc<Image>>;
 
-/// Drawn icons by path and colour.
-type Images = HashMap<(&'static str, String), Arc<Image>>;
-
-fn image(d: &'static str, color: Rgba) -> Arc<Image> {
-    static CACHE: OnceLock<Mutex<Images>> = OnceLock::new();
+/// The logo `width` pixels wide. GPUI draws a picture at the size it names and then scales it,
+/// so each width has its own and stays sharp.
+fn logo(width: u32) -> Arc<Image> {
+    static CACHE: OnceLock<Mutex<Logos>> = OnceLock::new();
     let cache = CACHE.get_or_init(Mutex::default);
     let mut map = match cache.lock() {
         Ok(m) => m,
         Err(poisoned) => poisoned.into_inner(),
     };
-    Arc::clone(map.entry((d, hex(color))).or_insert_with(|| {
-        Arc::new(Image::from_bytes(
-            ImageFormat::Svg,
-            svg(d, color).into_bytes(),
-        ))
+    Arc::clone(map.entry(width).or_insert_with(|| {
+        let svg = LOGO.replacen("<svg ", &format!("<svg width=\"{width}\" "), 1);
+        Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes()))
     }))
 }
 
@@ -355,7 +341,7 @@ pub(crate) struct Icon {
 }
 
 impl Icon {
-    /// `glyph` (one of [`path`]) in `color`, 16 px.
+    /// `glyph` (one of [`path`]) in `color`, 16 px. Tako's logo keeps its own colours.
     pub(crate) fn new(glyph: Glyph, color: Rgba) -> Self {
         Self {
             glyph,
@@ -390,8 +376,9 @@ impl RenderOnce for Icon {
             .flex()
             .items_center()
             .justify_center();
-        if let Some(d) = self.glyph.svg {
-            return box_.child(img(image(d, self.color)).size(px(self.size)));
+        if self.glyph.logo {
+            let picture = img(logo(self.size.round() as u32));
+            return box_.child(picture.size(px(self.size)).object_fit(ObjectFit::Contain));
         }
         let nerd = nerd_loaded();
         let text = text_of(self.glyph, nerd);
@@ -436,17 +423,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_svg_strokes_the_path_in_the_colour() {
-        let red = Rgba {
-            r: 1.0,
-            g: 0.0,
-            b: 0.0,
-            a: 1.0,
-        };
-        let d = path::TAKO.svg.unwrap_or_default();
-        let s = svg(d, red);
-        assert!(s.contains("stroke=\"#ff0000\""));
-        assert!(s.contains(d));
+    fn the_logo_is_drawn_at_the_width_it_shows_at() {
+        let made = logo(26);
+        let svg = std::str::from_utf8(made.bytes()).unwrap();
+        assert!(svg.starts_with("<svg width=\"26\" xmlns="), "{svg}");
+        assert!(Arc::ptr_eq(&made, &logo(26)), "made once");
     }
 
     #[test]

@@ -13,6 +13,9 @@ use super::{Native, Prefs, fire, hex, run_out, write_if_changed};
 /// The launcher entry's file name; also the app id the count is sent for.
 pub(crate) const DESKTOP_FILE: &str = "tako.desktop";
 
+/// The icon the entries name, for a Tako no installer put there.
+const ICON: &[u8] = include_bytes!("../../../../packaging/icons/tako.png");
+
 /// Linux's [`Native`].
 pub(crate) struct Linux;
 
@@ -20,15 +23,17 @@ impl Native for Linux {
     fn launch_at_login(&self, on: bool, exe: &Path) -> io::Result<()> {
         let path = config_home()?.join("autostart").join(DESKTOP_FILE);
         if on {
-            write_if_changed(&path, &autostart_entry(exe)).map(|_| ())
+            write_if_changed(&path, autostart_entry(exe).as_bytes()).map(|_| ())
         } else {
             super::remove_if_there(&path)
         }
     }
 
     fn register_links(&self, exe: &Path) -> io::Result<()> {
-        let dir = data_home()?.join("applications");
-        if write_if_changed(&dir.join(DESKTOP_FILE), &desktop_entry(exe))? {
+        let data = data_home()?;
+        write_if_changed(&data.join("icons/hicolor/512x512/apps/tako.png"), ICON)?;
+        let dir = data.join("applications");
+        if write_if_changed(&dir.join(DESKTOP_FILE), desktop_entry(exe).as_bytes())? {
             fire(
                 "xdg-mime",
                 &["default", DESKTOP_FILE, "x-scheme-handler/tako"],

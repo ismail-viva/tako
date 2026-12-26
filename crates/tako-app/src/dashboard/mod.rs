@@ -490,7 +490,7 @@ fn first_task(t: &Arc<Theme>, key: String) -> impl IntoElement {
         .gap(px(10.0))
         .px(px(24.0))
         .py(px(56.0))
-        .child(Icon::new(path::TAKO, t.c.accent_fg).size(48.0))
+        .child(Icon::new(path::TAKO, t.c.fg).size(72.0))
         .child(
             div()
                 .mt(px(6.0))

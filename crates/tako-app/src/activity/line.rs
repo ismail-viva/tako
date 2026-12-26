@@ -195,7 +195,7 @@ impl TakoApp {
                 self.agent_avatar(&r.who, 20.0),
             ),
             Actor::You => face(t, path::PERSON),
-            Actor::Tako => face(t, path::TAKO),
+            Actor::Tako => Icon::new(path::TAKO, c.fg).size(20.0).into_any_element(),
         };
         let bold = HighlightStyle {
             font_weight: Some(FontWeight::SEMIBOLD),

@@ -453,25 +453,7 @@ impl TakoApp {
                         window.dispatch_action(Box::new(SwitchProject), cx);
                     }
                 }))
-                .child(
-                    div()
-                        .size(px(26.0))
-                        .flex_none()
-                        .rounded(px(7.0))
-                        .bg(hsla(t.c.accent))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(Icon::new(
-                            path::TAKO,
-                            gpui::Rgba {
-                                r: 1.0,
-                                g: 1.0,
-                                b: 1.0,
-                                a: 1.0,
-                            },
-                        )),
-                )
+                .child(Icon::new(path::TAKO, t.c.fg).size(26.0))
                 .when(!icons, |d| {
                     d.child(
                         div()
